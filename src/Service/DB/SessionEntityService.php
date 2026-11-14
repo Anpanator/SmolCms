@@ -21,13 +21,11 @@ readonly class SessionEntityService extends EntityService
 
     public function sessionIdExists(string $sessionId): bool
     {
-        // TODO: Don't actually load data here.
         $qc = new QueryCriteria();
         $qc->select(SessionEntity::class)
             ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'sessionId')
-            ->withParameters(["sessionId" => $sessionId]);
-        $result = $this->execute($qc);
-        return !empty($result);
+            ->withParameters(['sessionId' => $sessionId]);
+        return $this->countResults($qc) > 0;
     }
 
     /**

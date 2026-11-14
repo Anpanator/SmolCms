@@ -41,8 +41,7 @@ abstract readonly class EntityService
      * DB fields are expected to be snake case and constructor parameters are expected
      * to be camel case.
      *
-     * TODO: Cache reflection result
-     * TODO: Support DateTime fields
+     * Reflection metadata is cached by EntityAttributeProcessor.
      *
      * @param array<string, mixed> $data
      * @param string $entityClass

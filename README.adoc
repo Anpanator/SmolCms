@@ -63,3 +63,21 @@ whose authorization attribute sets `apiEnabled: true` belong to that reference;
 currently this covers `POST /upload-image`. The upload endpoint also answers
 `OPTIONS` preflight requests so cross-origin browser clients can upload with an
 API key.
+
+== Security and operations
+
+Session-authenticated unsafe requests carry the `X-CSRF-Token` returned by
+`GET /api/session`; API-key requests are exempt because the Bearer token is not
+ambient browser authority. Login, registration, uploads, and API-key generation
+are rate-limited in the database; clients receive `429` with `Retry-After`.
+Responses include a strict Content Security Policy, `nosniff`,
+`Referrer-Policy`, frame denial, and HSTS on HTTPS. These behaviours are
+described in <<_security_considerations>>.
+
+Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
+upload limits, and rate limits belong in the optional, git-ignored
+`config.local.php`; do not edit tracked configuration for one deployment.
+`GET /healthz` reports readiness. Take a backup before schema changes with
+`php src/app.php --backup`, restore with `--restore <file>`, and use the
+`smolcms:dev-previous` image tag left by `deploy.sh` if a deployment must be
+rolled back.
