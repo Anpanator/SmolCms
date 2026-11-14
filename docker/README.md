@@ -33,8 +33,11 @@ SQLite data, uploads, generated images, and logs persist below `~/SmolCms`
 (`db`, `upload`, `img`, `public-img`, and `logs`). User accounts and sessions
 live in the SQLite database, so replacing the container does not log users out.
 The script creates these directories with setgid group-write permissions and repairs group permissions
-on existing host-owned data for the rootless container user. The development
-image enables `display_errors`.
+on existing host-owned data for the rootless container user. Rootless Docker
+maps container gid 0 to that host user's group, which is why the Compose
+service joins gid 0 rather than a dedicated host group. The development image
+enables `display_errors`; application error responses still stay empty unless
+`APP_DEBUG` is explicitly enabled.
 
 On startup the container initializes an empty database, applies pending
 migrations, and starts a long-running background worker that processes up to 100 pending
@@ -42,8 +45,9 @@ images periodically. Nginx and PHP errors are written to the mounted logs
 directory. `deploy.sh` keeps the previous build as `smolcms:dev-previous` for a
 rollback and Compose polls `/healthz` through its healthcheck.
 
-After preparing the host directories, Compose can also be run directly with:
+After preparing the host directories, Compose can also be run directly with
+the rootless context and the mapped group:
 
 ```sh
-docker compose -f docker/compose.yaml up --build -d
+DOCKER_CONTEXT=rootless SMOLCMS_DEV_GID=0 docker compose -f docker/compose.yaml up --build -d
 ```
