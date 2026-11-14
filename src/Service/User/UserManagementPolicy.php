@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Service\User;
+
+use SmolCms\Data\Constant\AccessLevel;
+
+/**
+ * Single source of truth for user-management authorization rules.
+ *
+ * A moderator may change neither their own account nor a user at or above their
+ * own access level, and may not grant a level at or above their own. The
+ * controller calls this before loading related data; UserService repeats the
+ * check inside its transaction so a direct service call cannot bypass it.
+ */
+final readonly class UserManagementPolicy
+{
+    public function canUpdate(
+        int         $actorId,
+        AccessLevel $actorLevel,
+        int         $targetId,
+        AccessLevel $targetLevel,
+        AccessLevel $requestedLevel,
+    ): bool
+    {
+        return $actorId !== $targetId
+            && $targetLevel->value < $actorLevel->value
+            && $requestedLevel->value < $actorLevel->value;
+    }
+}

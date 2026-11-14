@@ -26,6 +26,7 @@ class SessionService
     private const string KEY_USER = 'user';
     private const string KEY_QUICK_TAGS_ENABLED = 'quickTagsEnabled';
     private const string KEY_ABSOLUTE_EXPIRES_AT = 'absoluteExpiresAt';
+    private const string KEY_CSRF_TOKEN = 'csrfToken';
 
     private ?Closure $cookieEmitter = null;
 
@@ -96,12 +97,14 @@ class SessionService
     /**
      * Rotates the session identifier and deletes the previous session record.
      * The new identifier is also emitted as a cookie when headers can still be sent.
+     * The synchronizer CSRF token rotates with the identifier.
      */
     public function regenerateId(): void
     {
         if (!$this->isSessionActive()) {
             session_start($this->getSessionOptions());
             $this->ensureAbsoluteExpiry();
+            $this->rotateCsrfToken();
             $this->refreshSessionCookie();
             return;
         }
@@ -114,6 +117,7 @@ class SessionService
         }
 
         if (session_regenerate_id(true)) {
+            $this->rotateCsrfToken();
             $this->refreshSessionCookie();
         }
     }
@@ -121,11 +125,44 @@ class SessionService
     public function setUserData(SessionUserData $userData): void
     {
         $_SESSION[self::KEY_USER] = $userData;
+        $this->ensureCsrfToken();
     }
 
     public function getUserData(): ?SessionUserData
     {
         return $_SESSION[self::KEY_USER] ?? null;
+    }
+
+    /**
+     * Returns the session's CSRF token, or null for an anonymous session. Legacy
+     * sessions that predate the token receive one lazily.
+     */
+    public function getCsrfToken(): ?string
+    {
+        if ($this->getUserData() === null) {
+            return null;
+        }
+
+        return $this->ensureCsrfToken();
+    }
+
+    /** Generates the CSRF token if the session does not have one yet. */
+    public function ensureCsrfToken(): string
+    {
+        $token = $_SESSION[self::KEY_CSRF_TOKEN] ?? null;
+        if (!is_string($token) || $token === '') {
+            $token = $this->rotateCsrfToken();
+        }
+
+        return $token;
+    }
+
+    private function rotateCsrfToken(): string
+    {
+        $token = bin2hex(random_bytes(32));
+        $_SESSION[self::KEY_CSRF_TOKEN] = $token;
+
+        return $token;
     }
 
     public function setQuickTagsEnabled(bool $enabled): void

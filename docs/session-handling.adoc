@@ -5,7 +5,9 @@ session cookie lasts 24 hours and is `HttpOnly` and `SameSite=Strict`; its
 `Secure` flag comes from the `SESSION_COOKIE_SECURE` constant and, when that
 constant is `null`, from the request scheme. The identifier is regenerated on
 login and whenever the stored role changes, so a fixated identifier cannot
-survive authentication.
+survive authentication. A random 256-bit synchronizer CSRF token is stored in
+the same session and rotates with the identifier; `GET /api/session` returns it
+as `csrfToken` for authenticated users only.
 
 At startup, a presented session ID is checked against stored sessions before
 it is resumed. A valid resume refreshes the cookie's expiry for another 24

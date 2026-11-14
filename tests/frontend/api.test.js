@@ -1,4 +1,4 @@
-import {ApiError, get, postForm, postFormWithProgress, postJson, request} from '../../public/js/api.js';
+import {ApiError, get, postForm, postFormWithProgress, postJson, request, setCsrfToken} from '../../public/js/api.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
 import {assertDeepEqual, assertEqual, assertRejects, assertTrue} from './assert.js';
 import {mockFetch, mockXhr, useFetch, useXhr} from './mocks.js';
@@ -136,6 +136,66 @@ export async function testMultipartNetworkFailureUsesApiError() {
         assertEqual(error.status, 0);
         assertEqual(error.body, null);
     } finally {
+        restore();
+    }
+}
+
+export async function testCsrfTokenIsAttachedToUnsafeRequestsOnly() {
+    const fetchMock = mockFetch(() => ({ status: 200, body: { ok: true } }));
+    const restore = useFetch(fetchMock);
+    try {
+        setCsrfToken('csrf-token-value');
+        await get('/api/session');
+        assertEqual(
+            HttpHeader.X_CSRF_TOKEN in fetchMock.calls[0].options.headers,
+            false,
+            'GET requests must not send the CSRF token',
+        );
+
+        await postJson('/anything', { value: 1 });
+        assertEqual(
+            fetchMock.calls[1].options.headers[HttpHeader.X_CSRF_TOKEN],
+            'csrf-token-value',
+            'unsafe requests must send the CSRF token',
+        );
+
+        await request('/anything', { method: 'DELETE' });
+        assertEqual(fetchMock.calls[2].options.headers[HttpHeader.X_CSRF_TOKEN], 'csrf-token-value');
+    } finally {
+        setCsrfToken(null);
+        restore();
+    }
+}
+
+export async function testNoCsrfHeaderWithoutASessionToken() {
+    const fetchMock = mockFetch(() => ({ status: 200, body: { ok: true } }));
+    const restore = useFetch(fetchMock);
+    try {
+        setCsrfToken(null);
+        await postJson('/login', { loginName: 'amy', password: 'long-enough-pass' });
+        assertEqual(
+            HttpHeader.X_CSRF_TOKEN in fetchMock.calls[0].options.headers,
+            false,
+            'anonymous requests must not invent a CSRF token',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testMultipartUploadCarriesTheCsrfToken() {
+    const xhrMock = mockXhr(() => ({ status: 201, body: { ok: true } }));
+    const restore = useXhr(xhrMock);
+    try {
+        setCsrfToken('csrf-token-value');
+        await postFormWithProgress('/upload-image', new FormData());
+        assertDeepEqual(
+            xhrMock.calls[0].headers,
+            [{ name: HttpHeader.X_CSRF_TOKEN, value: 'csrf-token-value' }],
+            'multipart uploads must carry the session CSRF token',
+        );
+    } finally {
+        setCsrfToken(null);
         restore();
     }
 }

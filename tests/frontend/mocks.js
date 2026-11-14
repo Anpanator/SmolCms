@@ -185,8 +185,8 @@ export function muteNavigation(muted) {
 /**
  * Creates a session user descriptor for the mocked /api/session endpoint.
  */
-export function sessionResponse(user, quickTagsEnabled = false) {
-    return { status: 200, body: { user, quickTagsEnabled } };
+export function sessionResponse(user, quickTagsEnabled = false, csrfToken = null) {
+    return { status: 200, body: { user, quickTagsEnabled, csrfToken } };
 }
 
 export function testUser(overrides = {}) {

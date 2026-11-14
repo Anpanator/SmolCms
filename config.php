@@ -31,6 +31,27 @@ const FS_APP_LEVEL_WHITELIST = [
 // the request scheme (HTTPS or a trusted X-Forwarded-Proto header).
 const SESSION_COOKIE_SECURE = null;
 
+// Accept only these Host header values when the array is non-empty. Entries are
+// hostnames or IP addresses, optionally with a port (`example.com:8443`); an
+// entry without a port matches any port. Leave empty to skip Host validation,
+// for example when a trusted reverse proxy already rejects unknown hosts.
+const ALLOWED_HOSTS = [];
+
+// Database-backed abuse limits. Windows and cooldowns are in seconds. Login
+// failures block after LOGIN_MAX_FAILURES and double the cooldown per further
+// failure up to the cap. Register/upload/API-key limits count requests.
+const RATE_LIMIT_WINDOW_SECONDS = 60;
+const RATE_LIMIT_LOGIN_MAX_FAILURES = 5;
+const RATE_LIMIT_LOGIN_COOLDOWN_SECONDS = 60;
+const RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS = 3600;
+const RATE_LIMIT_REGISTER_WINDOW_SECONDS = 3600;
+const RATE_LIMIT_REGISTER_MAX_ATTEMPTS = 5;
+const RATE_LIMIT_REGISTER_COOLDOWN_SECONDS = 900;
+const RATE_LIMIT_UPLOAD_MAX_ATTEMPTS = 20;
+const RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS = 60;
+const RATE_LIMIT_API_KEY_MAX_ATTEMPTS = 5;
+const RATE_LIMIT_API_KEY_COOLDOWN_SECONDS = 60;
+
 const MIGRATION_DIR = ROOT_DIR . '/private/sql';
 
 const IMAGE_STORAGE_DIR = ROOT_DIR . '/private/upload/img';

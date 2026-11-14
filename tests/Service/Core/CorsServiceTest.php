@@ -55,6 +55,55 @@ class CorsServiceTest extends SimpleTestCase
         ])));
     }
 
+    public function testIsCrossOriginComparesSchemeHostAndPort(): void
+    {
+        self::assertFalse($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://localhost',
+        ])));
+        self::assertFalse($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://LOCALHOST:443',
+        ])));
+        self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'http://localhost',
+        ])));
+        self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://localhost:8443',
+        ])));
+        self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://127.0.0.1',
+        ])));
+        self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'null',
+        ])));
+    }
+
+    public function testIsCrossOriginFallsBackToRefererWhenOriginIsAbsent(): void
+    {
+        self::assertFalse($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::REFERER->value => 'https://localhost/page',
+        ])));
+        self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::REFERER->value => 'http://localhost/page',
+        ])));
+        self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::REFERER->value => 'not-a-url',
+        ])));
+    }
+
+    public function testHasFetchMetadataDetectsOriginAndFetchSite(): void
+    {
+        self::assertTrue($this->corsService->hasFetchMetadata($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://localhost',
+        ])));
+        self::assertTrue($this->corsService->hasFetchMetadata($this->createRequest([
+            HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+        ])));
+        self::assertFalse($this->corsService->hasFetchMetadata($this->createRequest([
+            HttpHeader::REFERER->value => 'https://localhost/page',
+        ])));
+        self::assertFalse($this->corsService->hasFetchMetadata($this->createRequest([])));
+    }
+
     public function testAddResponseHeadersAddsPreflightHeadersOnlyForOptions(): void
     {
         $optionsResponse = new Response();

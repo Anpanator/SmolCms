@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
@@ -12,6 +13,9 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
+use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -22,6 +26,9 @@ readonly class ImageUploadController
         private ImageUploadValidator     $imageUploadValidator,
         private ImageTypeDetectionFacade $imageTypeDetectionFacade,
         private ImageUploadService       $imageUploadService,
+        private SessionService           $sessionService,
+        private RateLimitService         $rateLimitService,
+        private AuditLogService          $auditLogService,
     )
     {
     }
@@ -39,6 +46,28 @@ readonly class ImageUploadController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function postAction(ImageUploadRequest $request): Response
     {
+        $user = $this->sessionService->getUserData();
+        if ($user === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $retryAfter = $this->rateLimitService->consume(
+            'upload:user:' . $user->id,
+            RATE_LIMIT_UPLOAD_MAX_ATTEMPTS,
+            RATE_LIMIT_WINDOW_SECONDS,
+            RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS,
+        );
+        if ($retryAfter !== null) {
+            $this->auditLogService->record(
+                $user->id,
+                AuditActionType::RATE_LIMITED,
+                'endpoint=upload;retry_after=' . $retryAfter,
+            );
+            return new Response(
+                HttpStatus::TOO_MANY_REQUESTS,
+                headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
+            );
+        }
+
         $validationStatus = $this->imageUploadValidator->getStatus($request);
         if ($validationStatus !== HttpStatus::OK) {
             return new Response($validationStatus);

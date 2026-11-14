@@ -8,7 +8,6 @@ import { el } from '../dom.js';
 import { clearMessage, createField, createMessageBox, messageForStatus, setFieldErrors, showMessage } from '../forms.js';
 import {
     validateDisplayName,
-    validateEmail,
     validateLoginName,
     validatePassword,
     validatePasswordMatch,
@@ -16,7 +15,6 @@ import {
 
 export function createRegisterView({ navigate }) {
     const fields = {
-        email: createField({ label: 'Email', name: 'email', type: 'email' }),
         loginName: createField({ label: 'Login name', name: 'loginName' }),
         displayName: createField({ label: 'Display name', name: 'displayName' }),
         password: createField({ label: 'Password', name: 'password', type: 'password' }),
@@ -29,7 +27,6 @@ export function createRegisterView({ navigate }) {
         className: 'form',
         attributes: { action: '/register', method: 'post', novalidate: 'novalidate' },
         children: [
-            fields.email.wrapper,
             fields.loginName.wrapper,
             fields.displayName.wrapper,
             fields.password.wrapper,
@@ -43,13 +40,11 @@ export function createRegisterView({ navigate }) {
         event.preventDefault();
         clearMessage(message);
         const values = {
-            email: fields.email.input.value.trim(),
             loginName: fields.loginName.input.value.trim(),
             displayName: fields.displayName.input.value.trim(),
             password: fields.password.input.value,
         };
         const errors = {
-            email: validateEmail(values.email),
             loginName: validateLoginName(values.loginName),
             displayName: validateDisplayName(values.displayName),
             password: validatePassword(values.password),

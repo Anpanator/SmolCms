@@ -18,6 +18,9 @@ class RequestFactory
 {
     private Closure $bodyReader;
 
+    /** @var list<string> */
+    private array $allowedHosts;
+
 
     /**
      * RequestFactory constructor.
@@ -27,6 +30,10 @@ class RequestFactory
     )
     {
         $this->bodyReader = static fn(string $stream): string|false => file_get_contents($stream);
+        $configuredHosts = defined('ALLOWED_HOSTS') ? constant('ALLOWED_HOSTS') : [];
+        $this->allowedHosts = is_array($configuredHosts)
+            ? array_values(array_filter($configuredHosts, 'is_string'))
+            : [];
     }
 
     /** Injects a body reader, primarily for request-body parsing tests. */
@@ -35,10 +42,24 @@ class RequestFactory
         $this->bodyReader = $bodyReader;
     }
 
+    /**
+     * Overrides the configured host allowlist. An empty list disables Host
+     * validation; this exists so tests can exercise the allowlist without
+     * redefining the application constants.
+     *
+     * @param list<string> $allowedHosts
+     */
+    public function setAllowedHosts(array $allowedHosts): void
+    {
+        $this->allowedHosts = array_values(array_filter($allowedHosts, 'is_string'));
+    }
+
     public function buildRequestFromGlobals(): Request
     {
         $isHttps = ($_SERVER['HTTPS'] ?? '') === 'on';
-        $urlString = $this->getRequestUrl($_SERVER['HTTP_HOST'] ?? '', $_SERVER['REQUEST_URI'] ?? '', $isHttps);
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $this->validateHostHeader($host, $isHttps);
+        $urlString = $this->getRequestUrl($host, $_SERVER['REQUEST_URI'] ?? '', $isHttps);
         $url = $this->urlFactory->createUrlFromUrlString($urlString);
         $headers = getallheaders() ?: null;
         $contentType = $this->getHeaderValue($headers, HttpHeader::CONTENT_TYPE->value);
@@ -73,6 +94,85 @@ class RequestFactory
     private function getRequestUrl(string $host, string $uri, bool $isHttps): string
     {
         return ($isHttps ? "https" : "http") . "://$host$uri";
+    }
+
+    /**
+     * Validates the client-supplied Host header against ALLOWED_HOSTS. The
+     * allowlist accepts hostnames or IP addresses, optionally with an explicit
+     * port; a bare host entry matches any port. The parsed request URL is then
+     * built from the validated value, so same-origin checks stay pinned to it.
+     */
+    private function validateHostHeader(string $host, bool $isHttps): void
+    {
+        if ($this->allowedHosts === []) {
+            return;
+        }
+
+        $requestHost = $this->parseHostValue($host, $isHttps);
+        if ($requestHost === null) {
+            throw new BadRequestException('Invalid Host header.');
+        }
+
+        foreach ($this->allowedHosts as $allowedHost) {
+            $parsedAllowedHost = $this->parseHostValue($allowedHost, $isHttps);
+            if ($parsedAllowedHost === null || $parsedAllowedHost['host'] !== $requestHost['host']) {
+                continue;
+            }
+            if ($parsedAllowedHost['explicitPort'] && $parsedAllowedHost['port'] !== $requestHost['port']) {
+                continue;
+            }
+            return;
+        }
+
+        throw new BadRequestException('Host is not allowed.');
+    }
+
+    /**
+     * @return array{host: string, port: int, explicitPort: bool}|null
+     */
+    private function parseHostValue(string $value, bool $isHttps): ?array
+    {
+        $value = trim($value);
+        if ($value === '' || preg_match('/[\s\/\\\\@?#]/', $value) === 1) {
+            return null;
+        }
+
+        try {
+            $parts = parse_url(($isHttps ? 'https' : 'http') . '://' . $value);
+        } catch (ValueError) {
+            return null;
+        }
+        if ($parts === false
+            || !isset($parts['host'])
+            || $parts['host'] === ''
+            || isset($parts['user'])
+            || isset($parts['pass'])
+            || isset($parts['path'])
+            || isset($parts['query'])
+            || isset($parts['fragment'])) {
+            return null;
+        }
+
+        $host = strtolower($parts['host']);
+        $hostForValidation = $host;
+        if (str_starts_with($hostForValidation, '[') && str_ends_with($hostForValidation, ']')) {
+            $hostForValidation = substr($hostForValidation, 1, -1);
+        }
+        $isValidHost = filter_var($hostForValidation, FILTER_VALIDATE_IP) !== false
+            || filter_var($hostForValidation, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        if (!$isValidHost) {
+            return null;
+        }
+
+        $explicitPort = $parts['port'] ?? null;
+        if ($explicitPort !== null && ($explicitPort < 1 || $explicitPort > 65535)) {
+            return null;
+        }
+        return [
+            'host' => $host,
+            'port' => $explicitPort ?? ($isHttps ? 443 : 80),
+            'explicitPort' => $explicitPort !== null,
+        ];
     }
 
     private function resolveMethod(string $method): HttpMethod

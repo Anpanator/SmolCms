@@ -12,7 +12,10 @@ enum HttpHeader: string
     case ALLOW = 'Allow';
     case X_ACCEL_REDIRECT = 'X-Accel-Redirect';
     case ORIGIN = 'Origin';
+    case REFERER = 'Referer';
     case SEC_FETCH_SITE = 'Sec-Fetch-Site';
+    case X_CSRF_TOKEN = 'X-CSRF-Token';
+    case RETRY_AFTER = 'Retry-After';
     case CROSS_ORIGIN_RESOURCE_POLICY = 'Cross-Origin-Resource-Policy';
     case ACCESS_CONTROL_ALLOW_ORIGIN = 'Access-Control-Allow-Origin';
     case ACCESS_CONTROL_ALLOW_METHODS = 'Access-Control-Allow-Methods';

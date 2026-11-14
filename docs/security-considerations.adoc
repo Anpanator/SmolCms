@@ -23,13 +23,22 @@ these limitations before deploying it:
   `Authorization: Bearer <key>` authentication; it is off by default, and only
   `POST /upload-image` currently opts in. API-key-authenticated uploads use the usual access
   check and add `via=api` to the `IMAGE_UPLOADED` audit context.
-* State-changing requests have no CSRF token. For `POST`, `PUT`, and `DELETE`,
-  the pre-controller check rejects cross-origin `Sec-Fetch-Site` values or an
-  `Origin` whose host differs from the request host, unless a CORS-enabled
-  handler is called with a Bearer key and no session cookie. The upload
-  endpoint returns `Access-Control-Allow-Origin: *` without
-  `Access-Control-Allow-Credentials`, so cross-origin session authentication is
-  not possible. Rate limiting is also absent.
+* State-changing requests are protected in layers. The pre-controller check
+  rejects cross-origin `Sec-Fetch-Site` values or an `Origin`/`Referer` whose
+  scheme, host, or port differs from the validated request URL; `ALLOWED_HOSTS`
+  can pin accepted `Host` headers when it is non-empty. Session-authenticated
+  unsafe requests without `Origin`/`Sec-Fetch-Site` must present the session's
+  `X-CSRF-Token`, and a presented token must always match. CORS-enabled handlers
+  with a Bearer key and no session cookie remain exempt, because a Bearer token
+  is not ambient authority. The upload endpoint returns
+  `Access-Control-Allow-Origin: *` without `Access-Control-Allow-Credentials`,
+  so cross-origin session authentication is not possible.
+* Login, registration, upload, and API-key generation apply database-backed
+  rate limits shared by all workers. Blocked requests return `429 Too Many
+  Requests` with `Retry-After`, and the block is recorded in the audit log.
+  Login failures allow five attempts per login name and per client address,
+  then cool down for 60 seconds and double on repeated lockouts up to one hour.
+  Anonymous image listing is intentionally not throttled.
 * Image uploads use signature detection, GD decode validation, and limits of
   16,384 pixels per side and 20 million total pixels. A request may contain at
   most 10 files and 100 MiB in total. The worker re-encodes generated variants;
@@ -62,10 +71,11 @@ these limitations before deploying it:
   permissions or prevent check-then-use races and native filesystem bypasses.
 * Duplicate registration returns `409`, which can reveal whether a login name
   exists. The audit log records tag additions, removals, and deletions, image
-  uploads and deletions, login successes and failures, logouts, and
-  administrative user-state changes. Login failures record the login name and
-  client address, never the password. The unknown-login-name path still performs
-  a dummy bcrypt verification, so it does not short-circuit on timing.
+  uploads and deletions, login successes and failures, logouts, blocked
+  rate-limited requests, and administrative user-state changes. Login failures
+  record the login name and client address, never the password. The
+  unknown-login-name path still performs a dummy bcrypt verification, so it
+  does not short-circuit on timing.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
   modules are not individually pinned. `APP_DEBUG` defaults to `false`; HTTP
   error responses never include stack traces. Docker development and its `prod`

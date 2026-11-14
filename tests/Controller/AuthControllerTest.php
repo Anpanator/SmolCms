@@ -16,6 +16,7 @@ use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -30,6 +31,9 @@ class AuthControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private AuditLogService $auditLogService;
+
+    #[Autowire]
+    private RateLimitService $rateLimitService;
 
     #[Autowire]
     private PDO $pdo;
@@ -259,11 +263,176 @@ class AuthControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
         self::assertSame(
-            ['user' => null, 'quickTagsEnabled' => false],
+            ['user' => null, 'quickTagsEnabled' => false, 'csrfToken' => null],
             json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
         );
         self::assertNull($this->sessionService->getUserData());
         self::assertSame(PHP_SESSION_NONE, session_status());
+    }
+
+    public function testPostAction_BlocksRepeatFailuresWithRetryAfterAndAuditEntry(): void
+    {
+        $loginName = 'rate-limited-login-' . bin2hex(random_bytes(4));
+        $password = 'secure-password-123';
+        $clientAddress = '203.0.113.' . random_int(10, 250);
+        $user = new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: $this->hashTestPassword($password),
+            displayName: 'Rate Limited Login',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+
+        for ($attempt = 0; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES; $attempt++) {
+            $this->rateLimitService->recordFailure(
+                'login:name:' . $loginName,
+                RATE_LIMIT_LOGIN_MAX_FAILURES,
+                RATE_LIMIT_WINDOW_SECONDS,
+                RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
+                RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+            );
+        }
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => $loginName, 'password' => $password],
+            clientAddress: $clientAddress,
+        ));
+
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
+        self::assertNull($response->getContent());
+        $retryAfter = $response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS, (int)$retryAfter);
+
+        $entries = $this->auditLogService->getRecentEntriesForUser(0, 10);
+        $rateLimited = array_values(array_filter(
+            $entries,
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
+        ));
+        self::assertNotEmpty($rateLimited);
+        self::assertStringContainsString('login_name=' . $loginName, $rateLimited[0]['context']);
+        self::assertStringContainsString('limit=login', $rateLimited[0]['context']);
+    }
+
+    public function testPostAction_BlocksALoginNameFromABlockedClientAddress(): void
+    {
+        $clientAddress = '198.18.' . random_int(0, 255) . '.' . random_int(1, 250);
+        for ($attempt = 0; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES; $attempt++) {
+            $this->rateLimitService->recordFailure(
+                'login:client:' . $clientAddress,
+                RATE_LIMIT_LOGIN_MAX_FAILURES,
+                RATE_LIMIT_WINDOW_SECONDS,
+                RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
+                RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+            );
+        }
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => 'another-login-name', 'password' => 'whatever-password'],
+            clientAddress: $clientAddress,
+        ));
+
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
+        self::assertIsString($response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null);
+    }
+
+    public function testPostAction_SuccessfulLoginClearsRateLimitCounters(): void
+    {
+        $loginName = 'rate-limit-reset-' . bin2hex(random_bytes(4));
+        $password = 'secure-password-123';
+        $clientAddress = '198.51.100.' . random_int(10, 250);
+        $user = new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: $this->hashTestPassword($password),
+            displayName: 'Rate Limit Reset',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+        $keys = ['login:name:' . $loginName, 'login:client:' . $clientAddress];
+
+        for ($attempt = 0; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES - 1; $attempt++) {
+            foreach ($keys as $key) {
+                $this->rateLimitService->recordFailure(
+                    $key,
+                    RATE_LIMIT_LOGIN_MAX_FAILURES,
+                    RATE_LIMIT_WINDOW_SECONDS,
+                    RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
+                    RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+                );
+            }
+        }
+
+        $login = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => $loginName, 'password' => $password],
+            clientAddress: $clientAddress,
+        ));
+        self::assertSame(HttpStatus::OK, $login->getStatus());
+
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM rate_limit WHERE rate_key IN (:name_key, :client_key)'
+        );
+        $statement->execute(['name_key' => $keys[0], 'client_key' => $keys[1]]);
+        self::assertSame(0, (int)$statement->fetchColumn(), 'a successful login must clear both counters');
+
+        $failedAgain = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => $loginName, 'password' => 'wrong-password-123'],
+            clientAddress: $clientAddress,
+        ));
+        self::assertSame(HttpStatus::UNAUTHORIZED, $failedAgain->getStatus());
+    }
+
+    public function testSessionCsrfTokenIsRequiredWithoutFetchMetadataAndAcceptedWhenPresent(): void
+    {
+        $this->loginUser('csrf-session-' . bin2hex(random_bytes(4)), 'CSRF Session User');
+        $csrfToken = $this->sessionService->getCsrfToken();
+        self::assertIsString($csrfToken);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $csrfToken);
+
+        $blocked = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session/quick-tags'),
+            method: HttpMethod::POST,
+            postParams: ['enabled' => true],
+        ), withBrowserSignals: false);
+        self::assertSame(HttpStatus::FORBIDDEN, $blocked->getStatus());
+        self::assertFalse($this->sessionService->getQuickTagsEnabled());
+
+        $allowed = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session/quick-tags'),
+            method: HttpMethod::POST,
+            headers: [HttpHeader::X_CSRF_TOKEN->value => $csrfToken],
+            postParams: ['enabled' => true],
+        ), withBrowserSignals: false);
+        self::assertSame(HttpStatus::OK, $allowed->getStatus());
+        self::assertTrue($this->sessionService->getQuickTagsEnabled());
+
+        $invalid = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session/quick-tags'),
+            method: HttpMethod::POST,
+            headers: [
+                HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+                HttpHeader::X_CSRF_TOKEN->value => 'wrong-token',
+            ],
+            postParams: ['enabled' => false],
+        ), withBrowserSignals: false);
+        self::assertSame(HttpStatus::FORBIDDEN, $invalid->getStatus());
+        self::assertTrue($this->sessionService->getQuickTagsEnabled());
     }
 
     public function testPostAction_NoErrorOnEmptyPostParams(): void
@@ -344,7 +513,7 @@ class AuthControllerTest extends FunctionalTestCase
         $this->assertEquals(HttpStatus::OK, $response->getStatus());
         $this->assertSame(HttpContentType::JSON->value, $response->getHeaders()[HttpHeader::CONTENT_TYPE->value]);
         $this->assertSame(
-            ['user' => null, 'quickTagsEnabled' => false],
+            ['user' => null, 'quickTagsEnabled' => false, 'csrfToken' => null],
             json_decode((string)$response->getContent(), true),
         );
     }
@@ -364,17 +533,19 @@ class AuthControllerTest extends FunctionalTestCase
 
         $this->assertEquals(HttpStatus::OK, $response->getStatus());
         $this->assertSame(HttpContentType::JSON->value, $response->getHeaders()[HttpHeader::CONTENT_TYPE->value]);
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         $this->assertSame(
             [
-                'user' => [
-                    'id' => $sessionUserData->id,
-                    'displayName' => 'Session User',
-                    'accessLevel' => AccessLevel::NOVICE->value,
-                ],
-                'quickTagsEnabled' => false,
+                'id' => $sessionUserData->id,
+                'displayName' => 'Session User',
+                'accessLevel' => AccessLevel::NOVICE->value,
             ],
-            json_decode((string)$response->getContent(), true)
+            $body['user'],
         );
+        $this->assertSame(false, $body['quickTagsEnabled']);
+        $this->assertSame($this->sessionService->getCsrfToken(), $body['csrfToken']);
+        $this->assertIsString($body['csrfToken']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $body['csrfToken']);
     }
 
     public function testQuickTagsToggleRequiresLoginPersistsWithinSessionAndResetsAfterLogout(): void

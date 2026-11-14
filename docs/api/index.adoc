@@ -157,20 +157,22 @@ including error responses. There is no `Access-Control-Allow-Credentials`, so a
 cross-origin browser client must send the Bearer key and must not send cookies;
 use `credentials: 'omit'`.
 
-For `POST`, `PUT`, and `DELETE`, a same-origin pre-controller check runs before
-authentication:
+For `POST`, `PUT`, `PATCH`, and `DELETE`, a same-origin pre-controller check runs
+before authentication:
 
 * If `Sec-Fetch-Site` is present and does not equal `same-origin`
   (case-insensitive after trimming), the request is cross-origin.
-* If `Origin` is present and its host differs from the request host, the request
-  is cross-origin. Scheme and port are ignored; only the host is compared. A
-  malformed `Origin` value has no parsable host and is cross-origin too.
+* If `Origin` is present, its scheme, host, and port must match the request URL.
+  A malformed `Origin` value is cross-origin too. When `Origin` is absent, a
+  same-origin `Referer` is consulted as a fallback.
 * A cross-origin request is allowed only on a CORS-enabled, API-key-enabled
   handler when it carries a Bearer `Authorization` header and no session
   cookie. Every other cross-origin request is rejected with `403` before
   authentication.
-* If neither header is present, the check passes. Typical server-to-server HTTP
-  clients and `curl` send neither by default.
+* Same-origin API-key requests are exempt from the CSRF-token requirement.
+  A session-authenticated unsafe request without `Origin`/`Sec-Fetch-Site` must
+  present the session's `X-CSRF-Token` from `GET /api/session`; a presented token
+  must always match.
 
 Session-authenticated cross-origin requests are not supported, even when a
 Bearer header is also present: the `session` cookie takes precedence during
@@ -184,9 +186,10 @@ Application-generated error responses have empty bodies. There is no JSON error
 envelope, no error code, and no message; clients must map the status code to a
 user-facing message. For the endpoint in this document, the only JSON response
 is the success body described below; `400`, `401`, `403`, `404`, `405`, `413`,
-`415`, and `500` from the application all have empty bodies. Exception messages
-and stack traces are never returned; they are written to the application log
-with a request correlation ID instead.
+`415`, `429`, and `500` from the application all have empty bodies. Exception
+messages and stack traces are never returned; they are written to the
+application log with a request correlation ID instead. A rate-limited upload
+returns `429 Too Many Requests` with a `Retry-After` header.
 
 An unmatched path returns framework `404`; a known path with another method
 returns `405` with an `Allow` header. A body on an API route must use a JSON
@@ -205,7 +208,8 @@ lowest level in `AccessLevel`, so the level check mainly verifies that the key
 owner still exists; a level of `NOVICE` or higher passes.
 
 The call is synchronous for the original bytes and the database record. Display
-variants are generated later, by a separate worker.
+variants are generated later, by a separate worker. Requests are rate-limited
+per authenticated user; a blocked request fails with `429` before validation.
 
 === Request
 
@@ -343,9 +347,9 @@ Clients should treat a `500` as possibly partially applied.
 === Error responses
 
 Failures occur in this order: same-origin check, authentication, user lookup and
-access check, then upload validation, then storage. Later checks are not reached
-when an earlier one applies, which is why an unauthenticated request with no
-files returns `401` rather than `400`.
+access check, upload rate limit, then upload validation, then storage. Later
+checks are not reached when an earlier one applies, which is why an
+unauthenticated request with no files returns `401` rather than `400`.
 
 |===
 | Status | Condition | Body
@@ -359,6 +363,8 @@ files returns `401` rather than `400`.
 | `403` | Key owner row no longer exists (orphaned key); no session is
   destroyed. Alternatively, the owner's current access level is below `NOVICE`.
   | Empty
+| `429` | The user's upload limit is exhausted. The `Retry-After` response
+  header contains the number of seconds to wait. | Empty
 | `400` | Zero files, the `image` part missing, or a non-multipart body such as
   JSON. Also malformed `$_FILES` entries, mismatched multi-file column keys, a
   missing or non-string `name`/`tmp_name`, or more than 10 files. | Empty

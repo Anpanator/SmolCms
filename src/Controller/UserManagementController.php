@@ -16,15 +16,20 @@ use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\User\UserManagementPolicy;
 
 readonly class UserManagementController
 {
+    private UserManagementPolicy $userManagementPolicy;
+
     public function __construct(
-        private UserService $userService,
-        private SessionService $sessionService,
-        private AuditLogService $auditLogService,
+        private UserService         $userService,
+        private SessionService      $sessionService,
+        private AuditLogService     $auditLogService,
+        ?UserManagementPolicy       $userManagementPolicy = null,
     )
     {
+        $this->userManagementPolicy = $userManagementPolicy ?? new UserManagementPolicy();
     }
 
     #[Authenticated(AccessLevel::MOD)]
@@ -61,9 +66,13 @@ readonly class UserManagementController
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
-        if ($id === $actor->id
-            || $target->getAccessLevel()->value >= $actor->accessLevel->value
-            || $requestedAccessLevel->value >= $actor->accessLevel->value) {
+        if (!$this->userManagementPolicy->canUpdate(
+            $actor->id,
+            $actor->accessLevel,
+            $id,
+            $target->getAccessLevel(),
+            $requestedAccessLevel,
+        )) {
             return new Response(HttpStatus::FORBIDDEN);
         }
 

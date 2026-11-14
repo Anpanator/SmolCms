@@ -5,7 +5,6 @@ import {createRegisterView} from '../../public/js/views/register.js';
 
 function fillValidRegistration(view) {
     const values = {
-        email: 'amy@example.com',
         loginName: 'amy',
         displayName: 'Amy Pond',
         password: 'long-enough-pass',
@@ -19,9 +18,10 @@ function fillValidRegistration(view) {
 
 export function testRegisterViewRendersAllFields() {
     const view = createRegisterView({ navigate: () => {} });
-    for (const name of ['email', 'loginName', 'displayName', 'password', 'passwordRepeat']) {
+    for (const name of ['loginName', 'displayName', 'password', 'passwordRepeat']) {
         assertTrue(view.querySelector(`input[name="${name}"]`) !== null, `${name} input should exist`);
     }
+    assertTrue(view.querySelector('input[name="email"]') === null, 'the discarded email field should be gone');
     assertTrue(view.querySelector('button[type="submit"]') !== null, 'submit button should exist');
 }
 
@@ -32,14 +32,14 @@ export async function testInvalidInputShowsErrorsWithoutFetching() {
     const restore = useFetch(fetchMock);
     try {
         const view = createRegisterView({ navigate: () => {} });
-        const values = fillValidRegistration(view);
-        view.querySelector('input[name="email"]').value = 'not-an-email';
+        fillValidRegistration(view);
+        view.querySelector('input[name="displayName"]').value = '';
         view.querySelector('input[name="password"]').value = 'short';
-        view.querySelector('input[name="passwordRepeat"]').value = values.password;
+        view.querySelector('input[name="passwordRepeat"]').value = 'short';
 
         await submitForm(view.querySelector('form'));
         const errors = [...view.querySelectorAll('.field-error')].filter((node) => !node.hidden);
-        assertTrue(errors.length >= 2, 'email and password errors should be visible');
+        assertTrue(errors.length >= 2, 'display name and password errors should be visible');
         assertEqual(fetchMock.calls.length, 0, 'fetch must not be called');
     } finally {
         restore();
@@ -82,9 +82,9 @@ export async function testValidSubmitPostsRegisterAndNavigatesToLogin() {
         assertEqual(options.method, 'POST');
         assertEqual(options.headers[HttpHeader.CONTENT_TYPE], HttpContentType.JSON);
         const body = JSON.parse(options.body);
-        assertEqual(body.email, values.email);
         assertEqual(body.loginName, values.loginName);
         assertEqual(body.displayName, values.displayName);
+        assertEqual('email' in body, false, 'register must not send a discarded email field');
         assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/login?registered=1']));
     } finally {
         restore();

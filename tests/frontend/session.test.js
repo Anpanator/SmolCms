@@ -141,3 +141,35 @@ export async function testAnonymousSessionCannotLoadQuickTagsAsEnabled() {
         restore();
     }
 }
+
+export async function testSessionStoresAndClearsTheCsrfToken() {
+    const fetchMock = mockFetch(() => sessionResponse(testUser(), false, 'session-csrf-token'));
+    const restore = useFetch(fetchMock);
+    try {
+        const session = createSession();
+        await session.load();
+        assertEqual(session.getCsrfToken(), 'session-csrf-token');
+
+        session.setUser(null);
+        assertEqual(session.getCsrfToken(), null, 'logging out must clear the in-memory CSRF token');
+    } finally {
+        restore();
+    }
+}
+
+export async function testAnonymousSessionLoadClearsAPreviousCsrfToken() {
+    let response = sessionResponse(testUser(), false, 'session-csrf-token');
+    const fetchMock = mockFetch(() => response);
+    const restore = useFetch(fetchMock);
+    try {
+        const session = createSession();
+        await session.load();
+        assertEqual(session.getCsrfToken(), 'session-csrf-token');
+
+        response = sessionResponse(null);
+        await session.refresh();
+        assertEqual(session.getCsrfToken(), null, 'an anonymous response must not retain an old token');
+    } finally {
+        restore();
+    }
+}

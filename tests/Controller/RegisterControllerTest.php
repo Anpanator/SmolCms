@@ -4,14 +4,17 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
+use PDO;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
+use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -20,6 +23,12 @@ class RegisterControllerTest extends FunctionalTestCase
 {
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private RateLimitService $rateLimitService;
+
+    #[Autowire]
+    private PDO $pdo;
 
     private Url $url;
 
@@ -39,7 +48,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'user@example.com',
                 'password' => 'long-enough-password',
                 'passwordRepeat' => 'long-enough-password',
                 'displayName' => 'Test User',
@@ -68,7 +76,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'user@example.com',
                 'password' => 'long-enough-password',
                 'passwordRepeat' => 'long-enough-password',
                 'displayName' => $displayName,
@@ -95,7 +102,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'user@example.com',
                 'password' => 'long-enough-password',
                 'passwordRepeat' => 'different-password',
                 'displayName' => 'Test User',
@@ -127,7 +133,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'other@example.com',
                 'password' => 'long-enough-password',
                 'passwordRepeat' => 'long-enough-password',
                 'displayName' => 'Test User',
@@ -159,7 +164,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'user@example.com',
                 'password' => 'short',
                 'passwordRepeat' => 'short',
                 'displayName' => 'Test User',
@@ -172,23 +176,68 @@ class RegisterControllerTest extends FunctionalTestCase
         $this->assertEquals(HttpStatus::BAD_REQUEST, $response->getStatus());
     }
 
-    public function testPostAction_InvalidEmail(): void
+    public function testPostAction_IgnoresTheRemovedEmailField(): void
     {
+        $loginName = 'removed-email-' . bin2hex(random_bytes(4));
         $request = new Request(
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'not-an-email',
+                'email' => 'not-an-email-anymore',
                 'password' => 'long-enough-password',
                 'passwordRepeat' => 'long-enough-password',
-                'displayName' => 'Test User',
-                'loginName' => 'testuser',
-            ]
+                'displayName' => 'Removed Email User',
+                'loginName' => $loginName,
+            ],
         );
 
         $response = $this->simulateRequest($request);
 
-        $this->assertEquals(HttpStatus::BAD_REQUEST, $response->getStatus());
+        self::assertSame(HttpStatus::CREATED, $response->getStatus());
+        self::assertNotNull($this->userService->findOneByLoginName($loginName));
+    }
+
+    public function testPostAction_ReturnsTooManyRequestsAndAuditEntryWhenAddressIsBlocked(): void
+    {
+        $clientAddress = '192.0.2.' . random_int(10, 250);
+        for ($attempt = 0; $attempt < RATE_LIMIT_REGISTER_MAX_ATTEMPTS + 1; $attempt++) {
+            $this->rateLimitService->consume(
+                'register:client:' . $clientAddress,
+                RATE_LIMIT_REGISTER_MAX_ATTEMPTS,
+                RATE_LIMIT_REGISTER_WINDOW_SECONDS,
+                RATE_LIMIT_REGISTER_COOLDOWN_SECONDS,
+            );
+        }
+
+        $request = new Request(
+            url: $this->url,
+            method: HttpMethod::POST,
+            postParams: [
+                'password' => 'long-enough-password',
+                'passwordRepeat' => 'long-enough-password',
+                'displayName' => 'Rate Limited Register',
+                'loginName' => 'rate-limited-register-' . bin2hex(random_bytes(4)),
+            ],
+            clientAddress: $clientAddress,
+        );
+
+        $response = $this->simulateRequest($request);
+
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
+        self::assertNull($response->getContent());
+        $retryAfter = $response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_REGISTER_COOLDOWN_SECONDS, (int)$retryAfter);
+
+        $statement = $this->pdo->prepare(
+            'SELECT context FROM audit_log WHERE action_type = :action_type ORDER BY id DESC LIMIT 1'
+        );
+        $statement->execute(['action_type' => AuditActionType::RATE_LIMITED->value]);
+        $context = $statement->fetchColumn();
+        self::assertIsString($context);
+        self::assertStringContainsString('endpoint=register', $context);
+        self::assertStringContainsString('client=' . $clientAddress, $context);
     }
 
     public function testPostAction_RejectsPasswordRepeatOverByteLimit(): void
@@ -197,7 +246,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'user@example.com',
                 'password' => str_repeat('a', 72),
                 'passwordRepeat' => str_repeat('ä', 40),
                 'displayName' => 'Test User',
@@ -219,7 +267,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'user@example.com',
                 'password' => $multibytePassword,
                 'passwordRepeat' => $multibytePassword,
                 'displayName' => 'Test User',
@@ -241,7 +288,6 @@ class RegisterControllerTest extends FunctionalTestCase
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
-                'email' => 'user@example.com',
                 'password' => $multibytePassword,
                 'passwordRepeat' => $multibytePassword,
                 'displayName' => 'Test User',

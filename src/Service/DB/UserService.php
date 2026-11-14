@@ -5,14 +5,31 @@ namespace SmolCms\Service\DB;
 
 use DateTime;
 use InvalidArgumentException;
+use PDO;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\UserUpdateForbiddenException;
+use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\User\UserManagementPolicy;
 
 readonly class UserService extends EntityService
 {
     private const int SEARCH_PER_PAGE = 30;
+
+    private UserManagementPolicy $userManagementPolicy;
+
+    public function __construct(
+        PDO $pdo,
+        CaseConverter $caseConverter,
+        QueryBuilder $queryBuilder,
+        EntityAttributeProcessor $entityAttributeProcessor,
+        ?UserManagementPolicy $userManagementPolicy = null,
+    )
+    {
+        parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
+        $this->userManagementPolicy = $userManagementPolicy ?? new UserManagementPolicy();
+    }
 
     public function findOneById(int $id): ?UserEntity
     {
@@ -84,9 +101,13 @@ readonly class UserService extends EntityService
                 return null;
             }
 
-            if ($id === $actorId
-                || $user->getAccessLevel()->value >= $actor->getAccessLevel()->value
-                || $accessLevel->value >= $actor->getAccessLevel()->value) {
+            if (!$this->userManagementPolicy->canUpdate(
+                $actorId,
+                $actor->getAccessLevel(),
+                $id,
+                $user->getAccessLevel(),
+                $accessLevel,
+            )) {
                 throw new UserUpdateForbiddenException('The user is not allowed to update this account or access level.');
             }
 

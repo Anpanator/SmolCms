@@ -3,14 +3,16 @@
 SQLite is the default runtime database. Its schema covers users and sessions,
 hashed API keys (`api_key`), content and migration tracking, images,
 tags/categories and image-tag links, per-user quick-tag usage
-(`user_tag_usage`), and tag suggestions and approvals. API keys record an
+(`user_tag_usage`), tag suggestions and approvals, and database-backed
+`rate_limit` counters. API keys record an
 optional `expires_at` and a `last_used_at` timestamp that authentication
 updates; an expired key stops authenticating. Images carry a nullable
 `deleted_at` marker while they are waiting in the delete queue; the row and its
 files stay intact until a moderator deletes the image permanently. The audit log
 records tag additions, removals, and deletions, image uploads, deletions,
 delete-queue entries, and restores from the delete queue, plus login successes
-and failures, logouts, and administrative user-state changes.
+and failures, logouts, blocked rate-limited requests, and administrative
+user-state changes.
 `user_tag_usage` increments counts and updates recency for newly attached tags;
 removals decrement counts to a zero floor without changing the last-use time.
 "Your recent" quick tags are the user's most recently applied tags that are

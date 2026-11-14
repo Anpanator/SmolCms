@@ -22,6 +22,7 @@ use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -60,6 +61,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionHandler $sessionHandler;
+
+    #[Autowire]
+    private RateLimitService $rateLimitService;
 
     #[Autowire]
     private PDO $pdo;
@@ -117,6 +121,50 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
         $this->assertEquals(HttpStatus::UNAUTHORIZED, $response->getStatus());
         $this->assertNull($response->getContent());
+    }
+
+    public function testPostActionReturnsTooManyRequestsAndAuditEntryWhenUserIsBlocked(): void
+    {
+        $this->loginUser(
+            'upload-rate-limited-' . bin2hex(random_bytes(5)),
+            'Upload Rate Limited',
+        );
+        $userId = $this->sessionService->getUserData()?->id;
+        self::assertNotNull($userId);
+
+        for ($attempt = 0; $attempt < RATE_LIMIT_UPLOAD_MAX_ATTEMPTS + 1; $attempt++) {
+            $this->rateLimitService->consume(
+                'upload:user:' . $userId,
+                RATE_LIMIT_UPLOAD_MAX_ATTEMPTS,
+                RATE_LIMIT_WINDOW_SECONDS,
+                RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS,
+            );
+        }
+
+        $response = $this->simulateRequest(new Request(
+            url: $this->uploadUrl,
+            method: HttpMethod::POST,
+            files: [
+                'image' => [
+                    'name' => 'test.jpg',
+                    'tmp_name' => ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg',
+                    'size' => 1024,
+                    'type' => 'image/jpeg',
+                    'error' => UPLOAD_ERR_OK,
+                ],
+            ],
+        ));
+
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
+        self::assertNull($response->getContent());
+        $retryAfter = $response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS, (int)$retryAfter);
+
+        $entries = $this->auditLogService->getRecentEntriesForUser($userId, 5);
+        self::assertSame(AuditActionType::RATE_LIMITED->value, $entries[0]['actionType']);
+        self::assertStringContainsString('endpoint=upload', $entries[0]['context']);
     }
 
     public function testPostActionAcceptsApiKeyWithoutSessionCookieAndAuditsUploadAsApi(): void
