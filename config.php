@@ -48,6 +48,13 @@ ConfigLoader::defineIfUndefined('MIGRATION_DIR', ROOT_DIR . '/private/sql');
 // for example when a trusted reverse proxy already rejects unknown hosts.
 ConfigLoader::defineIfUndefined('ALLOWED_HOSTS', []);
 
+// Trusted full origins for clients that do not send Fetch Metadata, compared
+// against Origin/Referer instead of the client-supplied Host header. Entries
+// include the scheme and omit default ports (`https://example.com`). Modern
+// browsers send Sec-Fetch-Site and do not need this list; leave it empty when
+// every unsafe request carries the session CSRF token.
+ConfigLoader::defineIfUndefined('ALLOWED_ORIGINS', []);
+
 // Database-backed abuse limits. Windows and cooldowns are in seconds. Login
 // failures block after LOGIN_MAX_FAILURES and double the cooldown per further
 // failure up to the cap. Register/upload/API-key limits count requests.

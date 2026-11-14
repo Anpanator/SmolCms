@@ -260,7 +260,7 @@ class UserManagementControllerTest extends FunctionalTestCase
         self::assertSame('banned', $this->userService->findOneById($target->getId())->getState());
     }
 
-    public function testBannedUserSessionIsForbiddenAndDestroyed(): void
+    public function testBannedUserSessionIsRejectedAsUnauthenticatedAndDestroyed(): void
     {
         $loginName = 'users-banned-session-' . bin2hex(random_bytes(5));
         $this->loginUser($loginName, 'Banned Session User');
@@ -274,7 +274,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             method: HttpMethod::GET,
         ));
 
-        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
         self::assertNull($this->sessionService->getUserData());
         self::assertSame(PHP_SESSION_NONE, session_status());
     }

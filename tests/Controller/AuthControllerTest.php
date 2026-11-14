@@ -655,6 +655,154 @@ class AuthControllerTest extends FunctionalTestCase
         $this->assertNull($this->sessionService->getUserData());
     }
 
+    public function testLogoutAction_SucceedsWithAStaleTokenFromTheSameOrigin(): void
+    {
+        $loginName = 'stale-token-logout-' . bin2hex(random_bytes(4));
+        $this->loginUser($loginName, 'Stale Token User');
+        $this->assertNotNull($this->sessionService->getUserData());
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+            method: HttpMethod::POST,
+            headers: [
+                HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+                HttpHeader::X_CSRF_TOKEN->value => 'token-from-an-older-page',
+            ],
+        ));
+
+        self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        self::assertNull($this->sessionService->getUserData());
+    }
+
+    public function testPostAction_AllowsReloginWithAStaleTokenFromTheSameOrigin(): void
+    {
+        $loginName = 'stale-token-login-' . bin2hex(random_bytes(4));
+        $this->loginUser($loginName, 'Stale Login User');
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: [
+                'loginName' => $loginName,
+                'password' => 'secure-password-123',
+            ],
+            headers: [
+                HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+                HttpHeader::X_CSRF_TOKEN->value => 'token-from-an-older-page',
+            ],
+        ));
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertNotNull($this->sessionService->getUserData());
+    }
+
+    public function testGetSessionAction_DropsASessionWhoseUserWasDisabled(): void
+    {
+        $loginName = 'disabled-session-' . bin2hex(random_bytes(4));
+        $this->loginUser($loginName, 'Disabled Session User');
+        $user = $this->userService->findOneByLoginName($loginName);
+        self::assertNotNull($user);
+
+        $statement = $this->pdo->prepare('UPDATE user SET state = :state WHERE id = :id');
+        $statement->execute(['state' => 'disabled', 'id' => $user->getId()]);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),
+            method: HttpMethod::GET,
+        ));
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertNull($body['user']);
+        self::assertSame(false, $body['quickTagsEnabled']);
+        self::assertNull($this->sessionService->getUserData());
+    }
+
+    public function testLogoutAction_DropsASessionWhoseUserWasDisabled(): void
+    {
+        $loginName = 'disabled-logout-' . bin2hex(random_bytes(4));
+        $this->loginUser($loginName, 'Disabled Logout User');
+        $user = $this->userService->findOneByLoginName($loginName);
+        self::assertNotNull($user);
+
+        $statement = $this->pdo->prepare('UPDATE user SET state = :state WHERE id = :id');
+        $statement->execute(['state' => 'disabled', 'id' => $user->getId()]);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+            method: HttpMethod::POST,
+            headers: [HttpHeader::SEC_FETCH_SITE->value => 'same-origin'],
+        ));
+
+        self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        self::assertNull($this->sessionService->getUserData());
+    }
+
+    public function testPostAction_ReplacesASessionWhoseUserWasDisabled(): void
+    {
+        $disabledLogin = 'disabled-replaced-' . bin2hex(random_bytes(4));
+        $this->loginUser($disabledLogin, 'Disabled Replaced User');
+        $disabledUser = $this->userService->findOneByLoginName($disabledLogin);
+        self::assertNotNull($disabledUser);
+
+        $statement = $this->pdo->prepare('UPDATE user SET state = :state WHERE id = :id');
+        $statement->execute(['state' => 'disabled', 'id' => $disabledUser->getId()]);
+
+        $replacementLogin = 'replacement-login-' . bin2hex(random_bytes(4));
+        $replacement = new UserEntity(
+            id: null,
+            loginName: $replacementLogin,
+            password: $this->hashTestPassword('secure-password-123'),
+            displayName: 'Replacement User',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($replacement);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: [
+                'loginName' => $replacementLogin,
+                'password' => 'secure-password-123',
+            ],
+            headers: [HttpHeader::SEC_FETCH_SITE->value => 'same-origin'],
+        ));
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame($replacement->getId(), $this->sessionService->getUserData()?->id);
+    }
+
+    public function testPostAction_RejectsDisabledUserWithInvalidCredentialsResponse(): void
+    {
+        $loginName = 'disabled-login-' . bin2hex(random_bytes(4));
+        $user = new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: $this->hashTestPassword('secure-password-123'),
+            displayName: 'Disabled Login User',
+            state: 'disabled',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: [
+                'loginName' => $loginName,
+                'password' => 'secure-password-123',
+            ],
+        ));
+
+        self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
+        self::assertNull($this->sessionService->getUserData());
+    }
+
     public function testCrossOriginPostIsForbiddenBeforeControllerValidation(): void
     {
         $fetchMetadataResponse = $this->simulateRequest(new Request(

@@ -1,5 +1,6 @@
-import { assertEqual, assertTrue } from './assert.js';
+import { assertEqual, assertRejects, assertTrue } from './assert.js';
 import { mockFetch, sessionResponse, testUser, useFetch } from './mocks.js';
+import { get, postJson } from '../../public/js/api.js';
 import { createSession } from '../../public/js/session.js';
 
 export async function testInitialLoadFetchesAndCachesUser() {
@@ -169,6 +170,47 @@ export async function testAnonymousSessionLoadClearsAPreviousCsrfToken() {
         response = sessionResponse(null);
         await session.refresh();
         assertEqual(session.getCsrfToken(), null, 'an anonymous response must not retain an old token');
+    } finally {
+        restore();
+    }
+}
+
+export async function testUnauthorizedResponseClearsTheCachedSession() {
+    let authenticated = true;
+    const fetchMock = mockFetch(() => authenticated
+        ? sessionResponse(testUser(), true, 'session-csrf-token')
+        : {status: 401, body: null});
+    const restore = useFetch(fetchMock);
+    try {
+        const session = createSession();
+        await session.load();
+        assertTrue(session.getUser() !== null, 'session should start authenticated');
+
+        authenticated = false;
+        await assertRejects(() => get('/api/images'));
+
+        assertEqual(session.getUser(), null, 'a 401 must drop the cached user');
+        assertEqual(session.getCsrfToken(), null, 'a 401 must drop the cached CSRF token');
+        assertEqual(session.getQuickTagsEnabled(), false, 'a 401 must clear session-scoped settings');
+    } finally {
+        restore();
+    }
+}
+
+export async function testRejectedLoginDoesNotClearTheCachedSession() {
+    const fetchMock = mockFetch((url) => url === '/login'
+        ? {status: 401, body: null}
+        : sessionResponse(testUser(), false, 'session-csrf-token'));
+    const restore = useFetch(fetchMock);
+    try {
+        const session = createSession();
+        await session.load();
+        assertTrue(session.getUser() !== null, 'session should start authenticated');
+
+        await assertRejects(() => postJson('/login', {loginName: 'amy', password: 'wrong-password'}));
+
+        assertTrue(session.getUser() !== null, 'a failed login attempt must not log the current user out');
+        assertEqual(session.getCsrfToken(), 'session-csrf-token');
     } finally {
         restore();
     }

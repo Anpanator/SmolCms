@@ -132,7 +132,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         self::assertNull($result);
     }
 
-    public function testProcessDestroysSessionAndForbidsUnprotectedHandlerForNonActiveUser(): void
+    public function testProcessDestroysSessionAndAllowsUnprotectedHandlerForNonActiveUser(): void
     {
         $controller = new AuthorizationPreControllerActionTest_NoAuthController();
         $request = $this->request;
@@ -155,11 +155,10 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
 
         $result = $this->action->process($request, $controller, 'handle', $handlerArguments);
 
-        self::assertNotNull($result);
-        self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
+        self::assertNull($result, 'the request must continue as anonymous');
     }
 
-    public function testProcessForbidsAndDestroysSessionForNonActiveUserOnProtectedHandler(): void
+    public function testProcessDestroysSessionAndReturnsUnauthorizedForNonActiveUserOnProtectedHandler(): void
     {
         $controller = new AuthorizationPreControllerActionTest_WithAuthController();
         $request = $this->request;
@@ -182,7 +181,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         $result = $this->action->process($request, $controller, 'restrictedFellow', $handlerArguments);
 
         self::assertNotNull($result);
-        self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
+        self::assertSame(HttpStatus::UNAUTHORIZED, $result->getStatus());
     }
 
     public function testProcessReturnsUnauthorizedWhenNoSessionOrApiKeyIsPresent(): void
@@ -503,7 +502,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
     }
 
-    public function testProcessFailsClosedAndDestroysSessionWhenSessionUserNoLongerExists(): void
+    public function testProcessDestroysSessionAndReturnsUnauthorizedWhenSessionUserNoLongerExists(): void
     {
         $controller = new AuthorizationPreControllerActionTest_WithAuthController();
         $request = $this->request;
@@ -530,7 +529,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         $result = $this->action->process($request, $controller, 'restrictedFellow', $handlerArguments);
 
         self::assertNotNull($result);
-        self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
+        self::assertSame(HttpStatus::UNAUTHORIZED, $result->getStatus());
     }
 
     public function testProcessFailsClosedWithoutDestroyingSessionWhenApiKeyOwnerNoLongerExists(): void

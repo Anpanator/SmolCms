@@ -110,6 +110,43 @@ namespace SmolCms\Test\Service\Factory {
             self::assertSame($url, $request->url);
         }
 
+        public function testBuildRequestFromGlobals_usesForwardedProtoWhenTlsTerminatesAtAProxy(): void
+        {
+            $this->setRequestGlobals();
+            $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+            $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($url, $request->url);
+        }
+
+        public function testBuildRequestFromGlobals_usesTheFirstForwardedProtoValue(): void
+        {
+            $this->setRequestGlobals();
+            $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
+            $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($url, $request->url);
+        }
+
+        public function testBuildRequestFromGlobals_keepsDefaultPortsImplicitWhenHostOmitsThem(): void
+        {
+            $this->setRequestGlobals();
+            $_SERVER['SERVER_PORT'] = '8080';
+            $url = $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame(
+                $url,
+                $request->url,
+                'the internal server port must not leak into the public request URL',
+            );
+        }
+
         public function testBuildRequestFromGlobals_rejectsHostOutsideTheAllowlist(): void
         {
             $this->requestFactory->setAllowedHosts(['allowed.example']);

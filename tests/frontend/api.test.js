@@ -1,4 +1,4 @@
-import {ApiError, get, postForm, postFormWithProgress, postJson, request, setCsrfToken} from '../../public/js/api.js';
+import {ApiError, get, postForm, postFormWithProgress, postJson, request, setCsrfToken, setUnauthorizedHandler} from '../../public/js/api.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
 import {assertDeepEqual, assertEqual, assertRejects, assertTrue} from './assert.js';
 import {mockFetch, mockXhr, useFetch, useXhr} from './mocks.js';
@@ -217,6 +217,31 @@ export async function testErrorBodyIsPreservedOnApiError() {
         const error = await assertRejects(() => request('/anything'));
         assertDeepEqual(error.body, { error: 'bad' });
     } finally {
+        restore();
+    }
+}
+
+export async function testUnauthorizedResponsesNotifyTheSessionLayer() {
+    const seen = [];
+    setUnauthorizedHandler((url) => seen.push(url));
+    const fetchMock = mockFetch((url) => ({ status: url === '/api/session' ? 200 : 401, body: null }));
+    const restore = useFetch(fetchMock);
+    try {
+        await get('/api/session');
+        await assertRejects(() => get('/api/images'));
+        assertDeepEqual(seen, ['/api/images'], '401 must report the request URL');
+
+        const forbidden = mockFetch(() => ({ status: 403, body: null }));
+        restore();
+        const restoreForbidden = useFetch(forbidden);
+        try {
+            await assertRejects(() => get('/api/images'));
+            assertEqual(seen.length, 1, '403 must not be treated as a stale session');
+        } finally {
+            restoreForbidden();
+        }
+    } finally {
+        setUnauthorizedHandler(null);
         restore();
     }
 }

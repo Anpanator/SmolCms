@@ -66,17 +66,22 @@ API key.
 
 == Security and operations
 
-Session-authenticated unsafe requests carry the `X-CSRF-Token` returned by
-`GET /api/session`; API-key requests are exempt because the Bearer token is not
-ambient browser authority. Login, registration, uploads, and API-key generation
-are rate-limited in the database; clients receive `429` with `Retry-After`.
-Responses include a strict Content Security Policy, `nosniff`,
+Session-authenticated unsafe requests rely on the browser's
+`Sec-Fetch-Site: same-origin` signal; the `X-CSRF-Token` returned by
+`GET /api/session` is the fallback for clients that do not send Fetch Metadata.
+The token check is port-independent, so changing the exposed port does not
+require configuration changes. API-key requests are exempt because the Bearer
+token is not ambient browser authority. Login, registration, uploads, and
+API-key generation are rate-limited in the database; clients receive `429` with
+`Retry-After`. Responses include a strict Content Security Policy, `nosniff`,
 `Referrer-Policy`, frame denial, and HSTS on HTTPS. These behaviours are
 described in <<_security_considerations>>.
 
 Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
-upload limits, and rate limits belong in the optional, git-ignored
-`config.local.php`; do not edit tracked configuration for one deployment.
+`ALLOWED_ORIGINS` (only for clients without Fetch Metadata), upload limits, and
+rate limits belong in the optional, git-ignored `config.local.php`; do not edit
+tracked configuration for one deployment. A TLS-terminating proxy should
+forward `X-Forwarded-Proto`.
 `GET /healthz` reports readiness. Take a backup before schema changes with
 `php src/app.php --backup`, restore with `--restore <file>`, and use the
 `smolcms:dev-previous` image tag left by `deploy.sh` if a deployment must be

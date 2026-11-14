@@ -75,6 +75,29 @@ export async function testLogoutPostsRefreshesAndNavigatesHome() {
     }
 }
 
+export async function testLogoutClearsTheLocalUserWhenRefreshFails() {
+    let sessionCalls = 0;
+    const { session, restore } = await createLoadedSession((url) => {
+        if (url === '/logout') {
+            return { status: 403, body: null };
+        }
+        sessionCalls++;
+        return sessionCalls === 1 ? sessionResponse(testUser()) : { status: 403, body: null };
+    });
+    try {
+        const navigateCalls = [];
+        const nav = createHeaderNav({ session, navigate: (path) => navigateCalls.push(path) });
+        nav.element.querySelector('.nav-logout').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        await settle();
+
+        assertEqual(session.getUser(), null, 'a failed refresh must not leave a stale user cached');
+        assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/']), 'should still navigate home');
+        assertTrue(nav.element.textContent.includes('Login'), 'nav should become anonymous');
+    } finally {
+        restore();
+    }
+}
+
 export async function testSessionChangeReRendersNav() {
     const { session, restore } = await createLoadedSession(() => sessionResponse(null));
     try {

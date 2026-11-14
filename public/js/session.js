@@ -4,7 +4,7 @@
  * Loads GET /api/session once, caches the user and notifies subscribers on
  * every change. Factories only: importing this module has no side effects.
  */
-import { get, setCsrfToken } from './api.js';
+import { get, setCsrfToken, setUnauthorizedHandler } from './api.js';
 
 const SESSION_URL = '/api/session';
 
@@ -52,6 +52,20 @@ export function createSession() {
         notify();
         return user;
     }
+
+    // A 401 means the request had no valid identity. Drop the cached user so
+    // the navigation and views stop acting on a session the server no longer
+    // knows about. A rejected login attempt is not a stale session.
+    setUnauthorizedHandler((url) => {
+        if (user === null || String(url).startsWith('/login')) {
+            return;
+        }
+        user = null;
+        quickTagsEnabled = false;
+        setToken(null);
+        loaded = true;
+        notify();
+    });
 
     return {
         load,

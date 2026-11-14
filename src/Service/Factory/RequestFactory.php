@@ -56,7 +56,7 @@ class RequestFactory
 
     public function buildRequestFromGlobals(): Request
     {
-        $isHttps = ($_SERVER['HTTPS'] ?? '') === 'on';
+        $isHttps = $this->isHttpsRequest();
         $host = $_SERVER['HTTP_HOST'] ?? '';
         $this->validateHostHeader($host, $isHttps);
         $urlString = $this->getRequestUrl($host, $_SERVER['REQUEST_URI'] ?? '', $isHttps);
@@ -84,6 +84,29 @@ class RequestFactory
         );
     }
 
+
+    /**
+     * Detects the original request scheme. TLS is normally terminated by a
+     * reverse proxy, so a forwarded scheme wins over the plain HTTP hop to
+     * PHP-FPM. Same-origin checks compare this scheme with the browser Origin.
+     */
+    private function isHttpsRequest(): bool
+    {
+        $https = $_SERVER['HTTPS'] ?? null;
+        if (is_string($https) && in_array(strtolower($https), ['on', '1', 'true'], true)) {
+            return true;
+        }
+
+        $forwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
+        if (is_string($forwardedProto)) {
+            $scheme = strtolower(trim(explode(',', $forwardedProto)[0]));
+            if ($scheme === 'https') {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /**
      * @param string $host

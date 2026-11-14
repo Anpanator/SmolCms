@@ -30,15 +30,19 @@ these limitations before deploying it:
   `POST /upload-image` currently opts in. API-key-authenticated uploads use the usual access
   check and add `via=api` to the `IMAGE_UPLOADED` audit context.
 * State-changing requests are protected in layers. The pre-controller check
-  rejects cross-origin `Sec-Fetch-Site` values or an `Origin`/`Referer` whose
-  scheme, host, or port differs from the validated request URL; `ALLOWED_HOSTS`
-  can pin accepted `Host` headers when it is non-empty. Session-authenticated
-  unsafe requests without `Origin`/`Sec-Fetch-Site` must present the session's
-  `X-CSRF-Token`, and a presented token must always match. CORS-enabled handlers
-  with a Bearer key and no session cookie remain exempt, because a Bearer token
-  is not ambient authority. The upload endpoint returns
-  `Access-Control-Allow-Origin: *` without `Access-Control-Allow-Credentials`,
-  so cross-origin session authentication is not possible.
+  trusts browser `Sec-Fetch-Site`: `same-origin` is accepted and every other
+  value is rejected. Clients that only send `Origin` or `Referer` are compared
+  against the optional `ALLOWED_ORIGINS` list of full origins; the
+  client-supplied `Host` header is never used as the reference. An unverifiable
+  `Origin`/`Referer` is rejected. Session-authenticated unsafe requests without
+  trusted same-origin metadata must present the session's `X-CSRF-Token`, and a
+  presented token must match. Login and logout may recover from an outdated
+  token when the request is provably same-origin, so a stale page can always
+  end or replace its session. CORS-enabled handlers with a Bearer key and no
+  session cookie remain exempt, because a Bearer token is not ambient
+  authority. The upload endpoint returns `Access-Control-Allow-Origin: *`
+  without `Access-Control-Allow-Credentials`, so cross-origin session
+  authentication is not possible.
 * Login, registration, upload, and API-key generation apply database-backed
   rate limits shared by all workers. Blocked requests return `429 Too Many
   Requests` with `Retry-After`, and the block is recorded in the audit log.
@@ -88,9 +92,11 @@ these limitations before deploying it:
   does not short-circuit on timing.
 * Deployment-specific security settings belong in the optional, git-ignored
   `config.local.php` (loaded before the tracked defaults): for example
-  `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, rate limits, narrower filesystem
-  allowlists, and upload limits. Do not edit tracked configuration for one
-  deployment.
+  `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`, rate limits,
+  narrower filesystem allowlists, and upload limits. Do not edit tracked
+  configuration for one deployment. A TLS-terminating proxy must forward
+  `X-Forwarded-Proto` so the application derives the public scheme; port
+  mappings stay internal, and default public ports need no configuration.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
   modules are not individually pinned. `APP_DEBUG` defaults to `false`; HTTP
   error responses never include stack traces. Docker development and its `prod`

@@ -18,6 +18,14 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 let csrfToken = null;
 
 /**
+ * Called with the request URL whenever the backend answers 401. The session
+ * store uses it to drop a cached user that the server no longer recognizes.
+ *
+ * @type {((url: string) => void)|null}
+ */
+let unauthorizedHandler = null;
+
+/**
  * Sets the token attached to unsafe requests. Pass null (or an empty value) to
  * stop sending a token, for example for an anonymous session.
  *
@@ -25,6 +33,27 @@ let csrfToken = null;
  */
 export function setCsrfToken(token) {
     csrfToken = typeof token === 'string' && token !== '' ? token : null;
+}
+
+/**
+ * Registers the callback invoked for 401 responses.
+ *
+ * @param {((url: string) => void)|null} handler
+ */
+export function setUnauthorizedHandler(handler) {
+    unauthorizedHandler = typeof handler === 'function' ? handler : null;
+}
+
+/**
+ * Lets the session layer react when a request proves the cached user is stale.
+ *
+ * @param {number} status
+ * @param {string} url
+ */
+function notifyUnauthorized(status, url) {
+    if (status === 401) {
+        unauthorizedHandler?.(url);
+    }
 }
 
 /**
@@ -103,6 +132,7 @@ export async function request(url, { method = 'GET', body = null, headers = {} }
     const decoded = decodeResponseBody(text);
 
     if (!response.ok) {
+        notifyUnauthorized(response.status, url);
         throw new ApiError(response.status, decoded);
     }
     return decoded;
@@ -145,6 +175,7 @@ export function postFormWithProgress(url, body, onUploadProgress = () => {
 
                 const decoded = decodeResponseBody(xhr.responseText);
                 if (xhr.status < 200 || xhr.status >= 300) {
+                    notifyUnauthorized(xhr.status, url);
                     reject(new ApiError(xhr.status, decoded));
                     return;
                 }

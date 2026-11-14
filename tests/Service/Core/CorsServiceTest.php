@@ -26,7 +26,7 @@ class CorsServiceTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->corsService = new CorsService();
+        $this->corsService = new CorsService(allowedOrigins: ['https://localhost', 'https://app.example']);
         $this->originalCookie = $_COOKIE;
         $_COOKIE = [];
     }
@@ -43,6 +43,10 @@ class CorsServiceTest extends SimpleTestCase
             HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
             HttpHeader::ORIGIN->value => 'https://LOCALHOST',
         ])));
+        self::assertFalse($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+            HttpHeader::ORIGIN->value => 'https://evil.example',
+        ])), 'same-origin Fetch Metadata must not depend on a proxy-rewritten Host');
         self::assertFalse($this->corsService->isCrossOrigin($this->createRequest([])));
         self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
             HttpHeader::SEC_FETCH_SITE->value => 'same-site',
@@ -90,18 +94,53 @@ class CorsServiceTest extends SimpleTestCase
         ])));
     }
 
-    public function testHasFetchMetadataDetectsOriginAndFetchSite(): void
+    public function testIsTrustedSameOriginUsesFetchMetadataOrConfiguredOrigins(): void
     {
-        self::assertTrue($this->corsService->hasFetchMetadata($this->createRequest([
-            HttpHeader::ORIGIN->value => 'https://localhost',
-        ])));
-        self::assertTrue($this->corsService->hasFetchMetadata($this->createRequest([
+        self::assertTrue($this->corsService->isTrustedSameOrigin($this->createRequest([
             HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
         ])));
-        self::assertFalse($this->corsService->hasFetchMetadata($this->createRequest([
-            HttpHeader::REFERER->value => 'https://localhost/page',
+        self::assertFalse($this->corsService->isTrustedSameOrigin($this->createRequest([
+            HttpHeader::SEC_FETCH_SITE->value => 'same-site',
         ])));
-        self::assertFalse($this->corsService->hasFetchMetadata($this->createRequest([])));
+        self::assertTrue($this->corsService->isTrustedSameOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://localhost',
+        ])));
+        self::assertFalse($this->corsService->isTrustedSameOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://evil.example',
+        ])));
+        self::assertFalse($this->corsService->isTrustedSameOrigin($this->createRequest([
+            HttpHeader::REFERER->value => 'https://localhost/page',
+        ])), 'Referer alone must not waive the CSRF token');
+        self::assertFalse($this->corsService->isTrustedSameOrigin($this->createRequest([])));
+    }
+
+    public function testIsCrossOriginRejectsUnverifiableOriginsWhenNoOriginsAreConfigured(): void
+    {
+        $corsService = new CorsService(allowedOrigins: []);
+
+        self::assertTrue($corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://evil.example',
+        ])), 'an Origin without Fetch Metadata must not be trusted implicitly');
+        self::assertFalse($corsService->isCrossOrigin($this->createRequest([])));
+        self::assertFalse($corsService->isTrustedSameOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://evil.example',
+        ])));
+    }
+
+    public function testConfiguredOriginMatchingNormalizesDefaultPortsAndRejectsInvalidEntries(): void
+    {
+        $corsService = new CorsService(allowedOrigins: [
+            'not-a-url',
+            'ftp://example.com',
+            'https://app.example:443',
+        ]);
+
+        self::assertFalse($corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://app.example',
+        ])));
+        self::assertTrue($corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://app.example:8443',
+        ])));
     }
 
     public function testAddResponseHeadersAddsPreflightHeadersOnlyForOptions(): void

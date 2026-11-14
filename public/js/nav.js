@@ -100,7 +100,13 @@ export function createHeaderNav({ session, navigate }) {
             } catch {
                 // logout is best effort: the session refresh below decides the UI state
             }
-            await session.refresh();
+            try {
+                await session.refresh();
+            } catch {
+                // The refresh itself failed (offline or a stale session the
+                // backend rejected). Do not keep presenting a logged-in UI.
+                session.setUser(null);
+            }
             navigate(RoutePath.START_PAGE);
         });
         return button;

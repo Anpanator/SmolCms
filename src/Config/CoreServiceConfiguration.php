@@ -29,7 +29,9 @@ use SmolCms\Service\Core\CliCommand\MigrationsExecutor;
 use SmolCms\Service\Core\CliCommand\ProcessImagesExecutor;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
+use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\DatabaseConnection;
+use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
@@ -99,6 +101,13 @@ class CoreServiceConfiguration
                 identifier: SessionService::class,
                 parameters: [
                     'cookieSecure' => SESSION_COOKIE_SECURE,
+                ]
+            ),
+            new Service(
+                identifier: CorsService::class,
+                parameters: [
+                    HandlerMetadata::class,
+                    ALLOWED_ORIGINS,
                 ]
             ),
             new Service(

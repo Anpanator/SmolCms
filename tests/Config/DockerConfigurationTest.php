@@ -57,4 +57,15 @@ class DockerConfigurationTest extends TestCase
         self::assertIsInt($buildPosition);
         self::assertLessThan($buildPosition, $tagPosition);
     }
+
+    public function testNginxDoesNotForwardTheRawHostHeader(): void
+    {
+        $nginx = file_get_contents(dirname(__DIR__, 2) . '/docker/nginx.conf');
+        self::assertIsString($nginx);
+        self::assertStringNotContainsString(
+            'fastcgi_param HTTP_HOST $http_host',
+            $nginx,
+            'the application must not trust the client-supplied Host header',
+        );
+    }
 }

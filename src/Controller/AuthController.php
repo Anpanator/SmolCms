@@ -22,6 +22,8 @@ use SmolCms\Service\DB\UserService;
 
 readonly class AuthController
 {
+    private const string ACTIVE_USER_STATE = 'active';
+
     public function __construct(
         private AuthenticationService $authenticationService,
         private SessionService        $sessionService,
@@ -59,7 +61,7 @@ readonly class AuthController
         }
 
         $authenticated = $this->authenticationService->authenticate($request->password ?? '', $user);
-        if ($authenticated === false) {
+        if ($authenticated === false || $user->getState() !== self::ACTIVE_USER_STATE) {
             $this->recordLoginFailure($rateLimitKeys);
             $this->auditLogService->record(
                 (int)$user->getId(),

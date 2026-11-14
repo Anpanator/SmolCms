@@ -27,7 +27,11 @@ The script selects the `rootless` Docker context when available (unless
 `DOCKER_CONTEXT` or `DOCKER_HOST` is set), prepares writable host state
 directories, then uses Compose to build the `dev` target and start
 `smolcms-dev` at <http://localhost:8080>. The port binds to localhost only;
-set `SMOLCMS_DEV_PORT` to change it.
+set `SMOLCMS_DEV_PORT` to change it. Because same-origin checks use the
+browser's `Sec-Fetch-Site` signal rather than the forwarded `Host` port,
+switching to 80, 443, or another mapping needs no application configuration.
+When TLS terminates in front of the container, forward `X-Forwarded-Proto` so
+cookies and origin comparisons use the public scheme.
 
 SQLite data, uploads, generated images, and logs persist below `~/SmolCms`
 (`db`, `upload`, `img`, `public-img`, and `logs`). User accounts and sessions

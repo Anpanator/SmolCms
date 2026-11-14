@@ -7,6 +7,7 @@ namespace SmolCms\Service\Core\Action;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\CorsService;
@@ -70,19 +71,48 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
         if ($presentedToken !== null) {
             $sessionToken = $this->sessionService->getCsrfToken();
             if ($sessionToken === null || !hash_equals($sessionToken, $presentedToken)) {
+                // A browser page can outlive its session (expiry, a login in
+                // another tab, or a server-side logout). Blocking login/logout
+                // on the stale token would leave the UI stuck with no way to
+                // recover. Cross-origin requests were already rejected above,
+                // and same-origin fetch metadata or a configured trusted
+                // origin is authoritative here, so the session lifecycle
+                // endpoints may proceed without a token match.
+                if ($this->allowsStaleToken($request)) {
+                    return null;
+                }
                 return new Response(HttpStatus::FORBIDDEN);
             }
             return null;
         }
 
-        // Browsers send Origin or Sec-Fetch-Site on unsafe requests. Clients that
-        // send neither must present the synchronizer token instead of being
-        // silently exempted.
-        if ($this->corsService->hasFetchMetadata($request)) {
+        // Browsers send Origin or Sec-Fetch-Site on unsafe requests. Clients
+        // without trusted same-origin metadata must present the synchronizer
+        // token instead of being silently exempted.
+        if ($this->corsService->isTrustedSameOrigin($request)) {
             return null;
         }
 
         return new Response(HttpStatus::FORBIDDEN);
+    }
+
+    /**
+     * Login and logout are the recovery paths for a stale client session.
+     * Accepting their outdated token is safe once browser metadata or a
+     * configured trusted origin proves the request is same-origin; no other
+     * unsafe handler gets this exemption.
+     */
+    private function allowsStaleToken(Request $request): bool
+    {
+        if (!$this->corsService->isTrustedSameOrigin($request)) {
+            return false;
+        }
+
+        return in_array(
+            $request->url->path,
+            [RouteEnum::LOGIN->path(), RouteEnum::LOGOUT->path()],
+            true,
+        );
     }
 
     private function isApiKeyRequest(Request $request, object $controller, string $handler): bool

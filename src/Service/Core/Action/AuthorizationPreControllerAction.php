@@ -63,20 +63,25 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         if ($sessionUserData !== null) {
             $sessionUser = $this->userService->findOneById($sessionUserData->id);
             if ($sessionUser === null || $sessionUser->getState() !== self::ACTIVE_USER_STATE) {
+                // The account behind this session was deleted or disabled.
+                // Drop the server-side session and continue as anonymous so the
+                // client can still reach /api/session, log in, or log out.
+                // Protected handlers fall through to the usual 401 below.
                 $this->sessionService->destroySession();
-                return new Response(HttpStatus::FORBIDDEN);
+                $sessionUserData = null;
+                $sessionUser = null;
+            } else {
+                $currentAccessLevel = $sessionUser->getAccessLevel();
+                if ($sessionUserData->accessLevel !== $currentAccessLevel) {
+                    $this->sessionService->regenerateId(rotateCsrfToken: false);
+                }
+                $sessionUserData = new SessionUserData(
+                    $sessionUserData->id,
+                    $sessionUser->getDisplayName(),
+                    $currentAccessLevel,
+                );
+                $this->sessionService->setUserData($sessionUserData);
             }
-
-            $currentAccessLevel = $sessionUser->getAccessLevel();
-            if ($sessionUserData->accessLevel !== $currentAccessLevel) {
-                $this->sessionService->regenerateId(rotateCsrfToken: false);
-            }
-            $sessionUserData = new SessionUserData(
-                $sessionUserData->id,
-                $sessionUser->getDisplayName(),
-                $currentAccessLevel,
-            );
-            $this->sessionService->setUserData($sessionUserData);
         }
 
         if ($authenticated === null) {

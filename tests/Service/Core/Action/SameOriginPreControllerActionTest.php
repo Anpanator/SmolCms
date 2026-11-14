@@ -32,7 +32,10 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->action = new SameOriginPreControllerAction(new CorsService(), $this->sessionService);
+        $this->action = new SameOriginPreControllerAction(
+            new CorsService(allowedOrigins: ['https://localhost']),
+            $this->sessionService,
+        );
     }
 
     public function testAppliesOnlyToStateChangingMethods(): void
@@ -149,10 +152,71 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         $response = $this->processRequest([
             HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
             HttpHeader::X_CSRF_TOKEN->value => 'not-the-session-token',
+        ], path: '/settings');
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    public function testProcessAllowsAStaleTokenForLogoutWhenTheOriginIsVerified(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        foreach ([
+            [HttpHeader::SEC_FETCH_SITE->value => 'same-origin'],
+            [HttpHeader::ORIGIN->value => 'https://localhost'],
+        ] as $metadata) {
+            $response = $this->processRequest([
+                ...$metadata,
+                HttpHeader::X_CSRF_TOKEN->value => 'stale-session-token',
+            ]);
+
+            self::assertNull($response, 'logout must remain possible with a stale token');
+        }
+    }
+
+    public function testProcessAllowsAStaleTokenForLoginWhenTheOriginIsVerified(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        $response = $this->processRequest([
+            HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+            HttpHeader::X_CSRF_TOKEN->value => 'stale-session-token',
+        ], path: '/login');
+
+        self::assertNull($response);
+    }
+
+    public function testProcessRejectsAStaleLogoutTokenWithoutFetchMetadata(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        $response = $this->processRequest([
+            HttpHeader::X_CSRF_TOKEN->value => 'stale-session-token',
         ]);
 
         self::assertNotNull($response);
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    public function testProcessDoesNotDependOnTheRequestPortForBrowserMetadata(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        $request = new Request(
+            url: new Url(protocol: 'https', host: 'localhost', port: 8080, path: '/logout'),
+            method: HttpMethod::POST,
+            headers: [
+                HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+                HttpHeader::X_CSRF_TOKEN->value => 'stale-session-token',
+            ],
+        );
+        $handlerArguments = [];
+
+        self::assertNull(
+            $this->action->process($request, new \stdClass(), 'logoutAction', $handlerArguments),
+            'changing the exposed port must not invalidate browser same-origin metadata',
+        );
     }
 
     public function testProcessAllowsAValidTokenWithSameOriginFetchMetadata(): void
@@ -273,10 +337,11 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         ?object $controller = null,
         string $handler = 'handler',
         HttpMethod $method = HttpMethod::POST,
+        string $path = '/logout',
     ): ?Response
     {
         $request = new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+            url: new Url(protocol: 'https', host: 'localhost', path: $path),
             method: $method,
             headers: $headers,
         );
