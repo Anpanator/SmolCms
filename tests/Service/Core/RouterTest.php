@@ -74,6 +74,39 @@ class RouterTest extends SimpleTestCase
         self::assertSame($complexRoute, $result);
     }
 
+    public function testGetAllowedMethods_returnsEveryMethodForMatchingPath(): void
+    {
+        $url = new Url(protocol: 'https', host: 'example.com', path: '/resource/');
+        $this->routingConfiguration
+            ->method('getRoutes')
+            ->willReturn(
+                [
+                    new Route(path: '/resource', method: HttpMethod::GET, controller: IndexController::class),
+                    new Route(path: '/resource', method: HttpMethod::POST, controller: IndexController::class),
+                    new Route(path: '/resource', method: HttpMethod::GET, controller: IndexController::class),
+                    new Route(path: '/other', method: HttpMethod::DELETE, controller: IndexController::class),
+                ]
+            )
+            ->seal();
+
+        $result = $this->router->getAllowedMethods($url);
+
+        self::assertSame([HttpMethod::GET, HttpMethod::POST], $result);
+    }
+
+    public function testGetAllowedMethods_returnsEmptyListForUnknownPath(): void
+    {
+        $url = new Url(protocol: 'https', host: 'example.com', path: '/unknown');
+        $this->routingConfiguration
+            ->method('getRoutes')
+            ->willReturn([
+                new Route(path: '/resource', method: HttpMethod::GET, controller: IndexController::class),
+            ])
+            ->seal();
+
+        self::assertSame([], $this->router->getAllowedMethods($url));
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

@@ -517,7 +517,7 @@ class ProfileControllerTest extends FunctionalTestCase
     ): \SmolCms\Data\Response\Response
     {
         return $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_PROFILE_API_KEY->value),
+            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_PROFILE_API_KEY->path()),
             method: $method,
             headers: $headers,
             postParams: [],
@@ -527,7 +527,7 @@ class ProfileControllerTest extends FunctionalTestCase
     private function simulateProfileRequest(): \SmolCms\Data\Response\Response
     {
         return $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_PROFILE->value),
+            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_PROFILE->path()),
             method: HttpMethod::GET,
         ));
     }
@@ -535,7 +535,7 @@ class ProfileControllerTest extends FunctionalTestCase
     private function simulateUserProfileRequest(?array $params = null): \SmolCms\Data\Response\Response
     {
         return $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_USER_PROFILE->value),
+            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_USER_PROFILE->path()),
             method: HttpMethod::GET,
             getParams: $params,
         ));

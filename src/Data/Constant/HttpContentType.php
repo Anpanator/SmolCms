@@ -9,4 +9,5 @@ enum HttpContentType: string
     case JSON = 'application/json';
     case HTML_UTF_8 = 'text/html; charset=UTF-8';
     case FORM_URL_ENCODED = 'application/x-www-form-urlencoded';
+    case MULTIPART_FORM_DATA = 'multipart/form-data';
 }

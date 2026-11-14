@@ -47,10 +47,12 @@ class FunctionalTestCase extends SimpleTestCase
             }
         }
 
-        // Some processing tests diff the shared error log before and after a
-        // run; a fresh checkout has no log file yet.
-        if (!is_file(ERROR_LOG_FILE_PATH)) {
-            self::assertNotFalse(touch(ERROR_LOG_FILE_PATH));
+        // LoggingService writes through error_log(), which only creates the file
+        // on the first entry. Tests that diff log contents need the files to exist.
+        foreach ([INFO_LOG_FILE_PATH, ERROR_LOG_FILE_PATH] as $logFilePath) {
+            if (!is_file($logFilePath)) {
+                touch($logFilePath);
+            }
         }
 
         self::$serviceConfiguration = new CoreServiceConfiguration();

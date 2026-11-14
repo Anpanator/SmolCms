@@ -12,6 +12,9 @@ class QueryBuilder
     // Used when syntactically a limit is needed, but we don't want one
     private const NO_LIMIT_NUM = PHP_INT_MAX;
 
+    /** @var array<class-string, array<int, string>> */
+    private static array $entityFieldsCache = [];
+
     public function __construct(
         private readonly CaseConverter $caseConverter,
         private readonly EntityAttributeProcessor $entityAttributeProcessor
@@ -128,12 +131,16 @@ class QueryBuilder
 
     private function getEntityFields(string $entityClass): array
     {
+        if (isset(self::$entityFieldsCache[$entityClass])) {
+            return self::$entityFieldsCache[$entityClass];
+        }
+
         $refEntity = new ReflectionClass($entityClass);
         $refProperties = $refEntity->getProperties();
         $fields = [];
         foreach ($refProperties as $property) {
             $fields[] = $this->caseConverter->camelCaseToSnakeCase($property->getName());
         }
-        return $fields;
+        return self::$entityFieldsCache[$entityClass] = $fields;
     }
 }

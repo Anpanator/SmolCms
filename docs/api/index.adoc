@@ -183,19 +183,23 @@ fetches, it only restricts no-cors embedding.
 Application-generated error responses have empty bodies. There is no JSON error
 envelope, no error code, and no message; clients must map the status code to a
 user-facing message. For the endpoint in this document, the only JSON response
-is the success body described below; `400`, `401`, `403`, `404`, `413`, and
-`500` from the application all have empty bodies. A `500` in a development
-deployment with `display_errors` enabled may contain a PHP stack trace instead.
+is the success body described below; `400`, `401`, `403`, `404`, `405`, `413`,
+`415`, and `500` from the application all have empty bodies. Exception messages
+and stack traces are never returned; they are written to the application log
+with a request correlation ID instead.
 
-An unmatched path or method returns framework `404`. There is no
-`405 Method Not Allowed`. Note that `GET /upload-image` is registered as an SPA
-page route and serves the HTML shell with `200`, not JSON. `POST` is the upload
-endpoint and `OPTIONS` is its CORS preflight route.
+An unmatched path returns framework `404`; a known path with another method
+returns `405` with an `Allow` header. A body on an API route must use a JSON
+content type, otherwise the response is `415 Unsupported Media Type`. Note that
+`GET /upload-image` is registered as an SPA page route and serves the HTML shell
+with `200`, not JSON. `POST` is the upload endpoint and `OPTIONS` is its CORS
+preflight route.
 
 == `POST /upload-image`
 
 Uploads one or more images. The handler is `ImageUploadController::postAction`,
-the route constant is `RouteEnum::UPLOAD_IMAGE`, and authorization is
+the route constants are `RouteEnum::UPLOAD_IMAGE` (page) and
+`RouteEnum::UPLOAD_IMAGE_POST` (upload), and authorization is
 `#[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]`. `NOVICE` is the
 lowest level in `AccessLevel`, so the level check mainly verifies that the key
 owner still exists; a level of `NOVICE` or higher passes.
@@ -371,8 +375,11 @@ files returns `401` rather than `400`.
   `UPLOAD_ERR_EXTENSION`; the temporary file became unreadable after validation;
   image decoding failed; or storing a file, saving the record, attaching the
   tag, or writing the audit entry failed. | Empty
-| `404` | The path or method does not match a route. There is no `405`. See the
-  note above about `GET /upload-image` serving the SPA shell. | Empty
+| `404` | The path does not match a route. See the note above about
+  `GET /upload-image` serving the SPA shell. | Empty
+| `405` | The path exists, but not for this HTTP method. The response includes
+  an `Allow` header. | Empty
+| `415` | A non-JSON body was sent to a JSON API route. | Empty
 |===
 
 === Examples

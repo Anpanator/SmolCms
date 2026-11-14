@@ -1,15 +1,16 @@
 == Routing
 
-`RoutingConfiguration` registers `Route` objects using paths from
-`RouteEnum`. A match requires both the URL path and HTTP method; routes are
-checked in configuration order. A `{name}` path segment is passed to a
-same-named handler argument. If no handler is specified, the method name
+`RoutingConfiguration` registers `Route` objects keyed by a `RouteEnum` case
+name. `RouteEnum` is a pure enum so multiple method-specific cases can share a
+path; call `path()` for the URL and use `->name` as the routing key. A match
+requires both the URL path and HTTP method. A `{name}` path segment is passed
+to a same-named handler argument. If no handler is specified, the method name
 defaults to `getAction`, `postAction`, and so on.
 
 [source,php]
 ----
 new Route(
-    path: RouteEnum::API_IMAGES->value,
+    path: RouteEnum::API_IMAGES->path(),
     method: HttpMethod::GET,
     controller: ImageApiController::class,
     handler: 'getImageListAction',
@@ -22,7 +23,13 @@ serve the SPA shell; API handlers usually return `JsonResponse`. Protected
 sample and download routes instead return a plain `Response` with
 `X-Accel-Redirect` for Nginx file delivery.
 
+An unmatched path returns `404`. If the path exists for another method, the
+router answers `405 Method Not Allowed` with an `Allow` header instead. The
+public `GET /healthz` readiness route checks the database connection and
+returns `200` or `503`.
+
 When adding a page, register its `RouteEnum` case and server route, then update
 the client path map and view wiring (and navigation when needed); see
-<<_frontend_single_page_application>>. An unmatched path/method pair returns
-`404`; see <<_error_handling_and_responses>> for handler errors.
+<<_frontend_single_page_application>>. The route test suite verifies that route
+keys are enum cases, `(method, path)` pairs are unique, every handler method
+exists, and every enum case matches `public/js/routes.js`.

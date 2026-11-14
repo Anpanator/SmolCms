@@ -190,4 +190,67 @@ class RegisterControllerTest extends FunctionalTestCase
 
         $this->assertEquals(HttpStatus::BAD_REQUEST, $response->getStatus());
     }
+
+    public function testPostAction_RejectsPasswordRepeatOverByteLimit(): void
+    {
+        $request = new Request(
+            url: $this->url,
+            method: HttpMethod::POST,
+            postParams: [
+                'email' => 'user@example.com',
+                'password' => str_repeat('a', 72),
+                'passwordRepeat' => str_repeat('ä', 40),
+                'displayName' => 'Test User',
+                'loginName' => 'byte-limit-repeat-' . bin2hex(random_bytes(4)),
+            ],
+        );
+
+        $response = $this->simulateRequest($request);
+
+        self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
+    }
+
+    public function testPostAction_Rejects72CharacterMultibytePasswordOverByteLimit(): void
+    {
+        $multibytePassword = str_repeat('ä', 72);
+        self::assertSame(144, strlen($multibytePassword));
+
+        $request = new Request(
+            url: $this->url,
+            method: HttpMethod::POST,
+            postParams: [
+                'email' => 'user@example.com',
+                'password' => $multibytePassword,
+                'passwordRepeat' => $multibytePassword,
+                'displayName' => 'Test User',
+                'loginName' => 'multibyte-limit-' . bin2hex(random_bytes(4)),
+            ],
+        );
+
+        $response = $this->simulateRequest($request);
+
+        self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
+    }
+
+    public function testPostAction_AcceptsMultibytePasswordAtByteLimit(): void
+    {
+        $multibytePassword = str_repeat('ä', 36);
+        self::assertSame(72, strlen($multibytePassword));
+
+        $request = new Request(
+            url: $this->url,
+            method: HttpMethod::POST,
+            postParams: [
+                'email' => 'user@example.com',
+                'password' => $multibytePassword,
+                'passwordRepeat' => $multibytePassword,
+                'displayName' => 'Test User',
+                'loginName' => 'multibyte-at-limit-' . bin2hex(random_bytes(4)),
+            ],
+        );
+
+        $response = $this->simulateRequest($request);
+
+        self::assertSame(HttpStatus::CREATED, $response->getStatus());
+    }
 }

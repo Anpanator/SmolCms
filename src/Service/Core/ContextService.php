@@ -18,10 +18,10 @@ class ContextService
             $this->context[$key->name] = null;
             return;
         }
-        if (gettype($value) !== $key->value) {
+        if (gettype($value) !== $key->type()) {
             throw new InvalidArgumentException(
                 "Invalid context value for key: {$key->name}. Type mismatch. " .
-                "Expected type: {$key->value}, actual type: " . gettype($value) . "."
+                "Expected type: {$key->type()}, actual type: " . gettype($value) . "."
             );
         }
 

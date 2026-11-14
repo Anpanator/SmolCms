@@ -41,3 +41,7 @@ const IMAGE_UPLOAD_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
 const INFO_LOG_FILE_PATH = ROOT_DIR . '/private/logs/info.log';
 const ERROR_LOG_FILE_PATH = ROOT_DIR . '/private/logs/error.log';
+
+// Explicit application debug flag. Defaults to false so stack traces are never
+// exposed through PHP's display_errors setting.
+const APP_DEBUG = false;

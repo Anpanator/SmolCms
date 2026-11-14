@@ -17,8 +17,8 @@ every protected request, authorization reloads the user's role from the
 database and refreshes the role in the session snapshot, so an old session
 cannot preserve a changed role.
 
-Request mapping supplies either the original `Request` or a readonly
-`ValidatedRequest`; validation then checks its property attributes. Mapping or
-validation failures become `400` responses. Their bodies are normally empty,
-but `display_errors` may expose an exception stack trace (see
-<<_error_handling_and_responses>>).
+The content-type check rejects a non-JSON body on an API route with `415`
+before mapping runs. Request mapping supplies either the original `Request` or
+a readonly `ValidatedRequest`; validation then checks its property attributes.
+Mapping or validation failures become `400` responses. Error bodies are always
+empty and diagnostics stay in the log (see <<_error_handling_and_responses>>).

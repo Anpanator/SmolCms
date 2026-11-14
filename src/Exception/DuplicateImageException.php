@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace SmolCms\Exception;
 
 use RuntimeException;
+use SmolCms\Data\Constant\HttpStatus;
 
-final class DuplicateImageException extends RuntimeException
+final class DuplicateImageException extends RuntimeException implements HttpException
 {
+    public function getStatus(): HttpStatus
+    {
+        return HttpStatus::CONFLICT;
+    }
 }

@@ -16,21 +16,26 @@ function sortEntries(record) {
 export async function testRoutePathsMirrorTheBackendEnum() {
     const source = await readSource('../../src/Data/Constant/RouteEnum.php');
     const canonical = {};
-    for (const match of source.matchAll(/case ([A-Z0-9_]+) = '([^']+)';/g)) {
-        canonical[match[1]] = match[2];
+    // RouteEnum is a pure enum; path() groups method-specific cases before one
+    // string literal, e.g. `self::LOGIN, self::LOGIN_POST => '/login'`.
+    for (const match of source.matchAll(/((?:self::[A-Z0-9_]+\s*,\s*)*self::[A-Z0-9_]+)\s*=>\s*'([^']+)'/g)) {
+        const path = match[2];
+        for (const nameMatch of match[1].matchAll(/self::([A-Z0-9_]+)/g)) {
+            canonical[nameMatch[1]] = path;
+        }
     }
 
     assertTrue(Object.keys(canonical).length > 0, 'RouteEnum.php should declare routes');
     assertDeepEqual(sortEntries(RoutePath), sortEntries(canonical));
 }
 
-export async function testRoutePathsAreImmutableAndUnique() {
+export function testRoutePathsAreImmutableAndWellFormed() {
     assertTrue(Object.isFrozen(RoutePath));
     assertTrue(Object.keys(RoutePath).every((name) => /^[A-Z][A-Z0-9_]*$/.test(name)));
     const paths = Object.values(RoutePath);
     assertTrue(paths.every((path) => typeof path === 'string' && path.startsWith('/')));
     assertTrue(paths.every((path) => path === '/' || !path.endsWith('/')), 'routes must not have trailing slashes');
-    assertEqualUnique(paths);
+    assertEqual(Object.keys(RoutePath).length, paths.length);
 }
 
 export async function testQuickTagsUsesSharedRouteConstants() {
@@ -54,11 +59,5 @@ export async function testUserProfileHrefRequiresPositiveSafeInteger() {
 
     for (const invalidId of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
         assertEqual(userProfileHref(invalidId), null, `${String(invalidId)} should not form a profile URL`);
-    }
-}
-
-function assertEqualUnique(values) {
-    if (new Set(values).size !== values.length) {
-        throw new Error('route paths should be unique');
     }
 }

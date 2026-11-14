@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core\Action;
 
-use ReflectionMethod;
 use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
@@ -12,14 +11,16 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
 use SmolCms\Service\Core\Authentication\SessionAuthenticationService;
-use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\UserService;
 
 final readonly class AuthorizationPreControllerAction implements PreControllerAction
 {
+    private HandlerMetadata $handlerMetadata;
+
     public function __construct(
         private SessionAuthenticationService $sessionAuthenticationService,
         private ApiKeyAuthenticationService $apiKeyAuthenticationService,
@@ -27,22 +28,21 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         private UserService $userService,
         private ContextService $contextService,
         private CorsService $corsService,
+        ?HandlerMetadata $handlerMetadata = null,
     )
     {
+        $this->handlerMetadata = $handlerMetadata ?? new HandlerMetadata();
     }
 
     public function process(Request $request, object $controller, string $handler, array &$handlerArguments): ?Response
     {
         $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, false);
 
-        $reflectionMethod = new ReflectionMethod($controller, $handler);
-        $attributes = $reflectionMethod->getAttributes(Authenticated::class);
-
-        if (empty($attributes)) {
+        $authenticated = $this->handlerMetadata->getAuthenticated($controller, $handler);
+        if ($authenticated === null) {
             return null;
         }
 
-        $authenticated = $attributes[0]->newInstance();
         $requiredAccessLevel = $authenticated->accessLevel;
 
         $userData = $this->sessionAuthenticationService->resolve();
@@ -60,7 +60,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         // Cross-origin CORS handlers only accept API-key identities. Session
         // authentication stays same-origin even when a Bearer header is present.
         if (!$authenticatedViaApi
-            && $this->corsService->isCorsEnabled($controller, $handler)
+            && $this->handlerMetadata->isCorsEnabled($controller, $handler)
             && $this->corsService->isCrossOrigin($request)) {
             return new Response(HttpStatus::FORBIDDEN);
         }

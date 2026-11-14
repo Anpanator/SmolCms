@@ -57,9 +57,9 @@ these limitations before deploying it:
   exists. The audit log records tag additions, removals, and deletions, plus
   image uploads and deletions.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
-  modules are not individually pinned. Docker development enables
-  `display_errors`; its `prod` image target disables display errors but is not
-  by itself a hardened deployment.
+  modules are not individually pinned. `APP_DEBUG` defaults to `false`; HTTP
+  error responses never include stack traces. Docker development and its `prod`
+  image target are still not by themselves a hardened deployment.
 
 When adding a feature, keep its frontend and server-side authorization and
 validation aligned; see <<_precontrolleraction_chain>> and

@@ -11,6 +11,10 @@ require_once dirname(__DIR__) . '/constants.php';
 require_once ROOT_DIR . '/config.php';
 require_once ROOT_DIR . '/vendor/autoload.php';
 
+// PHP-level diagnostics follow the explicit application flag rather than the
+// deployment's display_errors ini setting.
+ini_set('display_errors', APP_DEBUG ? '1' : '0');
+
 $serviceBuilder = new ServiceBuilder(
     new CoreServiceConfiguration(),
     new ServiceRegistry()

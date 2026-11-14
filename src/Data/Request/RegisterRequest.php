@@ -24,6 +24,7 @@ readonly class RegisterRequest extends ValidatedRequest
         public ?string $password,
         #[SensitiveParameter]
         #[ValidateStringSize(minLength: 10, maxLength: 72)]
+        #[ValidateStringSizeBytes(max: 72)]
         #[ValidateNotNull]
         public ?string $passwordRepeat,
         #[ValidateStringSize(minLength: 1, maxLength: 69)]

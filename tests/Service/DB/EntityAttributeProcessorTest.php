@@ -33,6 +33,17 @@ class EntityAttributeProcessorTest extends SimpleTestCase
         self::assertNull($result);
     }
 
+    public function testMetadataIsCachedPerEntityClass(): void
+    {
+        $firstTypes = $this->entityAttributeProcessor->getEntityPropertyTypes(TestClass::class);
+        $secondTypes = $this->entityAttributeProcessor->getEntityPropertyTypes(TestClass::class);
+
+        self::assertSame($firstTypes, $secondTypes);
+        self::assertArrayHasKey('id', $firstTypes);
+        self::assertSame(['id'], $this->entityAttributeProcessor->getEntityFieldNames(TestClass::class));
+        self::assertSame('TableName', $this->entityAttributeProcessor->getEntityTableName(TestClass::class));
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

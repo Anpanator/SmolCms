@@ -64,11 +64,12 @@ abstract readonly class EntityService
                 $entityProps[$propName] = new DateTime($mappedData[$propName]) ?? null;
             } elseif (is_a($propType->getName(), BackedEnum::class, true) && isset($mappedData[$propName])) {
                 $enumValue = $mappedData[$propName];
-                $enumReflection = new ReflectionEnum($propType->getName());
-                if ($enumReflection->getBackingType()->getName() === 'int') {
+                $enumClass = $propType->getName();
+                $backingType = $this->getEnumBackingType($enumClass);
+                if ($backingType === 'int') {
                     $enumValue = (int)$enumValue;
                 }
-                $entityProps[$propName] = $propType->getName()::from($enumValue);
+                $entityProps[$propName] = $enumClass::from($enumValue);
             } else {
                 $entityProps[$propName] = $mappedData[$propName] ?? null;
             }
@@ -279,12 +280,24 @@ abstract readonly class EntityService
      */
     private function getEntityPropertyInfo(string $entityClass): array
     {
+        static $entityPropertyInfoCache = [];
+        if (isset($entityPropertyInfoCache[$entityClass])) {
+            return $entityPropertyInfoCache[$entityClass];
+        }
+
         $refClass = new ReflectionClass($entityClass);
         $result = [];
         foreach ($refClass->getProperties() as $refProperty) {
             $result[$refProperty->getName()] = $refProperty->getType();
         }
-        return $result;
+        return $entityPropertyInfoCache[$entityClass] = $result;
+    }
+
+    private function getEnumBackingType(string $enumClass): string
+    {
+        static $enumBackingTypeCache = [];
+        return $enumBackingTypeCache[$enumClass]
+            ??= (new ReflectionEnum($enumClass))->getBackingType()->getName();
     }
 
     private function getFieldValueMap(object $entity): array

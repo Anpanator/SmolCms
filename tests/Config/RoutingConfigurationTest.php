@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Config;
+
+use ReflectionMethod;
+use SmolCms\Config\RoutingConfiguration;
+use SmolCms\Data\Constant\RouteEnum;
+use SmolCms\TestUtils\SimpleTestCase;
+
+class RoutingConfigurationTest extends SimpleTestCase
+{
+    private RoutingConfiguration $routingConfiguration;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->routingConfiguration = new RoutingConfiguration();
+    }
+
+    public function testEveryRouteIsKeyedByARouteEnumCaseName(): void
+    {
+        $routeEnumNames = array_map(
+            static fn(RouteEnum $route): string => $route->name,
+            RouteEnum::cases(),
+        );
+
+        foreach (array_keys($this->routingConfiguration->getRoutes()) as $routeKey) {
+            self::assertContains($routeKey, $routeEnumNames, "Route key '$routeKey' is not a RouteEnum case.");
+        }
+    }
+
+    public function testRouteTableHasNoDuplicateMethodAndPathPairs(): void
+    {
+        $pairs = [];
+        foreach ($this->routingConfiguration->getRoutes() as $routeKey => $route) {
+            $pair = $route->method->value . ' ' . $route->path;
+            if (isset($pairs[$pair])) {
+                self::fail("Duplicate route $pair (keys: {$pairs[$pair]} and $routeKey).");
+            }
+            $pairs[$pair] = $routeKey;
+            self::assertStringStartsWith('/', $route->path);
+        }
+    }
+
+    public function testEveryRouteHandlerMethodExists(): void
+    {
+        foreach ($this->routingConfiguration->getRoutes() as $routeKey => $route) {
+            self::assertTrue(class_exists($route->controller), "Route $routeKey has an unknown controller.");
+            $handler = $route->getHandlerOrDefault();
+            self::assertTrue(
+                method_exists($route->controller, $handler),
+                "Route $routeKey points to missing handler {$route->controller}::{$handler}().",
+            );
+            $reflectionMethod = new ReflectionMethod($route->controller, $handler);
+            self::assertTrue($reflectionMethod->isPublic(), "Route $routeKey handler must be public.");
+        }
+    }
+
+    public function testEveryRouteEnumCaseHasTheSameValueInTheClientRouteMap(): void
+    {
+        $routesJs = file_get_contents(ROOT_DIR . '/public/js/routes.js');
+        self::assertIsString($routesJs);
+        preg_match_all(
+            "/^\\s*([A-Z][A-Z0-9_]*):\\s*'([^']*)',?\\s*$/m",
+            $routesJs,
+            $matches,
+            PREG_SET_ORDER,
+        );
+        $clientRoutes = [];
+        foreach ($matches as [, $name, $value]) {
+            $clientRoutes[$name] = $value;
+        }
+
+        foreach (RouteEnum::cases() as $route) {
+            self::assertArrayHasKey(
+                $route->name,
+                $clientRoutes,
+                "RouteEnum::{$route->name} is missing from public/js/routes.js.",
+            );
+            self::assertSame(
+                $route->path(),
+                $clientRoutes[$route->name],
+                "RouteEnum::{$route->name} and public/js/routes.js disagree.",
+            );
+        }
+    }
+
+    public function testHealthRouteDoesNotRequireAuthentication(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+
+        self::assertArrayHasKey(RouteEnum::HEALTHZ->name, $routes);
+        self::assertSame(RouteEnum::HEALTHZ->path(), $routes[RouteEnum::HEALTHZ->name]->path);
+    }
+}

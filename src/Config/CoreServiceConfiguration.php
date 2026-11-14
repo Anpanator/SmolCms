@@ -10,6 +10,7 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Asset\JavaScriptIntegrityService;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
+use SmolCms\Service\Core\Action\ContentTypePreControllerAction;
 use SmolCms\Service\Core\Action\PreControllerActionFacade;
 use SmolCms\Service\Core\Action\RequestMappingPreControllerAction;
 use SmolCms\Service\Core\Action\SameOriginPreControllerAction;
@@ -73,6 +74,7 @@ class CoreServiceConfiguration
                 parameters: [
                     INFO_LOG_FILE_PATH,
                     ERROR_LOG_FILE_PATH,
+                    ContextService::class,
                 ]
             ),
             new Service(
@@ -110,6 +112,7 @@ class CoreServiceConfiguration
                 identifier: PreControllerActionFacade::class,
                 parameters: [
                     SameOriginPreControllerAction::class,
+                    ContentTypePreControllerAction::class,
                     AuthorizationPreControllerAction::class,
                     RequestMappingPreControllerAction::class,
                     ValidationPreControllerAction::class,

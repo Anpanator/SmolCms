@@ -8,11 +8,15 @@
   `Cross-Origin-Resource-Policy: same-site`.
 . CLI invocations run the selected command. HTTP requests are built from the
   request environment and matched to a route by both path and HTTP method.
-. Before a handler runs, the pre-controller chain checks request origin,
-  authorization, request mapping, and validation. The handler then produces a
-  response.
-. An unmatched route returns `404`; a `BadRequestException` maps to `400`, and
-  other handler errors or invalid handler results map to `500`.
+. Before a handler runs, the pre-controller chain checks request origin and
+  media type, authorization, request mapping, and validation. The handler then
+  produces a response.
+. An unmatched path returns `404`; a known path with another method returns
+  `405` with an `Allow` header. Domain exceptions map to their `HttpException`
+  status (for example `400`, `403`, `404`, or `409`), and other handler errors
+  or invalid handler results map to `500`.
+. `GET /healthz` probes the database and returns `200` or `503` for readiness
+  checks.
 
 Image variants are generated asynchronously by `--process-images`; the Docker
 container runs this command in a background worker. See <<_image_uploads>> for
