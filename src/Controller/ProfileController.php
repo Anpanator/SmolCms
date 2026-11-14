@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\IdRequest;
@@ -14,6 +16,7 @@ use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImageQueryService;
@@ -30,6 +33,7 @@ readonly class ProfileController
         private UserService $userService,
         private AuditLogService $auditLogService,
         private ApiKeyService $apiKeyService,
+        private RateLimitService $rateLimitService,
     )
     {
     }
@@ -54,6 +58,23 @@ readonly class ProfileController
         $user = $this->sessionService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $retryAfter = $this->rateLimitService->consume(
+            'api-key:user:' . $user->id,
+            RATE_LIMIT_API_KEY_MAX_ATTEMPTS,
+            RATE_LIMIT_WINDOW_SECONDS,
+            RATE_LIMIT_API_KEY_COOLDOWN_SECONDS,
+        );
+        if ($retryAfter !== null) {
+            $this->auditLogService->record(
+                $user->id,
+                AuditActionType::RATE_LIMITED,
+                'endpoint=api-key;retry_after=' . $retryAfter,
+            );
+            return new Response(
+                HttpStatus::TOO_MANY_REQUESTS,
+                headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
+            );
         }
         return new JsonResponse(['apiKey' => $this->apiKeyService->generateForUser($user->id)], HttpStatus::CREATED);
     }

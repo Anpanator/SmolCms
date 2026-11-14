@@ -169,11 +169,57 @@ class SessionServiceTest extends SimpleTestCase
         $firstSessionId = session_id();
         $userData = new SessionUserData(7, 'Regenerated User');
         $this->sessionService->setUserData($userData);
+        $firstCsrfToken = $this->sessionService->getCsrfToken();
+        self::assertIsString($firstCsrfToken);
 
         $this->sessionService->regenerateId();
 
         self::assertNotSame($firstSessionId, session_id());
         self::assertSame($userData, $this->sessionService->getUserData());
+        self::assertNotSame($firstCsrfToken, $this->sessionService->getCsrfToken());
+    }
+
+    public function testCsrfTokenIsNullForAnAnonymousSession(): void
+    {
+        $this->sessionService->startSession();
+
+        self::assertNull($this->sessionService->getCsrfToken());
+        self::assertNull($_SESSION[$this->getCsrfTokenKey()] ?? null);
+    }
+
+    public function testSetUserDataCreatesAStableCsrfToken(): void
+    {
+        $this->sessionService->startSession();
+        $this->sessionService->setUserData(new SessionUserData(9, 'CSRF User'));
+
+        $token = $this->sessionService->getCsrfToken();
+        self::assertIsString($token);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $token);
+        self::assertSame($token, $this->sessionService->getCsrfToken());
+        self::assertSame($token, $this->sessionService->ensureCsrfToken());
+    }
+
+    public function testGetCsrfTokenGeneratesOneForLegacyAuthenticatedSessions(): void
+    {
+        $this->sessionService->startSession();
+        $this->sessionService->setUserData(new SessionUserData(9, 'Legacy User'));
+        unset($_SESSION[$this->getCsrfTokenKey()]);
+
+        $token = $this->sessionService->getCsrfToken();
+
+        self::assertIsString($token);
+        self::assertSame($token, $_SESSION[$this->getCsrfTokenKey()] ?? null);
+    }
+
+    public function testDestroySessionClearsTheCsrfToken(): void
+    {
+        $this->sessionService->startSession();
+        $this->sessionService->setUserData(new SessionUserData(9, 'CSRF User'));
+        self::assertNotNull($this->sessionService->getCsrfToken());
+
+        $this->sessionService->destroySession();
+
+        self::assertArrayNotHasKey($this->getCsrfTokenKey(), $_SESSION);
     }
 
     public function testRegenerateId_StartsSessionWhenNoneIsActive(): void
@@ -338,6 +384,13 @@ class SessionServiceTest extends SimpleTestCase
     private function getAbsoluteExpiryKey(): string
     {
         $key = (new ReflectionClass(SessionService::class))->getConstant('KEY_ABSOLUTE_EXPIRES_AT');
+        self::assertIsString($key);
+        return $key;
+    }
+
+    private function getCsrfTokenKey(): string
+    {
+        $key = (new ReflectionClass(SessionService::class))->getConstant('KEY_CSRF_TOKEN');
         self::assertIsString($key);
         return $key;
     }

@@ -4,7 +4,7 @@
  * Loads GET /api/session once, caches the user and notifies subscribers on
  * every change. Factories only: importing this module has no side effects.
  */
-import { get } from './api.js';
+import { get, setCsrfToken } from './api.js';
 
 const SESSION_URL = '/api/session';
 
@@ -16,6 +16,7 @@ const SESSION_URL = '/api/session';
  *   setUser: (user: *) => void,
  *   getQuickTagsEnabled: () => boolean,
  *   setQuickTagsEnabled: (enabled: boolean) => void,
+ *   getCsrfToken: () => string|null,
  *   isLoaded: () => boolean,
  *   subscribe: (listener: (user: *) => void) => () => void,
  * }}
@@ -23,9 +24,15 @@ const SESSION_URL = '/api/session';
 export function createSession() {
     let user = null;
     let quickTagsEnabled = false;
+    let csrfToken = null;
     let loaded = false;
     /** @type {Set<(user: *) => void>} */
     const subscribers = new Set();
+
+    function setToken(nextToken) {
+        csrfToken = typeof nextToken === 'string' && nextToken !== '' ? nextToken : null;
+        setCsrfToken(csrfToken);
+    }
 
     function notify() {
         for (const listener of subscribers) {
@@ -40,6 +47,7 @@ export function createSession() {
         const data = await get(SESSION_URL);
         user = data?.user ?? null;
         quickTagsEnabled = user !== null && data?.quickTagsEnabled === true;
+        setToken(user === null ? null : data?.csrfToken);
         loaded = true;
         notify();
         return user;
@@ -52,6 +60,7 @@ export function createSession() {
         setUser(nextUser) {
             if (!nextUser || nextUser?.id !== user?.id) {
                 quickTagsEnabled = false;
+                setToken(null);
             }
             user = nextUser;
             loaded = true;
@@ -62,6 +71,7 @@ export function createSession() {
             quickTagsEnabled = user !== null && enabled === true;
             notify();
         },
+        getCsrfToken: () => csrfToken,
         isLoaded: () => loaded,
         subscribe(listener) {
             subscribers.add(listener);

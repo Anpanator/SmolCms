@@ -12,10 +12,13 @@ the facade skips actions that return `false`. The current order is:
 
 The same-origin check accepts a cross-origin request only for a CORS-enabled
 API-key handler with a Bearer header and no session cookie, which is how
-`POST /upload-image` supports cross-origin browser uploads. An action can stop
-the chain with a `Response`; otherwise the controller handler runs. Comments
-next to the action list in `CoreServiceConfiguration` and this list must be
-updated together when the order changes.
+`POST /upload-image` supports cross-origin browser uploads. It compares scheme,
+host, and port and falls back to `Referer` when `Origin` is absent.
+Session-authenticated unsafe requests without browser fetch metadata must also
+present the session's `X-CSRF-Token`; a presented token must always match. An
+action can stop the chain with a `Response`; otherwise the controller handler
+runs. Comments next to the action list in `CoreServiceConfiguration` and this
+list must be updated together when the order changes.
 
 `#[Authenticated(...)]` declares a handler's minimum `AccessLevel`.
 `apiEnabled: true` opts a handler into Bearer API-key authentication; otherwise

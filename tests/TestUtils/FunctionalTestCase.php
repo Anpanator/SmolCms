@@ -13,6 +13,7 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
@@ -154,9 +155,14 @@ class FunctionalTestCase extends SimpleTestCase
      * headers may exercise controller/pre-controller behavior but do not select
      * request-body parsing here. Raw JSON/form decoding belongs in RequestFactory
      * seam tests, since php://input cannot be supplied by this in-process helper.
+     *
+     * Unsafe requests receive a synthetic `Sec-Fetch-Site: same-origin` header so
+     * they behave like browser requests. Pass $withBrowserSignals = false to test
+     * the CSRF fail-closed path.
      */
-    protected function simulateRequest(Request $request): Response
+    protected function simulateRequest(Request $request, bool $withBrowserSignals = true): Response
     {
+        $request = $this->addBrowserSignals($request, $withBrowserSignals);
         self::setCliModeTest(false);
         $response = self::$applicationCore->simulateRequest($request);
         if (in_array($response->getStatus(), [
@@ -173,6 +179,43 @@ class FunctionalTestCase extends SimpleTestCase
             );
         }
         return $response;
+    }
+
+    private function addBrowserSignals(Request $request, bool $withBrowserSignals): Request
+    {
+        if (!$withBrowserSignals
+            || in_array($request->method, [HttpMethod::GET, HttpMethod::HEAD, HttpMethod::OPTIONS], true)
+            || self::hasHeader($request->headers, HttpHeader::ORIGIN->value)
+            || self::hasHeader($request->headers, HttpHeader::SEC_FETCH_SITE->value)
+            || self::hasHeader($request->headers, HttpHeader::REFERER->value)) {
+            return $request;
+        }
+
+        $headers = $request->headers;
+        $headers[HttpHeader::SEC_FETCH_SITE->value] = 'same-origin';
+
+        return new Request(
+            url: $request->url,
+            method: $request->method,
+            headers: $headers,
+            postParams: $request->postParams,
+            getParams: $request->getParams,
+            files: $request->files,
+            contentType: $request->contentType,
+            bodyPresent: $request->bodyPresent,
+            clientAddress: $request->clientAddress,
+        );
+    }
+
+    /** @param array<string, mixed> $headers */
+    private static function hasHeader(array $headers, string $name): bool
+    {
+        foreach ($headers as $headerName => $value) {
+            if (is_string($headerName) && strcasecmp($headerName, $name) === 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     protected function loginUser(string $loginName, string $displayName): void

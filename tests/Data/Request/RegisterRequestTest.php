@@ -68,7 +68,6 @@ class RegisterRequestTest extends SimpleTestCase
                 url: new Url(protocol: 'https', host: 'localhost', path: '/register'),
                 method: HttpMethod::POST,
             ),
-            email: 'user@example.com',
             password: $password,
             passwordRepeat: $passwordRepeat,
             displayName: 'Test User',

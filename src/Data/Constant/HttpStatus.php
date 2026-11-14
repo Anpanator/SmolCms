@@ -22,6 +22,7 @@ enum HttpStatus: int
     case CONFLICT = 409;
     case PAYLOAD_TOO_LARGE = 413;
     case UNSUPPORTED_MEDIA_TYPE = 415;
+    case TOO_MANY_REQUESTS = 429;
 
     case INTERNAL_SERVER_ERROR = 500;
     case SERVICE_UNAVAILABLE = 503;

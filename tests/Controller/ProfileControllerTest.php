@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
@@ -20,6 +21,7 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImagePathLayout;
@@ -49,6 +51,9 @@ class ProfileControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private ApiKeyService $apiKeyService;
+
+    #[Autowire]
+    private RateLimitService $rateLimitService;
 
     protected function setUp(): void
     {
@@ -127,6 +132,43 @@ class ProfileControllerTest extends FunctionalTestCase
         $this->sessionService->destroySession();
         $apiKeyRequest = $this->simulateApiKeyRequest(['Authorization' => 'Bearer ' . $secondKey]);
         self::assertSame(HttpStatus::UNAUTHORIZED, $apiKeyRequest->getStatus());
+    }
+
+    public function testApiKeyGenerationReturnsTooManyRequestsAndAuditEntryWhenUserIsBlocked(): void
+    {
+        $this->loginUserWithAccessLevel(
+            'api-key-limited-' . bin2hex(random_bytes(5)),
+            'API Key Limited',
+            AccessLevel::WIZARD,
+        );
+        $userId = $this->sessionService->getUserData()?->id;
+        self::assertNotNull($userId);
+
+        for ($attempt = 0; $attempt < RATE_LIMIT_API_KEY_MAX_ATTEMPTS + 1; $attempt++) {
+            $this->rateLimitService->consume(
+                'api-key:user:' . $userId,
+                RATE_LIMIT_API_KEY_MAX_ATTEMPTS,
+                RATE_LIMIT_WINDOW_SECONDS,
+                RATE_LIMIT_API_KEY_COOLDOWN_SECONDS,
+            );
+        }
+
+        $response = $this->simulateApiKeyRequest();
+
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
+        self::assertNull($response->getContent());
+        $retryAfter = $response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_API_KEY_COOLDOWN_SECONDS, (int)$retryAfter);
+
+        $entries = $this->auditLogService->getRecentEntriesForUser($userId, 5);
+        $rateLimited = array_values(array_filter(
+            $entries,
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
+        ));
+        self::assertNotEmpty($rateLimited);
+        self::assertStringContainsString('endpoint=api-key', $rateLimited[0]['context']);
     }
 
     public function testApiKeyDeletionRequiresWizardAndReturnsNotFoundWhenAbsent(): void

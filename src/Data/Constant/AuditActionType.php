@@ -17,4 +17,5 @@ enum AuditActionType: int
     case LOGIN_SUCCEEDED = 9;
     case LOGIN_FAILED = 10;
     case LOGOUT = 11;
+    case RATE_LIMITED = 12;
 }

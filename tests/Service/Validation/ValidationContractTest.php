@@ -11,7 +11,6 @@ use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\UserManagementUpdateRequest;
 use SmolCms\Data\Request\UserSettingsUpdateRequest;
-use SmolCms\Service\Validation\Attribute\ValidateEmail;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 use SmolCms\Service\Validation\Attribute\ValidateStringSizeBytes;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -46,12 +45,9 @@ final class ValidationContractTest extends SimpleTestCase
         $managementLoginName = $this->getStringSizeLimits(UserManagementUpdateRequest::class, 'loginName');
         self::assertSame($limits['loginNameMax'], $managementLoginName['maxLength']);
 
-        $email = $this->getStringSizeLimits(RegisterRequest::class, 'email');
-        self::assertSame($limits['emailMax'], $email['maxLength']);
-        self::assertCount(
-            1,
-            (new ReflectionProperty(RegisterRequest::class, 'email'))->getAttributes(ValidateEmail::class),
-            'RegisterRequest::$email must retain the backend email rule',
+        self::assertFalse(
+            property_exists(RegisterRequest::class, 'email'),
+            'RegisterRequest must not collect a validated-but-discarded email field',
         );
 
         foreach ([

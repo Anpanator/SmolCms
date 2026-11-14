@@ -110,6 +110,91 @@ namespace SmolCms\Test\Service\Factory {
             self::assertSame($url, $request->url);
         }
 
+        public function testBuildRequestFromGlobals_rejectsHostOutsideTheAllowlist(): void
+        {
+            $this->requestFactory->setAllowedHosts(['allowed.example']);
+            $this->setRequestGlobals();
+            $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+            $this->expectException(BadRequestException::class);
+            $this->expectExceptionMessage('Host is not allowed.');
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_acceptsBareHostForAnyPort(): void
+        {
+            $this->requestFactory->setAllowedHosts(['example.com']);
+            $this->setRequestGlobals();
+            $_SERVER['HTTP_HOST'] = 'example.com:8443';
+            $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($url, $request->url);
+        }
+
+        public function testBuildRequestFromGlobals_acceptsAllowedHostWithMatchingPort(): void
+        {
+            $this->requestFactory->setAllowedHosts(['example.com:8443']);
+            $this->setRequestGlobals();
+            $_SERVER['HTTP_HOST'] = 'example.com:8443';
+            $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($url, $request->url);
+        }
+
+        public function testBuildRequestFromGlobals_rejectsAllowedHostWithAnotherPort(): void
+        {
+            $this->requestFactory->setAllowedHosts(['example.com:8443']);
+            $this->setRequestGlobals();
+            $_SERVER['HTTP_HOST'] = 'example.com:8080';
+            $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+            $this->expectException(BadRequestException::class);
+            $this->expectExceptionMessage('Host is not allowed.');
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_matchesTheDefaultPortForTheScheme(): void
+        {
+            $this->requestFactory->setAllowedHosts(['example.com:443']);
+            $this->setRequestGlobals(https: 'on');
+            $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($url, $request->url);
+        }
+
+        public function testBuildRequestFromGlobals_rejectsMalformedHostHeader(): void
+        {
+            $this->requestFactory->setAllowedHosts(['example.com']);
+            $this->setRequestGlobals();
+            $_SERVER['HTTP_HOST'] = 'evil.example@example.com';
+            $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+            $this->expectException(BadRequestException::class);
+            $this->expectExceptionMessage('Invalid Host header.');
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_skipsHostValidationWhenAllowlistIsEmpty(): void
+        {
+            $this->requestFactory->setAllowedHosts([]);
+            $this->setRequestGlobals();
+            $_SERVER['HTTP_HOST'] = 'unknown.example:9000';
+            $url = $this->expectUrl('http://unknown.example:9000/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($url, $request->url);
+        }
+
         public function testBuildRequestFromGlobals_mapsQueryPostHeadersAndFiles(): void
         {
             $getParams = ['page' => '2', 'filter' => 'recent'];

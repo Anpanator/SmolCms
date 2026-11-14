@@ -7,6 +7,40 @@
  */
 import {HttpContentType, HttpHeader} from './httpConstants.js';
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * The synchronizer token is stored here instead of importing session.js, which
+ * imports this module. session.js keeps this value in sync with GET /api/session.
+ *
+ * @type {string|null}
+ */
+let csrfToken = null;
+
+/**
+ * Sets the token attached to unsafe requests. Pass null (or an empty value) to
+ * stop sending a token, for example for an anonymous session.
+ *
+ * @param {string|null|undefined} token
+ */
+export function setCsrfToken(token) {
+    csrfToken = typeof token === 'string' && token !== '' ? token : null;
+}
+
+/**
+ * @param {string} method
+ * @param {Record<string, string>} headers
+ * @returns {Record<string, string>}
+ */
+function addCsrfHeader(method, headers) {
+    if (csrfToken !== null
+        && !SAFE_METHODS.has(String(method).toUpperCase())
+        && !(HttpHeader.X_CSRF_TOKEN in headers)) {
+        headers[HttpHeader.X_CSRF_TOKEN] = csrfToken;
+    }
+    return headers;
+}
+
 export class ApiError extends Error {
     /**
      * @param {number} status HTTP status code, 0 for network failures
@@ -49,7 +83,7 @@ function networkError() {
  */
 export async function request(url, { method = 'GET', body = null, headers = {} } = {}) {
     let payload = null;
-    const requestHeaders = { ...headers };
+    const requestHeaders = addCsrfHeader(method, { ...headers });
 
     if (body instanceof FormData) {
         payload = body;
@@ -99,6 +133,9 @@ export function postFormWithProgress(url, body, onUploadProgress = () => {
         try {
             const xhr = new XMLHttpRequest();
             xhr.open('POST', url);
+            if (csrfToken !== null) {
+                xhr.setRequestHeader(HttpHeader.X_CSRF_TOKEN, csrfToken);
+            }
             xhr.upload.addEventListener('progress', onUploadProgress);
             xhr.addEventListener('load', () => {
                 if (xhr.status === 0) {

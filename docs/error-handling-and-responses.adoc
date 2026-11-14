@@ -10,10 +10,10 @@ include `BadRequestException` (`400`), `UserUpdateForbiddenException` (`403`),
 known path with an unsupported method returns `405` with an `Allow` header.
 
 Framework error responses (`400`, `401`, `403`, `404`, `405`, `409`, `415`,
-`500`, `503`) have empty bodies. Stack traces are never written to the response;
-the log entry contains the exception class, message, and trace. Client errors
-(4xx) are logged at informational or warning level and server failures at error
-level. `APP_DEBUG` (default `false`) only controls PHP's low-level
+`429`, `500`, `503`) have empty bodies. Stack traces are never written to the
+response; the log entry contains the exception class, message, and trace. Client
+errors (4xx) are logged at informational or warning level and server failures at
+error level. `APP_DEBUG` (default `false`) only controls PHP's low-level
 `display_errors` setting; it does not add debug data to responses.
 
 The SPA uses status codes for user-facing errors. Validation details and other
@@ -30,9 +30,11 @@ parameters, so validated handlers reject missing required fields with `400`.
 Common success statuses are `200` for `POST /login` and `POST /settings`, and
 `201` for `POST /register` and `POST /upload-image`. `GET /api/session` returns
 a `user` field (`null` or an object with `id`, `displayName`, and
-`accessLevel`) plus a boolean `quickTagsEnabled`. `POST /logout` returns `204`
-with no body. `GET /healthz` returns `200` when a trivial database probe
-succeeds and `503` when it fails.
+`accessLevel`), a boolean `quickTagsEnabled`, and the session's `csrfToken`
+(`null` for anonymous sessions). `POST /logout` returns `204` with no body.
+`GET /healthz` returns `200` when a trivial database probe succeeds and `503`
+when it fails. A rate-limited request returns `429` with a `Retry-After`
+header.
 
 `JsonResponse` JSON-encodes response data and sets the JSON content type. A
 `null` payload leaves the body empty (for example, `204 No Content`); protected

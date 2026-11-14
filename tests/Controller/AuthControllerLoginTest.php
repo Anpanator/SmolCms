@@ -15,8 +15,10 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
+use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class AuthControllerLoginTest extends SimpleTestCase
@@ -35,6 +37,9 @@ class AuthControllerLoginTest extends SimpleTestCase
     #[Mock(AuditLogService::class)]
     private AuditLogService|MockObject $auditLogService;
 
+    #[Stub(RateLimitService::class)]
+    private RateLimitService|\PHPUnit\Framework\MockObject\Stub $rateLimitService;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -43,6 +48,7 @@ class AuthControllerLoginTest extends SimpleTestCase
             $this->sessionService,
             $this->userService,
             $this->auditLogService,
+            $this->rateLimitService,
         );
     }
 

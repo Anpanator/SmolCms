@@ -9,22 +9,30 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Action\SameOriginPreControllerAction;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class SameOriginPreControllerActionTest extends SimpleTestCase
 {
+    private const string CSRF_TOKEN = 'a-valid-session-csrf-token';
+
     private SameOriginPreControllerAction $action;
+
+    #[Stub(SessionService::class)]
+    private SessionService|\PHPUnit\Framework\MockObject\Stub $sessionService;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->action = new SameOriginPreControllerAction(new CorsService());
+        $this->action = new SameOriginPreControllerAction(new CorsService(), $this->sessionService);
     }
 
     public function testAppliesOnlyToStateChangingMethods(): void
@@ -65,13 +73,96 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
     }
 
-    public function testProcessAllowsSameOriginAndRequestsWithoutBrowserSignals(): void
+    public function testProcessRejectsDifferentSchemeOrPort(): void
+    {
+        foreach ([
+            'http://localhost',
+            'https://localhost:8443',
+        ] as $origin) {
+            $response = $this->processRequest([HttpHeader::ORIGIN->value => $origin]);
+            self::assertNotNull($response, "$origin must not match the request origin");
+            self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        }
+    }
+
+    public function testProcessRejectsCrossOriginRefererWhenOriginIsAbsent(): void
+    {
+        $response = $this->processRequest([HttpHeader::REFERER->value => 'https://evil.example/form']);
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    public function testProcessAllowsSameOriginAndAnonymousRequestsWithoutBrowserSignals(): void
     {
         self::assertNull($this->processRequest([
             HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
             HttpHeader::ORIGIN->value => 'https://LOCALHOST',
         ]));
         self::assertNull($this->processRequest([]));
+    }
+
+    public function testProcessAppliesCsrfToEveryUnsafeMethod(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        foreach ([HttpMethod::POST, HttpMethod::PUT, HttpMethod::PATCH, HttpMethod::DELETE] as $method) {
+            $response = $this->processRequest([], method: $method);
+            self::assertNotNull($response, $method->value . ' must require CSRF protection');
+            self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        }
+    }
+
+    public function testProcessRejectsSessionRequestWithoutFetchMetadataOrToken(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        $response = $this->processRequest([]);
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    public function testProcessRejectsSessionRequestWithOnlyARefererAndNoToken(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        $response = $this->processRequest([HttpHeader::REFERER->value => 'https://localhost/page']);
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    public function testProcessAllowsSessionRequestWithAValidTokenWhenFetchMetadataIsAbsent(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        self::assertNull($this->processRequest([
+            HttpHeader::X_CSRF_TOKEN->value => self::CSRF_TOKEN,
+        ]));
+    }
+
+    public function testProcessRejectsAnInvalidTokenEvenWithSameOriginFetchMetadata(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        $response = $this->processRequest([
+            HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+            HttpHeader::X_CSRF_TOKEN->value => 'not-the-session-token',
+        ]);
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    public function testProcessAllowsAValidTokenWithSameOriginFetchMetadata(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        self::assertNull($this->processRequest([
+            HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
+            HttpHeader::X_CSRF_TOKEN->value => self::CSRF_TOKEN,
+        ]));
     }
 
     public function testProcessDoesNotApplyToSafeMethods(): void
@@ -84,6 +175,15 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         $handlerArguments = [];
 
         self::assertNull($this->action->process($request, new \stdClass(), 'handler', $handlerArguments));
+    }
+
+    public function testProcessAllowsApiKeyRequestWithoutBrowserSignals(): void
+    {
+        self::assertNull($this->processRequest(
+            [HttpHeader::AUTHORIZATION->value => 'Bearer ' . str_repeat('a', 64)],
+            new SameOriginPreControllerActionTest_CorsController(),
+            'upload',
+        ));
     }
 
     public function testProcessAllowsCrossOriginApiKeyRequestForCorsEnabledHandler(): void
@@ -137,6 +237,27 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
     }
 
+    public function testProcessRejectsBearerRequestForHandlerThatDoesNotAcceptApiKeys(): void
+    {
+        $this->expectAuthenticatedSession();
+
+        $response = $this->processRequest(
+            [HttpHeader::AUTHORIZATION->value => 'Bearer ' . str_repeat('a', 64)],
+            new \stdClass(),
+        );
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    private function expectAuthenticatedSession(): void
+    {
+        $this->sessionService->method('getUserData')
+            ->willReturn(new SessionUserData(1, 'Session User', AccessLevel::NOVICE));
+        $this->sessionService->method('getCsrfToken')
+            ->willReturn(self::CSRF_TOKEN);
+    }
+
     /** @return array<string, string> */
     private function crossOriginApiKeyHeaders(): array
     {
@@ -151,11 +272,12 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         array $headers,
         ?object $controller = null,
         string $handler = 'handler',
+        HttpMethod $method = HttpMethod::POST,
     ): ?Response
     {
         $request = new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
-            method: HttpMethod::POST,
+            method: $method,
             headers: $headers,
         );
         $handlerArguments = [];

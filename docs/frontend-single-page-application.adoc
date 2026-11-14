@@ -67,7 +67,8 @@ the session, and reset on login. Pending quick-tag actions use `aria-disabled`
 rather than native disabling, so the toggle and tag buttons keep focus and
 image-view hotkeys remain usable. `GET /api/tags/quick` supplies the lists,
 `POST /api/session/quick-tags` changes the setting, and `GET /api/session`
-includes `quickTagsEnabled`.
+includes `quickTagsEnabled` and, for authenticated users, the `csrfToken`
+that `api.js` attaches to unsafe requests.
 
 Home, image, and Tagme gallery pages use a wider content area. Image and Tagme
 pages add a third column only while Quick tags are enabled; otherwise the main

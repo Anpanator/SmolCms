@@ -29,4 +29,31 @@ class AppConfigTest extends SimpleTestCase
         self::assertStringNotContainsString('display_errors', $serviceSource);
         self::assertStringContainsString('return new Response($status);', $serviceSource);
     }
+
+    public function testAbuseProtectionConfigurationDefaultsAreSafe(): void
+    {
+        self::assertTrue(defined('ALLOWED_HOSTS'));
+        self::assertSame([], ALLOWED_HOSTS, 'Host validation stays opt-in for existing deployments');
+
+        foreach ([
+            RATE_LIMIT_WINDOW_SECONDS,
+            RATE_LIMIT_LOGIN_MAX_FAILURES,
+            RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
+            RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+            RATE_LIMIT_REGISTER_WINDOW_SECONDS,
+            RATE_LIMIT_REGISTER_MAX_ATTEMPTS,
+            RATE_LIMIT_REGISTER_COOLDOWN_SECONDS,
+            RATE_LIMIT_UPLOAD_MAX_ATTEMPTS,
+            RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS,
+            RATE_LIMIT_API_KEY_MAX_ATTEMPTS,
+            RATE_LIMIT_API_KEY_COOLDOWN_SECONDS,
+        ] as $value) {
+            self::assertGreaterThan(0, $value);
+        }
+
+        self::assertGreaterThanOrEqual(
+            RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
+            RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+        );
+    }
 }

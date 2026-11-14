@@ -9,6 +9,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
+use ValueError;
 
 final readonly class CorsService
 {
@@ -32,12 +33,33 @@ final readonly class CorsService
         }
 
         $origin = self::getHeader($request, HttpHeader::ORIGIN->value);
-        if ($origin === null) {
+        if ($origin !== null) {
+            return !$this->matchesRequestOrigin($request, $origin);
+        }
+
+        // Sec-Fetch-Site: same-origin is authoritative when no Origin is sent.
+        if ($fetchSite !== null) {
             return false;
         }
 
-        $originHost = parse_url(trim($origin), PHP_URL_HOST);
-        return !is_string($originHost) || strcasecmp($originHost, $request->url->host) !== 0;
+        // Older browsers and non-browser agents may omit Origin on POST but send
+        // a Referer. Fall back to it rather than treating the request as unknown.
+        $referer = self::getHeader($request, HttpHeader::REFERER->value);
+        if ($referer !== null) {
+            return !$this->matchesRequestOrigin($request, $referer);
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the request carries the browser Origin/Sec-Fetch-Site signals.
+     * The CSRF guard uses this to decide when a synchronizer token is required.
+     */
+    public function hasFetchMetadata(Request $request): bool
+    {
+        return self::getHeader($request, HttpHeader::ORIGIN->value) !== null
+            || self::getHeader($request, HttpHeader::SEC_FETCH_SITE->value) !== null;
     }
 
     public function isCorsEnabled(object $controller, string $handler): bool
@@ -97,7 +119,7 @@ final readonly class CorsService
         return isset($_COOKIE[SessionService::SESSION_NAME]);
     }
 
-    private static function getHeader(Request $request, string $headerName): ?string
+    public static function getHeader(Request $request, string $headerName): ?string
     {
         foreach ($request->headers as $name => $value) {
             if (is_string($name) && strcasecmp($name, $headerName) === 0) {
@@ -105,5 +127,52 @@ final readonly class CorsService
             }
         }
         return null;
+    }
+
+    /**
+     * Compares scheme, host, and port rather than the host alone. SameSite
+     * cookies ignore scheme and port, so both must be part of the origin check.
+     */
+    private function matchesRequestOrigin(Request $request, string $origin): bool
+    {
+        $origin = trim($origin);
+        if ($origin === '') {
+            return false;
+        }
+
+        try {
+            $originParts = parse_url($origin);
+        } catch (ValueError) {
+            return false;
+        }
+        if ($originParts === false
+            || !isset($originParts['scheme'], $originParts['host'])
+            || isset($originParts['user'])
+            || isset($originParts['pass'])) {
+            return false;
+        }
+
+        $originScheme = strtolower($originParts['scheme']);
+        $requestScheme = strtolower($request->url->protocol);
+        if ($originScheme !== $requestScheme
+            || strcasecmp($originParts['host'], $request->url->host) !== 0) {
+            return false;
+        }
+
+        return $this->normalizePort($originParts['port'] ?? null, $originScheme)
+            === $this->normalizePort($request->url->port, $requestScheme);
+    }
+
+    private function normalizePort(?int $port, string $scheme): ?int
+    {
+        if ($port !== null) {
+            return $port;
+        }
+
+        return match ($scheme) {
+            'http' => 80,
+            'https' => 443,
+            default => null,
+        };
     }
 }

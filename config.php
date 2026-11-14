@@ -42,6 +42,27 @@ ConfigLoader::defineIfUndefined('SESSION_COOKIE_SECURE', null);
 
 ConfigLoader::defineIfUndefined('MIGRATION_DIR', ROOT_DIR . '/private/sql');
 
+// Accept only these Host header values when the array is non-empty. Entries are
+// hostnames or IP addresses, optionally with a port (`example.com:8443`); an
+// entry without a port matches any port. Leave empty to skip Host validation,
+// for example when a trusted reverse proxy already rejects unknown hosts.
+ConfigLoader::defineIfUndefined('ALLOWED_HOSTS', []);
+
+// Database-backed abuse limits. Windows and cooldowns are in seconds. Login
+// failures block after LOGIN_MAX_FAILURES and double the cooldown per further
+// failure up to the cap. Register/upload/API-key limits count requests.
+ConfigLoader::defineIfUndefined('RATE_LIMIT_WINDOW_SECONDS', 60);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_LOGIN_MAX_FAILURES', 5);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_LOGIN_COOLDOWN_SECONDS', 60);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS', 3600);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_REGISTER_WINDOW_SECONDS', 3600);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_REGISTER_MAX_ATTEMPTS', 5);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_REGISTER_COOLDOWN_SECONDS', 900);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_UPLOAD_MAX_ATTEMPTS', 20);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS', 60);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_API_KEY_MAX_ATTEMPTS', 5);
+ConfigLoader::defineIfUndefined('RATE_LIMIT_API_KEY_COOLDOWN_SECONDS', 60);
+
 ConfigLoader::defineIfUndefined('IMAGE_STORAGE_DIR', ROOT_DIR . '/private/upload/img');
 ConfigLoader::defineIfUndefined('IMAGE_THUMB_DIR', ROOT_DIR . '/public/img/thumb');
 ConfigLoader::defineIfUndefined('IMAGE_SAMPLE_DIR', ROOT_DIR . '/private/img/sample');

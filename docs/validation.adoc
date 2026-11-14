@@ -25,3 +25,6 @@ The backend validates mapped `ValidatedRequest` objects. The browser mirrors
 field rules in `public/js/validation.js` for faster feedback; it measures
 Unicode code points and keeps email checks aligned, but server validation is
 authoritative. Custom property rules implement `PropertyValidationAttribute`.
+Registration no longer collects an email address: the shared email validator
+remains available and contract-tested, but only fields the application persists
+belong in the request object.
