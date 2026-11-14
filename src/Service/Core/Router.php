@@ -14,6 +14,9 @@ class Router
 {
     private const TRAILING_URL_CHARS_TO_REMOVE = ' /';
 
+    /** @var array<string, array<int, string>> */
+    private array $routePartsByPath = [];
+
     /**
      * Router constructor.
      * @param RoutingConfiguration $routingConfiguration
@@ -27,7 +30,7 @@ class Router
         if (!$url->path) {
             return null;
         }
-        $actualUrlParts = explode('/', rtrim($url->path, self::TRAILING_URL_CHARS_TO_REMOVE));
+        $actualUrlParts = $this->splitPath($url->path);
         if (!$actualUrlParts) {
             return null;
         }
@@ -38,7 +41,7 @@ class Router
                 continue;
             }
 
-            $routeParts = explode('/', rtrim($route->path, self::TRAILING_URL_CHARS_TO_REMOVE));
+            $routeParts = $this->splitPath($route->path);
             if (!$routeParts || $actualUrlPartsCnt !== count($routeParts)) {
                 continue;
             }
@@ -49,6 +52,43 @@ class Router
         }
 
         return null;
+    }
+
+    /**
+     * Returns every HTTP method registered for the URL path, ignoring the method
+     * itself. Used to answer 405 Method Not Allowed with an Allow header.
+     *
+     * @return array<HttpMethod>
+     */
+    public function getAllowedMethods(Url $url): array
+    {
+        if (!$url->path) {
+            return [];
+        }
+        $actualUrlParts = $this->splitPath($url->path);
+        if (!$actualUrlParts) {
+            return [];
+        }
+        $actualUrlPartsCnt = count($actualUrlParts);
+        $methods = [];
+        foreach ($this->routingConfiguration->getRoutes() as $route) {
+            $routeParts = $this->splitPath($route->path);
+            if (!$routeParts || $actualUrlPartsCnt !== count($routeParts)) {
+                continue;
+            }
+            if ($this->urlPartsMatch($actualUrlParts, $routeParts)) {
+                $methods[$route->method->value] = $route->method;
+            }
+        }
+
+        return array_values($methods);
+    }
+
+    /** @return array<int, string> */
+    private function splitPath(string $path): array
+    {
+        return $this->routePartsByPath[$path]
+            ??= explode('/', rtrim($path, self::TRAILING_URL_CHARS_TO_REMOVE));
     }
 
     /**

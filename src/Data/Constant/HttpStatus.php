@@ -18,8 +18,11 @@ enum HttpStatus: int
     case UNAUTHORIZED = 401;
     case FORBIDDEN = 403;
     case NOT_FOUND = 404;
+    case METHOD_NOT_ALLOWED = 405;
     case CONFLICT = 409;
     case PAYLOAD_TOO_LARGE = 413;
+    case UNSUPPORTED_MEDIA_TYPE = 415;
 
     case INTERNAL_SERVER_ERROR = 500;
+    case SERVICE_UNAVAILABLE = 503;
 }

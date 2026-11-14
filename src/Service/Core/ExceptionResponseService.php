@@ -8,8 +8,7 @@ namespace SmolCms\Service\Core;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Response\Response;
-use SmolCms\Exception\BadRequestException;
-use SmolCms\Exception\DuplicateImageException;
+use SmolCms\Exception\HttpException;
 use Throwable;
 
 class ExceptionResponseService
@@ -20,34 +19,29 @@ class ExceptionResponseService
 
     public function createResponseFromException(Throwable $e): Response
     {
-        $status = match (true) {
-            $e instanceof BadRequestException => HttpStatus::BAD_REQUEST,
-            $e instanceof DuplicateImageException => HttpStatus::CONFLICT,
-            default => HttpStatus::INTERNAL_SERVER_ERROR,
-        };
+        $status = $e instanceof HttpException
+            ? $e->getStatus()
+            : HttpStatus::INTERNAL_SERVER_ERROR;
 
-        $level = match ($status) {
-            HttpStatus::INTERNAL_SERVER_ERROR => LogLevel::ERROR,
+        $level = match (true) {
+            $status->value >= 500 => LogLevel::ERROR,
+            $status === HttpStatus::NOT_FOUND,
+            $status === HttpStatus::METHOD_NOT_ALLOWED => LogLevel::WARNING,
             default => LogLevel::INFO,
         };
-        $this->loggingService->log($level, $e->getMessage());
+        $this->loggingService->log($level, $this->formatLogMessage($e));
 
-        return new Response(
-            status: $status,
-            content: $this->getStackTraceIfDisplayErrorsEnabled($e),
-        );
+        // Framework error responses never expose exception messages or traces.
+        return new Response($status);
     }
 
-    private function getStackTraceIfDisplayErrorsEnabled(Throwable $e): ?string
+    private function formatLogMessage(Throwable $e): string
     {
-        $displayErrors = ini_get('display_errors');
-        if ($displayErrors === false) {
-            return null;
-        }
-
-        $isEnabled = filter_var($displayErrors, FILTER_VALIDATE_BOOLEAN)
-            || in_array(strtolower($displayErrors), ['stdout', 'stderr'], true);
-
-        return $isEnabled ? $e->getTraceAsString() : null;
+        return sprintf(
+            '%s: %s' . PHP_EOL . 'Trace: %s',
+            $e::class,
+            $e->getMessage(),
+            $e->getTraceAsString(),
+        );
     }
 }

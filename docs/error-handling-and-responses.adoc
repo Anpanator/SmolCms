@@ -1,26 +1,38 @@
 [#_error_handling_and_responses]
 == Error handling and responses
 
-An unmatched route returns `404`. `BadRequestException` becomes `400`,
-`DuplicateImageException` becomes `409`, and other exceptions from the
-pre-controller chain or controller become `500`. These framework responses
-(`400`, `401`, `403`, `404`, `409`, and `500`) have empty bodies by default;
-PHP's `display_errors` setting can expose an exception stack trace.
+A matched route runs the pre-controller chain and controller. Exceptions that
+implement `HttpException` carry their own `HttpStatus` and are mapped by
+`ExceptionResponseService`; other exceptions become `500`. Current mappings
+include `BadRequestException` (`400`), `UserUpdateForbiddenException` (`403`),
+`FileAccessException` (`404`), and `DuplicateImageException` /
+`TagmeRemovalBlockedException` (`409`). Unmatched paths return `404`, while a
+known path with an unsupported method returns `405` with an `Allow` header.
 
-Exceptions are logged: bad requests and duplicate images at informational
-level and other failures as errors. Validation details are retained in the log,
-not returned as an API message. The SPA uses status codes for user-facing
-errors.
+Framework error responses (`400`, `401`, `403`, `404`, `405`, `409`, `415`,
+`500`, `503`) have empty bodies. Stack traces are never written to the response;
+the log entry contains the exception class, message, and trace. Client errors
+(4xx) are logged at informational or warning level and server failures at error
+level. `APP_DEBUG` (default `false`) only controls PHP's low-level
+`display_errors` setting; it does not add debug data to responses.
+
+The SPA uses status codes for user-facing errors. Validation details and other
+diagnostics stay in the log. Every log line carries a per-request
+`request_id=<hex>` correlation value (or `request_id=-` for CLI work), so an
+error entry can be matched to the surrounding request log lines.
 
 For `application/json` requests, `RequestFactory` decodes `php://input` into
-POST parameters. Malformed or non-array JSON yields no mapped POST parameters;
-validated handlers reject missing required fields with `400`.
+POST parameters and records the media type on the `Request`. API routes reject
+a non-JSON body with `415 Unsupported Media Type`; multipart uploads and empty
+bodies are not affected. Malformed or non-array JSON yields no mapped POST
+parameters, so validated handlers reject missing required fields with `400`.
 
 Common success statuses are `200` for `POST /login` and `POST /settings`, and
 `201` for `POST /register` and `POST /upload-image`. `GET /api/session` returns
 a `user` field (`null` or an object with `id`, `displayName`, and
 `accessLevel`) plus a boolean `quickTagsEnabled`. `POST /logout` returns `204`
-with no body.
+with no body. `GET /healthz` returns `200` when a trivial database probe
+succeeds and `503` when it fails.
 
 `JsonResponse` JSON-encodes response data and sets the JSON content type. A
 `null` payload leaves the body empty (for example, `204 No Content`); protected

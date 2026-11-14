@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core;
 
+use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\LoggingMode;
 use SmolCms\Data\Constant\LogLevel;
+use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -14,6 +16,7 @@ class LoggingServiceTest extends SimpleTestCase
     private string $infoLogFilePath;
     private string $errorLogFilePath;
     private LoggingService $loggingService;
+    private ContextService $contextService;
 
     protected function setUp(): void
     {
@@ -21,7 +24,12 @@ class LoggingServiceTest extends SimpleTestCase
         $testId = bin2hex(random_bytes(8));
         $this->infoLogFilePath = ROOT_DIR . "/private/init/logging-info-{$testId}.log";
         $this->errorLogFilePath = ROOT_DIR . "/private/init/logging-error-{$testId}.log";
-        $this->loggingService = new LoggingService($this->infoLogFilePath, $this->errorLogFilePath);
+        $this->contextService = new ContextService();
+        $this->loggingService = new LoggingService(
+            $this->infoLogFilePath,
+            $this->errorLogFilePath,
+            $this->contextService,
+        );
     }
 
     protected function tearDown(): void
@@ -46,15 +54,33 @@ class LoggingServiceTest extends SimpleTestCase
         self::assertIsString($infoLog);
         self::assertIsString($errorLog);
         self::assertMatchesRegularExpression(
-            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] Informational message$/m',
+            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=- Informational message$/m',
             $infoLog,
         );
         self::assertMatchesRegularExpression(
-            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[ERROR\] Error message$/m',
+            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[ERROR\] request_id=- Error message$/m',
             $errorLog,
         );
         self::assertStringEndsWith(PHP_EOL, $infoLog);
         self::assertStringEndsWith(PHP_EOL, $errorLog);
+    }
+
+    public function testLog_StampsEveryLineWithTheRequestCorrelationId(): void
+    {
+        $this->contextService->setContext(ContextKey::REQUEST_ID, 'request-abc-123');
+
+        $this->loggingService->log(LogLevel::INFO, "first line\nsecond line");
+
+        $infoLog = file_get_contents($this->infoLogFilePath);
+        self::assertIsString($infoLog);
+        self::assertMatchesRegularExpression(
+            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=request-abc-123 first line$/m',
+            $infoLog,
+        );
+        self::assertMatchesRegularExpression(
+            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=request-abc-123 second line$/m',
+            $infoLog,
+        );
     }
 
     public function testLog_UsesTheSelectedPhpErrorLogMode(): void
@@ -77,7 +103,7 @@ class LoggingServiceTest extends SimpleTestCase
 
             $infoLog = file_get_contents($this->infoLogFilePath);
             self::assertIsString($infoLog);
-            self::assertStringContainsString('[INFO] System mode message', $infoLog);
+            self::assertStringContainsString('[INFO] request_id=- System mode message', $infoLog);
         } finally {
             self::assertNotFalse(ini_set('error_log', $originalErrorLog));
         }
@@ -98,7 +124,7 @@ class LoggingServiceTest extends SimpleTestCase
         self::assertSame(LoggingMode::SAPI->value, $emitted['mode']);
         self::assertNull($emitted['destination']);
         self::assertMatchesRegularExpression(
-            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] SAPI mode message$/',
+            '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=- SAPI mode message$/',
             $emitted['message'],
         );
         self::assertStringEndsWith(PHP_EOL, $emitted['message']);

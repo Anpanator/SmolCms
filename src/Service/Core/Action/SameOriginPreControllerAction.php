@@ -20,7 +20,7 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
 
     public function process(Request $request, object $controller, string $handler, array &$handlerArguments): ?Response
     {
-        if (!in_array($request->method, [HttpMethod::POST, HttpMethod::PUT, HttpMethod::DELETE], true)) {
+        if (!in_array($request->method, [HttpMethod::POST, HttpMethod::PUT, HttpMethod::PATCH, HttpMethod::DELETE], true)) {
             return null;
         }
 

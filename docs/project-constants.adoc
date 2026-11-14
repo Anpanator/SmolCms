@@ -2,9 +2,11 @@
 
 `constants.php` defines `ROOT_DIR` and `PHP_TEMP_DIR` (PHP's current system
 temporary directory). `config.php` groups the filesystem allowlists and the
-migration, image-storage, processing-lock, and application-log path settings.
-Use it as the source for these configured paths rather than copying path
-literals into deployment notes or code.
+migration, image-storage, processing-lock, application-log, and `APP_DEBUG`
+settings. `APP_DEBUG` defaults to `false`; the entry point uses it to decide
+whether PHP's `display_errors` is enabled, but HTTP error responses never
+include stack traces. Use this file as the source for these configured paths
+rather than copying path literals into deployment notes or code.
 
 Change these settings when moving application data, narrowing filesystem
 access, relocating PHP's upload temporary directory, or choosing a different

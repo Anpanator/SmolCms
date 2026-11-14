@@ -4,14 +4,10 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core;
 
-use ReflectionException;
-use ReflectionMethod;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
-use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\Session\SessionService;
 
 final readonly class CorsService
@@ -20,6 +16,13 @@ final readonly class CorsService
     private const string ALLOWED_HEADERS = 'Authorization, Content-Type';
     private const string MAX_AGE_SECONDS = '86400';
     private const string BEARER_PATTERN = '/^Bearer\s+\S+$/i';
+
+    private HandlerMetadata $handlerMetadata;
+
+    public function __construct(?HandlerMetadata $handlerMetadata = null)
+    {
+        $this->handlerMetadata = $handlerMetadata ?? new HandlerMetadata();
+    }
 
     public function isCrossOrigin(Request $request): bool
     {
@@ -39,13 +42,12 @@ final readonly class CorsService
 
     public function isCorsEnabled(object $controller, string $handler): bool
     {
-        return $this->getHandlerAttribute($controller, $handler, CorsEnabled::class) !== null;
+        return $this->handlerMetadata->isCorsEnabled($controller, $handler);
     }
 
     public function isApiEnabled(object $controller, string $handler): bool
     {
-        $attribute = $this->getHandlerAttribute($controller, $handler, Authenticated::class);
-        return $attribute instanceof Authenticated && $attribute->apiEnabled;
+        return $this->handlerMetadata->isApiEnabled($controller, $handler);
     }
 
     public function isCrossOriginApiKeyRequest(Request $request, object $controller, string $handler): bool
@@ -93,23 +95,6 @@ final readonly class CorsService
         }
 
         return isset($_COOKIE[SessionService::SESSION_NAME]);
-    }
-
-    /**
-     * @template T of object
-     * @param class-string<T> $attributeClass
-     * @return T|null
-     */
-    private function getHandlerAttribute(object $controller, string $handler, string $attributeClass): ?object
-    {
-        try {
-            $method = new ReflectionMethod($controller, $handler);
-        } catch (ReflectionException) {
-            return null;
-        }
-
-        $attributes = $method->getAttributes($attributeClass);
-        return $attributes === [] ? null : $attributes[0]->newInstance();
     }
 
     private static function getHeader(Request $request, string $headerName): ?string

@@ -40,6 +40,23 @@ class TagApiControllerTest extends FunctionalTestCase
     #[Autowire]
     private PDO $pdo;
 
+    public function testNonJsonBodyOnApiRouteIsRejectedAsUnsupportedMediaType(): void
+    {
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/tags'),
+            method: HttpMethod::POST,
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => 'text/plain',
+            ],
+            postParams: ['name' => 'text-plain-should-not-create'],
+            contentType: 'text/plain',
+            bodyPresent: true,
+        ));
+
+        self::assertSame(HttpStatus::UNSUPPORTED_MEDIA_TYPE, $response->getStatus());
+        self::assertNull($response->getContent());
+    }
+
     public function testModerationEndpointsRequireModAccess(): void
     {
         $routes = [

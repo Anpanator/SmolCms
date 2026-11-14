@@ -20,12 +20,12 @@ namespace SmolCms\Test\Service\Factory {
     use SmolCms\Data\Constant\HttpContentType;
     use SmolCms\Data\Constant\HttpHeader;
     use SmolCms\Data\Constant\HttpMethod;
+    use SmolCms\Exception\BadRequestException;
     use SmolCms\Service\Core\Session\SessionService;
     use SmolCms\Service\Factory\RequestFactory;
     use SmolCms\Service\Factory\UrlFactory;
     use SmolCms\TestUtils\Attributes\Mock;
     use SmolCms\TestUtils\SimpleTestCase;
-    use ValueError;
 
     final class RequestFactoryHeaderShim
     {
@@ -163,13 +163,35 @@ namespace SmolCms\Test\Service\Factory {
             );
         }
 
-        public function testBuildRequestFromGlobals_rejectsUnsupportedHttpMethod(): void
+        public function testBuildRequestFromGlobals_rejectsUnsupportedHttpMethodAsBadRequest(): void
+        {
+            $this->setRequestGlobals(method: 'TRACE');
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $this->expectException(BadRequestException::class);
+            $this->expectExceptionMessage("Unsupported HTTP method 'TRACE'.");
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_mapsPatchMethod(): void
         {
             $this->setRequestGlobals(method: 'PATCH');
             $this->expectUrl('http://example.com/resource?from=uri');
-            $this->expectException(ValueError::class);
 
-            $this->requestFactory->buildRequestFromGlobals();
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame(HttpMethod::PATCH, $request->method);
+        }
+
+        public function testBuildRequestFromGlobals_mapsHeadMethod(): void
+        {
+            $this->setRequestGlobals(method: 'HEAD');
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame(HttpMethod::HEAD, $request->method);
         }
 
         public function testBuildRequestFromGlobals_ignoresPostSuperGlobalForJsonContentType(): void
@@ -245,6 +267,65 @@ namespace SmolCms\Test\Service\Factory {
             $request = $this->requestFactory->buildRequestFromGlobals();
 
             self::assertSame($postParams, $request->postParams);
+            self::assertSame(HttpContentType::FORM_URL_ENCODED->value, $request->contentType);
+            self::assertTrue($request->bodyPresent);
+        }
+
+        public function testBuildRequestFromGlobals_recordsTextPlainBodyWithoutParsingItAsFormData(): void
+        {
+            $_POST = ['name' => 'form-fallback'];
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: ['name' => 'form-fallback'],
+                headers: [HttpHeader::CONTENT_TYPE->value => 'text/plain'],
+            );
+            $this->requestFactory->setBodyReader(
+                static fn(string $stream): string => '{"name":"json-body"}',
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame('text/plain', $request->contentType);
+            self::assertTrue($request->bodyPresent);
+            self::assertFalse($request->isJsonContentType());
+            self::assertSame(['name' => 'form-fallback'], $request->postParams);
+        }
+
+        public function testBuildRequestFromGlobals_treatsEmptyBodyAsAbsent(): void
+        {
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [
+                    HttpHeader::CONTENT_TYPE->value => 'text/plain',
+                    'Content-Length' => '0',
+                ],
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertFalse($request->bodyPresent);
+            self::assertNull($request->postParams);
+        }
+
+        public function testBuildRequestFromGlobals_acceptsVendorJsonMediaType(): void
+        {
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [HttpHeader::CONTENT_TYPE->value => 'application/ld+json; charset=UTF-8'],
+            );
+            $this->requestFactory->setBodyReader(
+                static fn(string $stream): string => '{"name":"Ada"}',
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame(['name' => 'Ada'], $request->postParams);
+            self::assertTrue($request->isJsonContentType());
         }
 
         private function setRequestGlobals(

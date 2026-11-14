@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace SmolCms\Service\Core;
 
 
+use SmolCms\Data\Constant\ContextKey;
+use SmolCms\Data\Constant\HttpHeader;
+use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
@@ -25,6 +28,7 @@ readonly class ApplicationCore
         private ExceptionResponseService  $exceptionResponseService,
         private CliCommandHandler         $cliCommandHandler,
         private CorsService               $corsService,
+        private ContextService            $contextService,
     )
     {
     }
@@ -44,7 +48,13 @@ readonly class ApplicationCore
 
     public function runCgi(): void
     {
-        $request = $this->requestFactory->buildRequestFromGlobals();
+        $this->ensureRequestId();
+        try {
+            $request = $this->requestFactory->buildRequestFromGlobals();
+        } catch (Throwable $e) {
+            $this->output($this->exceptionResponseService->createResponseFromException($e));
+            return;
+        }
         $response = $this->handleRequest($request);
         $this->output($response);
     }
@@ -56,10 +66,10 @@ readonly class ApplicationCore
 
     private function handleRequest(Request $request): Response
     {
+        $this->setRequestId();
         $route = $this->router->getRouteByUrlAndMethod($request->url, $request->method);
-        $response = null;
         if (!$route) {
-            return $this->generateDefaultResponse();
+            return $this->generateMissingRouteResponse($request);
         }
         $controller = $this->serviceBuilder->getService($route->controller);
         $handlerArguments = $this->pathParamMappingService->getPathParamsByUrlPathAndRoutePattern(
@@ -81,9 +91,39 @@ readonly class ApplicationCore
         return $response;
     }
 
+    private function generateMissingRouteResponse(Request $request): Response
+    {
+        $allowedMethods = $this->router->getAllowedMethods($request->url);
+        if ($allowedMethods === []) {
+            return $this->generateDefaultResponse();
+        }
+
+        $response = new Response(HttpStatus::METHOD_NOT_ALLOWED);
+        $response->addHeader(
+            HttpHeader::ALLOW->value,
+            implode(', ', array_map(
+                static fn(HttpMethod $method): string => $method->value,
+                $allowedMethods,
+            )),
+        );
+        return $response;
+    }
+
     private function generateDefaultResponse(): Response
     {
         return new Response(HttpStatus::NOT_FOUND);
+    }
+
+    private function ensureRequestId(): void
+    {
+        if ($this->contextService->getContext(ContextKey::REQUEST_ID) === null) {
+            $this->setRequestId();
+        }
+    }
+
+    private function setRequestId(): void
+    {
+        $this->contextService->setContext(ContextKey::REQUEST_ID, bin2hex(random_bytes(16)));
     }
 
     private function output(Response $response): void

@@ -40,7 +40,7 @@ class IndexControllerTest extends FunctionalTestCase
     public function testGetAction_ServesHtmlShell(RouteEnum $routeEnum): void
     {
         $request = new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: $routeEnum->value),
+            url: new Url(protocol: 'https', host: 'localhost', path: $routeEnum->path()),
             method: HttpMethod::GET,
         );
 
@@ -54,7 +54,7 @@ class IndexControllerTest extends FunctionalTestCase
     {
         $this->loginUser('shell-route-user', 'Shell Route User');
         $request = new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: $routeEnum->value),
+            url: new Url(protocol: 'https', host: 'localhost', path: $routeEnum->path()),
             method: HttpMethod::GET,
         );
 

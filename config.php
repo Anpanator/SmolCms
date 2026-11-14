@@ -37,3 +37,7 @@ const IMAGE_PROCESSING_LOCK_FILE = ROOT_DIR . '/private/img/processing.lock';
 
 const INFO_LOG_FILE_PATH = ROOT_DIR . '/private/logs/info.log';
 const ERROR_LOG_FILE_PATH = ROOT_DIR . '/private/logs/error.log';
+
+// Explicit application debug flag. Defaults to false so stack traces are never
+// exposed through PHP's display_errors setting.
+const APP_DEBUG = false;

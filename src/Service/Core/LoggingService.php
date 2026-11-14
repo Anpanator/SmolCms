@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Core;
 
 use Closure;
+use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\LoggingMode;
 use SmolCms\Data\Constant\LogLevel;
 
@@ -15,6 +16,7 @@ class LoggingService
     public function __construct(
         private string $infoLogFilePath,
         private string $errorLogFilePath,
+        private ?ContextService $contextService = null,
     )
     {
     }
@@ -31,19 +33,37 @@ class LoggingService
         LoggingMode $mode = LoggingMode::FILE,
     ): void
     {
-        $formattedMessage = sprintf(
-            '[%s] [%s] %s',
-            date('d-M-Y H:i:s T'),
-            strtoupper($level->value),
-            $message,
-            ) . PHP_EOL;
-
+        $formattedMessage = $this->formatMessage($level, $message);
         if ($mode === LoggingMode::FILE) {
             $this->emitErrorLog($formattedMessage, $mode, $this->getLogFilePath($level));
             return;
         }
 
         $this->emitErrorLog($formattedMessage, $mode);
+    }
+
+    private function formatMessage(LogLevel $level, string $message): string
+    {
+        $timestamp = date('d-M-Y H:i:s T');
+        $requestId = $this->getRequestId();
+        $normalizedMessage = str_replace(["\r\n", "\r"], "\n", $message);
+        $formatted = '';
+        foreach (explode("\n", $normalizedMessage) as $line) {
+            $formatted .= sprintf(
+                '[%s] [%s] request_id=%s %s',
+                $timestamp,
+                strtoupper($level->value),
+                $requestId,
+                $line,
+            ) . PHP_EOL;
+        }
+        return $formatted;
+    }
+
+    private function getRequestId(): string
+    {
+        $requestId = $this->contextService?->getContext(ContextKey::REQUEST_ID);
+        return is_string($requestId) && $requestId !== '' ? $requestId : '-';
     }
 
     private function getLogFilePath(LogLevel $level): string

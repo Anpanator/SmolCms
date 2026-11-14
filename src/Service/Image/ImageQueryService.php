@@ -178,7 +178,7 @@ readonly class ImageQueryService
         if ($entity->getSampleFilename() === null) {
             return null;
         }
-        return RouteEnum::API_IMAGE_SAMPLE->value . '?name=' . rawurlencode($entity->getSampleFilename());
+        return RouteEnum::API_IMAGE_SAMPLE->path() . '?name=' . rawurlencode($entity->getSampleFilename());
     }
 
     /**
@@ -190,7 +190,7 @@ readonly class ImageQueryService
         if ($entity->getDownloadFilename() === null) {
             return null;
         }
-        return RouteEnum::API_IMAGE_DOWNLOAD->value . '?name=' . rawurlencode($entity->getDownloadFilename());
+        return RouteEnum::API_IMAGE_DOWNLOAD->path() . '?name=' . rawurlencode($entity->getDownloadFilename());
     }
 
     private function buildStaticThumbUrl(?string $thumbFilename): ?string

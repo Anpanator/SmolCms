@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace SmolCms\Exception;
 
 use RuntimeException;
+use SmolCms\Data\Constant\HttpStatus;
 
-final class TagmeRemovalBlockedException extends RuntimeException
+final class TagmeRemovalBlockedException extends RuntimeException implements HttpException
 {
+    public function getStatus(): HttpStatus
+    {
+        return HttpStatus::CONFLICT;
+    }
 }

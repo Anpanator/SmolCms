@@ -4,12 +4,18 @@ import {RoutePath, userProfileHref} from '../../public/js/routes.js';
 export function testRoutePathsMirrorTheBackendEnum() {
     assertDeepEqual(RoutePath, {
         START_PAGE: '/',
+        HEALTHZ: '/healthz',
         LOGIN: '/login',
+        LOGIN_POST: '/login',
         LOGOUT: '/logout',
         REGISTER: '/register',
+        REGISTER_POST: '/register',
         SETTINGS: '/settings',
+        SETTINGS_POST: '/settings',
         USER_PROFILE: '/user',
         UPLOAD_IMAGE: '/upload-image',
+        UPLOAD_IMAGE_POST: '/upload-image',
+        UPLOAD_IMAGE_OPTIONS: '/upload-image',
         IMAGE_DISPLAY: '/image',
         IMAGE_REVIEW: '/review',
         TAGS_PAGE: '/tags',
@@ -19,12 +25,16 @@ export function testRoutePathsMirrorTheBackendEnum() {
         USER_MANAGEMENT: '/users',
         AUDIT_LOG: '/audit-log',
         API_SESSION: '/api/session',
+        API_SESSION_QUICK_TAGS: '/api/session/quick-tags',
         API_IMAGES: '/api/images',
         API_IMAGE_DETAIL: '/api/image/detail',
         API_IMAGE_NEIGHBOR: '/api/image/neighbor',
         API_TAGS: '/api/tags',
+        API_TAGS_POST: '/api/tags',
+        API_TAGS_QUICK: '/api/tags/quick',
         API_TAG_SUGGEST: '/api/tags/suggest',
         API_TAG_CATEGORIES: '/api/tag-categories',
+        API_TAG_CATEGORIES_POST: '/api/tag-categories',
         API_TAG_DELETE: '/api/tags/delete',
         API_IMAGE_SAMPLE: '/api/image/sample',
         API_IMAGE_DOWNLOAD: '/api/image/download',
@@ -47,16 +57,18 @@ export function testRoutePathsMirrorTheBackendEnum() {
         API_USERS_UPDATE: '/api/users/update',
         API_PROFILE: '/api/profile',
         API_PROFILE_API_KEY: '/api/profile/api-key',
+        API_PROFILE_API_KEY_POST: '/api/profile/api-key',
+        API_PROFILE_API_KEY_DELETE: '/api/profile/api-key',
         API_USER_PROFILE: '/api/user/profile',
         API_TAGME_RANDOM: '/api/tagme/random',
     });
 }
 
-export function testRoutePathsAreImmutableAndUnique() {
+export function testRoutePathsAreImmutableAndWellFormed() {
     assertTrue(Object.isFrozen(RoutePath));
     const paths = Object.values(RoutePath);
     assertTrue(paths.every((path) => typeof path === 'string' && path.startsWith('/')));
-    assertEqualUnique(paths);
+    assertEqual(Object.keys(RoutePath).length, paths.length);
 }
 
 export function testUserProfileHrefRequiresPositiveSafeInteger() {
@@ -65,11 +77,5 @@ export function testUserProfileHrefRequiresPositiveSafeInteger() {
 
     for (const invalidId of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
         assertEqual(userProfileHref(invalidId), null, `${String(invalidId)} should not form a profile URL`);
-    }
-}
-
-function assertEqualUnique(values) {
-    if (new Set(values).size !== values.length) {
-        throw new Error('route paths should be unique');
     }
 }

@@ -70,4 +70,4 @@ search, create-tag, and create-category tools on the right.
 
 Client-page deep links work on reload because their `GET` routes return the
 same HTML shell. API errors are handled by status code; exception bodies are
-normally empty, although development PHP settings may include a stack trace.
+always empty and diagnostics stay in the server log.

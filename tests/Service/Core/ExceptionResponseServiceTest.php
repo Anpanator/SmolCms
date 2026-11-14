@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\DuplicateImageException;
+use SmolCms\Exception\FileAccessException;
+use SmolCms\Exception\HttpException;
+use SmolCms\Exception\TagmeRemovalBlockedException;
+use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\ExceptionResponseService;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\SimpleTestCase;
+use Throwable;
 
 class ExceptionResponseServiceTest extends SimpleTestCase
 {
@@ -28,77 +34,80 @@ class ExceptionResponseServiceTest extends SimpleTestCase
         $this->exceptionResponseService = new ExceptionResponseService($this->loggingService);
     }
 
-    public function testCreateResponseFromException_LogsInternalServerErrorAtErrorLevel(): void
+    public static function httpExceptionProvider(): array
+    {
+        return [
+            'bad request' => [new BadRequestException('Invalid request'), HttpStatus::BAD_REQUEST, LogLevel::INFO],
+            'forbidden' => [
+                new UserUpdateForbiddenException('Forbidden update'),
+                HttpStatus::FORBIDDEN,
+                LogLevel::INFO,
+            ],
+            'not found' => [new FileAccessException('File missing'), HttpStatus::NOT_FOUND, LogLevel::WARNING],
+            'conflict' => [new DuplicateImageException('Duplicate image'), HttpStatus::CONFLICT, LogLevel::INFO],
+            'tagme blocked' => [
+                new TagmeRemovalBlockedException('Tagme removal blocked'),
+                HttpStatus::CONFLICT,
+                LogLevel::INFO,
+            ],
+        ];
+    }
+
+    #[DataProvider('httpExceptionProvider')]
+    public function testHttpExceptionsMapToTheirStatusAndLogWithClassAndTrace(
+        HttpException $exception,
+        HttpStatus $expectedStatus,
+        LogLevel $expectedLevel,
+    ): void {
+        self::assertInstanceOf(Throwable::class, $exception);
+        $this->loggingService
+            ->expects(self::once())
+            ->method('log')
+            ->with(
+                $expectedLevel,
+                self::callback(static function (string $message) use ($exception): bool {
+                    return str_contains($message, $exception::class)
+                        && str_contains($message, $exception->getMessage())
+                        && str_contains($message, 'Trace:');
+                }),
+            )
+            ->seal();
+
+        $response = $this->exceptionResponseService->createResponseFromException($exception);
+
+        self::assertSame($expectedStatus, $response->getStatus());
+        self::assertNull($response->getContent());
+    }
+
+    public function testUnknownExceptionLogsErrorAndReturnsInternalServerError(): void
     {
         $exception = new RuntimeException('Unexpected failure');
         $this->loggingService
             ->expects(self::once())
             ->method('log')
-            ->with(LogLevel::ERROR, 'Unexpected failure')
+            ->with(
+                LogLevel::ERROR,
+                self::callback(static function (string $message) use ($exception): bool {
+                    return str_contains($message, RuntimeException::class)
+                        && str_contains($message, 'Unexpected failure')
+                        && str_contains($message, 'Trace:');
+                }),
+            )
             ->seal();
 
         $response = $this->exceptionResponseService->createResponseFromException($exception);
 
         self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
+        self::assertNull($response->getContent());
     }
 
-    public function testCreateResponseFromException_LogsBadRequestAtInfoLevel(): void
-    {
-        $exception = new BadRequestException('Invalid request');
-        $this->loggingService
-            ->expects(self::once())
-            ->method('log')
-            ->with(LogLevel::INFO, 'Invalid request')
-            ->seal();
-
-        $response = $this->exceptionResponseService->createResponseFromException($exception);
-
-        self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
-    }
-
-    public function testCreateResponseFromException_LogsDuplicateImageAsConflict(): void
-    {
-        $exception = new DuplicateImageException('Duplicate image');
-        $this->loggingService
-            ->expects(self::once())
-            ->method('log')
-            ->with(LogLevel::INFO, 'Duplicate image')
-            ->seal();
-
-        $response = $this->exceptionResponseService->createResponseFromException($exception);
-
-        self::assertSame(HttpStatus::CONFLICT, $response->getStatus());
-    }
-
-    public function testCreateResponseFromException_ReturnsStackTraceWhenDisplayErrorsIsEnabled(): void
+    public function testResponseNeverContainsTheTraceEvenWhenDisplayErrorsIsEnabled(): void
     {
         $previousDisplayErrors = ini_set('display_errors', '1');
         $exception = new RuntimeException('Unexpected failure');
         $this->loggingService
             ->expects(self::once())
             ->method('log')
-            ->with(LogLevel::ERROR, 'Unexpected failure')
-            ->seal();
-
-        try {
-            $response = $this->exceptionResponseService->createResponseFromException($exception);
-        } finally {
-            if ($previousDisplayErrors !== false) {
-                ini_set('display_errors', $previousDisplayErrors);
-            }
-        }
-
-        self::assertSame($exception->getTraceAsString(), $response->getContent());
-    }
-
-    public function testCreateResponseFromException_DoesNotReturnStackTraceWhenDisplayErrorsIsDisabled(): void
-    {
-        $previousDisplayErrors = ini_set('display_errors', '0');
-        $exception = new RuntimeException('Unexpected failure');
-        $this->loggingService
-            ->expects(self::once())
-            ->method('log')
-            ->with(LogLevel::ERROR, 'Unexpected failure')
             ->seal();
 
         try {
@@ -110,5 +119,6 @@ class ExceptionResponseServiceTest extends SimpleTestCase
         }
 
         self::assertNull($response->getContent());
+        self::assertStringNotContainsString('Trace:', (string)$response->getContent());
     }
 }

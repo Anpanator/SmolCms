@@ -47,6 +47,14 @@ class FunctionalTestCase extends SimpleTestCase
             }
         }
 
+        // LoggingService writes through error_log(), which only creates the file
+        // on the first entry. Tests that diff log contents need the files to exist.
+        foreach ([INFO_LOG_FILE_PATH, ERROR_LOG_FILE_PATH] as $logFilePath) {
+            if (!is_file($logFilePath)) {
+                touch($logFilePath);
+            }
+        }
+
         self::$serviceConfiguration = new CoreServiceConfiguration();
 
         self::registerTestServices(
