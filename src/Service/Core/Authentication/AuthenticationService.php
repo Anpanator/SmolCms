@@ -16,4 +16,14 @@ readonly class AuthenticationService
     {
         return $this->passwordService->verifyAndRehashIfNeeded($password, $user);
     }
+
+    /**
+     * Performs the same password verification work as a real failed login without a
+     * user record. Call this on the unknown-login-name branch so both paths cost a
+     * bcrypt comparison.
+     */
+    public function authenticateUnknownUser(#[SensitiveParameter] string $password): void
+    {
+        $this->passwordService->verifyDummy($password);
+    }
 }

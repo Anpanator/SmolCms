@@ -18,6 +18,7 @@ readonly class Request
         public ?array     $postParams = null,
         public ?array     $getParams = null,
         public ?array $files = null,
+        public ?string $clientAddress = null,
     )
     {
     }

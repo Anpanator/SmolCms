@@ -26,6 +26,8 @@ readonly class UserManagementUpdateRequest extends ValidatedRequest
         public ?int $accessLevel,
         #[ValidateStringSize(minLength: 1, maxLength: 255)]
         public ?string $loginName = null,
+        #[ValidateAllowList(allowValues: ['active', 'disabled', 'banned'])]
+        public ?string $state = null,
     )
     {
         parent::__construct($rawRequest);

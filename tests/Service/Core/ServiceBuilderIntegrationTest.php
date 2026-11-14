@@ -7,7 +7,9 @@ namespace SmolCms\Test\Service\Core;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Service\Core\ServiceBuilder;
+use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\SetCrossOriginResourcePolicyStartupAction;
+use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class ServiceBuilderIntegrationTest extends SimpleTestCase
@@ -36,5 +38,17 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
             SetCrossOriginResourcePolicyStartupAction::class,
             $serviceBuilder->getService(SetCrossOriginResourcePolicyStartupAction::class),
         );
+    }
+
+    public function testCoreConfigurationRegistersSecurityHeadersAndSessionCookiePolicy(): void
+    {
+        $serviceConfiguration = new CoreServiceConfiguration();
+        $headersService = $serviceConfiguration->getServiceByIdentifier(SetSecurityHeadersStartupAction::class);
+        self::assertNotNull($headersService);
+        self::assertSame([], $headersService->getParameters());
+
+        $sessionService = $serviceConfiguration->getServiceByIdentifier(SessionService::class);
+        self::assertNotNull($sessionService);
+        self::assertSame([SESSION_COOKIE_SECURE], $sessionService->getParameters());
     }
 }

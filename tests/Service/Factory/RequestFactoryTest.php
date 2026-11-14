@@ -131,6 +131,7 @@ namespace SmolCms\Test\Service\Factory {
                 postParams: $postParams,
                 headers: $headers,
                 files: $files,
+                clientAddress: '203.0.113.77',
             );
             $url = $this->expectUrl('https://example.com/resource?from=uri');
 
@@ -142,6 +143,17 @@ namespace SmolCms\Test\Service\Factory {
             self::assertSame($postParams, $request->postParams);
             self::assertSame($getParams, $request->getParams);
             self::assertSame($files, $request->files);
+            self::assertSame('203.0.113.77', $request->clientAddress);
+        }
+
+        public function testBuildRequestFromGlobals_leavesClientAddressNullWithoutRemoteAddress(): void
+        {
+            $this->setRequestGlobals();
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertNull($request->clientAddress);
         }
 
         public function testBuildRequestFromGlobals_mapsAuthorizationWithoutInventingCookieHeader(): void
@@ -254,6 +266,7 @@ namespace SmolCms\Test\Service\Factory {
             array   $postParams = [],
             array   $headers = ['X-Test-Header' => 'test-value'],
             array   $files = [],
+            ?string $clientAddress = null,
         ): void
         {
             $_SERVER = [
@@ -263,6 +276,9 @@ namespace SmolCms\Test\Service\Factory {
             ];
             if ($https !== null) {
                 $_SERVER['HTTPS'] = $https;
+            }
+            if ($clientAddress !== null) {
+                $_SERVER['REMOTE_ADDR'] = $clientAddress;
             }
             $_GET = $getParams;
             $_POST = $postParams;

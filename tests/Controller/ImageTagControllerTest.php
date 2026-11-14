@@ -77,7 +77,7 @@ class ImageTagControllerTest extends FunctionalTestCase
         self::assertNotNull($usage, 'a newly attached tag should be tracked for the active user');
         self::assertSame(1, (int)$usage['usage_count']);
         self::assertNotNull($usage['last_used_at']);
-        $entries = $this->auditLogService->getEntries(1, $loginName)['entries'];
+        $entries = $this->tagAddAuditEntries($loginName);
         self::assertCount(1, $entries);
         self::assertSame(AuditActionType::TAG_ADDED->value, $entries[0]['actionType']);
         self::assertSame("image_id={$image->getId()};tag=$tagName", $entries[0]['context']);
@@ -90,7 +90,7 @@ class ImageTagControllerTest extends FunctionalTestCase
             ['applied' => [$tagName], 'unknown' => []],
             json_decode((string)$reattached->getContent(), true, JSON_THROW_ON_ERROR),
         );
-        self::assertCount(1, $this->auditLogService->getEntries(1, $loginName)['entries']);
+        self::assertCount(1, $this->tagAddAuditEntries($loginName));
         self::assertSame(1, (int)$this->findUserTagUsage($userId, $tagName)['usage_count']);
 
         $this->simulateImageTagsPost('/api/image/tags', [
@@ -274,7 +274,13 @@ class ImageTagControllerTest extends FunctionalTestCase
         self::assertSame($usageBeforeRemoval['last_used_at'], $usageAfterRemoval['last_used_at']);
 
         $entries = $this->auditLogService->getEntries(1, $loginName)['entries'];
-        self::assertCount(2, $entries);
+        self::assertCount(2, array_filter(
+            $entries,
+            static fn(array $entry): bool => in_array($entry['actionType'], [
+                AuditActionType::TAG_ADDED->value,
+                AuditActionType::TAG_REMOVED->value,
+            ], true),
+        ));
         $removedEntry = array_values(array_filter(
             $entries,
             static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_REMOVED->value,
@@ -334,6 +340,15 @@ class ImageTagControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NO_CONTENT, $allowed->getStatus());
         self::assertSame(10, $this->tagService->countTagsForImage($allowedImage->getId()));
         self::assertNull($this->findUserTagUsage($userId, 'tagme'));
+    }
+
+    /** @return list<array{actionType: int, context: string}> */
+    private function tagAddAuditEntries(string $loginName): array
+    {
+        return array_values(array_filter(
+            $this->auditLogService->getEntries(1, $loginName)['entries'],
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_ADDED->value,
+        ));
     }
 
     /** @return array{usage_count: int|string, last_used_at: string|null}|null */

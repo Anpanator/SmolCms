@@ -24,10 +24,12 @@ use SmolCms\Service\Core\CliCommand\ProcessImagesExecutor;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\Core\Startup\SetCrossOriginResourcePolicyStartupAction;
+use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\ImageEntityService;
@@ -85,6 +87,15 @@ class CoreServiceConfiguration
                 identifier: SetCrossOriginResourcePolicyStartupAction::class,
             ),
             new Service(
+                identifier: SetSecurityHeadersStartupAction::class,
+            ),
+            new Service(
+                identifier: SessionService::class,
+                parameters: [
+                    SESSION_COOKIE_SECURE,
+                ]
+            ),
+            new Service(
                 identifier: FileSystemAccessService::class,
                 parameters: [
                     ...FS_APP_LEVEL_WHITELIST
@@ -104,6 +115,7 @@ class CoreServiceConfiguration
                     RegisterSessionHandlerStartupAction::class,
                     ResumeSessionStartupAction::class,
                     SetCrossOriginResourcePolicyStartupAction::class,
+                    SetSecurityHeadersStartupAction::class,
                 ]
             ),
             new Service(

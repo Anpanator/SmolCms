@@ -39,6 +39,7 @@ class RequestFactory
         $urlString = $this->getRequestUrl($_SERVER['HTTP_HOST'] ?? '', $_SERVER['REQUEST_URI'] ?? '', $isHttps);
         $url = $this->urlFactory->createUrlFromUrlString($urlString);
         $headers = getallheaders() ?: null;
+        $clientAddress = $_SERVER['REMOTE_ADDR'] ?? null;
         return new Request(
             url: $url,
             method: HttpMethod::from($_SERVER['REQUEST_METHOD']),
@@ -46,6 +47,7 @@ class RequestFactory
             postParams: $this->getPostParams($headers),
             getParams: $_GET ?: null,
             files: $_FILES ?: null,
+            clientAddress: is_string($clientAddress) && $clientAddress !== '' ? $clientAddress : null,
         );
     }
 

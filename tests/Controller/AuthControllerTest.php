@@ -4,8 +4,10 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
+use PDO;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
@@ -13,6 +15,7 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -24,6 +27,12 @@ class AuthControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
+
+    #[Autowire]
+    private AuditLogService $auditLogService;
+
+    #[Autowire]
+    private PDO $pdo;
 
     protected function setUp(): void
     {
@@ -84,6 +93,7 @@ class AuthControllerTest extends FunctionalTestCase
         $this->loginUser($loginName, 'Already Authenticated');
         $sessionUserData = $this->sessionService->getUserData();
         self::assertNotNull($sessionUserData);
+        $previousSessionId = session_id();
 
         // End the helper's simulated request while retaining its session for the next request.
         session_write_close();
@@ -100,6 +110,7 @@ class AuthControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
         self::assertSame(HttpContentType::JSON->value, $response->getHeaders()[HttpHeader::CONTENT_TYPE->value]);
+        self::assertNotSame($previousSessionId, session_id());
         self::assertSame(
             [
                 'user' => [
@@ -110,6 +121,149 @@ class AuthControllerTest extends FunctionalTestCase
             ],
             json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
         );
+    }
+
+    public function testPostAction_RecordsSuccessfulLoginAndLastLoginDate(): void
+    {
+        $loginName = 'audit-login-success-' . bin2hex(random_bytes(4));
+        $password = 'secure-password-123';
+        $clientAddress = '203.0.113.10';
+        $user = new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: $this->hashTestPassword($password),
+            displayName: 'Audit Login User',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => $loginName, 'password' => $password],
+            clientAddress: $clientAddress,
+        ));
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        $entries = $this->auditLogService->getRecentEntriesForUser($user->getId(), 5);
+        $succeeded = array_values(array_filter(
+            $entries,
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_SUCCEEDED->value,
+        ));
+        self::assertCount(1, $succeeded);
+        self::assertStringContainsString('login_name=' . $loginName, $succeeded[0]['context']);
+        self::assertStringContainsString('client=' . $clientAddress, $succeeded[0]['context']);
+        self::assertStringNotContainsString($password, $succeeded[0]['context']);
+
+        $reloaded = $this->userService->findOneById($user->getId());
+        self::assertNotNull($reloaded);
+        self::assertNotNull($reloaded->getLastLoginDate());
+        self::assertGreaterThan(time() - 60, $reloaded->getLastLoginDate()->getTimestamp());
+    }
+
+    public function testPostAction_RecordsFailedLoginWithoutPassword(): void
+    {
+        $loginName = 'audit-login-failed-' . bin2hex(random_bytes(4));
+        $password = 'secure-password-123';
+        $wrongPassword = 'incorrect-password-456';
+        $clientAddress = '198.51.100.20';
+        $user = new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: $this->hashTestPassword($password),
+            displayName: 'Audit Failed Login User',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => $loginName, 'password' => $wrongPassword],
+            clientAddress: $clientAddress,
+        ));
+
+        self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
+        $entries = $this->auditLogService->getRecentEntriesForUser($user->getId(), 5);
+        self::assertCount(1, $entries);
+        self::assertSame(AuditActionType::LOGIN_FAILED->value, $entries[0]['actionType']);
+        self::assertStringContainsString('login_name=' . $loginName, $entries[0]['context']);
+        self::assertStringContainsString('client=' . $clientAddress, $entries[0]['context']);
+        self::assertStringNotContainsString($wrongPassword, $entries[0]['context']);
+
+        $reloaded = $this->userService->findOneById($user->getId());
+        self::assertNotNull($reloaded);
+        self::assertNull($reloaded->getLastLoginDate());
+    }
+
+    public function testPostAction_RecordsFailedLoginForUnknownLoginName(): void
+    {
+        $loginName = 'audit-login-unknown-' . bin2hex(random_bytes(4));
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => $loginName, 'password' => 'incorrect-password-456'],
+            clientAddress: '192.0.2.30',
+        ));
+
+        self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
+        $statement = $this->pdo->prepare(
+            'SELECT user_id, action_type, context FROM audit_log WHERE context LIKE :context ORDER BY id DESC LIMIT 1'
+        );
+        $statement->execute(['context' => '%login_name=' . $loginName . ';%']);
+        $entry = $statement->fetch(PDO::FETCH_ASSOC);
+        self::assertIsArray($entry);
+        self::assertSame(0, (int)$entry['user_id']);
+        self::assertSame(AuditActionType::LOGIN_FAILED->value, (int)$entry['action_type']);
+        self::assertStringContainsString('client=192.0.2.30', $entry['context']);
+    }
+
+    public function testLogoutAction_RecordsLogout(): void
+    {
+        $loginName = 'audit-logout-' . bin2hex(random_bytes(4));
+        $this->loginUser($loginName, 'Audit Logout User');
+        $userId = $this->sessionService->getUserData()?->id;
+        self::assertNotNull($userId);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+            method: HttpMethod::POST,
+            clientAddress: '203.0.113.40',
+        ));
+
+        self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        $entries = $this->auditLogService->getRecentEntriesForUser($userId, 5);
+        self::assertSame(AuditActionType::LOGOUT->value, $entries[0]['actionType']);
+        self::assertStringContainsString('client=203.0.113.40', $entries[0]['context']);
+    }
+
+    public function testSessionPastAbsoluteLifetimeIsRejectedAndBecomesAnonymous(): void
+    {
+        $loginName = 'absolute-session-' . bin2hex(random_bytes(4));
+        $this->loginUser($loginName, 'Absolute Session User');
+        self::assertNotNull($this->sessionService->getUserData());
+        $key = (new \ReflectionClass(SessionService::class))->getConstant('KEY_ABSOLUTE_EXPIRES_AT');
+        self::assertIsString($key);
+        $_SESSION[$key] = time() - 1;
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),
+            method: HttpMethod::GET,
+        ));
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame(
+            ['user' => null, 'quickTagsEnabled' => false],
+            json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
+        );
+        self::assertNull($this->sessionService->getUserData());
+        self::assertSame(PHP_SESSION_NONE, session_status());
     }
 
     public function testPostAction_NoErrorOnEmptyPostParams(): void

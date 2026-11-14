@@ -11,6 +11,14 @@ use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\Validation\Validator;
 
+/**
+ * Database-backed PHP session handler.
+ *
+ * Writes are a single atomic upsert, so two concurrent requests using the same
+ * session cannot interleave a read-modify-write cycle or lose the row. The
+ * handler still does not hold a cross-request lock, so concurrent writers use
+ * last-write-wins semantics.
+ */
 readonly class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface
 {
     public function __construct(
@@ -23,7 +31,6 @@ readonly class SessionHandler implements SessionHandlerInterface, SessionUpdateT
 
     public function close(): bool
     {
-        // TODO: release lock once acquired in open()
         return true;
     }
 
@@ -40,7 +47,6 @@ readonly class SessionHandler implements SessionHandlerInterface, SessionUpdateT
 
     public function open(string $path, string $name): bool
     {
-        // TODO: Lock session?
         return true;
     }
 
@@ -52,24 +58,20 @@ readonly class SessionHandler implements SessionHandlerInterface, SessionUpdateT
 
     public function write(string $id, string $data): bool
     {
-        $session = $this->sessionEntityService->findOneBySessionId($id);
-        if ($session) {
-            $session->setData($data);
-            $session->setCreated(new DateTime());
-        } else {
-            $session = new SessionEntity(
-                id: null,
-                sessionId: $id,
-                created: new DateTime(),
-                data: $data
-            );
-        }
+        $created = new DateTime();
+        $session = new SessionEntity(
+            id: null,
+            sessionId: $id,
+            created: $created,
+            data: $data
+        );
 
         $validationResult = $this->validator->validate($session);
         if (!$validationResult->isValid()) {
             throw new RuntimeException("Invalid Session: {$validationResult->getMessagesAsString()}");
         }
-        $this->sessionEntityService->saveOrUpdate($session);
+        $this->sessionEntityService->upsert($id, $data, $created);
+
         return true;
     }
 

@@ -8,6 +8,7 @@ use ReflectionMethod;
 use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
@@ -20,6 +21,8 @@ use SmolCms\Service\DB\UserService;
 
 final readonly class AuthorizationPreControllerAction implements PreControllerAction
 {
+    private const string ACTIVE_USER_STATE = 'active';
+
     public function __construct(
         private SessionAuthenticationService $sessionAuthenticationService,
         private ApiKeyAuthenticationService $apiKeyAuthenticationService,
@@ -37,15 +40,36 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
 
         $reflectionMethod = new ReflectionMethod($controller, $handler);
         $attributes = $reflectionMethod->getAttributes(Authenticated::class);
+        $authenticated = $attributes === [] ? null : $attributes[0]->newInstance();
 
-        if (empty($attributes)) {
+        // Refresh the session role snapshot on every request, including handlers that
+        // do not require authentication. Otherwise a demoted role would remain usable
+        // on the public image list/detail/neighbor/sample routes.
+        $sessionUserData = $this->sessionAuthenticationService->resolve();
+        $sessionUser = null;
+        if ($sessionUserData !== null) {
+            $sessionUser = $this->userService->findOneById($sessionUserData->id);
+            if ($sessionUser === null || $sessionUser->getState() !== self::ACTIVE_USER_STATE) {
+                $this->sessionService->destroySession();
+                return new Response(HttpStatus::FORBIDDEN);
+            }
+
+            $currentAccessLevel = $sessionUser->getAccessLevel();
+            if ($sessionUserData->accessLevel !== $currentAccessLevel) {
+                $this->sessionService->regenerateId();
+            }
+            $this->sessionService->setUserData(new SessionUserData(
+                $sessionUserData->id,
+                $sessionUser->getDisplayName(),
+                $currentAccessLevel,
+            ));
+        }
+
+        if ($authenticated === null) {
             return null;
         }
 
-        $authenticated = $attributes[0]->newInstance();
-        $requiredAccessLevel = $authenticated->accessLevel;
-
-        $userData = $this->sessionAuthenticationService->resolve();
+        $userData = $sessionUserData;
         $authenticatedViaApi = false;
 
         if ($userData === null && $authenticated->apiEnabled) {
@@ -65,23 +89,26 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $user = $this->userService->findOneById($userData->id);
-        if ($user === null) {
-            if (!$authenticatedViaApi) {
-                $this->sessionService->destroySession();
+        if ($authenticatedViaApi) {
+            $user = $this->userService->findOneById($userData->id);
+            if ($user === null || $user->getState() !== self::ACTIVE_USER_STATE) {
+                return new Response(HttpStatus::FORBIDDEN);
             }
-            return new Response(HttpStatus::FORBIDDEN);
+            $this->sessionService->setUserData(new SessionUserData(
+                $userData->id,
+                $user->getDisplayName(),
+                $user->getAccessLevel(),
+            ));
+            $sessionUser = $user;
         }
 
-        $accessLevel = $user->getAccessLevel();
-        $this->sessionService->setUserData(new SessionUserData(
-            $userData->id,
-            $user->getDisplayName(),
-            $accessLevel,
-        ));
         $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, $authenticatedViaApi);
 
-        if ($accessLevel->value < $requiredAccessLevel->value) {
+        if (!$sessionUser instanceof UserEntity) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+
+        if ($sessionUser->getAccessLevel()->value < $authenticated->accessLevel->value) {
             return new Response(HttpStatus::FORBIDDEN);
         }
 

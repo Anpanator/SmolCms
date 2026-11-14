@@ -12,10 +12,12 @@ CREATE TABLE user
 
 CREATE TABLE api_key
 (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id  INTEGER      NOT NULL UNIQUE,
-    key_hash VARCHAR(64)  NOT NULL UNIQUE,
-    created  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER      NOT NULL UNIQUE,
+    key_hash     VARCHAR(64)  NOT NULL UNIQUE,
+    created      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at DATETIME     NULL,
+    expires_at   DATETIME     NULL
 );
 
 CREATE TABLE session

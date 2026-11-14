@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
+use PDO;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -13,6 +14,9 @@ class SessionEntityServiceTest extends FunctionalTestCase
 {
     #[Autowire]
     private SessionEntityService $sessionEntityService;
+
+    #[Autowire]
+    private PDO $pdo;
 
     public function testFindOneBySessionIdAndExists_returnsSavedSession(): void
     {
@@ -81,6 +85,29 @@ class SessionEntityServiceTest extends FunctionalTestCase
         $created = $touchedSession->getCreated();
         self::assertNotNull($created);
         self::assertGreaterThan(time() - 5, $created->getTimestamp());
+    }
+
+    public function testUpsert_InsertsAndReplacesTheSameRow(): void
+    {
+        $this->sessionEntityService->upsert(
+            'session-service-upsert',
+            'first',
+            new DateTime('2026-11-01 10:00:00'),
+        );
+        $this->sessionEntityService->upsert(
+            'session-service-upsert',
+            'second',
+            new DateTime('2026-11-02 10:00:00'),
+        );
+
+        $session = $this->sessionEntityService->findOneBySessionId('session-service-upsert');
+        self::assertNotNull($session);
+        self::assertSame('second', $session->getData());
+        self::assertSame('2026-11-02 10:00:00', $session->getCreated()?->format('Y-m-d H:i:s'));
+
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM session WHERE session_id = :session_id');
+        $statement->execute(['session_id' => 'session-service-upsert']);
+        self::assertSame(1, (int)$statement->fetchColumn());
     }
 
     public function testDeleteOlderThan_deletesExpiredSessionsOnly(): void

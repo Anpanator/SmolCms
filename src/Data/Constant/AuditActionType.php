@@ -13,4 +13,8 @@ enum AuditActionType: int
     case IMAGE_UPLOADED = 5;
     case IMAGE_RESTORED = 6;
     case IMAGE_QUEUED_FOR_DELETION = 7;
+    case USER_STATE_CHANGED = 8;
+    case LOGIN_SUCCEEDED = 9;
+    case LOGIN_FAILED = 10;
+    case LOGOUT = 11;
 }

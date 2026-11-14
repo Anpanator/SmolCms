@@ -49,16 +49,19 @@ class AuditLogControllerTest extends FunctionalTestCase
             $response = $this->simulateAuditRequest(['q' => $query]);
             self::assertSame(HttpStatus::OK, $response->getStatus());
             $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
-            self::assertSame(1, $body['total']);
-            self::assertCount(1, $body['entries']);
+            $targetEntries = array_values(array_filter(
+                $body['entries'],
+                static fn(array $entry): bool => $entry['user']['id'] === $targetId,
+            ));
+            self::assertCount(1, $targetEntries);
             self::assertSame([
                 'id' => $targetId,
                 'loginName' => 'audit-login-' . $token,
                 'displayName' => 'Audit Display ' . $token,
-            ], $body['entries'][0]['user']);
-            self::assertSame(AuditActionType::TAG_ADDED->value, $body['entries'][0]['actionType']);
-            self::assertSame('image_id=42;tag=filter-' . $token, $body['entries'][0]['context']);
-            self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $body['entries'][0]['time']);
+            ], $targetEntries[0]['user']);
+            self::assertSame(AuditActionType::TAG_ADDED->value, $targetEntries[0]['actionType']);
+            self::assertSame('image_id=42;tag=filter-' . $token, $targetEntries[0]['context']);
+            self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $targetEntries[0]['time']);
         }
     }
 
@@ -73,7 +76,11 @@ class AuditLogControllerTest extends FunctionalTestCase
                 'row-' . $index,
             );
         }
-        $this->loginUserWithAccessLevel('audit-page-mod-' . $token, 'Audit Page Mod', AccessLevel::MOD);
+        $this->loginUserWithAccessLevel(
+            'audit-page-mod-' . bin2hex(random_bytes(5)),
+            'Audit Page Mod',
+            AccessLevel::MOD,
+        );
 
         $firstResponse = $this->simulateAuditRequest(['page' => '1', 'q' => $token]);
         $firstPage = json_decode((string)$firstResponse->getContent(), true, JSON_THROW_ON_ERROR);

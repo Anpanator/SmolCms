@@ -15,6 +15,11 @@ readonly class SessionAuthenticationService
 
     public function resolve(): ?SessionUserData
     {
+        if ($this->sessionService->isAbsoluteLifetimeExceeded()) {
+            $this->sessionService->destroySession();
+            return null;
+        }
+
         return $this->sessionService->getUserData();
     }
 }

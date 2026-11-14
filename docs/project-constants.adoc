@@ -1,8 +1,10 @@
 == Project constants
 
 `constants.php` defines `ROOT_DIR` and `PHP_TEMP_DIR` (PHP's current system
-temporary directory). `config.php` groups the filesystem allowlists and the
-migration, image-storage, processing-lock, and application-log path settings.
+temporary directory). `config.php` groups the filesystem allowlists, the
+session-cookie `Secure` policy (`SESSION_COOKIE_SECURE`; `null` derives it from
+the request scheme), and the migration, image-storage, processing-lock, and
+application-log path settings.
 Use it as the source for these configured paths rather than copying path
 literals into deployment notes or code.
 

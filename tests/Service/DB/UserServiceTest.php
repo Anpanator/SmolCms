@@ -119,6 +119,68 @@ class UserServiceTest extends FunctionalTestCase
         }
     }
 
+    public function testUpdateUserCanChangeState(): void
+    {
+        $actor = new UserEntity(
+            id: null,
+            loginName: 'user-service-state-actor',
+            password: 'hashed-password',
+            displayName: 'State Actor',
+            state: 'active',
+            registerDate: new DateTime('2026-10-20 12:00:00'),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::MOD,
+        );
+        $target = new UserEntity(
+            id: null,
+            loginName: 'user-service-state-target',
+            password: 'hashed-password',
+            displayName: 'State Target',
+            state: 'active',
+            registerDate: new DateTime('2026-10-20 12:00:00'),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($actor);
+        $this->userService->saveAsNew($target);
+
+        $updated = $this->userService->updateUser(
+            $target->getId(),
+            'State Target',
+            AccessLevel::NOVICE,
+            $actor->getId(),
+            null,
+            'disabled',
+        );
+
+        self::assertNotNull($updated);
+        self::assertSame('disabled', $updated->getState());
+        self::assertSame('disabled', $this->userService->findOneById($target->getId())->getState());
+    }
+
+    public function testRecordSuccessfulLoginUpdatesLastLoginDate(): void
+    {
+        $user = new UserEntity(
+            id: null,
+            loginName: 'user-service-last-login',
+            password: 'hashed-password',
+            displayName: 'Last Login User',
+            state: 'active',
+            registerDate: new DateTime('2026-10-20 12:00:00'),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+        self::assertNull($user->getLastLoginDate());
+
+        $updated = $this->userService->recordSuccessfulLogin($user->getId());
+
+        self::assertNotNull($updated);
+        self::assertNotNull($updated->getLastLoginDate());
+        self::assertGreaterThan(time() - 60, $updated->getLastLoginDate()->getTimestamp());
+        self::assertNull($this->userService->recordSuccessfulLogin(PHP_INT_MAX));
+    }
+
     public function testSearchUsersEscapesLikeMetacharactersLiterally(): void
     {
         $marker = 'user-search-' . bin2hex(random_bytes(4)) . '-';

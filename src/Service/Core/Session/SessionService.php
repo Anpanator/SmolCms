@@ -11,13 +11,13 @@ class SessionService
 {
     public const string SESSION_NAME = 'session';
     private const int SESSION_LIFETIME = 24 * 60 * 60;
+    private const int ABSOLUTE_SESSION_LIFETIME = 30 * 24 * 60 * 60;
     private const SESSION_OPTIONS = [
         'name' => self::SESSION_NAME,
         'cookie_lifetime' => self::SESSION_LIFETIME,
         // Keep server-side sessions for the same lifetime as the cookie. The
         // default 1440 seconds would otherwise discard them after 24 minutes.
         'gc_maxlifetime' => self::SESSION_LIFETIME,
-        'cookie_secure' => false, // TODO: Change for live
         'cookie_httponly' => true,
         'cookie_samesite' => 'Strict',
         'use_strict_mode' => true,
@@ -25,8 +25,20 @@ class SessionService
     ];
     private const string KEY_USER = 'user';
     private const string KEY_QUICK_TAGS_ENABLED = 'quickTagsEnabled';
+    private const string KEY_ABSOLUTE_EXPIRES_AT = 'absoluteExpiresAt';
 
     private ?Closure $cookieEmitter = null;
+
+    /**
+     * @param bool|null $cookieSecure Force the session cookie's Secure flag. Null uses the
+     *                                SESSION_COOKIE_SECURE configuration or derives it from
+     *                                the request scheme.
+     */
+    public function __construct(
+        private ?bool $cookieSecure = null,
+    )
+    {
+    }
 
     /** Injects a cookie emitter for environments where response headers cannot be observed. */
     public function setCookieEmitter(Closure $cookieEmitter): void
@@ -47,7 +59,12 @@ class SessionService
         if (!isset($_COOKIE[self::SESSION_NAME])) {
             return;
         }
-        if (session_start(self::SESSION_OPTIONS)) {
+        if (session_start($this->getSessionOptions())) {
+            if ($this->isAbsoluteLifetimeExceeded()) {
+                $this->destroySession();
+                return;
+            }
+            $this->ensureAbsoluteExpiry();
             $this->refreshSessionCookie();
         }
     }
@@ -59,26 +76,46 @@ class SessionService
             return;
         }
 
-        $cookieParams = session_get_cookie_params();
-        $cookieOptions = [
-            'expires' => time() - 3600,
-            'path' => $cookieParams['path'],
-            'secure' => self::SESSION_OPTIONS['cookie_secure'],
-            'httponly' => self::SESSION_OPTIONS['cookie_httponly'],
-            'samesite' => self::SESSION_OPTIONS['cookie_samesite'],
-        ];
-        if ($cookieParams['domain'] !== '') {
-            $cookieOptions['domain'] = $cookieParams['domain'];
-        }
-        $this->emitCookie(self::SESSION_NAME, '', $cookieOptions);
+        $this->emitCookie(self::SESSION_NAME, '', $this->buildCookieOptions(time() - 3600));
     }
 
+    /**
+     * Starts a session. An already active session is not an error: the identifier is
+     * regenerated instead, so callers can safely use this on every successful login.
+     */
     public function startSession(): void
     {
         if ($this->isSessionActive()) {
-            throw new InvalidStateException('Session already started.');
+            $this->regenerateId();
+            return;
         }
-        session_start(self::SESSION_OPTIONS);
+        session_start($this->getSessionOptions());
+        $this->ensureAbsoluteExpiry();
+    }
+
+    /**
+     * Rotates the session identifier and deletes the previous session record.
+     * The new identifier is also emitted as a cookie when headers can still be sent.
+     */
+    public function regenerateId(): void
+    {
+        if (!$this->isSessionActive()) {
+            session_start($this->getSessionOptions());
+            $this->ensureAbsoluteExpiry();
+            $this->refreshSessionCookie();
+            return;
+        }
+
+        // session_regenerate_id() warns when headers were already sent, so skip the
+        // rotation in that case. This only affects responses that already started
+        // streaming, not the regular request pipeline.
+        if ($this->headersSent()) {
+            return;
+        }
+
+        if (session_regenerate_id(true)) {
+            $this->refreshSessionCookie();
+        }
     }
 
     public function setUserData(SessionUserData $userData): void
@@ -101,15 +138,30 @@ class SessionService
         return ($_SESSION[self::KEY_QUICK_TAGS_ENABLED] ?? false) === true;
     }
 
+    /**
+     * Returns whether the server-side absolute lifetime of the current session has
+     * elapsed. Legacy sessions without a stored deadline receive one lazily.
+     */
+    public function isAbsoluteLifetimeExceeded(): bool
+    {
+        $expiresAt = $_SESSION[self::KEY_ABSOLUTE_EXPIRES_AT] ?? null;
+        if (!is_int($expiresAt)) {
+            if ($this->isSessionActive()) {
+                $this->ensureAbsoluteExpiry();
+            }
+            return false;
+        }
+        return time() >= $expiresAt;
+    }
+
     public function destroySession(): void
     {
         $_SESSION = [];
         if (!$this->isSessionActive()) {
             return;
         }
-        if (ini_get('session.use_cookies')) {
-            $params = session_get_cookie_params();
-            setcookie(self::SESSION_NAME, '', 0, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
+        if (ini_get('session.use_cookies') && !$this->headersSent()) {
+            $this->emitCookie(self::SESSION_NAME, '', $this->buildCookieOptions(time() - 3600));
         }
         session_destroy();
     }
@@ -119,6 +171,22 @@ class SessionService
         return session_status() === PHP_SESSION_ACTIVE;
     }
 
+    private function ensureAbsoluteExpiry(): void
+    {
+        if (is_int($_SESSION[self::KEY_ABSOLUTE_EXPIRES_AT] ?? null)) {
+            return;
+        }
+        $_SESSION[self::KEY_ABSOLUTE_EXPIRES_AT] = time() + self::ABSOLUTE_SESSION_LIFETIME;
+    }
+
+    /**
+     * @return array<string, int|string|bool>
+     */
+    private function getSessionOptions(): array
+    {
+        return [...self::SESSION_OPTIONS, 'cookie_secure' => $this->isCookieSecure()];
+    }
+
     private function refreshSessionCookie(): void
     {
         if ($this->headersSent()) {
@@ -126,18 +194,67 @@ class SessionService
         }
 
         $cookieParams = session_get_cookie_params();
-        $cookieOptions = [
-            'expires' => time() + $cookieParams['lifetime'],
-            'path' => $cookieParams['path'],
-            'secure' => $cookieParams['secure'],
-            'httponly' => $cookieParams['httponly'],
-            'samesite' => $cookieParams['samesite'],
+        $lifetime = $cookieParams['lifetime'] > 0
+            ? $cookieParams['lifetime']
+            : self::SESSION_LIFETIME;
+        $this->emitCookie(self::SESSION_NAME, session_id(), $this->buildCookieOptions(time() + $lifetime));
+    }
+
+    /**
+     * @return array<string, int|string|bool>
+     */
+    private function buildCookieOptions(int $expires): array
+    {
+        $cookieParams = session_get_cookie_params();
+        $options = [
+            'expires' => $expires,
+            'path' => $cookieParams['path'] !== '' ? $cookieParams['path'] : '/',
+            'secure' => $this->isCookieSecure(),
+            'httponly' => self::SESSION_OPTIONS['cookie_httponly'],
+            'samesite' => self::SESSION_OPTIONS['cookie_samesite'],
         ];
         if ($cookieParams['domain'] !== '') {
-            $cookieOptions['domain'] = $cookieParams['domain'];
+            $options['domain'] = $cookieParams['domain'];
         }
 
-        $this->emitCookie(self::SESSION_NAME, session_id(), $cookieOptions);
+        return $options;
+    }
+
+    /**
+     * The Secure flag is forced by configuration when SESSION_COOKIE_SECURE is a
+     * boolean; a null value derives it from the request scheme instead.
+     */
+    private function isCookieSecure(): bool
+    {
+        if ($this->cookieSecure !== null) {
+            return $this->cookieSecure;
+        }
+        if (defined('SESSION_COOKIE_SECURE')) {
+            $configured = constant('SESSION_COOKIE_SECURE');
+            if (is_bool($configured)) {
+                return $configured;
+            }
+        }
+
+        return $this->isHttpsRequest();
+    }
+
+    protected function isHttpsRequest(): bool
+    {
+        $https = $_SERVER['HTTPS'] ?? null;
+        if (is_string($https) && in_array(strtolower($https), ['on', '1', 'true'], true)) {
+            return true;
+        }
+
+        $forwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
+        if (is_string($forwardedProto)) {
+            $scheme = strtolower(trim(explode(',', $forwardedProto)[0]));
+            if ($scheme === 'https') {
+                return true;
+            }
+        }
+
+        return ($_SERVER['SERVER_PORT'] ?? null) === '443';
     }
 
     protected function headersSent(): bool

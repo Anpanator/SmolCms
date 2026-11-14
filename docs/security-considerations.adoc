@@ -3,17 +3,22 @@
 SmolCms is a learning project, not a production-hardened application. Review
 these limitations before deploying it:
 
-* Session cookies are `HttpOnly` and `SameSite=Strict`, but `Secure` is off;
-  session IDs are not regenerated and session locking is not implemented
-  (<<_session_handling>>).
-* Protected handlers enforce a minimum `AccessLevel` and refresh the user's
-  role from the database on each protected request. User management forbids
-  self-updates, changes to users at or above the actor's level, and grants of
-  roles at or above that level. The app does not enforce stored `disabled` or
-  `banned` states.
+* Session cookies are `HttpOnly` and `SameSite=Strict`; `Secure` is controlled by
+  `SESSION_COOKIE_SECURE` (null derives it from the request scheme). Session IDs
+  are regenerated on login and role changes, and a server-side absolute lifetime
+  caps sessions even when they stay active (<<_session_handling>>).
+* Protected handlers enforce a minimum `AccessLevel`, and every request with a
+  valid session refreshes the user's role from the database. User management
+  forbids self-updates, changes to users at or above the actor's level, and
+  grants of roles at or above that level. Stored `disabled` or `banned` states
+  end the session with `403`; API keys of non-active users stop authenticating.
+  Moderators can change a user's state through `POST /api/users/update`, and
+  the change is written to the audit log.
 * Users at `WIZARD` level or higher can generate an API key from their profile
   via `POST /api/profile/api-key` (201); the plaintext is shown once, only its
-  SHA-256 hash is stored, and regeneration replaces the previous key.
+  SHA-256 hash is stored, and regeneration replaces the previous key. Keys have
+  an optional `expires_at`; authentication updates `last_used_at` and rejects
+  expired keys.
   `#[Authenticated(..., apiEnabled: true)]` opts a handler into
   `Authorization: Bearer <key>` authentication; it is off by default, and only
   `POST /upload-image` currently opts in. API-key-authenticated uploads use the usual access
@@ -36,15 +41,20 @@ these limitations before deploying it:
   `/private/`, and marks protected image locations internal. Treat `/src/` as
   deployment guidance: do not expose it as static content through another
   server configuration.
-* Every application response sets `Cross-Origin-Resource-Policy: same-site`.
-  Accepted-image details and viewing samples are anonymously accessible, while
-  downloads require authentication and pending/private image access remains
-  restricted by the image access policy.
+* Every application response sets `Cross-Origin-Resource-Policy: same-site`
+  plus a strict Content Security Policy, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`; HTTPS responses
+  also carry HSTS. Accepted-image details and viewing samples are anonymously
+  accessible, while downloads require authentication and pending/private image
+  access remains restricted by the image access policy.
 * The filesystem allowlist is defense in depth; it does not replace OS
   permissions or prevent check-then-use races and native filesystem bypasses.
 * Duplicate registration returns `409`, which can reveal whether a login name
-  exists. The audit log records tag additions, removals, and deletions, plus
-  image uploads and deletions.
+  exists. The audit log records tag additions, removals, and deletions, image
+  uploads and deletions, login successes and failures, logouts, and
+  administrative user-state changes. Login failures record the login name and
+  client address, never the password. The unknown-login-name path still performs
+  a dummy bcrypt verification, so it does not short-circuit on timing.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
   modules are not individually pinned. Docker development enables
   `display_errors`; its `prod` image target disables display errors but is not

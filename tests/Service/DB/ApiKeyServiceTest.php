@@ -104,6 +104,72 @@ class ApiKeyServiceTest extends FunctionalTestCase
         self::assertNull($this->apiKeyService->findUserDataByApiKey(str_repeat('0', 64)));
     }
 
+    public function testLookupRecordsLastUsedAtOnSuccessfulAuthentication(): void
+    {
+        $user = $this->createUser('api-key-last-used-' . bin2hex(random_bytes(4)), 'Last Used User');
+        $userId = $user->getId();
+        $apiKey = $this->apiKeyService->generateForUser($userId);
+        $before = time();
+
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($apiKey)?->id);
+
+        $lastUsedAt = $this->pdo->query(
+            'SELECT last_used_at FROM api_key WHERE user_id = ' . $userId
+        )->fetchColumn();
+        self::assertIsString($lastUsedAt);
+        self::assertGreaterThanOrEqual($before, strtotime($lastUsedAt));
+    }
+
+    public function testLookupRejectsExpiredKeys(): void
+    {
+        $user = $this->createUser('api-key-expired-' . bin2hex(random_bytes(4)), 'Expired Key User');
+        $expiredKey = $this->apiKeyService->generateForUser($user->getId(), new DateTime('-1 minute'));
+
+        self::assertNull($this->apiKeyService->findUserDataByApiKey($expiredKey));
+    }
+
+    public function testLookupAcceptsKeysThatExpireInTheFuture(): void
+    {
+        $user = $this->createUser('api-key-expiring-' . bin2hex(random_bytes(4)), 'Expiring Key User');
+        $apiKey = $this->apiKeyService->generateForUser($user->getId(), new DateTime('+1 hour'));
+
+        self::assertSame($user->getId(), $this->apiKeyService->findUserDataByApiKey($apiKey)?->id);
+    }
+
+    public function testLookupRejectsKeysOfDisabledOrBannedOwners(): void
+    {
+        foreach (['disabled', 'banned'] as $state) {
+            $user = $this->createUser(
+                'api-key-' . $state . '-' . bin2hex(random_bytes(4)),
+                'Non-active Key User',
+                state: $state,
+            );
+            $apiKey = $this->apiKeyService->generateForUser($user->getId());
+
+            self::assertNull(
+                $this->apiKeyService->findUserDataByApiKey($apiKey),
+                "An API key of a $state user must stop authenticating.",
+            );
+        }
+    }
+
+    public function testRejectedKeysDoNotRecordLastUsedAt(): void
+    {
+        $expiredOwner = $this->createUser('api-key-unused-expired-' . bin2hex(random_bytes(4)), 'Unused Expired');
+        $expiredKey = $this->apiKeyService->generateForUser($expiredOwner->getId(), new DateTime('-1 minute'));
+        self::assertNull($this->apiKeyService->findUserDataByApiKey($expiredKey));
+        self::assertNull($this->lastUsedAtForUser($expiredOwner->getId()));
+
+        $bannedOwner = $this->createUser(
+            'api-key-unused-banned-' . bin2hex(random_bytes(4)),
+            'Unused Banned',
+            state: 'banned',
+        );
+        $bannedKey = $this->apiKeyService->generateForUser($bannedOwner->getId());
+        self::assertNull($this->apiKeyService->findUserDataByApiKey($bannedKey));
+        self::assertNull($this->lastUsedAtForUser($bannedOwner->getId()));
+    }
+
     public function testLookupRetainsOwnerIdForAnOrphanedKeySoAuthorizationCanFailClosed(): void
     {
         $user = $this->createUser('api-key-orphan-' . bin2hex(random_bytes(4)), 'Orphaned Key User');
@@ -124,6 +190,7 @@ class ApiKeyServiceTest extends FunctionalTestCase
         string $loginName,
         string $displayName,
         AccessLevel $accessLevel = AccessLevel::NOVICE,
+        string $state = 'active',
     ): UserEntity
     {
         $user = new UserEntity(
@@ -131,13 +198,20 @@ class ApiKeyServiceTest extends FunctionalTestCase
             loginName: $loginName,
             password: 'hashed-password',
             displayName: $displayName,
-            state: 'active',
+            state: $state,
             registerDate: new DateTime('2026-10-20 12:00:00'),
             lastLoginDate: null,
             accessLevel: $accessLevel,
         );
         $this->userService->saveAsNew($user);
         return $user;
+    }
+
+    private function lastUsedAtForUser(int $userId): mixed
+    {
+        $statement = $this->pdo->prepare('SELECT last_used_at FROM api_key WHERE user_id = :user_id');
+        $statement->execute(['user_id' => $userId]);
+        return $statement->fetchColumn();
     }
 
     /** @return array{id: int, displayName: string, accessLevel: AccessLevel}|null */

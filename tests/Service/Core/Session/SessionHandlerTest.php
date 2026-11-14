@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core\Session;
 
 use DateTime;
+use PDO;
 use RuntimeException;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\Core\Session\SessionHandler;
@@ -19,6 +20,9 @@ class SessionHandlerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionEntityService $sessionEntityService;
+
+    #[Autowire]
+    private PDO $pdo;
 
     /** @var string[] */
     private array $sessionIds = [];
@@ -55,6 +59,20 @@ class SessionHandlerTest extends FunctionalTestCase
         self::assertNotNull($updatedSession);
         self::assertSame($existingId, $updatedSession->getId());
         self::assertSame('second', $updatedSession->getData());
+    }
+
+    public function testWrite_IsAnAtomicUpsertThatKeepsExactlyOneRow(): void
+    {
+        $sessionId = $this->trackSession('handler-atomic-upsert');
+
+        for ($index = 0; $index < 5; $index++) {
+            self::assertTrue($this->sessionHandler->write($sessionId, 'value-' . $index));
+        }
+
+        $sessions = $this->sessionEntityService->findOneBySessionId($sessionId);
+        self::assertNotNull($sessions);
+        self::assertSame('value-4', $sessions->getData());
+        self::assertSame(1, $this->countSessions($sessionId));
     }
 
     public function testWrite_RefreshesActivityTimestamp(): void
@@ -160,5 +178,12 @@ class SessionHandlerTest extends FunctionalTestCase
     {
         $this->sessionIds[] = $sessionId;
         return $sessionId;
+    }
+
+    private function countSessions(string $sessionId): int
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM session WHERE session_id = :session_id');
+        $statement->execute(['session_id' => $sessionId]);
+        return (int)$statement->fetchColumn();
     }
 }
