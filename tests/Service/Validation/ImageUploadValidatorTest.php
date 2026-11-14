@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
+use SmolCms\Service\Image\ImageDimensions;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -128,6 +129,27 @@ class ImageUploadValidatorTest extends SimpleTestCase
 
         self::assertSame(HttpStatus::OK, $this->validator->getStatus($request));
         self::assertSame([self::VALID_IMAGE_PATH], $checkedPaths);
+    }
+
+    public function testGetStatus_oversizedDecodedImage_returnsBadRequestBeforeDecode(): void
+    {
+        $image = imagecreatetruecolor(ImageDimensions::MAX_DIMENSION + 1, 1);
+        $path = tempnam(ROOT_DIR . '/private/upload', 'oversized-image-');
+        self::assertIsString($path);
+        try {
+            self::assertTrue(imagepng($image, $path));
+            $this->validator = new ImageUploadValidatorWithPredicate(
+                static fn(string $checkedPath): bool => $checkedPath === $path,
+            );
+
+            $status = $this->validator->getStatus($this->createUploadRequest(['tmp_name' => $path]));
+
+            self::assertSame(HttpStatus::BAD_REQUEST, $status);
+        } finally {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
     }
 
     public function testGetStatusAndGetFiles_acceptImageUploadRequest(): void
