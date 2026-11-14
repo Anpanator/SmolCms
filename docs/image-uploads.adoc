@@ -11,8 +11,10 @@ or `413` respectively. The Docker PHP/Nginx configuration allows up to 100 MB
 per file and request; manual hosts must set compatible PHP and web-server
 limits.
 
-Upload validation decodes the image to confirm it is readable and capture its
-dimensions, but stores the original bytes unchanged. Before storing anything,
+Upload validation probes the image before decoding to enforce the limits, then
+decodes it once to confirm it is readable and capture its dimensions; a second
+dimension check on the decoded pixels guards the same limits without probing the
+bytes again. The original bytes are stored unchanged. Before storing anything,
 the server looks up the SHA-256 checksum of every file. A checksum that already
 exists in the image records is rejected with `409` and no file from that request
 is stored; the client-supplied name and extension do not affect the match.
@@ -29,15 +31,19 @@ The form is only reset after a fully successful batch.
 
 === Processing and delivery
 
-The asynchronous worker scans the flat original-upload directory, then looks up
-each file's checksum in the image records. As a secondary safeguard, multiple
-active records for the same checksum are treated as duplicates: the oldest record
-is kept and newer active duplicates are deleted before processing; queued records
-are left untouched so they can still be restored. Partial records are fully
-regenerated, overwriting their content-addressed variants. If every matching
-record is already complete, the worker warns and deletes the redundant original
-without reprocessing it. Originals with no matching database record are also
-warned about and deleted.
+The asynchronous worker asks the database for the next pending or partially
+written image records, oldest first and capped by the batch size, then derives
+the original files from those records' checksums. The checksum is also the file
+name, so the worker verifies the association without reading and hashing every
+backlog file; the bytes are read once when variants are generated. As a secondary
+safeguard, multiple active records for the same checksum are treated as
+duplicates: the oldest record is kept and newer active duplicates are deleted
+before processing; queued records are left untouched so they can still be
+restored. Partial records are fully regenerated, overwriting their
+content-addressed variants. If every matching record is already complete, the
+worker warns and deletes the redundant original without reprocessing it. When no
+records are pending, one bounded pass warns about and deletes completed leftovers
+and originals with no matching database record.
 Processing creates a public AVIF thumbnail, a private WebP viewing sample, and
 a private download. Downloads remain in the source format except PNG, which becomes
 pixel-lossless WebP; JPEG downloads are re-encoded at quality 90 rather than 100

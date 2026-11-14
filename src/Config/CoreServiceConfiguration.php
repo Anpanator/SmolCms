@@ -7,6 +7,7 @@ namespace SmolCms\Config;
 
 use PDO;
 use SmolCms\Data\Business\Service;
+use SmolCms\Data\Image\ImageType;
 use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Asset\JavaScriptIntegrityService;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
@@ -43,19 +44,16 @@ use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
-use SmolCms\Service\Image\AvifImageProcessor;
 use SmolCms\Service\Image\AvifImageTypeDetector;
+use SmolCms\Service\Image\GdImageProcessor;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageProcessorFacade;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
-use SmolCms\Service\Image\JpegImageProcessor;
 use SmolCms\Service\Image\JpegImageTypeDetector;
-use SmolCms\Service\Image\PngImageProcessor;
 use SmolCms\Service\Image\PngImageTypeDetector;
-use SmolCms\Service\Image\WebpImageProcessor;
 use SmolCms\Service\Image\WebpImageTypeDetector;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\TagSuggestionService;
@@ -186,13 +184,19 @@ class CoreServiceConfiguration
                 ]
             ),
             new Service(
-                identifier: PngImageProcessor::class,
+                identifier: GdImageProcessor::class . '.png',
+                class: GdImageProcessor::class,
+                parameters: [ImageType::PNG],
             ),
             new Service(
-                identifier: JpegImageProcessor::class,
+                identifier: GdImageProcessor::class . '.jpeg',
+                class: GdImageProcessor::class,
+                parameters: [ImageType::JPEG],
             ),
             new Service(
-                identifier: AvifImageProcessor::class,
+                identifier: GdImageProcessor::class . '.avif',
+                class: GdImageProcessor::class,
+                parameters: [ImageType::AVIF],
             ),
             new Service(
                 identifier: ImageTypeDetectionFacade::class,
@@ -215,10 +219,10 @@ class CoreServiceConfiguration
             new Service(
                 identifier: ImageProcessorFacade::class,
                 parameters: [
-                    PngImageProcessor::class,
-                    JpegImageProcessor::class,
-                    AvifImageProcessor::class,
-                    WebpImageProcessor::class,
+                    GdImageProcessor::class . '.png',
+                    GdImageProcessor::class . '.jpeg',
+                    GdImageProcessor::class . '.avif',
+                    GdImageProcessor::class . '.webp',
                 ]
             ),
             new Service(
@@ -251,7 +255,9 @@ class CoreServiceConfiguration
                 identifier: WebpImageTypeDetector::class,
             ),
             new Service(
-                identifier: WebpImageProcessor::class,
+                identifier: GdImageProcessor::class . '.webp',
+                class: GdImageProcessor::class,
+                parameters: [ImageType::WEBP],
             ),
             new Service(
                 identifier: ImageStorageService::class . '.thumb',

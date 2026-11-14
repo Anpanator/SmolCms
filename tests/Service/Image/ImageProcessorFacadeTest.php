@@ -7,11 +7,10 @@ use GdImage;
 use InvalidArgumentException;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Data\Image\ImageType;
-use SmolCms\Service\Image\AvifImageProcessor;
+use SmolCms\Service\Image\GdImageProcessor;
+use SmolCms\Service\Image\ImageDimensions;
 use SmolCms\Service\Image\ImageProcessorFacade;
 use SmolCms\Service\Image\ImageProcessorInterface;
-use SmolCms\Service\Image\JpegImageProcessor;
-use SmolCms\Service\Image\PngImageProcessor;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -26,9 +25,10 @@ class ImageProcessorFacadeTest extends SimpleTestCase
     {
         parent::setUp();
         $this->testee = new ImageProcessorFacade(
-            new PngImageProcessor(),
-            new JpegImageProcessor(),
-            new AvifImageProcessor(),
+            new GdImageProcessor(ImageType::PNG),
+            new GdImageProcessor(ImageType::JPEG),
+            new GdImageProcessor(ImageType::AVIF),
+            new GdImageProcessor(ImageType::WEBP),
         );
     }
 
@@ -46,17 +46,59 @@ class ImageProcessorFacadeTest extends SimpleTestCase
             ->method('sanitize')
             ->with($imageData)
             ->willReturn($expectedImage);
-        $facade = new ImageProcessorFacade(new PngImageProcessor(), $this->jpegProcessor, new AvifImageProcessor());
+        $facade = new ImageProcessorFacade(
+            new GdImageProcessor(ImageType::PNG),
+            $this->jpegProcessor,
+            new GdImageProcessor(ImageType::AVIF),
+        );
 
         $result = $facade->sanitizeImage($imageData, ImageType::JPEG);
 
         self::assertSame($expectedImage, $result);
     }
 
+    /**
+     * The facade must not run its own dimension probe before decoding: the processor
+     * is the only decoder, and the upload validator already probed the file.
+     */
+    public function testSanitizeImage_doesNotProbeBytesBeforeProcessorDecode(): void
+    {
+        $this->jpegProcessor->expects($this->once())
+            ->method('getType')
+            ->willReturn(ImageType::JPEG);
+        $expectedImage = imagecreatetruecolor(2, 2);
+        $this->jpegProcessor->expects($this->once())
+            ->method('sanitize')
+            ->with('not probeable as an image')
+            ->willReturn($expectedImage);
+        $facade = new ImageProcessorFacade($this->jpegProcessor);
+
+        $result = $facade->sanitizeImage('not probeable as an image', ImageType::JPEG);
+
+        self::assertSame($expectedImage, $result);
+    }
+
+    public function testSanitizeImage_rejectsDecodedImageAboveDimensionLimit(): void
+    {
+        $this->jpegProcessor->expects($this->once())
+            ->method('getType')
+            ->willReturn(ImageType::JPEG);
+        $oversizedImage = imagecreatetruecolor(ImageDimensions::MAX_DIMENSION + 1, 1);
+        $this->jpegProcessor->expects($this->once())
+            ->method('sanitize')
+            ->willReturn($oversizedImage);
+        $facade = new ImageProcessorFacade($this->jpegProcessor);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageIsOrContains('exceeds the configured dimension limits');
+
+        $facade->sanitizeImage('image data', ImageType::JPEG);
+    }
+
     public function testSanitizeImage_unknownType_throwsException(): void
     {
         $this->jpegProcessor->expects($this->never())->method('getType');
-        $facade = new ImageProcessorFacade(new PngImageProcessor());
+        $facade = new ImageProcessorFacade(new GdImageProcessor(ImageType::PNG));
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains('No image processor registered for type: jpeg');
@@ -70,7 +112,10 @@ class ImageProcessorFacadeTest extends SimpleTestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains('Duplicate image processor for type: png');
 
-        new ImageProcessorFacade(new PngImageProcessor(), new PngImageProcessor());
+        new ImageProcessorFacade(
+            new GdImageProcessor(ImageType::PNG),
+            new GdImageProcessor(ImageType::PNG),
+        );
     }
 
     /**

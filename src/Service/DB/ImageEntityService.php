@@ -376,6 +376,38 @@ readonly class ImageEntityService extends EntityService
     }
 
     /**
+     * Next image rows the processing worker still needs to handle: pending uploads
+     * and partially written records, oldest first. Fully processed rows and rows
+     * queued for deletion are excluded.
+     *
+     * @return list<ImageEntity>
+     */
+    public function findProcessableImages(int $limit): array
+    {
+        if ($limit < 1) {
+            return [];
+        }
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class)
+            ->andWhere('deleted_at IS NULL')
+            ->andWhere(
+                '(status = :pending_status'
+                . ' OR thumb_filename IS NULL'
+                . ' OR sample_filename IS NULL'
+                . ' OR download_filename IS NULL'
+                . ' OR width IS NULL'
+                . ' OR height IS NULL'
+                . ' OR format IS NULL'
+                . ' OR file_size IS NULL)'
+            )
+            ->withParameters(['pending_status' => ImageStatus::PENDING->value])
+            ->orderBy('upload_date')
+            ->orderBy('id')
+            ->maxResults($limit);
+        return $this->execute($qc) ?? [];
+    }
+
+    /**
      * Finds images whose variants were saved by the processing worker.
      * These rows are also used to retry original-file cleanup after a worker interruption.
      *

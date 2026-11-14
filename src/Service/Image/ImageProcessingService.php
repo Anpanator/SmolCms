@@ -20,15 +20,18 @@ use SmolCms\Service\File\FileSystemAccessService;
 use Throwable;
 
 /**
- * Batch processor for originals in the flat upload directory. Each original's
- * checksum and extension locate its image rows. Newer active rows for the same
- * original are discarded as duplicates before processing; partial rows are
- * regenerated from scratch. If every matching row is complete, the leftover
- * original is warned about and deleted without re-encoding it. Variant files are
- * content-addressed, so a retry overwrites the same paths safely.
+ * Batch processor for originals in the flat upload directory. The database selects
+ * the next pending or partially written rows, oldest first, so input work is bounded
+ * by the batch rather than by the backlog. Each row's checksum and extension locate
+ * its original file, and newer active rows for the same original are discarded as
+ * duplicates before processing; partial rows are regenerated from scratch. If every
+ * matching row is complete, the leftover original is warned about and deleted
+ * without re-encoding it. Variant files are content-addressed, so a retry overwrites
+ * the same paths safely.
  *
- * A failure on one original is logged and left in the upload directory for retry;
- * the rest of the batch is still processed.
+ * When no processable rows remain, one bounded pass cleans up completed and orphaned
+ * originals. A failure on one original is logged and left in the upload directory for
+ * retry; the rest of the batch is still processed.
  */
 class ImageProcessingService
 {
@@ -60,18 +63,7 @@ class ImageProcessingService
             throw new InvalidArgumentException('Batch size must be a positive integer.');
         }
 
-        $candidates = $this->findOriginalCandidates();
-        usort($candidates, static function (array $left, array $right): int {
-            if ($left['uploadDate'] === null || $right['uploadDate'] === null) {
-                if ($left['uploadDate'] === $right['uploadDate']) {
-                    return strcmp($left['fileName'], $right['fileName']);
-                }
-                return $left['uploadDate'] === null ? 1 : -1;
-            }
-            $dateOrder = $left['uploadDate'] <=> $right['uploadDate'];
-            return $dateOrder !== 0 ? $dateOrder : strcmp($left['fileName'], $right['fileName']);
-        });
-
+        $candidates = $this->findOriginalCandidates($batchSize);
         $processed = 0;
         foreach ($candidates as $candidate) {
             try {
@@ -83,39 +75,55 @@ class ImageProcessingService
                 );
             }
         }
+
+        if ($candidates === []) {
+            $this->cleanupOriginals($batchSize);
+        }
         return $processed;
     }
 
     /**
+     * Builds candidates from the next processable database rows only. Grouping by
+     * checksum keeps the number of follow-up queries bounded by the batch, even when
+     * a backlog contains the same original many times.
+     *
      * @return list<array{
      *     fileName: string,
      *     checksum: string,
      *     extension: string,
      *     entities: list<ImageEntity>,
-     *     uploadDate: \DateTime|null
+     *     uploadDate: \DateTime
      * }>
      */
-    private function findOriginalCandidates(): array
+    private function findOriginalCandidates(int $batchSize): array
     {
+        $processableEntities = $this->imageEntityService->findProcessableImages($batchSize);
+        if ($processableEntities === []) {
+            return [];
+        }
+
+        $groups = [];
+        foreach ($processableEntities as $entity) {
+            $key = $entity->getChecksum() . '.' . $entity->getOriginalExtension();
+            $groups[$key] = [
+                'checksum' => $entity->getChecksum(),
+                'extension' => $entity->getOriginalExtension(),
+            ];
+        }
+
         $candidates = [];
-        foreach ($this->fileSystemAccessService->listFiles($this->originalStoragePath) as $fileName) {
-            $parsed = $this->parseOriginalFileName($fileName);
-            if ($parsed === null) {
+        foreach ($groups as $group) {
+            if (ImageType::tryFrom($group['extension']) === null) {
                 continue;
             }
 
+            // Re-read the full row set so duplicate reconciliation still sees rows that
+            // are already complete or queued for deletion, not just the processable slice.
             $entities = $this->imageEntityService->findByOriginalChecksum(
-                $parsed['checksum'],
-                $parsed['extension'],
+                $group['checksum'],
+                $group['extension'],
             );
             if ($entities === []) {
-                $candidates[] = [
-                    'fileName' => $fileName,
-                    'checksum' => $parsed['checksum'],
-                    'extension' => $parsed['extension'],
-                    'entities' => [],
-                    'uploadDate' => null,
-                ];
                 continue;
             }
 
@@ -124,23 +132,82 @@ class ImageProcessingService
                 return $dateOrder !== 0 ? $dateOrder : ($left->getId() <=> $right->getId());
             });
 
-            $uploadDate = $entities[0]->getUploadDate();
-            foreach ($entities as $entity) {
-                if ($entity->getUploadDate() < $uploadDate) {
-                    $uploadDate = $entity->getUploadDate();
-                }
-            }
-
             $candidates[] = [
-                'fileName' => $fileName,
-                'checksum' => $parsed['checksum'],
-                'extension' => $parsed['extension'],
+                'fileName' => ImagePathLayout::fileName($group['checksum'], $group['extension']),
+                'checksum' => $group['checksum'],
+                'extension' => $group['extension'],
                 'entities' => $entities,
-                'uploadDate' => $uploadDate,
+                'uploadDate' => $entities[0]->getUploadDate(),
             ];
         }
 
+        usort($candidates, static function (array $left, array $right): int {
+            $dateOrder = $left['uploadDate'] <=> $right['uploadDate'];
+            return $dateOrder !== 0 ? $dateOrder : strcmp($left['fileName'], $right['fileName']);
+        });
+
         return $candidates;
+    }
+
+    /**
+     * Bounded cleanup for originals that no processable row selects: completed rows
+     * whose file deletion was interrupted, and files with no database row at all.
+     * Keeps originals for queued, unprocessed rows so a restore can still process them.
+     */
+    private function cleanupOriginals(int $batchSize): void
+    {
+        $examinedFiles = 0;
+        foreach ($this->fileSystemAccessService->listFiles($this->originalStoragePath) as $fileName) {
+            if ($examinedFiles >= $batchSize) {
+                return;
+            }
+            $parsed = $this->parseOriginalFileName($fileName);
+            if ($parsed === null) {
+                continue;
+            }
+            $examinedFiles++;
+
+            $entities = $this->imageEntityService->findByOriginalChecksum(
+                $parsed['checksum'],
+                $parsed['extension'],
+            );
+            if ($entities === []) {
+                $this->loggingService->log(
+                    LogLevel::WARNING,
+                    "Original $fileName has no matching database image; deleting the orphaned original."
+                );
+                $this->deleteOriginalFile($fileName);
+                continue;
+            }
+
+            foreach ($entities as $entity) {
+                if (!$entity->isDeleted() && !$this->isFullyProcessed($entity)) {
+                    // A row created after the scheduler query; the next run processes it.
+                    continue 2;
+                }
+            }
+            if (!$this->areAllFullyProcessed($entities)) {
+                // Queued, unprocessed rows keep their original in case they are restored.
+                continue;
+            }
+
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                "Original $fileName is already fully processed; skipping processing and deleting it."
+            );
+            $this->deleteOriginalFile($fileName);
+        }
+    }
+
+    /** @param list<ImageEntity> $entities */
+    private function areAllFullyProcessed(array $entities): bool
+    {
+        foreach ($entities as $entity) {
+            if (!$this->isFullyProcessed($entity)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -163,7 +230,7 @@ class ImageProcessingService
      *     checksum: string,
      *     extension: string,
      *     entities: list<ImageEntity>,
-     *     uploadDate: \DateTime|null
+     *     uploadDate: \DateTime
      * } $candidate
      */
     private function processOriginal(array $candidate, int $remainingBatchSize): int
@@ -206,12 +273,15 @@ class ImageProcessingService
         }
         $entitiesToProcess = array_slice($entitiesToProcess, 0, $remainingBatchSize);
 
-        $originalPath = $this->originalStoragePath . '/' . $candidate['fileName'];
-        $originalContent = $this->fileSystemAccessService->readFile($originalPath);
-        if (hash('sha256', $originalContent) !== $candidate['checksum']) {
-            throw new RuntimeException("Original {$candidate['fileName']} does not match its checksum.");
+        // The file name is the stored checksum plus extension, so the association is
+        // verified without reading and hashing the whole original up front. The bytes
+        // are read once, only when variants actually need to be generated.
+        if ($candidate['fileName'] !== ImagePathLayout::fileName($candidate['checksum'], $candidate['extension'])) {
+            throw new RuntimeException("Original {$candidate['fileName']} does not match its stored checksum.");
         }
 
+        $originalPath = $this->originalStoragePath . '/' . $candidate['fileName'];
+        $originalContent = $this->fileSystemAccessService->readFile($originalPath);
         $variants = $this->createVariants($originalContent, $entitiesToProcess[0]);
         $processed = 0;
         $saveFailed = false;
