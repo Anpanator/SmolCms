@@ -12,7 +12,7 @@ export const HOTKEY_KEYS = Object.freeze([
 
 const registeredHotkeys = new Set(HOTKEY_KEYS);
 const viewHandlers = new WeakMap();
-const keyboardEventTypes = ['keydown', 'keypress', 'keyup'];
+const editableEventTypes = ['keypress', 'keyup'];
 
 /**
  * Associate this view's supported page shortcuts with their handlers.
@@ -53,14 +53,9 @@ export function registerViewHotkeys(view, handlers) {
  */
 export function createHotkeyHandler(container, getActiveView = () => container.firstElementChild) {
     function stopEditableKeyEvent(event) {
-        if (!isEditableTarget(event.target) || !(event.target instanceof HTMLElement)) {
-            return;
+        if (isEditableTarget(event.target)) {
+            event.stopPropagation();
         }
-
-        // Install this at the event target during capture. Target-local input
-        // handlers still run, but the key event cannot reach page hotkeys or
-        // bubble further up the document tree.
-        event.target.addEventListener(event.type, stopPropagation, {once: true});
     }
 
     function handleKeyDown(event) {
@@ -87,16 +82,16 @@ export function createHotkeyHandler(container, getActiveView = () => container.f
         handleKeyDown(event);
     }
 
-    for (const eventType of keyboardEventTypes) {
-        container.addEventListener(eventType, stopEditableKeyEvent, true);
+    for (const eventType of editableEventTypes) {
+        container.addEventListener(eventType, stopEditableKeyEvent);
     }
     container.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keydown', handleOutsideKeyDown);
 
     return {
         destroy() {
-            for (const eventType of keyboardEventTypes) {
-                container.removeEventListener(eventType, stopEditableKeyEvent, true);
+            for (const eventType of editableEventTypes) {
+                container.removeEventListener(eventType, stopEditableKeyEvent);
             }
             container.removeEventListener('keydown', handleKeyDown);
             document.removeEventListener('keydown', handleOutsideKeyDown);
@@ -109,8 +104,4 @@ function isEditableTarget(target) {
         target.closest('input, textarea, select, [contenteditable="true"]') !== null
         || (target instanceof HTMLElement && target.isContentEditable)
     );
-}
-
-function stopPropagation(event) {
-    event.stopPropagation();
 }

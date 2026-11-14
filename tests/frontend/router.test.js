@@ -35,6 +35,60 @@ export async function testKnownRouteRendersIntoContainer() {
     }
 }
 
+export async function testRenderUpdatesTitleAndMovesFocusToTheViewContainer(fixture) {
+    const previousTitle = document.title;
+    const container = document.createElement('div');
+    fixture.append(container);
+    const router = createRouter({
+        container,
+        routes: {
+            '/': textView('section', 'home'),
+            '/login': textView('section', 'login'),
+        },
+        notFound: textView('section', 'not-found'),
+        titles: {
+            '/': 'Home',
+            '/login': 'Log in',
+        },
+        notFoundTitle: 'Page not found',
+    });
+    try {
+        router.render('/login');
+
+        assertEqual(document.title, 'Log in · SmolCms');
+        assertEqual(container.getAttribute('tabindex'), '-1', 'the view container must be a focus target');
+        assertEqual(document.activeElement, container, 'navigation should move focus to the new view container');
+
+        router.render('/definitely/not/here');
+        assertEqual(document.title, 'Page not found · SmolCms');
+        assertEqual(document.activeElement, container, 'unknown routes should focus the container too');
+    } finally {
+        router.stop();
+        container.remove();
+        document.title = previousTitle;
+    }
+}
+
+export async function testRenderLeavesTitleAloneWithoutATitleMap(fixture) {
+    const previousTitle = document.title;
+    const container = document.createElement('div');
+    fixture.append(container);
+    const router = createRouter({
+        container,
+        routes: {'/': textView('section', 'home')},
+        notFound: textView('section', 'not-found'),
+    });
+    try {
+        document.title = 'Existing title';
+        router.render('/');
+        assertEqual(document.title, 'Existing title');
+    } finally {
+        router.stop();
+        container.remove();
+        document.title = previousTitle;
+    }
+}
+
 export async function testUnknownPathRenders404() {
     const container = document.createElement('div');
     const router = createRouter({

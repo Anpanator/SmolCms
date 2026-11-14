@@ -133,8 +133,8 @@ export function testEditableKeyboardEventsRunLocallyButDoNotBubbleUp() {
         },
     });
     const hotkeyHandler = createHotkeyHandler(appRoot, () => activeView);
-    activeView.addEventListener('keydown', () => viewBubbleCalls++);
     for (const type of ['keydown', 'keypress', 'keyup']) {
+        activeView.addEventListener(type, () => viewBubbleCalls++);
         input.addEventListener(type, () => inputCalls++);
         outer.addEventListener(type, () => outerBubbleCalls++);
     }
@@ -147,11 +147,44 @@ export function testEditableKeyboardEventsRunLocallyButDoNotBubbleUp() {
 
         assertEqual(inputCalls, 3, 'input-local listeners should still run');
         assertEqual(hotkeyCalls, 0, 'typing should not invoke page shortcuts');
-        assertEqual(viewBubbleCalls, 0, 'input key events should not reach view ancestors');
+        assertEqual(viewBubbleCalls, 3, 'input key events may reach view ancestors');
         assertEqual(outerBubbleCalls, 0, 'input key events should not bubble outside the app');
     } finally {
         hotkeyHandler.destroy();
         outer.remove();
+    }
+}
+
+export function testHotkeyHandlerDoesNotInjectListenersOnTheEventTarget() {
+    const appRoot = document.createElement('div');
+    const activeView = document.createElement('section');
+    const input = document.createElement('input');
+    activeView.append(input);
+    appRoot.append(activeView);
+
+    registerViewHotkeys(activeView, {
+        ArrowLeft() {
+        },
+    });
+    const hotkeyHandler = createHotkeyHandler(appRoot, () => activeView);
+
+    const addedListeners = [];
+    const originalAddEventListener = input.addEventListener.bind(input);
+    input.addEventListener = (type, listener, options) => {
+        addedListeners.push({type, options});
+        originalAddEventListener(type, listener, options);
+    };
+
+    try {
+        for (let press = 0; press < 5; press++) {
+            for (const type of ['keydown', 'keypress', 'keyup']) {
+                pressKey(input, type, 'ArrowLeft');
+            }
+        }
+
+        assertEqual(addedListeners.length, 0, 'keyboard handling must not accumulate listeners on the target');
+    } finally {
+        hotkeyHandler.destroy();
     }
 }
 

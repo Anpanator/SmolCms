@@ -7,9 +7,16 @@ the shell in `private/assets/index.html`, which loads the stylesheet and the
 entry module into `#app`.
 
 Client path constants live in `public/js/routes.js` and mirror the backend's
-`RouteEnum`. `main.js` maps those paths to views, while `nav.js` builds the
-navigation. Keep the path map, view wiring, and navigation in sync when adding
-or renaming a page.
+`RouteEnum`. `main.js` maps those paths to views and titles, while `nav.js`
+builds the navigation. The router updates `document.title` from that per-route
+title map and moves focus to the view container so keyboard and screen-reader
+users start at the new page. Keep the path map, titles, view wiring, and
+navigation in sync when adding or renaming a page.
+
+A failing view renders a generic error panel with a reload action instead of
+leaving the application blank; uncaught errors and rejected promises are logged
+to the console, while internal details never reach the page. `main.js` also
+handles the shell-level startup failures the same way.
 
 Public profiles are available at `/user?id=<id>`; visitors can view any
 profile, while the signed-in user's own profile links to the `/settings`

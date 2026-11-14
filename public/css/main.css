@@ -1538,6 +1538,14 @@ h3 {
     color: var(--color-muted);
 }
 
+.error-boundary {
+    text-align: center;
+}
+
+.error-boundary-reload {
+    margin-top: var(--space-4);
+}
+
 .profile-api-key {
     display: flex;
     flex-direction: column;
