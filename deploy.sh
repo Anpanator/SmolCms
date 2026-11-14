@@ -8,18 +8,18 @@ PORT=${SMOLCMS_DEV_PORT:-8080}
 HOST_UID=$(id -u)
 HOST_GID=$(id -g)
 
-# Prefer a running rootless daemon when one is configured. An explicit
-# DOCKER_CONTEXT or DOCKER_HOST from the caller takes precedence.
+# SmolCms is deployed with rootless Docker only. An explicit DOCKER_CONTEXT or
+# DOCKER_HOST from the caller is checked below; there is no rootful fallback.
 . "$PROJECT_DIR/docker/use-rootless-context.sh"
 
-if [ "${DOCKER_CONTEXT:-}" = "rootless" ]; then
-    # Rootless Docker maps container gid 0 to the host user's group; other gids
-    # use subordinate ranges and cannot write host-owned bind mounts.
-    export SMOLCMS_DEV_GID=0
-else
-    # Rootful deployments use a dedicated host group, never container gid 0.
-    export SMOLCMS_DEV_GID="$HOST_GID"
+if ! docker info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q 'rootless'; then
+    echo "SmolCms requires a rootless Docker daemon (set DOCKER_CONTEXT=rootless)." >&2
+    exit 1
 fi
+
+# Rootless Docker maps container gid 0 to the host user's group; other gids
+# use subordinate ranges and cannot write host-owned bind mounts.
+export SMOLCMS_DEV_GID=0
 
 for data_dir in \
     "$STATE_DIR/db" \

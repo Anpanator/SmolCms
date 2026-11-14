@@ -179,6 +179,19 @@ class SessionServiceTest extends SimpleTestCase
         self::assertNotSame($firstCsrfToken, $this->sessionService->getCsrfToken());
     }
 
+    public function testRegenerateId_CanPreserveCsrfTokenForAPrivilegeRefresh(): void
+    {
+        $this->sessionService->startSession();
+        $firstSessionId = session_id();
+        $this->sessionService->setUserData(new SessionUserData(7, 'Privilege User'));
+        $firstCsrfToken = $this->sessionService->getCsrfToken();
+
+        $this->sessionService->regenerateId(rotateCsrfToken: false);
+
+        self::assertNotSame($firstSessionId, session_id());
+        self::assertSame($firstCsrfToken, $this->sessionService->getCsrfToken());
+    }
+
     public function testCsrfTokenIsNullForAnAnonymousSession(): void
     {
         $this->sessionService->startSession();

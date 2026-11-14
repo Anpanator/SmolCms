@@ -69,7 +69,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
 
             $currentAccessLevel = $sessionUser->getAccessLevel();
             if ($sessionUserData->accessLevel !== $currentAccessLevel) {
-                $this->sessionService->regenerateId();
+                $this->sessionService->regenerateId(rotateCsrfToken: false);
             }
             $sessionUserData = new SessionUserData(
                 $sessionUserData->id,

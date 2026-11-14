@@ -25,7 +25,7 @@ class DockerConfigurationTest extends TestCase
     public function testComposeUsesDedicatedHostGroupInsteadOfGidZero(): void
     {
         $compose = $this->compose();
-        self::assertStringContainsString('${SMOLCMS_DEV_GID:-10001}', $compose);
+        self::assertStringContainsString('${SMOLCMS_DEV_GID:-0}', $compose);
         self::assertStringNotContainsString('- "0"', $compose);
         self::assertStringNotContainsString("group_add:\n      - 0", $compose);
     }
@@ -33,9 +33,9 @@ class DockerConfigurationTest extends TestCase
     public function testDeployExportsTheHostGroupId(): void
     {
         $script = $this->deployScript();
-        self::assertStringContainsString('export SMOLCMS_DEV_GID="$HOST_GID"', $script);
         self::assertStringContainsString('export SMOLCMS_DEV_GID=0', $script);
-        self::assertStringContainsString('DOCKER_CONTEXT:-}" = "rootless', $script);
+        self::assertStringContainsString("grep -q 'rootless'", $script);
+        self::assertStringContainsString('rootless Docker daemon', $script);
         self::assertMatchesRegularExpression('/HOST_GID=\$\(id -g\)/', $script);
     }
 

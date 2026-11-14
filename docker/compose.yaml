@@ -14,10 +14,10 @@ services:
       - "127.0.0.1:${SMOLCMS_DEV_PORT:-8080}:8080"
     user: "10001:10001"
     # The bind-mounted host directories are group-owned by the deploying host
-    # user's group. Rootful Docker joins that dedicated group; rootless Docker
-    # must use gid 0, which maps to the host user's group rather than host root.
+    # user's group. Under rootless Docker, gid 0 maps to that host group rather
+    # than host root; rootful Docker is not supported.
     group_add:
-      - "${SMOLCMS_DEV_GID:-10001}"
+      - "${SMOLCMS_DEV_GID:-0}"
     healthcheck:
       test:
         - CMD-SHELL

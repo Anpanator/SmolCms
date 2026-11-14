@@ -97,14 +97,17 @@ class SessionService
     /**
      * Rotates the session identifier and deletes the previous session record.
      * The new identifier is also emitted as a cookie when headers can still be sent.
-     * The synchronizer CSRF token rotates with the identifier.
+     * The synchronizer CSRF token rotates with the identifier unless the caller is
+     * only refreshing the privilege snapshot and wants to keep the client's token.
      */
-    public function regenerateId(): void
+    public function regenerateId(bool $rotateCsrfToken = true): void
     {
         if (!$this->isSessionActive()) {
             session_start($this->getSessionOptions());
             $this->ensureAbsoluteExpiry();
-            $this->rotateCsrfToken();
+            if ($rotateCsrfToken) {
+                $this->rotateCsrfToken();
+            }
             $this->refreshSessionCookie();
             return;
         }
@@ -117,7 +120,9 @@ class SessionService
         }
 
         if (session_regenerate_id(true)) {
-            $this->rotateCsrfToken();
+            if ($rotateCsrfToken) {
+                $this->rotateCsrfToken();
+            }
             $this->refreshSessionCookie();
         }
     }
