@@ -27,7 +27,7 @@ readonly class AuditLogService extends EntityService
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
     }
 
-    public function record(int $userId, AuditActionType $actionType, string $context): void
+    public function record(?int $userId, AuditActionType $actionType, string $context): void
     {
         $this->saveAsNew(new AuditLogEntity(
             id: null,
@@ -43,7 +43,7 @@ readonly class AuditLogService extends EntityService
      *
      * @param list<string> $contexts
      */
-    public function recordMany(int $userId, AuditActionType $actionType, array $contexts): void
+    public function recordMany(?int $userId, AuditActionType $actionType, array $contexts): void
     {
         if ($contexts === []) {
             return;
@@ -65,7 +65,7 @@ readonly class AuditLogService extends EntityService
     /**
      * @return list<array{id: int, actionType: int, context: string, time: string}>
      */
-    public function getRecentEntriesForUser(int $userId, int $limit): array
+    public function getRecentEntriesForUser(?int $userId, int $limit): array
     {
         if ($limit < 1) {
             throw new InvalidArgumentException('Limit must be a positive integer.');
@@ -73,11 +73,15 @@ readonly class AuditLogService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(AuditLogEntity::class)
-            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
-            ->withParameters(['user_id' => $userId])
             ->orderByColumn('created', QueryCriteria::ORDER_DESC)
             ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit);
+        if ($userId === null) {
+            $criteria->andWhereColumn('user_id', QueryCriteria::OPERATOR_IS_NULL);
+        } else {
+            $criteria->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+                ->withParameters(['user_id' => $userId]);
+        }
 
         $entries = [];
         foreach ($this->execute($criteria) ?? [] as $auditLog) {
@@ -116,13 +120,17 @@ readonly class AuditLogService extends EntityService
 
         $userIds = [];
         foreach ($auditLogs as $auditLog) {
-            $userIds[$auditLog->getUserId()] = $auditLog->getUserId();
+            $userId = $auditLog->getUserId();
+            if ($userId !== null) {
+                $userIds[$userId] = $userId;
+            }
         }
         $users = $this->userService->findByIds(array_values($userIds));
 
         $entries = [];
         foreach ($auditLogs as $auditLog) {
-            $user = $users[$auditLog->getUserId()] ?? null;
+            $userId = $auditLog->getUserId();
+            $user = $userId === null ? null : ($users[$userId] ?? null);
             if ($user === null) {
                 continue;
             }

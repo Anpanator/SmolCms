@@ -39,7 +39,7 @@ readonly class RegisterController
         );
         if ($retryAfter !== null) {
             $this->auditLogService->record(
-                0,
+                null,
                 AuditActionType::RATE_LIMITED,
                 'endpoint=register;client=' . $clientAddress . ';retry_after=' . $retryAfter,
             );

@@ -15,7 +15,7 @@ class AuditLogEntity
     public function __construct(
         #[Id]
         private ?int $id,
-        private int $userId,
+        private ?int $userId,
         private AuditActionType $actionType,
         private string $context,
         private DateTime $created,
@@ -33,12 +33,12 @@ class AuditLogEntity
         $this->id = $id;
     }
 
-    public function getUserId(): int
+    public function getUserId(): ?int
     {
         return $this->userId;
     }
 
-    public function setUserId(int $userId): void
+    public function setUserId(?int $userId): void
     {
         $this->userId = $userId;
     }

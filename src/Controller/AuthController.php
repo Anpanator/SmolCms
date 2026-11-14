@@ -42,7 +42,7 @@ readonly class AuthController
         $retryAfter = $this->getRetryAfterSeconds($rateLimitKeys);
         if ($retryAfter !== null) {
             $this->auditLogService->record(
-                0,
+                null,
                 AuditActionType::RATE_LIMITED,
                 $auditContext . ';limit=login;retry_after=' . $retryAfter,
             );
@@ -54,7 +54,7 @@ readonly class AuthController
             // Keep the unknown-user path as expensive as a real failed password check.
             $this->authenticationService->authenticateUnknownUser($request->password ?? '');
             $this->recordLoginFailure($rateLimitKeys);
-            $this->auditLogService->record(0, AuditActionType::LOGIN_FAILED, $auditContext);
+            $this->auditLogService->record(null, AuditActionType::LOGIN_FAILED, $auditContext);
             return new Response(HttpStatus::UNAUTHORIZED);
         }
 

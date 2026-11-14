@@ -147,11 +147,11 @@ CREATE INDEX IF NOT EXISTS idx_tag_approval_user ON tag_approval (user_id);
 CREATE TABLE audit_log
 (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id     INTEGER      NOT NULL,
+    user_id     INTEGER      NULL,
     action_type INTEGER      NOT NULL,
     context     VARCHAR(255) NOT NULL DEFAULT '',
     created     DATETIME     NOT NULL,
-    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_log_user ON audit_log (user_id);

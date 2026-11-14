@@ -311,7 +311,7 @@ class AuthControllerTest extends FunctionalTestCase
         self::assertGreaterThan(0, (int)$retryAfter);
         self::assertLessThanOrEqual(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS, (int)$retryAfter);
 
-        $entries = $this->auditLogService->getRecentEntriesForUser(0, 10);
+        $entries = $this->auditLogService->getRecentEntriesForUser(null, 10);
         $rateLimited = array_values(array_filter(
             $entries,
             static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
