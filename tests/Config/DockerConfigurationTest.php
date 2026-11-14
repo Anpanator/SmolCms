@@ -33,7 +33,9 @@ class DockerConfigurationTest extends TestCase
     public function testDeployExportsTheHostGroupId(): void
     {
         $script = $this->deployScript();
-        self::assertMatchesRegularExpression('/export SMOLCMS_DEV_GID="\$HOST_GID"/', $script);
+        self::assertStringContainsString('export SMOLCMS_DEV_GID="$HOST_GID"', $script);
+        self::assertStringContainsString('export SMOLCMS_DEV_GID=0', $script);
+        self::assertStringContainsString('DOCKER_CONTEXT:-}" = "rootless', $script);
         self::assertMatchesRegularExpression('/HOST_GID=\$\(id -g\)/', $script);
     }
 

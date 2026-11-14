@@ -7,12 +7,19 @@ LOG_DIR=$STATE_DIR/logs
 PORT=${SMOLCMS_DEV_PORT:-8080}
 HOST_UID=$(id -u)
 HOST_GID=$(id -g)
-# The unprivileged container joins this dedicated host group instead of gid 0.
-export SMOLCMS_DEV_GID="$HOST_GID"
 
 # Prefer a running rootless daemon when one is configured. An explicit
 # DOCKER_CONTEXT or DOCKER_HOST from the caller takes precedence.
 . "$PROJECT_DIR/docker/use-rootless-context.sh"
+
+if [ "${DOCKER_CONTEXT:-}" = "rootless" ]; then
+    # Rootless Docker maps container gid 0 to the host user's group; other gids
+    # use subordinate ranges and cannot write host-owned bind mounts.
+    export SMOLCMS_DEV_GID=0
+else
+    # Rootful deployments use a dedicated host group, never container gid 0.
+    export SMOLCMS_DEV_GID="$HOST_GID"
+fi
 
 for data_dir in \
     "$STATE_DIR/db" \
