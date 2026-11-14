@@ -45,7 +45,7 @@ readonly class ImageTagController
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        if (!$this->imageAccessPolicy->canAccess($image, $user->accessLevel, $user->id)) {
+        if (!$this->imageAccessPolicy->canMutateTags($image, $user->accessLevel, $user->id)) {
             return new Response(HttpStatus::FORBIDDEN);
         }
 
@@ -78,7 +78,7 @@ readonly class ImageTagController
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        if (!$this->imageAccessPolicy->canAccess($image, $user->accessLevel, $user->id)) {
+        if (!$this->imageAccessPolicy->canMutateTags($image, $user->accessLevel, $user->id)) {
             return new Response(HttpStatus::FORBIDDEN);
         }
 

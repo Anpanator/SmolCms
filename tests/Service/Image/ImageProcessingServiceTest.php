@@ -261,7 +261,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         }
     }
 
-    public function testProcessBatch_jpegImage_reencodesAtMaximumQualityAndSetsPendingReviewForNovice(): void
+    public function testProcessBatch_jpegImage_reencodesAtHighQualityAndSetsPendingReviewForNovice(): void
     {
         $novice = $this->createUser(AccessLevel::NOVICE);
         $injectedPayload = "\nSMOLCMS-UNSAFE-TRAILING-PAYLOAD";
@@ -279,7 +279,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertNotNull($reloaded->getThumbFilename());
         self::assertNotNull($reloaded->getSampleFilename());
 
-        // Download: JPEG is rewritten at maximum quality; EXIF metadata is stripped.
+        // Download: JPEG is rewritten at quality 90; EXIF metadata is stripped.
         $downloadContent = self::assertChecksumFilename(ROOT_DIR . self::TEST_BASE_DIR . '/download', $reloaded->getDownloadFilename());
         self::assertMatchesRegularExpression('/^[0-9a-f]{64}\.jpeg$/', $reloaded->getDownloadFilename());
         self::assertNotSame($originalContent, $downloadContent);
@@ -287,7 +287,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertStringNotContainsString($injectedPayload, $downloadContent);
         $decodedOriginal = imagecreatefromstring($originalContent);
         self::assertInstanceOf(GdImage::class, $decodedOriginal);
-        self::assertSame(self::encodeImage($decodedOriginal, ImageType::JPEG, 100), $downloadContent);
+        self::assertSame(self::encodeImage($decodedOriginal, ImageType::JPEG, 90), $downloadContent);
         self::assertSame(300, $reloaded->getWidth());
         self::assertSame(200, $reloaded->getHeight());
         self::assertSame('jpeg', $reloaded->getFormat());

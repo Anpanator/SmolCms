@@ -403,8 +403,8 @@ class ImageProcessingService
     /**
      * Re-encodes the download variant in its original format, except PNG which is
      * converted to pixel-lossless WebP as before. GD cannot reliably recover an image's
-     * original encoder settings, so use maximum JPEG quality, lossless WebP, and AVIF
-     * quality 75. Re-encoding also removes metadata such as EXIF.
+     * original encoder settings, so use a high JPEG quality (90, not the wasteful 100),
+     * lossless WebP, and AVIF quality 75. Re-encoding also removes metadata such as EXIF.
      *
      * @return array{0: string, 1: ImageType} The download bytes and the format they are stored in.
      */
@@ -412,7 +412,7 @@ class ImageProcessingService
     {
         return match ($originalType) {
             ImageType::PNG => [$this->encode($downloadImage, ImageType::WEBP, IMG_WEBP_LOSSLESS), ImageType::WEBP],
-            ImageType::JPEG => [$this->encode($downloadImage, ImageType::JPEG, 100), ImageType::JPEG],
+            ImageType::JPEG => [$this->encode($downloadImage, ImageType::JPEG, 90), ImageType::JPEG],
             ImageType::WEBP => [$this->encode($downloadImage, ImageType::WEBP, IMG_WEBP_LOSSLESS), ImageType::WEBP],
             ImageType::AVIF => [$this->encode($downloadImage, ImageType::AVIF, 75), ImageType::AVIF],
         };

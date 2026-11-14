@@ -39,6 +39,30 @@ readonly class AuditLogService extends EntityService
     }
 
     /**
+     * Records many entries of the same action in one transaction/insert batch.
+     *
+     * @param list<string> $contexts
+     */
+    public function recordMany(int $userId, AuditActionType $actionType, array $contexts): void
+    {
+        if ($contexts === []) {
+            return;
+        }
+        $created = new DateTime();
+        $entities = [];
+        foreach ($contexts as $context) {
+            $entities[] = new AuditLogEntity(
+                id: null,
+                userId: $userId,
+                actionType: $actionType,
+                context: $context,
+                created: $created,
+            );
+        }
+        $this->saveAll($entities);
+    }
+
+    /**
      * @return list<array{id: int, actionType: int, context: string, time: string}>
      */
     public function getRecentEntriesForUser(int $userId, int $limit): array

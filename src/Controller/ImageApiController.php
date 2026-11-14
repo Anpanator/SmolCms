@@ -30,7 +30,8 @@ readonly class ImageApiController
         $tags = self::parseTags($request->tags);
 
         $user = $this->sessionService->getUserData();
-        $canViewAllPending = $user !== null && $user->accessLevel->value >= AccessLevel::MOD->value;
+        $canViewAllPending = $user !== null
+            && $this->imageAccessPolicy->canViewAllPending($user->accessLevel);
         return new JsonResponse($this->imageQueryService->getImagePage(
             $page,
             $tags,
@@ -48,7 +49,7 @@ readonly class ImageApiController
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        if (!$this->imageAccessPolicy->canAccessImageDetail(
+        if (!$this->imageAccessPolicy->canViewDetail(
             $image,
             $user?->accessLevel ?? AccessLevel::NOVICE,
             $user?->id,
@@ -56,12 +57,7 @@ readonly class ImageApiController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $detail = $this->imageQueryService->getImageDetail($id);
-        if ($detail === null) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-
-        return new JsonResponse(['image' => $detail]);
+        return new JsonResponse(['image' => $this->imageQueryService->getImageDetailForEntity($image)]);
     }
 
     public function getImageNeighborAction(ImageNeighborRequest $request): Response
@@ -74,7 +70,7 @@ readonly class ImageApiController
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        if (!$this->imageAccessPolicy->canAccessImageDetail(
+        if (!$this->imageAccessPolicy->canViewDetail(
             $image,
             $user?->accessLevel ?? AccessLevel::NOVICE,
             $user?->id,
@@ -86,7 +82,7 @@ readonly class ImageApiController
             $id,
             $direction === 'next',
             $user?->id,
-            $user !== null && $user->accessLevel->value >= AccessLevel::MOD->value,
+            $user !== null && $this->imageAccessPolicy->canViewAllPending($user->accessLevel),
         )]);
     }
 

@@ -206,7 +206,7 @@ class ImageFileControllerTest extends FunctionalTestCase
         $this->assertSame($expectedRedirect, $headers[HttpHeader::X_ACCEL_REDIRECT->value]);
         $this->assertSame('image/jpeg', $headers[HttpHeader::CONTENT_TYPE->value]);
         $this->assertSame(
-            "attachment; filename=\"$downloadFilename\"",
+            "attachment; filename=\"$downloadFilename\"; filename*=UTF-8''$downloadFilename",
             $headers[HttpHeader::CONTENT_DISPOSITION->value]
         );
     }
@@ -370,6 +370,48 @@ class ImageFileControllerTest extends FunctionalTestCase
         $response = $this->simulateSampleRequest($sampleFilename);
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
+    }
+
+    public function testSampleAction_PendingTagmeImageIsForbiddenAnonymously(): void
+    {
+        $sampleFilename = ImageTestUtils::randomChecksum() . '.webp';
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::PENDING_REVIEW,
+            sampleFilename: $sampleFilename,
+        );
+        $this->tagService->attachTagToImage($image->getId(), 'tagme');
+        ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
+
+        $response = $this->simulateSampleRequest($sampleFilename);
+
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        self::assertNull($response->getContent());
+    }
+
+    public function testDownloadAction_PendingTagmeImageIsDownloadableByAuthenticatedNonOwner(): void
+    {
+        $this->loginUser('tagme-download-user', 'Tagme Download User');
+        $viewer = $this->sessionService->getUserData();
+        self::assertNotNull($viewer);
+        $downloadFilename = ImageTestUtils::randomChecksum() . '.jpeg';
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $viewer->id === 1 ? 2 : 1,
+            status: ImageStatus::PENDING_REVIEW,
+            downloadFilename: $downloadFilename,
+        );
+        $this->tagService->attachTagToImage($image->getId(), 'tagme');
+        ImageTestUtils::writeImageFile(IMAGE_DOWNLOAD_DIR, $downloadFilename);
+
+        $response = $this->simulateDownloadRequest($downloadFilename);
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame(
+            "attachment; filename=\"$downloadFilename\"; filename*=UTF-8''$downloadFilename",
+            $response->getHeaders()[HttpHeader::CONTENT_DISPOSITION->value],
+        );
     }
 
     public function testUploaderCanFetchOwnPendingReviewSampleAndDownload(): void

@@ -45,15 +45,34 @@ readonly class ImageUploadController
         }
 
         // Validate every file's readability, type, and uniqueness before storing any
-        // of the batch. Keep only paths and types here so a batch does not retain all
-        // file contents in memory at once.
+        // of the batch. Each file is hashed from the temp file and loaded into memory
+        // only once; the accumulated bytes stay within the per-request total budget.
         $uploads = [];
         $checksums = [];
+        $totalBytes = 0;
+        $maxTotalBytes = $this->imageUploadValidator->getMaxTotalBytes();
         foreach ($this->imageUploadValidator->getFiles($request) as $file) {
             $tmpPath = $file['tmp_name'];
-            $fileContent = is_readable($tmpPath) ? file_get_contents($tmpPath) : false;
+            if (!is_file($tmpPath) || !is_readable($tmpPath)) {
+                return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
+            }
+            $checksum = hash_file('sha256', $tmpPath);
+            if ($checksum === false) {
+                return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
+            }
+
+            if (isset($checksums[$checksum]) || $this->imageUploadService->hasDuplicateChecksum($checksum)) {
+                return new Response(HttpStatus::CONFLICT);
+            }
+            $checksums[$checksum] = true;
+
+            $fileContent = file_get_contents($tmpPath);
             if ($fileContent === false) {
                 return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
+            }
+            $totalBytes += strlen($fileContent);
+            if ($totalBytes > $maxTotalBytes) {
+                return new Response(HttpStatus::PAYLOAD_TOO_LARGE);
             }
 
             $imageType = $this->imageTypeDetectionFacade->getImageType($fileContent);
@@ -61,23 +80,11 @@ readonly class ImageUploadController
                 return new Response(HttpStatus::BAD_REQUEST);
             }
 
-            $checksum = hash('sha256', $fileContent);
-            if (isset($checksums[$checksum]) || $this->imageUploadService->hasDuplicateChecksum($checksum)) {
-                return new Response(HttpStatus::CONFLICT);
-            }
-            $checksums[$checksum] = true;
-
-            $uploads[] = ['tmpPath' => $tmpPath, 'imageType' => $imageType];
+            $uploads[] = ['content' => $fileContent, 'imageType' => $imageType];
         }
 
         foreach ($uploads as $upload) {
-            $tmpPath = $upload['tmpPath'];
-            $fileContent = is_readable($tmpPath) ? file_get_contents($tmpPath) : false;
-            if ($fileContent === false) {
-                return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
-            }
-
-            $this->imageUploadService->upload($fileContent, $upload['imageType']);
+            $this->imageUploadService->upload($upload['content'], $upload['imageType']);
         }
 
         return new JsonResponse(

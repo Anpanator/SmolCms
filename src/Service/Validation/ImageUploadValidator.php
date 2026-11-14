@@ -18,12 +18,25 @@ readonly class ImageUploadValidator
      * OK when the upload can be processed, otherwise the most specific error status.
      * The PHP upload `error` code decides over generic structural failures, so an
      * oversized upload surfaces as PAYLOAD_TOO_LARGE instead of an anonymous BAD_REQUEST.
+     * The total size of every file in one request is capped by
+     * IMAGE_UPLOAD_MAX_TOTAL_BYTES; exceeding it is PAYLOAD_TOO_LARGE (413).
      */
     public function getStatus(Request|ImageUploadRequest $request): HttpStatus
     {
         $files = $this->getFiles($request);
         if ($files === [] || count($files) > self::MAX_FILES) {
             return HttpStatus::BAD_REQUEST;
+        }
+
+        $totalBytes = 0;
+        foreach ($files as $file) {
+            $size = $file['size'] ?? null;
+            if (is_int($size) && $size > 0) {
+                $totalBytes += $size;
+            }
+        }
+        if ($totalBytes > $this->getMaxTotalBytes()) {
+            return HttpStatus::PAYLOAD_TOO_LARGE;
         }
 
         foreach ($files as $file) {
@@ -119,6 +132,12 @@ readonly class ImageUploadValidator
     public function validate(Request $request): bool
     {
         return $this->getStatus($request) === HttpStatus::OK;
+    }
+
+    /** Total byte budget shared by every file in one upload request. */
+    public function getMaxTotalBytes(): int
+    {
+        return IMAGE_UPLOAD_MAX_TOTAL_BYTES;
     }
 
     protected function isUploadedFile(string $path): bool

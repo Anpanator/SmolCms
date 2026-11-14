@@ -35,5 +35,9 @@ const IMAGE_SAMPLE_DIR = ROOT_DIR . '/private/img/sample';
 const IMAGE_DOWNLOAD_DIR = ROOT_DIR . '/private/img/dl';
 const IMAGE_PROCESSING_LOCK_FILE = ROOT_DIR . '/private/img/processing.lock';
 
+// Per-request upload budget across all files. PHP's post_max_size and the web
+// server's client_max_body_size must be at least this large; see docs/image-uploads.adoc.
+const IMAGE_UPLOAD_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+
 const INFO_LOG_FILE_PATH = ROOT_DIR . '/private/logs/info.log';
 const ERROR_LOG_FILE_PATH = ROOT_DIR . '/private/logs/error.log';
