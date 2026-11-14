@@ -60,10 +60,12 @@ readonly class ImageDeleteQueueController
     {
         $deletedIds = $this->imageReviewService->deleteAllQueued();
         $user = $this->sessionService->getUserData();
-        if ($user !== null) {
-            foreach ($deletedIds as $id) {
-                $this->auditLogService->record($user->id, AuditActionType::IMAGE_DELETED, "image_id=$id");
-            }
+        if ($user !== null && $deletedIds !== []) {
+            $this->auditLogService->recordMany(
+                $user->id,
+                AuditActionType::IMAGE_DELETED,
+                array_map(static fn(int $id): string => "image_id=$id", $deletedIds),
+            );
         }
 
         return new JsonResponse(['deletedCount' => count($deletedIds)]);

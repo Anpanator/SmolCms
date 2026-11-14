@@ -101,34 +101,44 @@ readonly class ImageEntityService extends EntityService
     }
 
     /**
-     * Images waiting for moderation, oldest first. Images that a moderator has
-     * already queued for deletion are no longer part of the review queue.
+     * Images waiting for moderation, oldest first, capped to the given queue size.
+     * Images that a moderator has already queued for deletion are no longer part
+     * of the review queue.
      *
      * @return array<ImageEntity>
      */
-    public function findReviewQueue(): array
+    public function findReviewQueue(int $maxResults): array
     {
+        if ($maxResults < 1) {
+            return [];
+        }
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
             ->andWhere('status = :status')
             ->andWhere('deleted_at IS NULL')
             ->withParameters(['status' => ImageStatus::PENDING_REVIEW->value])
-            ->orderBy('upload_date');
+            ->orderBy('upload_date')
+            ->maxResults($maxResults);
         return $this->execute($qc) ?? [];
     }
 
     /**
-     * Images queued for deletion, most recently queued first.
+     * Images queued for deletion, most recently queued first, capped to the given
+     * queue size.
      *
      * @return array<ImageEntity>
      */
-    public function findDeletionQueue(): array
+    public function findDeletionQueue(int $maxResults): array
     {
+        if ($maxResults < 1) {
+            return [];
+        }
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
             ->andWhere('deleted_at IS NOT NULL')
             ->orderBy('deleted_at', QueryCriteria::ORDER_DESC)
-            ->orderBy('id', QueryCriteria::ORDER_DESC);
+            ->orderBy('id', QueryCriteria::ORDER_DESC)
+            ->maxResults($maxResults);
         return $this->execute($qc) ?? [];
     }
 

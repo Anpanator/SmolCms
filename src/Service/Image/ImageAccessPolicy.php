@@ -10,8 +10,29 @@ use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Tag\TagService;
 
+/**
+ * Central image authorization policy.
+ *
+ * Product rules:
+ * - Accepted images are public: detail and viewing sample are visible to
+ *   anonymous visitors, while downloads still require an authenticated user.
+ * - Uploaders and MOD+ can view and download their own pending-review images.
+ * - The tagme game may view the sample of a pending-review image tagged
+ *   `tagme`, and authenticated users may download it, mutate its tags, and
+ *   suggest tags for it. A non-tagme pending-review image stays invisible to
+ *   everyone except its uploader and MOD+.
+ * - Images queued for deletion are MOD+ only on every path.
+ * - Unprocessed (`PENDING`) and rejected images are MOD+ only; uploaders can
+ *   inspect an image once it reaches the moderation queue.
+ *
+ * Every controller calls the named method for its path instead of sharing one
+ * broad predicate, so the tagme exemption cannot leak into an unrelated
+ * handler by accident.
+ */
 final readonly class ImageAccessPolicy
 {
+    private const string TAGME_TAG = 'tagme';
+
     public function __construct(
         private ImageEntityService $imageEntityService,
         private TagService $tagService,
@@ -19,52 +40,139 @@ final readonly class ImageAccessPolicy
     {
     }
 
-    public function findAccessibleImage(int $id, AccessLevel $accessLevel, ?int $userId = null): ?ImageEntity
-    {
-        $image = $this->findImage($id);
-        if ($image === null || !$this->canAccess($image, $accessLevel, $userId)) {
-            return null;
-        }
-        return $image;
-    }
-
     public function findImage(int $id): ?ImageEntity
     {
         return $this->imageEntityService->findOneById($id);
     }
 
-    public function canAccess(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    /** Detail page (including neighbor navigation) visibility. */
+    public function canViewDetail(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
     {
         if ($image->isDeleted()) {
-            return $accessLevel->value >= AccessLevel::MOD->value;
+            return $this->isModerator($accessLevel);
         }
 
-        if ($accessLevel->value >= AccessLevel::MOD->value
-            || $image->getStatus() === ImageStatus::ACCEPTED) {
-            return true;
-        }
-
-        $imageId = $image->getId();
-        if ($image->getStatus() !== ImageStatus::PENDING_REVIEW || $imageId === null) {
-            return false;
-        }
-
-        return $image->getUserId() === $userId
-            || in_array('tagme', $this->tagService->getTagsForImage($imageId), true);
+        return match ($image->getStatus()) {
+            ImageStatus::ACCEPTED => true,
+            ImageStatus::PENDING_REVIEW => $this->isModerator($accessLevel) || $this->isOwner($image, $userId),
+            ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
+        };
     }
 
-    public function canAccessImageDetail(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    /**
+     * Viewing sample used by the image view and the tagme game. The name keeps
+     * the tagme exemption explicit; it still covers public accepted images and
+     * the uploader's own pending-review image.
+     */
+    public function canViewSampleForTagme(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
     {
         if ($image->isDeleted()) {
-            return $accessLevel->value >= AccessLevel::MOD->value;
+            return $this->isModerator($accessLevel);
         }
 
-        if ($accessLevel->value >= AccessLevel::MOD->value
-            || $image->getStatus() === ImageStatus::ACCEPTED) {
+        return match ($image->getStatus()) {
+            ImageStatus::ACCEPTED => true,
+            ImageStatus::PENDING_REVIEW => $this->canAccessPendingReview($image, $accessLevel, $userId, includeTagme: true),
+            ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
+        };
+    }
+
+    /**
+     * Download visibility. Downloads always require authentication, including
+     * for accepted images; pending-review downloads are allowed for the
+     * uploader, MOD+, and authenticated users when the image carries `tagme`
+     * (the documented tagme-game policy).
+     */
+    public function canDownload(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    {
+        if ($userId === null) {
+            return false;
+        }
+        if ($image->isDeleted()) {
+            return $this->isModerator($accessLevel);
+        }
+
+        return match ($image->getStatus()) {
+            ImageStatus::ACCEPTED => true,
+            ImageStatus::PENDING_REVIEW => $this->canAccessPendingReview($image, $accessLevel, $userId, includeTagme: true),
+            ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
+        };
+    }
+
+    /** Add or remove tags directly on an image. */
+    public function canMutateTags(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    {
+        if ($userId === null) {
+            return false;
+        }
+        if ($image->isDeleted()) {
+            return $this->isModerator($accessLevel);
+        }
+
+        return match ($image->getStatus()) {
+            ImageStatus::ACCEPTED => true,
+            ImageStatus::PENDING_REVIEW => $this->canAccessPendingReview($image, $accessLevel, $userId, includeTagme: true),
+            ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
+        };
+    }
+
+    /**
+     * Suggest tags for the moderation queue. Suggestions require FELLOW or
+     * higher; direct tagging stays open to every registered user (S28).
+     */
+    public function canSuggest(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    {
+        if ($userId === null || $accessLevel->value < AccessLevel::FELLOW->value) {
+            return false;
+        }
+        if ($image->isDeleted()) {
+            return $this->isModerator($accessLevel);
+        }
+
+        return match ($image->getStatus()) {
+            ImageStatus::ACCEPTED => true,
+            ImageStatus::PENDING_REVIEW => $this->canAccessPendingReview($image, $accessLevel, $userId, includeTagme: true),
+            ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
+        };
+    }
+
+    /** Whether the viewer may list every pending-review image, not only their own. */
+    public function canViewAllPending(AccessLevel $accessLevel): bool
+    {
+        return $this->isModerator($accessLevel);
+    }
+
+    private function canAccessPendingReview(
+        ImageEntity $image,
+        AccessLevel $accessLevel,
+        ?int $userId,
+        bool $includeTagme,
+    ): bool {
+        if ($userId === null) {
+            return false;
+        }
+        if ($this->isModerator($accessLevel) || $this->isOwner($image, $userId)) {
             return true;
         }
+        return $includeTagme && $this->isTagmeTagged($image);
+    }
 
-        return $image->getStatus() === ImageStatus::PENDING_REVIEW
-            && $image->getUserId() === $userId;
+    private function isOwner(ImageEntity $image, ?int $userId): bool
+    {
+        return $userId !== null && $image->getUserId() === $userId;
+    }
+
+    private function isModerator(AccessLevel $accessLevel): bool
+    {
+        return $accessLevel->value >= AccessLevel::MOD->value;
+    }
+
+    private function isTagmeTagged(ImageEntity $image): bool
+    {
+        $imageId = $image->getId();
+        if ($imageId === null) {
+            return false;
+        }
+        return in_array(self::TAGME_TAG, $this->tagService->getTagsForImage($imageId), true);
     }
 }

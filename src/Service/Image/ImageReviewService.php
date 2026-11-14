@@ -29,6 +29,12 @@ readonly class ImageReviewService
 {
     private const UPLOAD_DATE_FORMAT = 'Y-m-d H:i:s';
 
+    /**
+     * Upper bound for one moderation queue response. Both queues are ordered,
+     * so the UI can show a stable window without loading every matching row.
+     */
+    public const int QUEUE_LIMIT = 200;
+
     public function __construct(
         private ImageEntityService      $imageEntityService,
         private ImageQueryService       $imageQueryService,
@@ -46,7 +52,9 @@ readonly class ImageReviewService
      */
     public function getReviewQueue(): array
     {
-        return $this->mapQueueEntries($this->imageEntityService->findReviewQueue());
+        return $this->mapQueueEntries(
+            $this->imageEntityService->findReviewQueue(self::QUEUE_LIMIT)
+        );
     }
 
     /**
@@ -56,7 +64,9 @@ readonly class ImageReviewService
      */
     public function getDeletionQueue(): array
     {
-        return $this->mapQueueEntries($this->imageEntityService->findDeletionQueue());
+        return $this->mapQueueEntries(
+            $this->imageEntityService->findDeletionQueue(self::QUEUE_LIMIT)
+        );
     }
 
     /**
@@ -142,14 +152,16 @@ readonly class ImageReviewService
     }
 
     /**
-     * Permanently deletes every image currently waiting in the delete queue.
+     * Permanently deletes every image currently visible in the delete queue.
+     * The queue is bounded to QUEUE_LIMIT rows; callers can repeat the request
+     * for a larger backlog.
      *
      * @return list<int> IDs of images deleted from the queue
      */
     public function deleteAllQueued(): array
     {
         $deletedIds = [];
-        foreach ($this->imageEntityService->findDeletionQueue() as $entity) {
+        foreach ($this->imageEntityService->findDeletionQueue(self::QUEUE_LIMIT) as $entity) {
             $id = $entity->getId();
             if ($id !== null && $this->deleteQueued($id)) {
                 $deletedIds[] = $id;
@@ -180,9 +192,15 @@ readonly class ImageReviewService
      */
     private function mapQueueEntries(array $entities): array
     {
+        $userIds = [];
+        foreach ($entities as $entity) {
+            $userIds[$entity->getUserId()] = $entity->getUserId();
+        }
+        $uploaders = $this->userService->findByIds(array_values($userIds));
+
         return array_map(
-            function (ImageEntity $entity): array {
-                $uploader = $this->userService->findOneById($entity->getUserId());
+            function (ImageEntity $entity) use ($uploaders): array {
+                $uploader = $uploaders[$entity->getUserId()] ?? null;
                 return [
                     'id' => $entity->getId(),
                     'thumbSrc' => $this->imageQueryService->getThumbSrc($entity),

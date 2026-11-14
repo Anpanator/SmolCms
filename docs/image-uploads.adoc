@@ -5,8 +5,11 @@ sequentially in a multipart `POST /upload-image` request using field `image[]`.
 The server recognizes PNG, JPEG, AVIF, and WebP by signature and verifies that
 each image can be decoded. Dimensions are checked before GD decoding: neither
 side may exceed 16,384 pixels and the image may not exceed 20 million pixels.
-The Docker PHP/Nginx configuration allows up to 100 MB per file and request;
-manual hosts must set compatible PHP and web-server limits.
+One request may contain at most 10 files and at most 100 MiB in total
+(`IMAGE_UPLOAD_MAX_TOTAL_BYTES`); exceeding either limit is rejected with `400`
+or `413` respectively. The Docker PHP/Nginx configuration allows up to 100 MB
+per file and request; manual hosts must set compatible PHP and web-server
+limits.
 
 Upload validation decodes the image to confirm it is readable and capture its
 dimensions, but stores the original bytes unchanged. Before storing anything,
@@ -35,10 +38,11 @@ regenerated, overwriting their content-addressed variants. If every matching
 record is already complete, the worker warns and deletes the redundant original
 without reprocessing it. Originals with no matching database record are also
 warned about and deleted.
-Processing creates a public AVIF thumbnail, a private WebP viewing sample, and a
-private download. Downloads remain in the source format except PNG, which becomes
-pixel-lossless WebP. The worker moves pending images to the accepted collection
-or moderation queue according to the uploader's role.
+Processing creates a public AVIF thumbnail, a private WebP viewing sample, and
+a private download. Downloads remain in the source format except PNG, which becomes
+pixel-lossless WebP; JPEG downloads are re-encoded at quality 90 rather than 100
+to avoid amplifying disk usage. The worker moves pending images to the accepted
+collection or moderation queue according to the uploader's role.
 
 Run `php src/app.php --process-images 100` to process a batch; Docker runs the
 same command every second in the background. If another worker holds the lock
@@ -50,23 +54,37 @@ locations with `X-Accel-Redirect`. Downloads require authentication.
 
 `GET /api/images` returns accepted images to anonymous viewers, plus the
 signed-in viewer's own pending-review images; `MOD` and higher can see all
-pending-review images. Accepted-image details are public; non-accepted details,
-samples, and downloads remain restricted by the image access policy.
-Authenticated users can access their own pending-review details and their own
-or `tagme`-tagged pending-review samples and downloads; `MOD` and higher can
-access all image states. Tag input is capped at 2,048 characters and 20 names,
-with a maximum of 100 characters per tag.
+pending-review images. The image access policy is split into named rules per
+path rather than one broad predicate:
+
+* Accepted images are public: detail and viewing sample are anonymous; a
+  download still requires an authenticated user.
+* The uploader and `MOD` or higher can view and download a pending-review image.
+* The tagme game may view the sample of a pending-review image tagged `tagme`.
+  Authenticated users may also download it and add or remove its tags; tagme
+  downloads stay allowed by the documented policy. Suggestions require the
+  same image visibility.
+* A pending-review image without `tagme` stays invisible to other users on
+  every path, including detail, sample, download, and tag mutation.
+* Images in the delete queue, unprocessed images, and rejected images are
+  `MOD`-only on every path.
+
+Direct tagging is open to every registered user (`NOVICE`) because it is core
+to the tagme game; suggestions, which reach the moderation queue, require
+`FELLOW`. Tag input is capped at 2,048 characters and 20 names, with a maximum
+of 100 characters per tag.
 
 `GET /api/image/detail?id=...` returns details for accepted images anonymously;
-pending-review details require the uploader or a moderator. The sample and
-download endpoints are `GET /api/image/sample` and `GET /api/image/download`;
-sample access follows the image policy, while downloads always require
-authentication. They deliver files through `X-Accel-Redirect`. Moderators use
-`GET /api/review/queue`, `POST /api/review/approve`, and
-`POST /api/review/reject`. Approval moves a pending-review image to accepted.
-Rejection deletes its row and attempts to delete unreferenced files instead of
-assigning a rejected status; a content-addressed file is retained while another
-image record references it.
+pending-review details require the uploader or a moderator. Neighbor navigation
+uses the same detail rule. The sample and download endpoints are
+`GET /api/image/sample` and `GET /api/image/download`; they deliver files
+through `X-Accel-Redirect`, with downloads sent as an attachment built from the
+database-stored file name. Moderators use `GET /api/review/queue`,
+`POST /api/review/approve`, and `POST /api/review/reject`. Approval moves a
+pending-review image to accepted. Rejection deletes its row and attempts to
+delete unreferenced files instead of assigning a rejected status; a
+content-addressed file is retained while another image record references it.
+The review and delete queues return at most 200 entries per request.
 
 Moderators can also move an image to the delete queue with
 `POST /api/image/delete`. The image view does this immediately (no confirmation

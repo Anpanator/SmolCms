@@ -123,10 +123,19 @@ readonly class ImageQueryService
     public function getImageDetail(int $id): ?array
     {
         $entity = $this->imageEntityService->findOneById($id);
-        if ($entity === null) {
-            return null;
-        }
+        return $entity === null ? null : $this->getImageDetailForEntity($entity);
+    }
+
+    /**
+     * Full detail data for an already loaded entity, avoiding a second image
+     * lookup when the caller has applied the access policy to it.
+     *
+     * @return array<string, int|string|null|list<string>>
+     */
+    public function getImageDetailForEntity(ImageEntity $entity): array
+    {
         $uploader = $this->userService->findOneById($entity->getUserId());
+        $imageId = $entity->getId();
         return [
             'status' => $entity->getStatus()->value,
             'id' => $entity->getId(),
@@ -139,7 +148,7 @@ readonly class ImageQueryService
             'fileSize' => $entity->getFileSize(),
             'sampleSrc' => $this->getSampleSrc($entity),
             'downloadSrc' => $this->getDownloadSrc($entity),
-            'tags' => $this->tagService->getTagsForImage($id),
+            'tags' => $imageId === null ? [] : $this->tagService->getTagsForImage($imageId),
         ];
     }
 

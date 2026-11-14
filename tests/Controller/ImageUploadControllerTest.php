@@ -581,6 +581,29 @@ class ImageUploadControllerTest extends FunctionalTestCase
         );
     }
 
+    public function testPostAction_duplicateDetectionHashesStoredBytesInsteadOfTrustingReportedSize(): void
+    {
+        $this->loginUser('testuser', 'Test User');
+        $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
+        self::assertSame(
+            HttpStatus::CREATED,
+            $this->simulateRequest($this->createUploadRequest([$tmpPath], ['first.jpg']))->getStatus(),
+        );
+
+        $request = $this->createUploadRequest([$tmpPath], ['second.jpg']);
+        $files = $request->files;
+        self::assertNotNull($files);
+        $files['image']['size'] = 0;
+        $duplicateRequest = new Request(
+            url: $request->url,
+            method: $request->method,
+            files: $files,
+        );
+
+        self::assertSame(HttpStatus::CONFLICT, $this->simulateRequest($duplicateRequest)->getStatus());
+        self::assertCount(1, $this->imageEntityService->findByStatus(ImageStatus::PENDING));
+    }
+
     public function testPostAction_batchContainingDuplicate_storesNoFilesAndReturnsConflict(): void
     {
         $this->loginUser('testuser', 'Test User');

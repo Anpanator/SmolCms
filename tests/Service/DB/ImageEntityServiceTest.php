@@ -363,7 +363,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
         $queuedIds = array_map(
             static fn(ImageEntity $image) => $image->getId(),
-            $this->imageEntityService->findDeletionQueue(),
+            $this->imageEntityService->findDeletionQueue(200),
         );
         self::assertSame(
             [$newer->getId(), $older->getId()],
@@ -499,5 +499,43 @@ class ImageEntityServiceTest extends FunctionalTestCase
         self::assertSame($ownPendingReview->getId(), $this->imageEntityService->findPreviousAccessibleId($acceptedLast->getId(), $viewerId, true));
         self::assertSame($acceptedFirst->getId(), $this->imageEntityService->findPreviousAccessibleId($foreignPendingReview->getId(), $viewerId, true));
         self::assertNull($this->imageEntityService->findPreviousAccessibleId(0, $viewerId, true));
+    }
+
+    public function testModerationQueueQueriesRespectTheResultCap(): void
+    {
+        $reviewImages = [];
+        foreach (['1999-01-01 10:00:00', '1999-01-02 10:00:00', '1999-01-03 10:00:00'] as $uploadDate) {
+            $reviewImages[] = $this->makeEntity(
+                status: ImageStatus::PENDING_REVIEW,
+                uploadDate: new DateTime($uploadDate),
+            );
+        }
+        $deletionImages = [];
+        foreach (['2099-01-01 10:00:00', '2099-01-02 10:00:00', '2099-01-03 10:00:00'] as $deletionDate) {
+            $deletionImages[] = $this->makeEntity(
+                status: ImageStatus::ACCEPTED,
+                deletedAt: new DateTime($deletionDate),
+            );
+        }
+        foreach ([...$reviewImages, ...$deletionImages] as $image) {
+            $this->imageEntityService->saveAsNew($image);
+        }
+
+        $reviewQueue = $this->imageEntityService->findReviewQueue(2);
+        self::assertCount(2, $reviewQueue);
+        self::assertSame(
+            [$reviewImages[0]->getId(), $reviewImages[1]->getId()],
+            array_map(static fn(ImageEntity $image): ?int => $image->getId(), $reviewQueue),
+        );
+
+        $deletionQueue = $this->imageEntityService->findDeletionQueue(2);
+        self::assertCount(2, $deletionQueue);
+        self::assertSame(
+            [$deletionImages[2]->getId(), $deletionImages[1]->getId()],
+            array_map(static fn(ImageEntity $image): ?int => $image->getId(), $deletionQueue),
+        );
+
+        self::assertSame([], $this->imageEntityService->findReviewQueue(0));
+        self::assertSame([], $this->imageEntityService->findDeletionQueue(0));
     }
 }

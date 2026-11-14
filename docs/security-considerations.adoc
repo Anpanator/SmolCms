@@ -26,9 +26,17 @@ these limitations before deploying it:
   `Access-Control-Allow-Credentials`, so cross-origin session authentication is
   not possible. Rate limiting is also absent.
 * Image uploads use signature detection, GD decode validation, and limits of
-  16,384 pixels per side and 20 million total pixels. The worker re-encodes
-  generated variants; these checks are not a substitute for content
-  moderation (<<_image_uploads>>).
+  16,384 pixels per side and 20 million total pixels. A request may contain at
+  most 10 files and 100 MiB in total. The worker re-encodes generated variants;
+  these checks are not a substitute for content moderation (<<_image_uploads>>).
+* Public user profiles are intentional: anonymous visitors may read a user's
+  display name, access level, registration date, approved-suggestion count,
+  and accepted uploads. Keeping those fields is a deliberate product decision;
+  unknown ids still return `404`.
+* Direct image tagging is intentionally open to every registered user because
+  it is core to the tagme game. Tag *suggestions*, which enter the moderation
+  queue, require `FELLOW`. The two thresholds are a documented product rule,
+  not an inconsistency to align silently.
 * JSON responses are encoded, but the API has no HTML-context escaping layer.
   The SPA renders user-controlled values as text; other consumers must escape
   data for their output context.
@@ -38,8 +46,11 @@ these limitations before deploying it:
   server configuration.
 * Every application response sets `Cross-Origin-Resource-Policy: same-site`.
   Accepted-image details and viewing samples are anonymously accessible, while
-  downloads require authentication and pending/private image access remains
-  restricted by the image access policy.
+  downloads require authentication. The named image access policy separately
+  covers detail, sample, download, tag mutation, and suggestions; tagme only
+  extends sample/download/tagging to pending-review images carrying `tagme`,
+  and never exposes their detail page to non-owners. Queued, unprocessed, and
+  rejected images remain `MOD`-only.
 * The filesystem allowlist is defense in depth; it does not replace OS
   permissions or prevent check-then-use races and native filesystem bypasses.
 * Duplicate registration returns `409`, which can reveal whether a login name

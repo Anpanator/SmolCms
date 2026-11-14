@@ -6,7 +6,6 @@ namespace SmolCms\Controller;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\ImageFileRequest;
 use SmolCms\Data\Response\Response;
 use SmolCms\Exception\FileAccessException;
@@ -83,11 +82,11 @@ readonly class ImageFileController
         }
 
         $userData = $this->sessionService->getUserData();
-        if ($userData === null) {
-            if ($entity->getStatus() !== ImageStatus::ACCEPTED || $entity->isDeleted()) {
-                return new Response(HttpStatus::FORBIDDEN);
-            }
-        } elseif (!$this->imageAccessPolicy->canAccess($entity, $userData->accessLevel, $userData->id)) {
+        $accessLevel = $userData?->accessLevel ?? AccessLevel::NOVICE;
+        $allowed = $asAttachment
+            ? $this->imageAccessPolicy->canDownload($entity, $accessLevel, $userData?->id)
+            : $this->imageAccessPolicy->canViewSampleForTagme($entity, $accessLevel, $userData?->id);
+        if (!$allowed) {
             return new Response(HttpStatus::FORBIDDEN);
         }
 
@@ -107,8 +106,30 @@ readonly class ImageFileController
         $response->addHeader(HttpHeader::X_ACCEL_REDIRECT->value, $internalLocation . $relativePath);
         $response->addHeader(HttpHeader::CONTENT_TYPE->value, self::CONTENT_TYPES[$extension]);
         if ($asAttachment) {
-            $response->addHeader(HttpHeader::CONTENT_DISPOSITION->value, "attachment; filename=\"$name\"");
+            $storedName = $entity->getDownloadFilename() ?? $name;
+            $response->addHeader(
+                HttpHeader::CONTENT_DISPOSITION->value,
+                self::buildContentDisposition($storedName),
+            );
         }
         return $response;
+    }
+
+    /**
+     * Builds an RFC 6266 attachment header from the database-stored file name.
+     * The ASCII fallback is sanitised; the extended parameter carries the
+     * percent-encoded UTF-8 name.
+     */
+    private static function buildContentDisposition(string $fileName): string
+    {
+        $sanitized = preg_replace('/[^A-Za-z0-9._-]/', '_', $fileName);
+        if (!is_string($sanitized) || $sanitized === '') {
+            $sanitized = 'download';
+        }
+        return sprintf(
+            'attachment; filename="%s"; filename*=UTF-8\'\'%s',
+            $sanitized,
+            rawurlencode($fileName),
+        );
     }
 }

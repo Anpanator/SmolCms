@@ -85,6 +85,36 @@ class ImageUploadValidatorTest extends SimpleTestCase
         $this->assertEquals(HttpStatus::BAD_REQUEST, $this->validator->getStatus($request));
     }
 
+    public static function totalSizeProvider(): array
+    {
+        return [
+            'single file over budget' => [[101], HttpStatus::PAYLOAD_TOO_LARGE],
+            'sum over budget while every file fits' => [[60, 60], HttpStatus::PAYLOAD_TOO_LARGE],
+            'exactly at budget' => [[60, 40], HttpStatus::OK],
+            'below budget' => [[20, 30], HttpStatus::OK],
+        ];
+    }
+
+    /**
+     * @param list<int> $sizes
+     */
+    #[DataProvider('totalSizeProvider')]
+    public function testGetStatus_enforcesThePerRequestTotalByteBudget(array $sizes, HttpStatus $expected): void
+    {
+        $this->validator = new ImageUploadValidatorWithPredicate(
+            static fn(string $path): bool => $path === self::VALID_IMAGE_PATH,
+            maxTotalBytes: 100,
+        );
+
+        self::assertSame($expected, $this->validator->getStatus($this->createSizedUploadRequest($sizes)));
+    }
+
+    public function testGetMaxTotalBytesUsesTheConfiguredDefault(): void
+    {
+        self::assertSame(IMAGE_UPLOAD_MAX_TOTAL_BYTES, $this->validator->getMaxTotalBytes());
+        self::assertSame(100 * 1024 * 1024, IMAGE_UPLOAD_MAX_TOTAL_BYTES);
+    }
+
     public function testGetStatus_validSingleUpload_returnsOk(): void
     {
         $checkedPaths = [];
@@ -231,16 +261,40 @@ class ImageUploadValidatorTest extends SimpleTestCase
             files: $file === null ? null : ['image' => $file],
         );
     }
+
+    /** @param list<int> $sizes */
+    private function createSizedUploadRequest(array $sizes): Request
+    {
+        return new Request(
+            url: $this->createUploadUrl(),
+            method: HttpMethod::POST,
+            files: [
+                'image' => [
+                    'name' => array_fill(0, count($sizes), 'test.png'),
+                    'tmp_name' => array_fill(0, count($sizes), self::VALID_IMAGE_PATH),
+                    'size' => $sizes,
+                    'error' => array_fill(0, count($sizes), UPLOAD_ERR_OK),
+                ],
+            ],
+        );
+    }
 }
 
 final readonly class ImageUploadValidatorWithPredicate extends ImageUploadValidator
 {
-    public function __construct(private Closure $predicate)
-    {
+    public function __construct(
+        private Closure $predicate,
+        private int $maxTotalBytes = PHP_INT_MAX,
+    ) {
     }
 
     protected function isUploadedFile(string $path): bool
     {
         return ($this->predicate)($path);
+    }
+
+    public function getMaxTotalBytes(): int
+    {
+        return $this->maxTotalBytes;
     }
 }
