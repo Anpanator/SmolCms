@@ -27,7 +27,7 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('id = :id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
             ->withParameters(['id' => $id])
             ->maxResults(1);
         $result = $this->execute($qc);
@@ -52,7 +52,7 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('checksum = :checksum')
+            ->andWhereColumn('checksum', QueryCriteria::OPERATOR_EQUALS, 'checksum')
             ->withParameters(['checksum' => $checksum])
             ->maxResults(1);
         $result = $this->execute($qc);
@@ -68,8 +68,8 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('checksum = :checksum')
-            ->andWhere('original_extension = :original_extension')
+            ->andWhereColumn('checksum', QueryCriteria::OPERATOR_EQUALS, 'checksum')
+            ->andWhereColumn('original_extension', QueryCriteria::OPERATOR_EQUALS, 'original_extension')
             ->withParameters([
                 'checksum' => $checksum,
                 'original_extension' => $extension,
@@ -87,11 +87,11 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('status = :status')
+            ->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
             ->withParameters(['status' => $status->value])
-            ->orderBy('upload_date');
+            ->orderByColumn('upload_date');
         if (!$includeDeleted) {
-            $qc->andWhere('deleted_at IS NULL');
+            $qc->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL);
         }
         if ($limit !== null) {
             $qc->maxResults($limit);
@@ -114,10 +114,10 @@ readonly class ImageEntityService extends EntityService
         }
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('status = :status')
-            ->andWhere('deleted_at IS NULL')
+            ->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
+            ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
             ->withParameters(['status' => ImageStatus::PENDING_REVIEW->value])
-            ->orderBy('upload_date')
+            ->orderByColumn('upload_date')
             ->maxResults($maxResults);
         return $this->execute($qc) ?? [];
     }
@@ -135,9 +135,9 @@ readonly class ImageEntityService extends EntityService
         }
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('deleted_at IS NOT NULL')
-            ->orderBy('deleted_at', QueryCriteria::ORDER_DESC)
-            ->orderBy('id', QueryCriteria::ORDER_DESC)
+            ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NOT_NULL)
+            ->orderByColumn('deleted_at', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($maxResults);
         return $this->execute($qc) ?? [];
     }
@@ -153,8 +153,8 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->orderBy('upload_date', QueryCriteria::ORDER_DESC)
-            ->orderBy('id', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit)
             ->skipResults($offset);
         self::applyAcceptedFilter($qc, $tagNames);
@@ -178,8 +178,8 @@ readonly class ImageEntityService extends EntityService
     ): array {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->orderBy('upload_date', QueryCriteria::ORDER_DESC)
-            ->orderBy('id', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit)
             ->skipResults($offset);
         self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending);
@@ -208,13 +208,13 @@ readonly class ImageEntityService extends EntityService
 
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('user_id = :user_id')
-            ->andWhere('thumb_filename IS NOT NULL')
-            ->andWhere('deleted_at IS NULL')
-            ->andWhere('status IN (' . implode(', ', $statusPlaceholders) . ')')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+            ->andWhereColumn('thumb_filename', QueryCriteria::OPERATOR_IS_NOT_NULL)
+            ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
+            ->andWhereRaw('status IN (' . implode(', ', $statusPlaceholders) . ')')
             ->withParameters($parameters)
-            ->orderBy('upload_date', QueryCriteria::ORDER_DESC)
-            ->orderBy('id', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit);
 
         return $this->execute($qc) ?? [];
@@ -278,16 +278,27 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere($next ? 'id > :from_id' : 'id < :from_id')
-            ->orderBy('id', $next ? QueryCriteria::ORDER_ASC : QueryCriteria::ORDER_DESC)
+            ->andWhereColumn(
+                'id',
+                $next ? QueryCriteria::OPERATOR_GREATER_THAN : QueryCriteria::OPERATOR_LESS_THAN,
+                'from_id',
+            )
+            ->orderByColumn('id', $next ? QueryCriteria::ORDER_ASC : QueryCriteria::ORDER_DESC)
             ->maxResults(1);
 
         $parameters = ['from_id' => $fromId];
-        $qc->andWhere('deleted_at IS NULL');
+        $qc->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL);
         if (!$canAccessAll) {
-            $qc->andWhere($viewerId === null
-                ? 'status = :accepted_status'
-                : '(status = :accepted_status OR (status = :pending_review_status AND user_id = :viewer_id))');
+            $qc->andWhereGroup(static function (QueryCriteria $group) use ($viewerId): void {
+                $group->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'accepted_status');
+                if ($viewerId !== null) {
+                    $group->orWhereGroup(static function (QueryCriteria $pendingGroup): void {
+                        $pendingGroup
+                            ->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_review_status')
+                            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'viewer_id');
+                    });
+                }
+            });
             $parameters['accepted_status'] = ImageStatus::ACCEPTED->value;
             if ($viewerId !== null) {
                 $parameters['pending_review_status'] = ImageStatus::PENDING_REVIEW->value;
@@ -310,9 +321,12 @@ readonly class ImageEntityService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(ImageEntity::class)
-            ->andWhere('(status = :accepted_status OR status = :pending_review_status)')
-            ->andWhere('deleted_at IS NULL')
-            ->andWhere(
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'accepted_status')
+                    ->orWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_review_status');
+            })
+            ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
+            ->andWhereRaw(
                 'id IN (SELECT it.image_id FROM image_tag it '
                 . 'INNER JOIN tag t ON t.id = it.tag_id '
                 . 'WHERE ' . $tagNameCondition . ')'
@@ -322,7 +336,7 @@ readonly class ImageEntityService extends EntityService
                 'pending_review_status' => ImageStatus::PENDING_REVIEW->value,
                 'tag_name' => 'tagme',
             ])
-            ->orderBy($randomOrder)
+            ->orderByRaw($randomOrder)
             ->maxResults(1);
 
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -338,12 +352,12 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('status != :pendingStatus')
-            ->andWhere('thumb_filename IS NOT NULL')
-            ->andWhere('sample_filename IS NOT NULL')
-            ->andWhere('download_filename IS NOT NULL')
+            ->andWhereColumn('status', QueryCriteria::OPERATOR_NOT_EQUALS, 'pendingStatus')
+            ->andWhereColumn('thumb_filename', QueryCriteria::OPERATOR_IS_NOT_NULL)
+            ->andWhereColumn('sample_filename', QueryCriteria::OPERATOR_IS_NOT_NULL)
+            ->andWhereColumn('download_filename', QueryCriteria::OPERATOR_IS_NOT_NULL)
             ->withParameters(['pendingStatus' => ImageStatus::PENDING->value])
-            ->orderBy('upload_date');
+            ->orderByColumn('upload_date');
         $result = $this->execute($qc);
         return $result ?? [];
     }
@@ -357,14 +371,14 @@ readonly class ImageEntityService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(ImageEntity::class)
-            ->andWhere('id != :image_id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_NOT_EQUALS, 'image_id')
             ->maxResults(1);
         $parameters = ['image_id' => $imageId];
 
         switch ($variant) {
             case ImageFileVariant::ORIGINAL:
-                $criteria->andWhere('checksum = :checksum')
-                    ->andWhere('original_extension = :original_extension');
+                $criteria->andWhereColumn('checksum', QueryCriteria::OPERATOR_EQUALS, 'checksum')
+                    ->andWhereColumn('original_extension', QueryCriteria::OPERATOR_EQUALS, 'original_extension');
                 $parameters['checksum'] = $image->getChecksum();
                 $parameters['original_extension'] = $image->getOriginalExtension();
                 break;
@@ -373,7 +387,7 @@ readonly class ImageEntityService extends EntityService
                 if ($filename === null) {
                     return false;
                 }
-                $criteria->andWhere('thumb_filename = :filename');
+                $criteria->andWhereColumn('thumb_filename', QueryCriteria::OPERATOR_EQUALS, 'filename');
                 $parameters['filename'] = $filename;
                 break;
             case ImageFileVariant::SAMPLE:
@@ -381,7 +395,7 @@ readonly class ImageEntityService extends EntityService
                 if ($filename === null) {
                     return false;
                 }
-                $criteria->andWhere('sample_filename = :filename');
+                $criteria->andWhereColumn('sample_filename', QueryCriteria::OPERATOR_EQUALS, 'filename');
                 $parameters['filename'] = $filename;
                 break;
             case ImageFileVariant::DOWNLOAD:
@@ -389,7 +403,7 @@ readonly class ImageEntityService extends EntityService
                 if ($filename === null) {
                     return false;
                 }
-                $criteria->andWhere('download_filename = :filename');
+                $criteria->andWhereColumn('download_filename', QueryCriteria::OPERATOR_EQUALS, 'filename');
                 $parameters['filename'] = $filename;
                 break;
         }
@@ -405,7 +419,7 @@ readonly class ImageEntityService extends EntityService
 
             $qc = new QueryCriteria();
             $qc->delete(ImageEntity::class)
-                ->andWhere('id = :id')
+                ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
                 ->withParameters(['id' => $id]);
             $this->execute($qc);
         });
@@ -414,8 +428,8 @@ readonly class ImageEntityService extends EntityService
     private static function applyAcceptedFilter(QueryCriteria $qc, array $tagNames): void
     {
         $parameters = ['status' => ImageStatus::ACCEPTED->value];
-        $qc->andWhere('status = :status')
-            ->andWhere('deleted_at IS NULL');
+        $qc->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
+            ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL);
         if ($tagNames === []) {
             $qc->withParameters($parameters);
             return;
@@ -428,7 +442,7 @@ readonly class ImageEntityService extends EntityService
             $parameters[$parameterName] = $tagName;
         }
         $parameters['tag_count'] = count($tagNames);
-        $qc->andWhere('id IN ('
+        $qc->andWhereRaw('id IN ('
             . 'SELECT it.image_id FROM image_tag it '
             . 'INNER JOIN tag t ON t.id = it.tag_id '
             . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ') '
@@ -445,22 +459,27 @@ readonly class ImageEntityService extends EntityService
         bool $includeAllPending,
     ): void {
         $parameters = ['accepted_status' => ImageStatus::ACCEPTED->value];
-        if ($includeAllPending) {
-            $pendingCondition = 'status = :pending_review_status';
-        } elseif ($viewerId !== null) {
-            $pendingCondition = '(status = :pending_review_status AND user_id = :viewer_id)';
-            $parameters['viewer_id'] = $viewerId;
-        } else {
-            $pendingCondition = null;
-        }
-
-        if ($pendingCondition === null) {
-            $qc->andWhere('status = :accepted_status');
+        if (!$includeAllPending && $viewerId === null) {
+            $qc->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'accepted_status');
         } else {
             $parameters['pending_review_status'] = ImageStatus::PENDING_REVIEW->value;
-            $qc->andWhere('(status = :accepted_status OR ' . $pendingCondition . ')');
+            $qc->andWhereGroup(static function (QueryCriteria $group) use ($includeAllPending, $viewerId): void {
+                $group->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'accepted_status');
+                if ($includeAllPending) {
+                    $group->orWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_review_status');
+                } else {
+                    $group->orWhereGroup(static function (QueryCriteria $pendingGroup): void {
+                        $pendingGroup
+                            ->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_review_status')
+                            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'viewer_id');
+                    });
+                }
+            });
+            if ($viewerId !== null && !$includeAllPending) {
+                $parameters['viewer_id'] = $viewerId;
+            }
         }
-        $qc->andWhere('deleted_at IS NULL');
+        $qc->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL);
 
         if ($tagNames !== []) {
             $placeholders = [];
@@ -470,7 +489,7 @@ readonly class ImageEntityService extends EntityService
                 $parameters[$parameterName] = $tagName;
             }
             $parameters['tag_count'] = count($tagNames);
-            $qc->andWhere('id IN ('
+            $qc->andWhereRaw('id IN ('
                 . 'SELECT it.image_id FROM image_tag it '
                 . 'INNER JOIN tag t ON t.id = it.tag_id '
                 . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ') '
@@ -485,7 +504,7 @@ readonly class ImageEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere("$column = :$column")
+            ->andWhereColumn($column, QueryCriteria::OPERATOR_EQUALS, $column)
             ->withParameters([$column => $value])
             ->maxResults(1);
         $result = $this->execute($qc);

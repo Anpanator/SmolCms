@@ -12,7 +12,7 @@ readonly class SessionEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(SessionEntity::class)
-            ->andWhere('session_id = :sessionId')
+            ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'sessionId')
             ->maxResults(1)
             ->withParameters(['sessionId' => $sessionId]);
         $result = $this->execute($qc);
@@ -24,7 +24,7 @@ readonly class SessionEntityService extends EntityService
         // TODO: Don't actually load data here.
         $qc = new QueryCriteria();
         $qc->select(SessionEntity::class)
-            ->andWhere("session_id = :sessionId")
+            ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'sessionId')
             ->withParameters(["sessionId" => $sessionId]);
         $result = $this->execute($qc);
         return !empty($result);
@@ -50,7 +50,7 @@ readonly class SessionEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->delete(SessionEntity::class)
-            ->andWhere("created < :created")
+            ->andWhereColumn('created', QueryCriteria::OPERATOR_LESS_THAN, 'created')
             ->withParameters(["created" => date("Y-m-d H:i:s", time() - $seconds)]);
         $statement = $this->prepare($qc);
         $statement->execute();
@@ -61,7 +61,7 @@ readonly class SessionEntityService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->delete(SessionEntity::class)
-            ->andWhere("session_id = :sessionId")
+            ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'sessionId')
             ->withParameters(["sessionId" => $sessionId]);
         $this->execute($qc);
     }

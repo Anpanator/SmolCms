@@ -92,8 +92,8 @@ readonly class TagSuggestionService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagSuggestionEntity::class)
-            ->orderBy('created')
-            ->orderBy('id');
+            ->orderByColumn('created')
+            ->orderByColumn('id');
         $suggestions = $this->execute($criteria) ?? [];
 
         $userIds = [];
@@ -157,8 +157,8 @@ readonly class TagSuggestionService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagSuggestionEntity::class)
-            ->andWhere('image_id = :image_id')
-            ->andWhere('tag_name = :tag_name COLLATE NOCASE')
+            ->andWhereColumn('image_id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
+            ->andWhereRaw('tag_name = :tag_name COLLATE NOCASE')
             ->withParameters(['image_id' => $imageId, 'tag_name' => $tagName])
             ->maxResults(1);
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -168,7 +168,7 @@ readonly class TagSuggestionService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagSuggestionEntity::class)
-            ->andWhere('id = :id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
             ->withParameters(['id' => $suggestionId])
             ->maxResults(1);
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -178,7 +178,7 @@ readonly class TagSuggestionService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->delete(TagSuggestionEntity::class)
-            ->andWhere('id = :id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
             ->withParameters(['id' => $suggestionId]);
         $this->execute($criteria);
     }

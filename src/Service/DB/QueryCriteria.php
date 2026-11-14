@@ -6,6 +6,17 @@ namespace SmolCms\Service\DB;
 use RuntimeException;
 use SmolCms\Exception\InvalidStateException;
 
+/**
+ * Builds parameterized queries.
+ *
+ * Conditions are combined in insertion order. SQL's `AND` binds tighter than
+ * `OR`, so a flat sequence such as `AND a, OR b` is evaluated as `a OR b`.
+ * Use {@see andWhereGroup()} / {@see orWhereGroup()} whenever an `OR` must
+ * stay scoped to a subset of the conditions. Prefer the typed helpers
+ * ({@see andWhereColumn()}, {@see orWhereColumn()}, {@see orderByColumn()});
+ * the `*Raw` methods are an explicit escape hatch for SQL fragments the typed
+ * helpers cannot express.
+ */
 class QueryCriteria
 {
     public const TYPE_SELECT = 'SELECT';
@@ -14,18 +25,49 @@ class QueryCriteria
     public const KEY_AND = 'A';
     public const KEY_OR = 'O';
 
-    private string $type;
-    private string $mainEntity;
-    /** @var array<array<string, string>> */
-    private array $whereConditions = [];
-    private array $parameters = [];
-    /** @var array<array{string, string}> */
-    private array $orderBy = [];
-    private ?int $offset = null;
-    private ?int $limit = null;
+    public const CONDITION_TYPE_COLUMN = 'column';
+    public const CONDITION_TYPE_GROUP = 'group';
+
+    public const OPERATOR_EQUALS = '=';
+    public const OPERATOR_NOT_EQUALS = '<>';
+    public const OPERATOR_LESS_THAN = '<';
+    public const OPERATOR_LESS_THAN_OR_EQUALS = '<=';
+    public const OPERATOR_GREATER_THAN = '>';
+    public const OPERATOR_GREATER_THAN_OR_EQUALS = '>=';
+    public const OPERATOR_LIKE = 'LIKE';
+    public const OPERATOR_IN = 'IN';
+    public const OPERATOR_IS_NULL = 'IS NULL';
+    public const OPERATOR_IS_NOT_NULL = 'IS NOT NULL';
+
+    /** @var list<string> */
+    public const COLUMN_OPERATORS = [
+        self::OPERATOR_EQUALS,
+        self::OPERATOR_NOT_EQUALS,
+        self::OPERATOR_LESS_THAN,
+        self::OPERATOR_LESS_THAN_OR_EQUALS,
+        self::OPERATOR_GREATER_THAN,
+        self::OPERATOR_GREATER_THAN_OR_EQUALS,
+        self::OPERATOR_LIKE,
+        self::OPERATOR_IN,
+        self::OPERATOR_IS_NULL,
+        self::OPERATOR_IS_NOT_NULL,
+    ];
+
+    public const ORDER_TYPE_COLUMN = 'column';
+    public const ORDER_TYPE_RAW = 'raw';
 
     public const ORDER_ASC = 'ASC';
     public const ORDER_DESC = 'DESC';
+
+    private string $type;
+    private string $mainEntity;
+    /** @var list<array<string, string|array<string, mixed>>> */
+    private array $whereConditions = [];
+    private array $parameters = [];
+    /** @var list<array{type: string, column?: string, expression?: string, direction: string}> */
+    private array $orderBy = [];
+    private ?int $offset = null;
+    private ?int $limit = null;
 
     public function select(string $entityClass): static
     {
@@ -51,19 +93,71 @@ class QueryCriteria
         return $this;
     }
 
-    public function andWhere(string $condition): static
+    /**
+     * Adds a typed column predicate. The column and operator are validated
+     * against the main entity when the query is built.
+     *
+     * The parameter name is specified without the leading colon and should
+     * match a key in {@see withParameters()}. It is ignored for the
+     * `IS NULL` and `IS NOT NULL` operators.
+     */
+    public function andWhereColumn(string $column, string $operator, string $parameterName = ''): static
+    {
+        return $this->addColumnCondition(self::KEY_AND, $column, $operator, $parameterName);
+    }
+
+    /**
+     * Adds a typed column predicate combined with `OR`.
+     *
+     * @see andWhereColumn()
+     */
+    public function orWhereColumn(string $column, string $operator, string $parameterName = ''): static
+    {
+        $this->assertNotFirstCondition('orWhereColumn');
+        return $this->addColumnCondition(self::KEY_OR, $column, $operator, $parameterName);
+    }
+
+    /**
+     * Adds a raw SQL fragment combined with `AND`.
+     *
+     * @internal Escape hatch for complex SQL (subqueries, collations, escape
+     *           clauses, and parameter lists). Prefer andWhereColumn().
+     */
+    public function andWhereRaw(string $condition): static
     {
         $this->whereConditions[] = [self::KEY_AND => $condition];
         return $this;
     }
 
-    public function orWhere(string $condition): static
+    /**
+     * Adds a raw SQL fragment combined with `OR`.
+     *
+     * @internal Escape hatch for complex SQL. Prefer orWhereColumn().
+     */
+    public function orWhereRaw(string $condition): static
     {
-        if (empty($this->whereConditions)) {
-            throw new InvalidStateException('Cannot use orWhere as the first where condition. Use andWhere instead.');
-        }
+        $this->assertNotFirstCondition('orWhereRaw');
         $this->whereConditions[] = [self::KEY_OR => $condition];
         return $this;
+    }
+
+    /**
+     * Adds a nested condition group wrapped in parentheses and combined with
+     * `AND`. The callback receives a fresh builder for the group's conditions.
+     */
+    public function andWhereGroup(callable $builder): static
+    {
+        return $this->addGroup(self::KEY_AND, $builder);
+    }
+
+    /**
+     * Adds a nested condition group wrapped in parentheses and combined with
+     * `OR`. The callback receives a fresh builder for the group's conditions.
+     */
+    public function orWhereGroup(callable $builder): static
+    {
+        $this->assertNotFirstCondition('orWhereGroup');
+        return $this->addGroup(self::KEY_OR, $builder);
     }
 
     public function withParameters(array $params): static
@@ -84,12 +178,35 @@ class QueryCriteria
         return $this;
     }
 
-    public function orderBy(string $field, string $direction = self::ORDER_ASC): static
+    /**
+     * Orders by an entity column. The column is validated against the main
+     * entity when the query is built.
+     */
+    public function orderByColumn(string $column, string $direction = self::ORDER_ASC): static
     {
-        if (!in_array($direction, [self::ORDER_ASC, self::ORDER_DESC], true)) {
-            throw new InvalidStateException("Invalid order direction: $direction");
-        }
-        $this->orderBy[] = [$field, $direction];
+        $this->validateOrderDirection($direction);
+        $this->orderBy[] = [
+            'type' => self::ORDER_TYPE_COLUMN,
+            'column' => $column,
+            'direction' => $direction,
+        ];
+        return $this;
+    }
+
+    /**
+     * Orders by a raw SQL expression.
+     *
+     * @internal Escape hatch for expressions such as `name COLLATE NOCASE` or
+     *           `RANDOM()`. Prefer orderByColumn().
+     */
+    public function orderByRaw(string $expression, string $direction = self::ORDER_ASC): static
+    {
+        $this->validateOrderDirection($direction);
+        $this->orderBy[] = [
+            'type' => self::ORDER_TYPE_RAW,
+            'expression' => $expression,
+            'direction' => $direction,
+        ];
         return $this;
     }
 
@@ -103,12 +220,13 @@ class QueryCriteria
         return $this->mainEntity;
     }
 
+    /** @return list<array<string, string|array<string, mixed>>> */
     public function getWhereConditions(): array
     {
         return $this->whereConditions;
     }
 
-    /** @return array<array{string, string}> */
+    /** @return list<array{type: string, column?: string, expression?: string, direction: string}> */
     public function getOrderBy(): array
     {
         return $this->orderBy;
@@ -127,6 +245,55 @@ class QueryCriteria
     public function getLimit(): ?int
     {
         return $this->limit;
+    }
+
+    private function addColumnCondition(
+        string $connector,
+        string $column,
+        string $operator,
+        string $parameterName,
+    ): static {
+        $this->whereConditions[] = [
+            $connector => [
+                'type' => self::CONDITION_TYPE_COLUMN,
+                'column' => $column,
+                'operator' => strtoupper(trim($operator)),
+                'parameter' => $parameterName,
+            ],
+        ];
+        return $this;
+    }
+
+    private function addGroup(string $connector, callable $builder): static
+    {
+        $group = new self();
+        $builder($group);
+        if ($group->whereConditions === []) {
+            throw new InvalidStateException('A where group must contain at least one condition.');
+        }
+        $this->whereConditions[] = [
+            $connector => [
+                'type' => self::CONDITION_TYPE_GROUP,
+                'conditions' => $group->whereConditions,
+            ],
+        ];
+        return $this;
+    }
+
+    private function assertNotFirstCondition(string $method): void
+    {
+        if (empty($this->whereConditions)) {
+            throw new InvalidStateException(
+                "Cannot use $method as the first where condition. Add an AND condition before it."
+            );
+        }
+    }
+
+    private function validateOrderDirection(string $direction): void
+    {
+        if (!in_array($direction, [self::ORDER_ASC, self::ORDER_DESC], true)) {
+            throw new InvalidStateException("Invalid order direction: $direction");
+        }
     }
 
     private function checkQueryTypeSet(): void

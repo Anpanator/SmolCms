@@ -12,7 +12,7 @@ readonly class TagApprovalService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagApprovalEntity::class)
-            ->andWhere('user_id = :user_id')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
             ->withParameters(['user_id' => $userId]);
         return $this->countResults($criteria);
     }

@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\DB;
 
+use DateTime;
+use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
 use SmolCms\Service\DB\EntityAttributeProcessor;
@@ -33,6 +35,14 @@ class EntityAttributeProcessorTest extends SimpleTestCase
         self::assertNull($result);
     }
 
+    public function testGetEntityColumns_returnsSnakeCaseColumnNames(): void
+    {
+        self::assertSame(
+            ['id', 'upload_date', 'original_extension'],
+            $this->entityAttributeProcessor->getEntityColumns(TestClassWithMappedColumns::class),
+        );
+    }
+
     public function testMetadataIsCachedPerEntityClass(): void
     {
         $firstTypes = $this->entityAttributeProcessor->getEntityPropertyTypes(TestClass::class);
@@ -41,13 +51,20 @@ class EntityAttributeProcessorTest extends SimpleTestCase
         self::assertSame($firstTypes, $secondTypes);
         self::assertArrayHasKey('id', $firstTypes);
         self::assertSame(['id'], $this->entityAttributeProcessor->getEntityFieldNames(TestClass::class));
+        self::assertSame(['id'], $this->entityAttributeProcessor->getEntityColumns(TestClass::class));
         self::assertSame('TableName', $this->entityAttributeProcessor->getEntityTableName(TestClass::class));
+
+        // A second call must return the same cached metadata, not re-reflect.
+        self::assertSame(
+            $this->entityAttributeProcessor->getEntityColumns(TestClassWithMappedColumns::class),
+            $this->entityAttributeProcessor->getEntityColumns(TestClassWithMappedColumns::class),
+        );
     }
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->entityAttributeProcessor = new EntityAttributeProcessor();
+        $this->entityAttributeProcessor = new EntityAttributeProcessor(new CaseConverter());
     }
 
 
@@ -59,6 +76,19 @@ class TestClass
     public function __construct(
         #[Id]
         private int $id
+    )
+    {
+    }
+}
+
+#[Entity('MappedTable')]
+class TestClassWithMappedColumns
+{
+    public function __construct(
+        #[Id]
+        private ?int $id,
+        private DateTime $uploadDate,
+        private string $originalExtension,
     )
     {
     }

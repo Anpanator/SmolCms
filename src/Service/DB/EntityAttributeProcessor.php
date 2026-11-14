@@ -6,6 +6,7 @@ namespace SmolCms\Service\DB;
 use InvalidArgumentException;
 use ReflectionClass;
 use ReflectionNamedType;
+use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
 
@@ -19,10 +20,17 @@ class EntityAttributeProcessor
      *     tableName: ?string,
      *     idFieldName: ?string,
      *     propertyTypes: array<string, ReflectionNamedType>,
-     *     fieldNames: array<int, string>
+     *     fieldNames: array<int, string>,
+     *     columns: array<int, string>
      * }>
      */
     private static array $metadata = [];
+
+    public function __construct(
+        private readonly CaseConverter $caseConverter,
+    )
+    {
+    }
 
     public function getEntityTableName(string $entityClass): string
     {
@@ -55,11 +63,22 @@ class EntityAttributeProcessor
     }
 
     /**
+     * Database column names for the entity, in declaration order.
+     *
+     * @return array<int, string>
+     */
+    public function getEntityColumns(string $entityClass): array
+    {
+        return $this->getMetadata($entityClass)['columns'];
+    }
+
+    /**
      * @return array{
      *     tableName: ?string,
      *     idFieldName: ?string,
      *     propertyTypes: array<string, ReflectionNamedType>,
-     *     fieldNames: array<int, string>
+     *     fieldNames: array<int, string>,
+     *     columns: array<int, string>
      * }
      */
     private function getMetadata(string $entityClass): array
@@ -80,11 +99,14 @@ class EntityAttributeProcessor
         $idFieldName = null;
         $propertyTypes = [];
         $fieldNames = [];
+        $columns = [];
         foreach ($refEntity->getProperties() as $refProp) {
-            $propertyTypes[$refProp->getName()] = $refProp->getType();
-            $fieldNames[] = $refProp->getName();
+            $fieldName = $refProp->getName();
+            $propertyTypes[$fieldName] = $refProp->getType();
+            $fieldNames[] = $fieldName;
+            $columns[] = $this->caseConverter->camelCaseToSnakeCase($fieldName);
             if ($idFieldName === null && $refProp->getAttributes(Id::class) !== []) {
-                $idFieldName = $refProp->getName();
+                $idFieldName = $fieldName;
             }
         }
 
@@ -93,6 +115,7 @@ class EntityAttributeProcessor
             'idFieldName' => $idFieldName,
             'propertyTypes' => $propertyTypes,
             'fieldNames' => $fieldNames,
+            'columns' => $columns,
         ];
     }
 }

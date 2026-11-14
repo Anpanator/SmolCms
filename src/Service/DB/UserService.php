@@ -17,7 +17,7 @@ readonly class UserService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(UserEntity::class)
-            ->andWhere('id = :id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
             ->withParameters(['id' => $id])
             ->maxResults(1);
         $result = $this->execute($qc);
@@ -40,7 +40,7 @@ readonly class UserService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(UserEntity::class)
-            ->orderBy('id')
+            ->orderByColumn('id')
             ->maxResults(self::SEARCH_PER_PAGE)
             ->skipResults(($page - 1) * self::SEARCH_PER_PAGE);
         self::applySearchFilter($criteria, $q);
@@ -102,7 +102,7 @@ readonly class UserService extends EntityService
     {
         $qc = new QueryCriteria();
         $qc->select(UserEntity::class)
-            ->andWhere('login_name = :loginName')
+            ->andWhereColumn('login_name', QueryCriteria::OPERATOR_EQUALS, 'loginName')
             ->withParameters(['loginName' => $loginName])
             ->maxResults(1);
         $result = $this->execute($qc);
@@ -131,7 +131,7 @@ readonly class UserService extends EntityService
 
             $criteria = new QueryCriteria();
             $criteria->select(UserEntity::class)
-                ->andWhere('id IN (' . implode(', ', $placeholders) . ')')
+                ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
                 ->withParameters($parameters);
 
             foreach ($this->execute($criteria) ?? [] as $user) {
@@ -157,14 +157,18 @@ readonly class UserService extends EntityService
         ];
         $numericId = self::parseNumericId($q);
         if ($numericId !== null) {
-            $criteria->andWhere('id = :user_id')
-                ->orWhere("login_name LIKE :login_name_query ESCAPE '\\'")
-                ->orWhere("display_name LIKE :display_name_query ESCAPE '\\'");
             $parameters['user_id'] = $numericId;
-        } else {
-            $criteria->andWhere("login_name LIKE :login_name_query ESCAPE '\\'")
-                ->orWhere("display_name LIKE :display_name_query ESCAPE '\\'");
         }
+        $criteria->andWhereGroup(static function (QueryCriteria $group) use ($numericId): void {
+            if ($numericId === null) {
+                $group->andWhereRaw("login_name LIKE :login_name_query ESCAPE '\\'")
+                    ->orWhereRaw("display_name LIKE :display_name_query ESCAPE '\\'");
+                return;
+            }
+            $group->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+                ->orWhereRaw("login_name LIKE :login_name_query ESCAPE '\\'")
+                ->orWhereRaw("display_name LIKE :display_name_query ESCAPE '\\'");
+        });
         $criteria->withParameters($parameters);
     }
 

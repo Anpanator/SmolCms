@@ -3,7 +3,20 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\DB;
 
+use PDO;
 use PHPUnit\Framework\MockObject\MockObject;
+use SmolCms\Data\Persistence\ApiKeyEntity;
+use SmolCms\Data\Persistence\Article;
+use SmolCms\Data\Persistence\AuditLogEntity;
+use SmolCms\Data\Persistence\ImageEntity;
+use SmolCms\Data\Persistence\ImageTagEntity;
+use SmolCms\Data\Persistence\SessionEntity;
+use SmolCms\Data\Persistence\TagApprovalEntity;
+use SmolCms\Data\Persistence\TagCategoryEntity;
+use SmolCms\Data\Persistence\TagEntity;
+use SmolCms\Data\Persistence\TagSuggestionEntity;
+use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Data\Persistence\UserTagUsageEntity;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\EntityAttributeProcessor;
@@ -16,30 +29,21 @@ class QueryBuilderTest extends SimpleTestCase
 {
     private QueryBuilder $queryBuilder;
 
-    #[Mock(CaseConverter::class)]
-    private CaseConverter|MockObject $caseConverter;
     #[Mock(EntityAttributeProcessor::class)]
     private EntityAttributeProcessor|MockObject $entityAttributeProcessor;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->queryBuilder = new QueryBuilder($this->caseConverter, $this->entityAttributeProcessor);
+        $this->queryBuilder = new QueryBuilder($this->entityAttributeProcessor);
         $this->entityAttributeProcessor
             ->method('getEntityTableName')
             ->willReturn('test_table');
         $this->entityAttributeProcessor
-            ->method('getEntityTableName')
-            ->willReturn('test_table')
-            ->seal();
-        $this->caseConverter
-            ->method('camelCaseToSnakeCase')
-            ->willReturnMap(
-                [
-                    ['id', 'id'],
-                    ['testField', 'test_field'],
-                ]
-            )
+            ->method('getEntityColumns')
+            ->willReturnMap([
+                [TestEntity::class, ['id', 'test_field']],
+            ])
             ->seal();
     }
 
@@ -49,7 +53,7 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
-            ->andWhere('id = :id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
             ->skipResults(33)
             ->maxResults(200);
 
@@ -63,8 +67,8 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
-            ->andWhere('id > :id')
-            ->orWhere('id < :id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_GREATER_THAN, 'id')
+            ->orWhereColumn('id', QueryCriteria::OPERATOR_LESS_THAN, 'id')
             ->skipResults(22)
             ->maxResults(111);
 
@@ -85,7 +89,7 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->delete(TestEntity::class)
-            ->andWhere('id = :id');
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id');
 
         $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
 
@@ -103,14 +107,27 @@ class QueryBuilderTest extends SimpleTestCase
         self::assertSame($expectedQuery, strtolower($resultQuery));
     }
 
-    public function testBuildSelectQuery_successWithOrderBy(): void
+    public function testBuildSelectQuery_successWithOrderByColumn(): void
     {
         $expectedQuery = 'select id, test_field from test_table where 1 and id = :id order by test_field desc';
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
-            ->andWhere('id = :id')
-            ->orderBy('test_field', QueryCriteria::ORDER_DESC);
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->orderByColumn('test_field', QueryCriteria::ORDER_DESC);
+
+        $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame($expectedQuery, strtolower($resultQuery));
+    }
+
+    public function testBuildSelectQuery_successWithOrderByRaw(): void
+    {
+        $expectedQuery = 'select id, test_field from test_table order by test_field collate nocase asc';
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->orderByRaw('test_field COLLATE NOCASE');
 
         $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
 
@@ -123,7 +140,7 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
-            ->orderBy('test_field')
+            ->orderByColumn('test_field')
             ->maxResults(10);
 
         $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
@@ -137,8 +154,8 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->delete(TestEntity::class)
-            ->andWhere('id = :id')
-            ->orderBy('test_field');
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->orderByColumn('test_field');
 
         $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
 
@@ -174,7 +191,7 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->update(TestEntity::class)
-            ->andWhere('id = :id');
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id');
         $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
         self::assertSame($expectedQuery, strtolower($resultQuery));
     }
@@ -196,8 +213,8 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
-            ->andWhere('id = :id')
-            ->orWhere('id < :id');
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->orWhereColumn('id', QueryCriteria::OPERATOR_LESS_THAN, 'id');
 
         $resultQuery = $this->queryBuilder->buildCountQuery($queryCriteria);
 
@@ -210,8 +227,8 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
-            ->andWhere('id = :id')
-            ->orderBy('test_field')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->orderByColumn('test_field')
             ->skipResults(40)
             ->maxResults(10);
 
@@ -225,17 +242,250 @@ class QueryBuilderTest extends SimpleTestCase
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->delete(TestEntity::class)
-            ->andWhere('id = :id');
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id');
 
         $this->expectException(InvalidStateException::class);
         $this->queryBuilder->buildCountQuery($queryCriteria);
     }
 
+    public function testBuildQuery_rendersTypedNullAndInConditions(): void
+    {
+        $expectedQuery = 'select id, test_field from test_table where 1 '
+            . 'and id in (:id) and test_field is not null and id is null';
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_IN, 'id')
+            ->andWhereColumn('test_field', QueryCriteria::OPERATOR_IS_NOT_NULL)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_IS_NULL);
 
+        $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame($expectedQuery, strtolower($result));
+    }
+
+    public function testBuildQuery_rendersEverySupportedComparisonOperator(): void
+    {
+        $operators = [
+            QueryCriteria::OPERATOR_EQUALS,
+            QueryCriteria::OPERATOR_NOT_EQUALS,
+            QueryCriteria::OPERATOR_LESS_THAN,
+            QueryCriteria::OPERATOR_LESS_THAN_OR_EQUALS,
+            QueryCriteria::OPERATOR_GREATER_THAN,
+            QueryCriteria::OPERATOR_GREATER_THAN_OR_EQUALS,
+            QueryCriteria::OPERATOR_LIKE,
+        ];
+
+        foreach ($operators as $operator) {
+            $queryCriteria = new QueryCriteria();
+            $queryCriteria
+                ->select(TestEntity::class)
+                ->andWhereColumn('test_field', $operator, 'value');
+
+            $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+            self::assertSame(
+                'select id, test_field from test_table where 1 and test_field '
+                . strtolower($operator) . ' :value',
+                strtolower($result),
+            );
+        }
+    }
+
+    public function testBuildQuery_rendersRawWhereFragment(): void
+    {
+        $expectedQuery = 'select id, test_field from test_table where 1 and id = :id or id = :id';
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereRaw('id = :id')
+            ->orWhereRaw('id = :id');
+
+        $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame($expectedQuery, strtolower($result));
+    }
+
+    public function testWhereGroup_wrapsOrConditionsInParentheses(): void
+    {
+        $expectedQuery = 'select id, test_field from test_table where 1 '
+            . 'and id = :id and (test_field = :field_a or test_field = :field_b)';
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group
+                    ->andWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'field_a')
+                    ->orWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'field_b');
+            });
+
+        $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame($expectedQuery, strtolower($result));
+    }
+
+    public function testWhereGroup_nestedGroupRendersRecursively(): void
+    {
+        $expectedQuery = 'select id, test_field from test_table where 1 '
+            . 'and id = :id or (test_field = :field_a and (id = :inner_id or test_field = :inner_field))';
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->orWhereGroup(static function (QueryCriteria $group): void {
+                $group
+                    ->andWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'field_a')
+                    ->andWhereGroup(static function (QueryCriteria $nested): void {
+                        $nested
+                            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'inner_id')
+                            ->orWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'inner_field');
+                    });
+            });
+
+        $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame($expectedQuery, strtolower($result));
+    }
+
+    public function testWhereGroup_changesSemanticsWhenCombinedWithAnd(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->exec('CREATE TABLE test_table (id INTEGER PRIMARY KEY, test_field TEXT NOT NULL)');
+        $pdo->exec("INSERT INTO test_table (id, test_field) VALUES (1, 'x'), (2, 'y'), (3, 'z')");
+
+        $grouped = new QueryCriteria();
+        $grouped
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group
+                    ->andWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'field_a')
+                    ->orWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'field_b');
+            })
+            ->orderByColumn('id')
+            ->withParameters(['id' => 1, 'field_a' => 'x', 'field_b' => 'y']);
+
+        // Without parentheses SQL would evaluate this as
+        // `(id = 1 AND test_field = 'x') OR test_field = 'y'` and match rows 1 and 2.
+        $flat = new QueryCriteria();
+        $flat
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'field_a')
+            ->orWhereColumn('test_field', QueryCriteria::OPERATOR_EQUALS, 'field_b')
+            ->orderByColumn('id')
+            ->withParameters(['id' => 1, 'field_a' => 'x', 'field_b' => 'y']);
+
+        self::assertSame([1], $this->fetchIds($pdo, $grouped));
+        self::assertSame([1, 2], $this->fetchIds($pdo, $flat));
+    }
+
+    public function testBuildQuery_rejectsUnknownColumn(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereColumn('missing_column', QueryCriteria::OPERATOR_EQUALS, 'missing');
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Unknown column missing_column');
+        $this->queryBuilder->buildQuery($queryCriteria);
+    }
+
+    public function testBuildQuery_rejectsUnknownOperator(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', 'BETWEEN', 'id');
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Unsupported query operator: BETWEEN');
+        $this->queryBuilder->buildQuery($queryCriteria);
+    }
+
+    public function testBuildQuery_rejectsInvalidParameterName(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id; DROP TABLE test_table');
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Invalid query parameter name');
+        $this->queryBuilder->buildQuery($queryCriteria);
+    }
+
+    public function testBuildQuery_rejectsUnknownOrderColumn(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->orderByColumn('missing_column');
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Unknown column missing_column');
+        $this->queryBuilder->buildQuery($queryCriteria);
+    }
+
+    public function testOrderByColumn_everyEntityColumnBuildsAValidQuery(): void
+    {
+        $entityAttributeProcessor = new EntityAttributeProcessor(new CaseConverter());
+        $queryBuilder = new QueryBuilder($entityAttributeProcessor);
+        $entityClasses = [
+            ApiKeyEntity::class,
+            Article::class,
+            AuditLogEntity::class,
+            ImageEntity::class,
+            ImageTagEntity::class,
+            SessionEntity::class,
+            TagApprovalEntity::class,
+            TagCategoryEntity::class,
+            TagEntity::class,
+            TagSuggestionEntity::class,
+            UserEntity::class,
+            UserTagUsageEntity::class,
+        ];
+
+        foreach ($entityClasses as $entityClass) {
+            $columns = $entityAttributeProcessor->getEntityColumns($entityClass);
+            self::assertNotSame([], $columns, "No columns found for $entityClass");
+
+            foreach ($columns as $column) {
+                $queryCriteria = new QueryCriteria();
+                $queryCriteria
+                    ->select($entityClass)
+                    ->orderByColumn($column);
+
+                $expected = 'select ' . implode(', ', $columns)
+                    . ' from ' . $entityAttributeProcessor->getEntityTableName($entityClass)
+                    . ' order by ' . $column . ' asc';
+                self::assertSame(
+                    $expected,
+                    strtolower($queryBuilder->buildQuery($queryCriteria)),
+                    "Invalid order query for $entityClass::$column",
+                );
+            }
+        }
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function fetchIds(PDO $pdo, QueryCriteria $queryCriteria): array
+    {
+        $statement = $pdo->prepare($this->queryBuilder->buildQuery($queryCriteria));
+        foreach ($queryCriteria->getParameters() as $name => $value) {
+            $statement->bindValue(":$name", $value);
+        }
+        $statement->execute();
+        return array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
+    }
 }
 
-class TestEntity {
-
+class TestEntity
+{
     public function __construct(
         private int $id,
         private string $testField,
