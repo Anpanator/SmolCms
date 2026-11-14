@@ -389,20 +389,20 @@ readonly class ImageEntityService extends EntityService
         }
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
-            ->andWhere('deleted_at IS NULL')
-            ->andWhere(
-                '(status = :pending_status'
-                . ' OR thumb_filename IS NULL'
-                . ' OR sample_filename IS NULL'
-                . ' OR download_filename IS NULL'
-                . ' OR width IS NULL'
-                . ' OR height IS NULL'
-                . ' OR format IS NULL'
-                . ' OR file_size IS NULL)'
-            )
+            ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_status')
+                    ->orWhereColumn('thumb_filename', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('sample_filename', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('download_filename', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('width', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('height', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('format', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('file_size', QueryCriteria::OPERATOR_IS_NULL);
+            })
             ->withParameters(['pending_status' => ImageStatus::PENDING->value])
-            ->orderBy('upload_date')
-            ->orderBy('id')
+            ->orderByColumn('upload_date')
+            ->orderByColumn('id')
             ->maxResults($limit);
         return $this->execute($qc) ?? [];
     }
