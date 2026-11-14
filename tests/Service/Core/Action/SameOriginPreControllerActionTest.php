@@ -27,6 +27,25 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         $this->action = new SameOriginPreControllerAction(new CorsService());
     }
 
+    public function testAppliesOnlyToStateChangingMethods(): void
+    {
+        foreach ([HttpMethod::POST, HttpMethod::PUT, HttpMethod::PATCH, HttpMethod::DELETE] as $method) {
+            $request = new Request(
+                url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+                method: $method,
+            );
+            self::assertTrue($this->action->appliesTo($request, new \stdClass(), 'handler'));
+        }
+
+        foreach ([HttpMethod::GET, HttpMethod::HEAD, HttpMethod::OPTIONS] as $method) {
+            $request = new Request(
+                url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+                method: $method,
+            );
+            self::assertFalse($this->action->appliesTo($request, new \stdClass(), 'handler'));
+        }
+    }
+
     public function testProcessRejectsFetchMetadataFromOtherOrigins(): void
     {
         $response = $this->processRequest([

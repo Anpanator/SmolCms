@@ -21,6 +21,25 @@ class ContentTypePreControllerActionTest extends SimpleTestCase
         $this->action = new ContentTypePreControllerAction();
     }
 
+    public function testAppliesOnlyToRequestBodyOnApiRoutes(): void
+    {
+        self::assertTrue($this->action->appliesTo(
+            $this->createRequest('/api/tags', 'application/json', bodyPresent: true),
+            $this,
+            'process',
+        ));
+        self::assertFalse($this->action->appliesTo(
+            $this->createRequest('/api/tags', 'application/json', bodyPresent: false),
+            $this,
+            'process',
+        ));
+        self::assertFalse($this->action->appliesTo(
+            $this->createRequest('/upload-image', 'multipart/form-data', bodyPresent: true),
+            $this,
+            'process',
+        ));
+    }
+
     public function testRejectsTextPlainBodyOnApiRoute(): void
     {
         $request = $this->createRequest('/api/tags', 'text/plain', bodyPresent: true);

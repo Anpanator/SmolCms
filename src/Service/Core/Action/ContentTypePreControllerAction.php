@@ -16,9 +16,14 @@ final readonly class ContentTypePreControllerAction implements PreControllerActi
 {
     private const string API_PATH_PREFIX = '/api/';
 
+    public function appliesTo(Request $request, object $controller, string $handler): bool
+    {
+        return $request->bodyPresent && $this->isJsonRoute($request->url->path);
+    }
+
     public function process(Request $request, object $controller, string $handler, array &$handlerArguments): ?Response
     {
-        if (!$request->bodyPresent || !$this->isJsonRoute($request->url->path)) {
+        if (!$this->appliesTo($request, $controller, $handler)) {
             return null;
         }
 

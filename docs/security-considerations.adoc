@@ -14,6 +14,12 @@ these limitations before deploying it:
   end the session with `403`; API keys of non-active users stop authenticating.
   Moderators can change a user's state through `POST /api/users/update`, and
   the change is written to the audit log.
+* Object-level checks can be declared with
+  `#[AuthorizedResource(resourceIdParam: 'id', policy: ...)]`. The policy is
+  resolved from the container and receives the refreshed session user or `null`
+  for anonymous callers. Image detail and neighbor navigation use this hook;
+  accepted images stay public, while pending-review images follow the image
+  access policy.
 * Users at `WIZARD` level or higher can generate an API key from their profile
   via `POST /api/profile/api-key` (201); the plaintext is shown once, only its
   SHA-256 hash is stored, and regeneration replaces the previous key. Keys have
@@ -70,6 +76,10 @@ these limitations before deploying it:
   administrative user-state changes. Login failures record the login name and
   client address, never the password. The unknown-login-name path still performs
   a dummy bcrypt verification, so it does not short-circuit on timing.
+* Deployment-specific security settings belong in the optional, git-ignored
+  `config.local.php` (loaded before the tracked defaults): for example
+  `SESSION_COOKIE_SECURE`, narrower filesystem allowlists, and upload limits.
+  Do not edit tracked configuration for one deployment.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
   modules are not individually pinned. `APP_DEBUG` defaults to `false`; HTTP
   error responses never include stack traces. Docker development and its `prod`

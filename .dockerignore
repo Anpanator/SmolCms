@@ -1,5 +1,6 @@
 .git
 .gitignore
+config.local.php
 .phpunit.cache
 composer.lock
 docs

@@ -16,6 +16,11 @@ final readonly class RequestMappingPreControllerAction implements PreControllerA
     {
     }
 
+    public function appliesTo(Request $request, object $controller, string $handler): bool
+    {
+        return true;
+    }
+
     public function process(Request $request, object $controller, string $handler, array &$handlerArguments): ?Response
     {
         $handlerArguments['request'] = $this->requestMapper->mapRequest($request, $controller, $handler);

@@ -8,6 +8,7 @@ use ReflectionException;
 use ReflectionMethod;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Service\Core\Attribute\Authenticated;
+use SmolCms\Service\Core\Attribute\AuthorizedResource;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 
 /**
@@ -18,7 +19,11 @@ use SmolCms\Service\Core\Attribute\CorsEnabled;
 class HandlerMetadata
 {
     /**
-     * @var array<string, array{authenticated: ?Authenticated, corsEnabled: bool}>
+     * @var array<string, array{
+     *     authenticated: ?Authenticated,
+     *     authorizedResource: ?AuthorizedResource,
+     *     corsEnabled: bool
+     * }>
      */
     private array $metadata = [];
 
@@ -42,21 +47,32 @@ class HandlerMetadata
         return $this->resolve($controller, $handler)['corsEnabled'];
     }
 
-    /**
-     * @return array{authenticated: ?Authenticated, corsEnabled: bool}
-     */
-    private function resolve(object $controller, string $handler): array
+    public function getAuthorizedResource(object|string $controller, string $handler): ?AuthorizedResource
     {
-        $cacheKey = $controller::class . '::' . $handler;
+        return $this->resolve($controller, $handler)['authorizedResource'];
+    }
+
+    /**
+     * @return array{
+     *     authenticated: ?Authenticated,
+     *     authorizedResource: ?AuthorizedResource,
+     *     corsEnabled: bool
+     * }
+     */
+    private function resolve(object|string $controller, string $handler): array
+    {
+        $controllerClass = is_string($controller) ? $controller : $controller::class;
+        $cacheKey = $controllerClass . '::' . $handler;
         if (isset($this->metadata[$cacheKey])) {
             return $this->metadata[$cacheKey];
         }
 
         try {
-            $method = new ReflectionMethod($controller, $handler);
+            $method = new ReflectionMethod($controllerClass, $handler);
         } catch (ReflectionException) {
             return $this->metadata[$cacheKey] = [
                 'authenticated' => null,
+                'authorizedResource' => null,
                 'corsEnabled' => false,
             ];
         }
@@ -66,8 +82,14 @@ class HandlerMetadata
             ? null
             : $authenticatedAttributes[0]->newInstance();
 
+        $authorizedResourceAttributes = $method->getAttributes(AuthorizedResource::class);
+        $authorizedResource = $authorizedResourceAttributes === []
+            ? null
+            : $authorizedResourceAttributes[0]->newInstance();
+
         return $this->metadata[$cacheKey] = [
             'authenticated' => $authenticated,
+            'authorizedResource' => $authorizedResource,
             'corsEnabled' => $method->getAttributes(CorsEnabled::class) !== [],
         ];
     }

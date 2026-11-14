@@ -25,6 +25,22 @@ class Router
     {
     }
 
+    /**
+     * Returns every controller class used by the route table exactly once, so
+     * the service graph can build them during warm-up.
+     *
+     * @return list<string>
+     */
+    public function getControllerIdentifiers(): array
+    {
+        $controllerIdentifiers = [];
+        foreach ($this->routingConfiguration->getRoutes() as $route) {
+            $controllerIdentifiers[$route->controller] = $route->controller;
+        }
+
+        return array_values($controllerIdentifiers);
+    }
+
     public function getRouteByUrlAndMethod(Url $url, HttpMethod $method): ?Route
     {
         if (!$url->path) {

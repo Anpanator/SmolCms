@@ -2,13 +2,15 @@
 
 declare(strict_types=1);
 
+use SmolCms\Config\ConfigLoader;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Service\Core\ApplicationCore;
 use SmolCms\Service\Core\ServiceBuilder;
 
 require_once dirname(__DIR__) . '/constants.php';
-require_once ROOT_DIR . '/config.php';
+require_once ROOT_DIR . '/src/Config/ConfigLoader.php';
+(new ConfigLoader())->load(ROOT_DIR);
 require_once ROOT_DIR . '/vendor/autoload.php';
 
 // PHP-level diagnostics follow the explicit application flag rather than the

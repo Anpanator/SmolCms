@@ -141,6 +141,101 @@ class ServiceBuilderUnitTest extends SimpleTestCase
         self::assertInstanceOf(TestClassWithScalarDependencies::class, $result);
     }
 
+    public function testGetService_successWithNamedParameters()
+    {
+        $serviceId = 'namedService';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithScalarDependencies::class,
+            parameters: [
+                'stringVal' => 'plainString',
+                'testClass' => 'TestClassService',
+                'intVal' => 1234,
+            ],
+        );
+        $serviceId2 = 'TestClassService';
+        $service2 = new Service(
+            identifier: $serviceId2,
+            class: TestClass::class,
+            parameters: ['anotherTestClass' => AnotherTestClass::class],
+        );
+        $this->serviceConfiguration
+            ->method('getServiceByIdentifier')
+            ->willReturnMap([
+                [$serviceId, $service],
+                [$serviceId2, $service2],
+            ])
+            ->seal();
+
+        $result = $this->serviceBuilder->getService($serviceId);
+
+        self::assertInstanceOf(TestClassWithScalarDependencies::class, $result);
+    }
+
+    public function testGetService_throwsForUnknownNamedParameter()
+    {
+        $serviceId = 'unknownNamedParameter';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithOnlyScalarDependencies::class,
+            parameters: ['doesNotExist' => 1234],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Unknown named parameter 'doesNotExist'");
+        $this->serviceBuilder->getService($serviceId);
+    }
+
+    public function testGetService_throwsWhenNamedAndPositionalParametersTargetTheSameArgument()
+    {
+        $serviceId = 'duplicateParameter';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithOnlyScalarDependencies::class,
+            parameters: [
+                0 => 1234,
+                'someInt' => 5678,
+                1 => 'plainString',
+            ],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Parameter 'someInt' is configured twice");
+        $this->serviceBuilder->getService($serviceId);
+    }
+
+    public function testGetService_throwsForPositionBeyondTheConstructor()
+    {
+        $serviceId = 'outOfRangeParameter';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithOnlyScalarDependencies::class,
+            parameters: [1234, 'plainString', 'extra'],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Parameter position 2 is out of range');
+        $this->serviceBuilder->getService($serviceId);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

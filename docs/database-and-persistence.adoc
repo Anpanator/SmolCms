@@ -24,6 +24,12 @@ SQLite is the only supported runtime database. The checked-in migrations use
 SQLite-specific SQL, and `private/init/init_sqlite.sql` is the flattened current
 schema that `--init-db` loads.
 
+Every entity service receives the same configured `PDO` instance. That
+single-connection invariant is what makes `EntityService::withinTransaction()`
+detect nested transactions correctly: a second connection would not see the
+outer transaction and could commit or roll back independently. Do not create a
+second `PDO` or register an alternate connection.
+
 Entity services map database columns to typed entities, including dates and
 backed enums. `AccessLevel` is persisted by its backing value and represents a
 user's authorization role. Missing or `NULL` database fields are passed as

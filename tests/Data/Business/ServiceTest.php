@@ -38,4 +38,39 @@ class ServiceTest extends TestCase
             identifier: 'ID, BUT NOT A CLASS'
         );
     }
+
+    public function testConstruct_derivesIdentifierFromClassWhenOnlyClassIsGiven() {
+        $service = new Service(class: Exception::class);
+
+        self::assertSame(Exception::class, $service->getIdentifier());
+        self::assertNull($service->getName());
+    }
+
+    public function testConstruct_derivesIdentifierFromClassAndInstanceName() {
+        $service = new Service(class: Exception::class, name: 'secondary');
+
+        self::assertSame(Exception::class . '.secondary', $service->getIdentifier());
+        self::assertSame('secondary', $service->getName());
+    }
+
+    public function testIdentifierFor_buildsNamedInstanceKeys() {
+        self::assertSame(Exception::class, Service::identifierFor(Exception::class));
+        self::assertSame(Exception::class, Service::identifierFor(Exception::class, ''));
+        self::assertSame(Exception::class . '.thumb', Service::identifierFor(Exception::class, 'thumb'));
+    }
+
+    public function testConstruct_keepsNamedAndPositionalParameters() {
+        $service = new Service(
+            identifier: 'configured',
+            class: Exception::class,
+            parameters: [0 => 'first', 'second' => 'second value'],
+        );
+
+        self::assertSame([0 => 'first', 'second' => 'second value'], $service->getParameters());
+    }
+
+    public function testConstruct_requiresIdentifierOrClass() {
+        $this->expectException(InvalidArgumentException::class);
+        new Service();
+    }
 }

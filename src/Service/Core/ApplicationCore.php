@@ -35,6 +35,10 @@ readonly class ApplicationCore
 
     public function init(): void
     {
+        // Resolve the configured graph and every route controller once, then
+        // freeze the registry. Startup actions and request handling therefore
+        // only look up already-built instances.
+        $this->serviceBuilder->warmUp($this->router->getControllerIdentifiers());
         $this->startupHandler->runActions();
     }
 
