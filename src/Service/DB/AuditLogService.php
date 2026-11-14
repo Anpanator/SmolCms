@@ -73,10 +73,10 @@ readonly class AuditLogService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(AuditLogEntity::class)
-            ->andWhere('user_id = :user_id')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
             ->withParameters(['user_id' => $userId])
-            ->orderBy('created', QueryCriteria::ORDER_DESC)
-            ->orderBy('id', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('created', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit);
 
         $entries = [];
@@ -108,7 +108,7 @@ readonly class AuditLogService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(AuditLogEntity::class)
-            ->orderBy('id', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults(self::PER_PAGE)
             ->skipResults(($page - 1) * self::PER_PAGE);
         self::applySearchFilter($criteria, $q);
@@ -151,7 +151,7 @@ readonly class AuditLogService extends EntityService
     {
         if ($q === '') {
             // Mirrors the previous INNER JOIN with user.
-            $criteria->andWhere('user_id IN (SELECT id FROM user)');
+            $criteria->andWhereRaw('user_id IN (SELECT id FROM user)');
             return;
         }
 
@@ -168,7 +168,7 @@ readonly class AuditLogService extends EntityService
         $parameters['login_query'] = $pattern;
         $parameters['display_query'] = $pattern;
 
-        $criteria->andWhere(
+        $criteria->andWhereRaw(
             'user_id IN (SELECT id FROM user WHERE ' . implode(' OR ', $conditions) . ')'
         )->withParameters($parameters);
     }

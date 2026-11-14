@@ -189,8 +189,8 @@ readonly class TagService extends EntityService
 
             $associationCriteria = new QueryCriteria();
             $associationCriteria->delete(ImageTagEntity::class)
-                ->andWhere('image_id = :image_id')
-                ->andWhere('tag_id = :tag_id')
+                ->andWhereColumn('image_id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
+                ->andWhereColumn('tag_id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
                 ->withParameters(['image_id' => $imageId, 'tag_id' => $tag->getId()]);
             $statement = $this->prepare($associationCriteria);
             $statement->execute();
@@ -326,7 +326,7 @@ readonly class TagService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(ImageTagEntity::class)
-            ->andWhere('image_id = :image_id')
+            ->andWhereColumn('image_id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
             ->withParameters(['image_id' => $imageId]);
         return $this->countResults($criteria);
     }
@@ -341,7 +341,7 @@ readonly class TagService extends EntityService
 
             $associationCriteria = new QueryCriteria();
             $associationCriteria->delete(ImageTagEntity::class)
-                ->andWhere('image_id = :image_id')
+                ->andWhereColumn('image_id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
                 ->withParameters(['image_id' => $imageId]);
             $statement = $this->prepare($associationCriteria);
             $statement->execute();
@@ -380,8 +380,8 @@ readonly class TagService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagCategoryEntity::class)
-            ->orderBy('name COLLATE NOCASE')
-            ->orderBy('name');
+            ->orderByRaw('name COLLATE NOCASE')
+            ->orderByColumn('name');
         $categories = $this->execute($criteria) ?? [];
         return array_map(
             static fn(TagCategoryEntity $category): string => $category->getName(),
@@ -412,10 +412,10 @@ readonly class TagService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(TagEntity::class)
-            ->andWhere("name COLLATE NOCASE LIKE :prefix ESCAPE '\\'")
+            ->andWhereRaw("name COLLATE NOCASE LIKE :prefix ESCAPE '\\'")
             ->withParameters(['prefix' => self::escapeLikePattern($normalizedPrefix) . '%'])
-            ->orderBy('usage_count', QueryCriteria::ORDER_DESC)
-            ->orderBy('name COLLATE NOCASE')
+            ->orderByColumn('usage_count', QueryCriteria::ORDER_DESC)
+            ->orderByRaw('name COLLATE NOCASE')
             ->maxResults(self::SUGGEST_LIMIT);
         $tags = $this->execute($criteria) ?? [];
         return array_map(static fn(TagEntity $tag): string => $tag->getName(), $tags);
@@ -441,8 +441,8 @@ readonly class TagService extends EntityService
 
         $pageCriteria = new QueryCriteria();
         $pageCriteria->select(TagEntity::class)
-            ->orderBy('usage_count', QueryCriteria::ORDER_DESC)
-            ->orderBy('name COLLATE NOCASE')
+            ->orderByColumn('usage_count', QueryCriteria::ORDER_DESC)
+            ->orderByRaw('name COLLATE NOCASE')
             ->maxResults(self::BROWSE_PER_PAGE)
             ->skipResults(($page - 1) * self::BROWSE_PER_PAGE);
         self::applyBrowseFilter($pageCriteria, $query);
@@ -469,12 +469,12 @@ readonly class TagService extends EntityService
 
         $criteria = new QueryCriteria();
         $criteria->select(TagEntity::class)
-            ->orderBy('usage_count', QueryCriteria::ORDER_DESC)
-            ->orderBy('name COLLATE NOCASE')
-            ->orderBy('name')
+            ->orderByColumn('usage_count', QueryCriteria::ORDER_DESC)
+            ->orderByRaw('name COLLATE NOCASE')
+            ->orderByColumn('name')
             ->maxResults($limit);
         if ($excludedName !== null) {
-            $criteria->andWhere('name <> :excluded_name COLLATE NOCASE')
+            $criteria->andWhereRaw('name <> :excluded_name COLLATE NOCASE')
                 ->withParameters(['excluded_name' => $excludedName]);
         }
 
@@ -589,7 +589,7 @@ readonly class TagService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagEntity::class)
-            ->andWhere('name = :name COLLATE NOCASE')
+            ->andWhereRaw('name = :name COLLATE NOCASE')
             ->withParameters(['name' => $name])
             ->maxResults(1);
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -599,7 +599,7 @@ readonly class TagService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagEntity::class)
-            ->andWhere('id = :tag_id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
             ->withParameters(['tag_id' => $tagId])
             ->maxResults(1);
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -609,7 +609,7 @@ readonly class TagService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(TagCategoryEntity::class)
-            ->andWhere('name = :name COLLATE NOCASE')
+            ->andWhereRaw('name = :name COLLATE NOCASE')
             ->withParameters(['name' => $name])
             ->maxResults(1);
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -627,10 +627,10 @@ readonly class TagService extends EntityService
         [$placeholders, $parameters] = $this->buildInClause('tag_id', $tagIds);
         $criteria = new QueryCriteria();
         $criteria->select(TagEntity::class)
-            ->andWhere('id IN (' . implode(', ', $placeholders) . ')')
+            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
             ->withParameters($parameters)
-            ->orderBy('name COLLATE NOCASE')
-            ->orderBy('name');
+            ->orderByRaw('name COLLATE NOCASE')
+            ->orderByColumn('name');
         return $this->execute($criteria) ?? [];
     }
 
@@ -646,10 +646,10 @@ readonly class TagService extends EntityService
         [$placeholders, $parameters] = $this->buildInClause('category_id', $categoryIds);
         $criteria = new QueryCriteria();
         $criteria->select(TagCategoryEntity::class)
-            ->andWhere('id IN (' . implode(', ', $placeholders) . ')')
+            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
             ->withParameters($parameters)
-            ->orderBy('name COLLATE NOCASE')
-            ->orderBy('name');
+            ->orderByRaw('name COLLATE NOCASE')
+            ->orderByColumn('name');
         return $this->execute($criteria) ?? [];
     }
 
@@ -662,7 +662,7 @@ readonly class TagService extends EntityService
         [$placeholders, $parameters] = $this->buildInClause('image_id', $imageIds);
         $criteria = new QueryCriteria();
         $criteria->select(ImageTagEntity::class)
-            ->andWhere('image_id IN (' . implode(', ', $placeholders) . ')')
+            ->andWhereRaw('image_id IN (' . implode(', ', $placeholders) . ')')
             ->withParameters($parameters);
         return $this->execute($criteria) ?? [];
     }
@@ -672,7 +672,7 @@ readonly class TagService extends EntityService
     {
         $associationCriteria = new QueryCriteria();
         $associationCriteria->select(ImageTagEntity::class)
-            ->andWhere('image_id = :image_id')
+            ->andWhereColumn('image_id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
             ->withParameters(['image_id' => $imageId]);
         $associations = $this->execute($associationCriteria) ?? [];
         if ($associations === []) {
@@ -690,7 +690,7 @@ readonly class TagService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(ImageEntity::class)
-            ->andWhere('id = :image_id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
             ->withParameters(['image_id' => $imageId])
             ->maxResults(1);
         return ($this->execute($criteria) ?? []) !== [];
@@ -771,13 +771,13 @@ readonly class TagService extends EntityService
 
         $associationCriteria = new QueryCriteria();
         $associationCriteria->delete(ImageTagEntity::class)
-            ->andWhere('tag_id = :tag_id')
+            ->andWhereColumn('tag_id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
             ->withParameters(['tag_id' => $tag->getId()]);
         $this->execute($associationCriteria);
 
         $tagCriteria = new QueryCriteria();
         $tagCriteria->delete(TagEntity::class)
-            ->andWhere('id = :tag_id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
             ->withParameters(['tag_id' => $tag->getId()]);
         $statement = $this->prepare($tagCriteria);
         $statement->execute();
@@ -789,7 +789,7 @@ readonly class TagService extends EntityService
         if ($query === '') {
             return;
         }
-        $criteria->andWhere("name COLLATE NOCASE LIKE :query ESCAPE '\\'")
+        $criteria->andWhereRaw("name COLLATE NOCASE LIKE :query ESCAPE '\\'")
             ->withParameters(['query' => '%' . self::escapeLikePattern($query) . '%']);
     }
 

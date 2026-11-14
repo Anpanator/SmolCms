@@ -30,16 +30,37 @@ user's authorization role. Missing or `NULL` database fields are passed as
 `null` during hydration, so constructors must accept null for fields that can
 be absent or nullable in the schema.
 
-`QueryCriteria` provides a small parameterized query interface:
+`QueryCriteria` provides a small parameterized query interface. Typed helpers
+validate columns and operators against the entity metadata in `QueryBuilder`,
+so prefer them for simple predicates:
 
 [source,php]
 ----
 $criteria = (new QueryCriteria())
     ->select(UserEntity::class)
-    ->andWhere('id = :id')
+    ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
     ->withParameters(['id' => $id])
     ->maxResults(1);
 ----
+
+Conditions combine in insertion order, and SQL's `AND` binds tighter than
+`OR`. Wrap alternatives in `andWhereGroup()` / `orWhereGroup()` to make the
+grouping explicit; the callback receives a fresh builder whose conditions are
+parenthesized:
+
+[source,php]
+----
+$criteria->andWhereGroup(static function (QueryCriteria $group): void {
+    $group->andWhereColumn('state', QueryCriteria::OPERATOR_EQUALS, 'active')
+        ->orWhereColumn('state', QueryCriteria::OPERATOR_EQUALS, 'disabled');
+});
+----
+
+`andWhereRaw()`, `orWhereRaw()`, and `orderByRaw()` are the explicit escape
+hatch for SQL the typed helpers cannot express (subqueries, collations,
+`ESCAPE` clauses, and `IN` parameter lists). They are marked internal, bypass
+column/operator validation, and are only used where that complexity is
+required.
 
 `--migrations` scans pending, non-empty `.sql` files in filename order and
 records each successfully executed filename in the `migration` table; see

@@ -49,7 +49,7 @@ readonly class ApiKeyService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(ApiKeyEntity::class)
-            ->andWhere('user_id = :user_id')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
             ->withParameters(['user_id' => $userId]);
         return $this->countResults($criteria) > 0;
     }
@@ -59,7 +59,7 @@ readonly class ApiKeyService extends EntityService
         return $this->withinTransaction(function () use ($userId): bool {
             $criteria = new QueryCriteria();
             $criteria->delete(ApiKeyEntity::class)
-                ->andWhere('user_id = :user_id')
+                ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
                 ->withParameters(['user_id' => $userId]);
             $statement = $this->prepare($criteria);
             $statement->execute();
@@ -71,7 +71,7 @@ readonly class ApiKeyService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(ApiKeyEntity::class)
-            ->andWhere('key_hash = :key_hash')
+            ->andWhereColumn('key_hash', QueryCriteria::OPERATOR_EQUALS, 'key_hash')
             ->withParameters(['key_hash' => hash('sha256', $apiKey)])
             ->maxResults(1);
         $apiKeyEntity = ($this->execute($criteria) ?? [])[0] ?? null;

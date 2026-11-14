@@ -150,8 +150,9 @@ abstract readonly class EntityService
             }
 
             $qc = new QueryCriteria();
+            $idColumn = $this->caseConverter->camelCaseToSnakeCase($idField);
             $qc->update($entity::class)
-                ->andWhere("$idField = :$idField")
+                ->andWhereColumn($idColumn, QueryCriteria::OPERATOR_EQUALS, $idColumn)
                 ->withParameters($data);
 
             $query = $this->queryBuilder->buildQuery($qc);

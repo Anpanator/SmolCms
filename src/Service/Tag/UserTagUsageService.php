@@ -131,8 +131,8 @@ readonly class UserTagUsageService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(UserTagUsageEntity::class)
-            ->andWhere('user_id = :user_id')
-            ->andWhere('tag_id = :tag_id')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+            ->andWhereColumn('tag_id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
             ->withParameters(['user_id' => $userId, 'tag_id' => $tagId])
             ->maxResults(1);
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -143,7 +143,7 @@ readonly class UserTagUsageService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->select(UserTagUsageEntity::class)
-            ->andWhere('user_id = :user_id')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
             ->withParameters(['user_id' => $userId]);
         return $this->execute($criteria) ?? [];
     }
@@ -152,8 +152,8 @@ readonly class UserTagUsageService extends EntityService
     {
         $criteria = new QueryCriteria();
         $criteria->update(UserTagUsageEntity::class)
-            ->andWhere('user_id = :user_id')
-            ->andWhere('tag_id = :tag_id')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+            ->andWhereColumn('tag_id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
             ->withParameters([
                 'user_id' => $usage->getUserId(),
                 'tag_id' => $usage->getTagId(),
