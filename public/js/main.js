@@ -24,6 +24,115 @@ import {createTagmeView} from './views/tagme.js';
 import {createUsersView} from './views/users.js';
 import {createAuditLogView} from './views/auditLog.js';
 
+export const ROUTE_TITLES = Object.freeze({
+    [RoutePath.START_PAGE]: 'Home',
+    [RoutePath.LOGIN]: 'Log in',
+    [RoutePath.REGISTER]: 'Register',
+    [RoutePath.SETTINGS]: 'Settings',
+    [RoutePath.USER_PROFILE]: 'Profile',
+    [RoutePath.UPLOAD_IMAGE]: 'Upload images',
+    [RoutePath.IMAGE_DISPLAY]: 'Image',
+    [RoutePath.IMAGE_REVIEW]: 'Mod Queue',
+    [RoutePath.TAGS_PAGE]: 'Tags',
+    [RoutePath.TAG_QUEUE]: 'Tag Queue',
+    [RoutePath.DELETE_QUEUE]: 'Delete Queue',
+    [RoutePath.TAGME_QUEUE]: 'Tagme',
+    [RoutePath.USER_MANAGEMENT]: 'User Management',
+    [RoutePath.AUDIT_LOG]: 'Audit Log',
+});
+
+function logClientError(error, consoleObject = console) {
+    consoleObject.error('Unhandled application error.', error);
+}
+
+/**
+ * Generic, user-facing fallback for render failures. The thrown error is
+ * logged by the boundary but never shown, so implementation details cannot
+ * leak into the page.
+ *
+ * @param {{onReload?: () => void}} [options]
+ * @returns {HTMLElement}
+ */
+export function createErrorPanel({onReload = () => window.location.reload()} = {}) {
+    const reload = el('button', {
+        className: 'button button--primary error-boundary-reload',
+        attributes: {type: 'button'},
+        children: 'Reload',
+    });
+    reload.addEventListener('click', () => onReload());
+
+    return el('section', {
+        className: 'page not-found-page error-boundary',
+        attributes: {role: 'alert', 'aria-live': 'assertive'},
+        children: [
+            el('h1', {className: 'page-title', children: 'Something went wrong'}),
+            el('p', {
+                className: 'not-found-text',
+                children: 'The page could not be displayed. Reload the page to try again.',
+            }),
+            reload,
+        ],
+    });
+}
+
+/**
+ * Guards view factories so one failing view cannot leave the SPA blank.
+ *
+ * @param {{onReload?: () => void, reportError?: (error: *) => void}} [options]
+ */
+export function createErrorBoundary({onReload, reportError = logClientError} = {}) {
+    function renderError() {
+        return createErrorPanel({onReload});
+    }
+
+    function guard(factory) {
+        return (context) => {
+            try {
+                return factory(context);
+            } catch (error) {
+                reportError(error);
+                return renderError();
+            }
+        };
+    }
+
+    function guardRoutes(routeMap) {
+        return Object.fromEntries(
+            Object.entries(routeMap).map(([path, factory]) => [path, guard(factory)]),
+        );
+    }
+
+    return {guard, guardRoutes, renderError};
+}
+
+const errorHandlerTargets = new WeakSet();
+
+/**
+ * Logs uncaught errors and rejected promises without rendering internals.
+ *
+ * @param {Window|EventTarget} target
+ * @param {{error: (...args: *) => void}} consoleObject
+ * @returns {() => void} uninstall function
+ */
+export function installGlobalErrorHandlers(target = window, consoleObject = console) {
+    if (errorHandlerTargets.has(target)) {
+        return () => {};
+    }
+
+    const handleError = (event) => logClientError(event?.error ?? event?.message, consoleObject);
+    const handleRejection = (event) => logClientError(event?.reason, consoleObject);
+
+    target.addEventListener('error', handleError);
+    target.addEventListener('unhandledrejection', handleRejection);
+    errorHandlerTargets.add(target);
+
+    return () => {
+        target.removeEventListener('error', handleError);
+        target.removeEventListener('unhandledrejection', handleRejection);
+        errorHandlerTargets.delete(target);
+    };
+}
+
 export function createRouteMap({session, navigate}) {
     return {
         [RoutePath.START_PAGE]: (context) => createHomeView(context),
@@ -78,6 +187,7 @@ async function bootstrap() {
         return;
     }
     appRoot.tabIndex = -1;
+    installGlobalErrorHandlers();
 
     const session = createSession();
     await session.load();
@@ -90,12 +200,14 @@ async function bootstrap() {
     const headerNav = createHeaderNav({ session, navigate });
 
     const viewContainer = el('main', { className: 'view-container' });
-    const routes = createRouteMap({session, navigate});
+    const errorBoundary = createErrorBoundary();
+    const routes = errorBoundary.guardRoutes(createRouteMap({session, navigate}));
 
     const router = createRouter({
         container: viewContainer,
         routes,
-        notFound: () => createNotFoundView(),
+        notFound: errorBoundary.guard(() => createNotFoundView()),
+        titles: ROUTE_TITLES,
         onNavigate: (path) => {
             const isModerationQueue = isModerationRoute(path);
             viewContainer.classList.toggle('view-container--review', isModerationQueue);
@@ -113,4 +225,11 @@ async function bootstrap() {
     router.start();
 }
 
-bootstrap();
+bootstrap().catch((error) => {
+    logClientError(error);
+    const appRoot = document.getElementById('app');
+    if (appRoot) {
+        appRoot.tabIndex = -1;
+        appRoot.replaceChildren(createErrorPanel());
+    }
+});

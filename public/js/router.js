@@ -13,14 +13,39 @@
  *   routes: Record<string, (ctx: { navigate: Function, path: string }) => Node>,
  *   notFound: (ctx: { navigate: Function, path: string }) => Node,
  *   onNavigate?: (path: string) => void,
+ *   titles?: Record<string, string>|null,
+ *   titleSuffix?: string,
+ *   notFoundTitle?: string,
  * }} config
  */
-export function createRouter({ container, routes, notFound, onNavigate }) {
+export function createRouter({
+    container,
+    routes,
+    notFound,
+    onNavigate,
+    titles = null,
+    titleSuffix = 'SmolCms',
+    notFoundTitle = 'Page not found',
+}) {
     let started = false;
     let currentPath = null;
 
+    // Programmatic navigation moves focus to this container so keyboard and
+    // screen-reader users start at the new page instead of the old content.
+    if (!container.hasAttribute('tabindex')) {
+        container.setAttribute('tabindex', '-1');
+    }
+
     function resolve(path) {
         return Object.hasOwn(routes, path) ? routes[path] : notFound;
+    }
+
+    function updateTitle(pathname) {
+        if (titles === null) {
+            return;
+        }
+        const pageTitle = Object.hasOwn(titles, pathname) ? titles[pathname] : notFoundTitle;
+        document.title = pageTitle === '' ? titleSuffix : `${pageTitle} · ${titleSuffix}`;
     }
 
     function render(path) {
@@ -29,6 +54,8 @@ export function createRouter({ container, routes, notFound, onNavigate }) {
         currentPath = pathname;
         container.replaceChildren();
         container.append(factory({ navigate, path: pathname }));
+        updateTitle(pathname);
+        container.focus({ preventScroll: true });
         if (onNavigate) {
             onNavigate(pathname);
         }

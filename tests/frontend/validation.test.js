@@ -9,7 +9,7 @@ import {
     validateTagCategoryName,
     validateTagName,
 } from '../../public/js/validation.js';
-import { assertEqual } from './assert.js';
+import { assertDeepEqual, assertEqual, assertTrue } from './assert.js';
 
 export function testLoginNameValidation() {
     assertEqual(validateLoginName(''), 'Login name is required.');
@@ -100,4 +100,19 @@ export function testTagCategoryNameUsesTheSameRules() {
 export function testPasswordMatchValidation() {
     assertEqual(validatePasswordMatch('long-enough-pass', 'different-pass'), 'Passwords do not match.');
     assertEqual(validatePasswordMatch('long-enough-pass', 'long-enough-pass'), null);
+}
+
+export async function testValidationContractMatchesTheSharedFixture() {
+    const response = await fetch(new URL('./validation-contract.json', import.meta.url));
+    assertTrue(response.ok, `could not load the validation contract: ${response.status}`);
+    const contract = await response.json();
+
+    assertDeepEqual(LIMITS, contract.limits);
+    for (const {input, valid} of contract.emailCases) {
+        assertEqual(
+            validateEmail(input) === null,
+            valid,
+            `email contract mismatch for ${JSON.stringify(input)}`,
+        );
+    }
 }

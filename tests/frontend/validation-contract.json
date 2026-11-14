@@ -1,0 +1,40 @@
+{
+  "limits": {
+    "loginNameMax": 255,
+    "displayNameMax": 69,
+    "emailMax": 255,
+    "tagNameMax": 100,
+    "passwordMin": 10,
+    "passwordMax": 72,
+    "passwordMaxBytes": 72
+  },
+  "emailCases": [
+    {"input": "amy@example.com", "valid": true},
+    {"input": "amy+tag@example.co.uk", "valid": true},
+    {"input": "user.name@example.com", "valid": true},
+    {"input": "a@b.co", "valid": true},
+    {"input": "a@example.c", "valid": true},
+    {"input": "a@[192.0.2.1]", "valid": true},
+    {"input": "a@[IPv6:2001:db8::1]", "valid": true},
+    {"input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com", "valid": true},
+    {"input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "valid": true},
+    {"input": "", "valid": false},
+    {"input": "   ", "valid": false},
+    {"input": "not-an-email", "valid": false},
+    {"input": "foo@bar", "valid": false},
+    {"input": "foo bar@example.com", "valid": false},
+    {"input": "a..b@example.com", "valid": false},
+    {"input": "a.@example.com", "valid": false},
+    {"input": "a@example-.com", "valid": false},
+    {"input": "a@-example.com", "valid": false},
+    {"input": "a@example..com", "valid": false},
+    {"input": "a@example.com.", "valid": false},
+    {"input": " amy@example.com ", "valid": false},
+    {"input": "a@example.123", "valid": false},
+    {"input": "a@[001.002.003.004]", "valid": false},
+    {"input": "a@[IPv6:fe80::1%25eth0]", "valid": false},
+    {"input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com", "valid": false},
+    {"input": "a@localhost", "valid": false},
+    {"input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "valid": false}
+  ]
+}

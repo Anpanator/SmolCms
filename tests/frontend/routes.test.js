@@ -1,65 +1,54 @@
 import {assertDeepEqual, assertEqual, assertTrue} from './assert.js';
 import {RoutePath, userProfileHref} from '../../public/js/routes.js';
 
-export function testRoutePathsMirrorTheBackendEnum() {
-    assertDeepEqual(RoutePath, {
-        START_PAGE: '/',
-        LOGIN: '/login',
-        LOGOUT: '/logout',
-        REGISTER: '/register',
-        SETTINGS: '/settings',
-        USER_PROFILE: '/user',
-        UPLOAD_IMAGE: '/upload-image',
-        IMAGE_DISPLAY: '/image',
-        IMAGE_REVIEW: '/review',
-        TAGS_PAGE: '/tags',
-        TAG_QUEUE: '/tag-queue',
-        DELETE_QUEUE: '/delete-queue',
-        TAGME_QUEUE: '/tagme',
-        USER_MANAGEMENT: '/users',
-        AUDIT_LOG: '/audit-log',
-        API_SESSION: '/api/session',
-        API_IMAGES: '/api/images',
-        API_IMAGE_DETAIL: '/api/image/detail',
-        API_IMAGE_NEIGHBOR: '/api/image/neighbor',
-        API_TAGS: '/api/tags',
-        API_TAG_SUGGEST: '/api/tags/suggest',
-        API_TAG_CATEGORIES: '/api/tag-categories',
-        API_TAG_DELETE: '/api/tags/delete',
-        API_IMAGE_SAMPLE: '/api/image/sample',
-        API_IMAGE_DOWNLOAD: '/api/image/download',
-        API_REVIEW_QUEUE: '/api/review/queue',
-        API_REVIEW_APPROVE: '/api/review/approve',
-        API_REVIEW_REJECT: '/api/review/reject',
-        API_IMAGE_DELETE: '/api/image/delete',
-        API_DELETE_QUEUE: '/api/delete-queue',
-        API_DELETE_QUEUE_DELETE: '/api/delete-queue/delete',
-        API_DELETE_QUEUE_DELETE_ALL: '/api/delete-queue/delete-all',
-        API_DELETE_QUEUE_RESTORE: '/api/delete-queue/restore',
-        API_IMAGE_TAGS: '/api/image/tags',
-        API_IMAGE_TAGS_REMOVE: '/api/image/tags/remove',
-        API_TAG_SUGGESTIONS: '/api/tag-suggestions',
-        API_TAG_SUGGESTION_QUEUE: '/api/tag-suggestions/queue',
-        API_TAG_SUGGESTION_APPROVE: '/api/tag-suggestions/approve',
-        API_TAG_SUGGESTION_REJECT: '/api/tag-suggestions/reject',
-        API_AUDIT_LOG: '/api/audit-log',
-        API_USERS: '/api/users',
-        API_USERS_UPDATE: '/api/users/update',
-        API_PROFILE: '/api/profile',
-        API_PROFILE_API_KEY: '/api/profile/api-key',
-        API_USER_PROFILE: '/api/user/profile',
-        API_TAGME_RANDOM: '/api/tagme/random',
-    });
+async function readSource(relativeUrl) {
+    const response = await fetch(new URL(relativeUrl, import.meta.url));
+    if (!response.ok) {
+        throw new Error(`Could not read ${relativeUrl}: ${response.status}`);
+    }
+    return response.text();
 }
 
-export function testRoutePathsAreImmutableAndUnique() {
+function sortEntries(record) {
+    return Object.fromEntries(Object.entries(record).sort(([left], [right]) => left.localeCompare(right)));
+}
+
+export async function testRoutePathsMirrorTheBackendEnum() {
+    const source = await readSource('../../src/Data/Constant/RouteEnum.php');
+    const canonical = {};
+    for (const match of source.matchAll(/case ([A-Z0-9_]+) = '([^']+)';/g)) {
+        canonical[match[1]] = match[2];
+    }
+
+    assertTrue(Object.keys(canonical).length > 0, 'RouteEnum.php should declare routes');
+    assertDeepEqual(sortEntries(RoutePath), sortEntries(canonical));
+}
+
+export async function testRoutePathsAreImmutableAndUnique() {
     assertTrue(Object.isFrozen(RoutePath));
+    assertTrue(Object.keys(RoutePath).every((name) => /^[A-Z][A-Z0-9_]*$/.test(name)));
     const paths = Object.values(RoutePath);
     assertTrue(paths.every((path) => typeof path === 'string' && path.startsWith('/')));
+    assertTrue(paths.every((path) => path === '/' || !path.endsWith('/')), 'routes must not have trailing slashes');
     assertEqualUnique(paths);
 }
 
-export function testUserProfileHrefRequiresPositiveSafeInteger() {
+export async function testQuickTagsUsesSharedRouteConstants() {
+    const source = await readSource('../../public/js/quickTags.js');
+
+    assertTrue(source.includes("from './routes.js'"), 'quickTags must import the shared route table');
+    for (const routeName of ['API_TAGS_QUICK', 'API_SESSION_QUICK_TAGS', 'API_IMAGE_TAGS', 'API_IMAGE_TAGS_REMOVE']) {
+        assertTrue(
+            source.includes(`RoutePath.${routeName}`),
+            `quickTags must reference RoutePath.${routeName} instead of a URL literal`,
+        );
+    }
+
+    const urlLiterals = [...source.matchAll(/(['"])(\/(?:api|login)[^'"]*)\1/g)].map((match) => match[2]);
+    assertDeepEqual(urlLiterals, [], 'quickTags must not contain hard-coded client URLs');
+}
+
+export async function testUserProfileHrefRequiresPositiveSafeInteger() {
     assertEqual(userProfileHref(1), '/user?id=1');
     assertEqual(userProfileHref(Number.MAX_SAFE_INTEGER), `/user?id=${Number.MAX_SAFE_INTEGER}`);
 

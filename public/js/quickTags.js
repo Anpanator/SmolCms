@@ -5,11 +5,12 @@
 import {get, postJson} from './api.js';
 import {el} from './dom.js';
 import {clearMessage, createMessageBox, isAuthError, messageForStatus, showMessage} from './forms.js';
+import {RoutePath} from './routes.js';
 
-const QUICK_TAGS_URL = '/api/tags/quick';
-const QUICK_TAGS_SETTING_URL = '/api/session/quick-tags';
-const ADD_TAGS_URL = '/api/image/tags';
-const REMOVE_TAG_URL = '/api/image/tags/remove';
+const QUICK_TAGS_URL = RoutePath.API_TAGS_QUICK;
+const QUICK_TAGS_SETTING_URL = RoutePath.API_SESSION_QUICK_TAGS;
+const ADD_TAGS_URL = RoutePath.API_IMAGE_TAGS;
+const REMOVE_TAG_URL = RoutePath.API_IMAGE_TAGS_REMOVE;
 
 let nextQuickTagsId = 1;
 
@@ -78,7 +79,7 @@ export function createQuickTagsView({
             loading = false;
             render();
             if (isAuthError(error)) {
-                navigate('/login');
+                navigate(RoutePath.LOGIN);
             }
             showMessage(status, messageForStatus(error?.status ?? 0));
         }
@@ -248,7 +249,7 @@ export function createQuickTagsView({
             await refreshLists();
         } catch (error) {
             if (isAuthError(error)) {
-                navigate('/login');
+                navigate(RoutePath.LOGIN);
             }
             showMessage(status, messageForStatus(error?.status ?? 0));
         } finally {
@@ -319,7 +320,7 @@ export function createQuickTagsToggle({
             }
         } catch (error) {
             if (isAuthError(error)) {
-                navigate('/login');
+                navigate(RoutePath.LOGIN);
             }
             showMessage(status, messageForStatus(error?.status ?? 0));
         } finally {

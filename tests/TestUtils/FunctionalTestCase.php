@@ -47,6 +47,12 @@ class FunctionalTestCase extends SimpleTestCase
             }
         }
 
+        // Some processing tests diff the shared error log before and after a
+        // run; a fresh checkout has no log file yet.
+        if (!is_file(ERROR_LOG_FILE_PATH)) {
+            self::assertNotFalse(touch(ERROR_LOG_FILE_PATH));
+        }
+
         self::$serviceConfiguration = new CoreServiceConfiguration();
 
         self::registerTestServices(
