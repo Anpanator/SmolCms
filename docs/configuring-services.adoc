@@ -9,20 +9,39 @@ registry, then configuration, then autowires a class with resolvable
 class-typed constructor dependencies.
 
 Use an explicit `Service` definition when a constructor needs builtin or
-untyped values, a chosen implementation, or an alternate identifier. In a
-definition, constructor parameters are positional: class-typed positions take
+untyped values, a chosen implementation, or an alternate identifier. Constructor
+parameters can be positional (integer keys) or named (string keys). The builder
+maps named keys to constructor parameter names and rejects unknown names or a
+parameter configured both positionally and by name. Class-typed positions take
 service identifiers, while builtin or untyped positions take raw values. A
 missing required raw argument can raise `ArgumentCountError` at construction.
 
 [source,php]
 ----
 new Service(
-    identifier: ImageStorageService::class . '.thumb',
     class: ImageStorageService::class,
-    parameters: [IMAGE_THUMB_DIR, FileSystemAccessService::class],
+    name: 'thumb',
+    parameters: [
+        'storagePath' => IMAGE_THUMB_DIR,
+        'fileSystemAccessService' => FileSystemAccessService::class,
+    ],
 ),
 ----
 
-Here the storage path is a raw string and the filesystem service is resolved
-by identifier. Service identifiers may name classes or be application-defined
-strings.
+`name` gives a repeated class a first-class instance identity; the registry key
+is `Class.name` (see `Service::identifierFor()`). An explicit `identifier` still
+wins for backwards compatibility. Service identifiers may name classes or be
+application-defined strings.
+
+At start-up `ServiceBuilder::warmUp()` resolves every configured service and
+every route controller once, then freezes the registry. Request handling only
+looks up already-built instances; a late `addService()` fails with
+`ServiceConflictException`. Constructor reflection metadata is cached per class,
+so repeated resolution does not reflect again. Tests build a fresh container
+before `ApplicationCore::init()`, which keeps reconfiguration working.
+
+All entity services share the single `PDO` instance created for `PDO::class`.
+`EntityService::withinTransaction()` checks that connection's `inTransaction()`
+state to detect nesting, so it relies on that invariant: do not construct a
+second `PDO` or register an alternate connection, or nested writes can commit
+or roll back independently. See <<_database_and_persistence>>.

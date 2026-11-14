@@ -107,6 +107,23 @@ class RouterTest extends SimpleTestCase
         self::assertSame([], $this->router->getAllowedMethods($url));
     }
 
+    public function testGetControllerIdentifiers_returnsEachControllerOnce(): void
+    {
+        $this->routingConfiguration
+            ->method('getRoutes')
+            ->willReturn([
+                new Route(path: '/a', method: HttpMethod::GET, controller: IndexController::class),
+                new Route(path: '/b', method: HttpMethod::POST, controller: IndexController::class),
+                new Route(path: '/c', method: HttpMethod::GET, controller: \SmolCms\Controller\HealthController::class),
+            ])
+            ->seal();
+
+        self::assertSame(
+            [IndexController::class, \SmolCms\Controller\HealthController::class],
+            $this->router->getControllerIdentifiers(),
+        );
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

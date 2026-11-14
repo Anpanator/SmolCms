@@ -22,7 +22,6 @@ use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
-use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -74,7 +73,6 @@ class ImageUploadControllerTest extends FunctionalTestCase
             new Service(
                 identifier: ImageUploadValidator::class,
                 class: TestImageUploadValidator::class,
-                parameters: [ImageTypeDetectionFacade::class]
             )
         );
     }

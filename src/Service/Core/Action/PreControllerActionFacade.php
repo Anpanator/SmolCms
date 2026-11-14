@@ -22,6 +22,9 @@ final readonly class PreControllerActionFacade
     public function process(Request $request, object $controller, string $handler, array $handlerArguments): Response
     {
         foreach ($this->actions as $action) {
+            if (!$action->appliesTo($request, $controller, $handler)) {
+                continue;
+            }
             $earlyResponse = $action->process($request, $controller, $handler, $handlerArguments);
             if ($earlyResponse !== null) {
                 return $earlyResponse;

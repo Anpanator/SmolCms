@@ -40,6 +40,7 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\AvifImageProcessor;
 use SmolCms\Service\Image\AvifImageTypeDetector;
+use SmolCms\Service\Image\ImageDetailResourcePolicy;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageProcessorFacade;
 use SmolCms\Service\Image\ImageQueryService;
@@ -68,7 +69,7 @@ class CoreServiceConfiguration
                 identifier: PDO::class,
                 class: null,
                 parameters: [
-                    'sqlite:' . ROOT_DIR . '/private/db/smolcms.sq3',
+                    'dsn' => 'sqlite:' . ROOT_DIR . '/private/db/smolcms.sq3',
                 ]
             ),
             new Service(
@@ -94,7 +95,7 @@ class CoreServiceConfiguration
             new Service(
                 identifier: SessionService::class,
                 parameters: [
-                    SESSION_COOKIE_SECURE,
+                    'cookieSecure' => SESSION_COOKIE_SECURE,
                 ]
             ),
             new Service(
@@ -120,6 +121,8 @@ class CoreServiceConfiguration
                     SetSecurityHeadersStartupAction::class,
                 ]
             ),
+            // Pre-controller order (documented in docs/precontrolleraction-chain.adoc):
+            // same-origin -> content type -> authorization -> request mapping -> validation.
             new Service(
                 identifier: PreControllerActionFacade::class,
                 parameters: [
@@ -194,9 +197,6 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: ImageUploadValidator::class,
-                parameters: [
-                    ImageTypeDetectionFacade::class,
-                ]
             ),
             new Service(
                 identifier: ImageQueryService::class,
@@ -206,6 +206,9 @@ class CoreServiceConfiguration
                     TagService::class,
                     FileSystemAccessService::class,
                 ]
+            ),
+            new Service(
+                identifier: ImageDetailResourcePolicy::class,
             ),
             new Service(
                 identifier: ImageReviewService::class,
@@ -225,27 +228,27 @@ class CoreServiceConfiguration
                 identifier: WebpImageProcessor::class,
             ),
             new Service(
-                identifier: ImageStorageService::class . '.thumb',
                 class: ImageStorageService::class,
+                name: 'thumb',
                 parameters: [
-                    IMAGE_THUMB_DIR,
-                    FileSystemAccessService::class,
+                    'storagePath' => IMAGE_THUMB_DIR,
+                    'fileSystemAccessService' => FileSystemAccessService::class,
                 ]
             ),
             new Service(
-                identifier: ImageStorageService::class . '.sample',
                 class: ImageStorageService::class,
+                name: 'sample',
                 parameters: [
-                    IMAGE_SAMPLE_DIR,
-                    FileSystemAccessService::class,
+                    'storagePath' => IMAGE_SAMPLE_DIR,
+                    'fileSystemAccessService' => FileSystemAccessService::class,
                 ]
             ),
             new Service(
-                identifier: ImageStorageService::class . '.download',
                 class: ImageStorageService::class,
+                name: 'download',
                 parameters: [
-                    IMAGE_DOWNLOAD_DIR,
-                    FileSystemAccessService::class,
+                    'storagePath' => IMAGE_DOWNLOAD_DIR,
+                    'fileSystemAccessService' => FileSystemAccessService::class,
                 ]
             ),
             new Service(
@@ -253,9 +256,9 @@ class CoreServiceConfiguration
                 parameters: [
                     ImageEntityService::class,
                     UserService::class,
-                    ImageStorageService::class . '.thumb',
-                    ImageStorageService::class . '.sample',
-                    ImageStorageService::class . '.download',
+                    Service::identifierFor(ImageStorageService::class, 'thumb'),
+                    Service::identifierFor(ImageStorageService::class, 'sample'),
+                    Service::identifierFor(ImageStorageService::class, 'download'),
                     IMAGE_STORAGE_DIR,
                     LoggingService::class,
                     FileSystemAccessService::class,
@@ -310,6 +313,22 @@ class CoreServiceConfiguration
     public function getServiceByIdentifier(string $identifier): ?Service
     {
         return $this->services[$identifier] ?? null;
+    }
+
+    /**
+     * @return array<string, Service>
+     */
+    public function getServices(): array
+    {
+        return $this->services;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getServiceIdentifiers(): array
+    {
+        return array_keys($this->services);
     }
 
     /**

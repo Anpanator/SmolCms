@@ -38,10 +38,16 @@ class PreControllerActionFacadeTest extends SimpleTestCase
         $earlyResponse = new Response(HttpStatus::UNAUTHORIZED);
 
         $this->firstAction
+            ->method('appliesTo')
+            ->willReturn(true);
+        $this->firstAction
             ->expects($this->once())
             ->method('process')
             ->willReturn($earlyResponse)
             ->seal();
+        $this->secondAction
+            ->expects($this->never())
+            ->method('appliesTo');
         $this->secondAction
             ->expects($this->never())
             ->method('process')
@@ -66,6 +72,9 @@ class PreControllerActionFacadeTest extends SimpleTestCase
             ->seal();
 
         $this->firstAction
+            ->method('appliesTo')
+            ->willReturn(true);
+        $this->firstAction
             ->expects($this->once())
             ->method('process')
             ->willReturnCallback(
@@ -85,6 +94,35 @@ class PreControllerActionFacadeTest extends SimpleTestCase
 
         self::assertSame('modified', $controller->receivedValue);
         self::assertSame('modified', $result->getContent());
+    }
+
+    public function testProcessSkipsActionsThatDoNotApply(): void
+    {
+        $request = $this->createRequest();
+        $controller = new PreControllerActionFacadeTestController();
+        $expectedResponse = new Response(HttpStatus::OK);
+
+        $this->firstAction
+            ->expects($this->once())
+            ->method('appliesTo')
+            ->willReturn(false);
+        $this->firstAction
+            ->expects($this->never())
+            ->method('process')
+            ->seal();
+        $this->secondAction
+            ->method('appliesTo')
+            ->willReturn(true);
+        $this->secondAction
+            ->expects($this->once())
+            ->method('process')
+            ->willReturn($expectedResponse)
+            ->seal();
+
+        $result = $this->facade->process($request, $controller, 'handle', []);
+
+        self::assertSame($expectedResponse, $result);
+        self::assertNull($controller->receivedValue);
     }
 
     private function createRequest(): Request

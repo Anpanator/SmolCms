@@ -1,9 +1,10 @@
 == Early startup configuration
 
-The entry point first loads `constants.php`, `config.php`, and Composer's
-autoloader. It then builds the service container and resolves
-`ApplicationCore`; only after that does `ApplicationCore::init()` run the
-startup actions in order.
+The entry point first loads `constants.php`, the optional `config.local.php`,
+`config.php`, and Composer's autoloader. It then builds the service container
+and resolves `ApplicationCore`. `ApplicationCore::init()` first resolves the
+whole configured service graph plus every route controller and freezes the
+registry; only after that do the startup actions run in order.
 
 To add an action, implement `StartupAction` and append its service identifier
 to the `ApplicationStartupHandler` definition in
@@ -24,8 +25,10 @@ new Service(
 ----
 
 The action identifiers are resolved while `getService(ApplicationCore::class)`
-builds the graph, then run by `init()`. Class-typed dependencies use service
-identifiers and autowiring; builtin or untyped constructor arguments need an
-explicit service definition with raw values (see <<_configuring_services>>).
-`ApplicationStartupHandler` receives actions variadically, so list each action
-identifier as its own positional parameter.
+builds the graph, then run by `init()`. `init()` warms up and freezes the
+container before running them, so a startup action that resolves a new service
+would fail; declare it in `CoreServiceConfiguration`. Class-typed dependencies
+use service identifiers and autowiring; builtin or untyped constructor
+arguments need an explicit service definition with raw values (see
+<<_configuring_services>>). `ApplicationStartupHandler` receives actions
+variadically, so list each action identifier as its own positional parameter.

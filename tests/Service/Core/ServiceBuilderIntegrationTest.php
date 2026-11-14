@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core;
 
+use PDO;
 use SmolCms\Config\CoreServiceConfiguration;
+use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
+use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\SetCrossOriginResourcePolicyStartupAction;
@@ -40,6 +43,32 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
         );
     }
 
+    public function testWarmUpBuildsEveryConfiguredServiceAndFreezesTheRegistry(): void
+    {
+        $serviceConfiguration = new CoreServiceConfiguration();
+        $serviceConfiguration->addService(
+            new Service(
+                identifier: PDO::class,
+                class: null,
+                parameters: ['dsn' => 'sqlite::memory:'],
+            ),
+            true,
+        );
+        $serviceRegistry = new ServiceRegistry();
+        $serviceBuilder = new ServiceBuilder($serviceConfiguration, $serviceRegistry);
+
+        $serviceBuilder->warmUp();
+
+        self::assertTrue($serviceRegistry->isFrozen());
+        self::assertSame(
+            $serviceBuilder->getService(SessionService::class),
+            $serviceBuilder->getService(SessionService::class),
+        );
+
+        $this->expectException(ServiceConflictException::class);
+        $serviceRegistry->addService('late-service', new \stdClass());
+    }
+
     public function testCoreConfigurationRegistersSecurityHeadersAndSessionCookiePolicy(): void
     {
         $serviceConfiguration = new CoreServiceConfiguration();
@@ -49,6 +78,6 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
 
         $sessionService = $serviceConfiguration->getServiceByIdentifier(SessionService::class);
         self::assertNotNull($sessionService);
-        self::assertSame([SESSION_COOKIE_SECURE], $sessionService->getParameters());
+        self::assertSame(['cookieSecure' => SESSION_COOKIE_SECURE], $sessionService->getParameters());
     }
 }

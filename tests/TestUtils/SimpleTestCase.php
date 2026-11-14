@@ -11,6 +11,9 @@ use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
 
 require_once dirname(__DIR__, 2) . '/constants.php';
+// Tests use the tracked defaults, not a developer's config.local.php, so the
+// suite is deterministic. ConfigLoader's layering is covered by ConfigLoaderTest.
+require_once ROOT_DIR . '/src/Config/ConfigLoader.php';
 require_once ROOT_DIR . '/config.php';
 
 class SimpleTestCase extends TestCase

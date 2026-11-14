@@ -1,14 +1,23 @@
 == Project constants
 
 `constants.php` defines `ROOT_DIR` and `PHP_TEMP_DIR` (PHP's current system
-temporary directory). `config.php` groups the filesystem allowlists, the
-session-cookie `Secure` policy (`SESSION_COOKIE_SECURE`; `null` derives it from
-the request scheme), the upload byte budget, and the migration, image-storage,
-processing-lock, application-log, and `APP_DEBUG` settings. `APP_DEBUG`
-defaults to `false`; the entry point uses it to decide whether PHP's
-`display_errors` is enabled, but HTTP error responses never include stack
-traces. Use this file as the source for these configured paths rather than
-copying path literals into deployment notes or code.
+temporary directory) unless they are already set. `config.php` groups the
+filesystem allowlists, the session-cookie `Secure` policy
+(`SESSION_COOKIE_SECURE`; `null` derives it from the request scheme), the upload
+byte budget, and the migration, image-storage, processing-lock, application-log,
+and `APP_DEBUG` settings. `APP_DEBUG` defaults to `false`; the entry point uses
+it to decide whether PHP's `display_errors` is enabled, but HTTP error responses
+never include stack traces. Use this file as the source for these configured
+paths rather than copying path literals into deployment notes or code.
+
+The tracked defaults are guarded `define()` calls. An optional, git-ignored
+`config.local.php` is loaded first by `ConfigLoader`, so any constant it
+defines wins; tracked defaults only fill in values that are not already set.
+This is the place for deployment-specific security values such as
+`SESSION_COOKIE_SECURE`, narrower filesystem allowlists, and upload limits. Do
+not edit `config.php` for a deployment and do not commit `config.local.php`.
+Tests intentionally load only the tracked defaults so their behaviour does not
+depend on a developer's machine.
 
 Change these settings when moving application data, narrowing filesystem
 access, relocating PHP's upload temporary directory, or choosing a different

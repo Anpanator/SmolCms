@@ -1,5 +1,6 @@
 /vendor
 /composer.lock
+/config.local.php
 /.phpunit.cache/
 /private/db/smolcms.sq3
 /private/img/processing.lock

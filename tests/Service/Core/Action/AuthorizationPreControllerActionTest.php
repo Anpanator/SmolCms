@@ -64,6 +64,11 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
 
     public function testProcessReturnsNullWhenNoAuthenticatedAttribute(): void
     {
+        self::assertTrue($this->action->appliesTo(
+            $this->request,
+            new AuthorizationPreControllerActionTest_NoAuthController(),
+            'handle',
+        ));
         $controller = new AuthorizationPreControllerActionTest_NoAuthController();
         $request = $this->request;
         $handlerArguments = [];

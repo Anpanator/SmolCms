@@ -3,15 +3,16 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller;
 
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\IdRequest;
 use SmolCms\Data\Request\ImageListRequest;
 use SmolCms\Data\Request\ImageNeighborRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Attribute\AuthorizedResource;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Image\ImageAccessPolicy;
+use SmolCms\Service\Image\ImageDetailResourcePolicy;
 use SmolCms\Service\Image\ImageQueryService;
 
 readonly class ImageApiController
@@ -40,26 +41,20 @@ readonly class ImageApiController
         ));
     }
 
+    #[AuthorizedResource(resourceIdParam: 'id', policy: ImageDetailResourcePolicy::class)]
     public function getImageDetailAction(IdRequest $request): Response
     {
         $id = (int)$request->id;
 
-        $user = $this->sessionService->getUserData();
         $image = $this->imageAccessPolicy->findImage($id);
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);
-        }
-        if (!$this->imageAccessPolicy->canViewDetail(
-            $image,
-            $user?->accessLevel ?? AccessLevel::NOVICE,
-            $user?->id,
-        )) {
-            return new Response(HttpStatus::FORBIDDEN);
         }
 
         return new JsonResponse(['image' => $this->imageQueryService->getImageDetailForEntity($image)]);
     }
 
+    #[AuthorizedResource(resourceIdParam: 'id', policy: ImageDetailResourcePolicy::class)]
     public function getImageNeighborAction(ImageNeighborRequest $request): Response
     {
         $id = (int)$request->id;
@@ -69,13 +64,6 @@ readonly class ImageApiController
         $image = $this->imageAccessPolicy->findImage($id);
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);
-        }
-        if (!$this->imageAccessPolicy->canViewDetail(
-            $image,
-            $user?->accessLevel ?? AccessLevel::NOVICE,
-            $user?->id,
-        )) {
-            return new Response(HttpStatus::FORBIDDEN);
         }
 
         return new JsonResponse(['id' => $this->imageQueryService->getNeighborId(

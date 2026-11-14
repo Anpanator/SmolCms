@@ -18,6 +18,11 @@ final readonly class ValidationPreControllerAction implements PreControllerActio
     {
     }
 
+    public function appliesTo(Request $request, object $controller, string $handler): bool
+    {
+        return true;
+    }
+
     public function process(Request $request, object $controller, string $handler, array &$handlerArguments): ?Response
     {
         $mappedRequest = $handlerArguments['request'] ?? null;

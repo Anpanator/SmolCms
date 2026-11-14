@@ -18,9 +18,14 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
     {
     }
 
+    public function appliesTo(Request $request, object $controller, string $handler): bool
+    {
+        return in_array($request->method, [HttpMethod::POST, HttpMethod::PUT, HttpMethod::PATCH, HttpMethod::DELETE], true);
+    }
+
     public function process(Request $request, object $controller, string $handler, array &$handlerArguments): ?Response
     {
-        if (!in_array($request->method, [HttpMethod::POST, HttpMethod::PUT, HttpMethod::PATCH, HttpMethod::DELETE], true)) {
+        if (!$this->appliesTo($request, $controller, $handler)) {
             return null;
         }
 
