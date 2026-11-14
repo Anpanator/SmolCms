@@ -183,21 +183,123 @@ class MigrationsExecutorTest extends FunctionalTestCase
         self::assertSame([$earlierFilename, $laterFilename], $stmt->fetchAll(PDO::FETCH_COLUMN));
     }
 
-    public function testExecute_failedMigrationIsNotRecorded(): void
+    public function testExecute_failedMigrationThrowsAndIsNotRecorded(): void
     {
         $filename = '001_' . $this->testToken . '_failed.sql';
         $this->createMigration($filename, 'THIS IS NOT VALID SQL;');
+
+        try {
+            $this->testee->execute([], true);
+            self::fail('A failed migration must abort the command with an exception.');
+        } catch (RuntimeException $exception) {
+            self::assertStringContainsString("Failed to execute migration $filename:", $exception->getMessage());
+        }
+
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM migration WHERE filename = :filename');
+        $stmt->execute(['filename' => $filename]);
+        self::assertSame(0, (int)$stmt->fetchColumn());
+    }
+
+    public function testExecute_failedMigrationRollsBackItsTransaction(): void
+    {
+        $tableName = 'migration_test_' . $this->testToken . '_rollback';
+        $filename = '001_' . $this->testToken . '_rollback.sql';
+        $this->createMigration(
+            $filename,
+            "CREATE TABLE $tableName (id INTEGER PRIMARY KEY);\nTHIS IS NOT VALID SQL;"
+        );
+
+        try {
+            $this->testee->execute([], true);
+            self::fail('A failed migration must abort the command with an exception.');
+        } catch (RuntimeException) {
+            // expected
+        }
+
+        $tables = $this->pdo->query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='$tableName'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        self::assertSame([], $tables);
+    }
+
+    public function testExecute_migrationWithOwnTransactionIsNotWrappedAgain(): void
+    {
+        $filename = '001_' . $this->testToken . '_own_transaction.sql';
+        $tableName = 'migration_test_' . $this->testToken . '_own_transaction';
+        $this->migrationTables[] = $tableName;
+        $this->createMigration(
+            $filename,
+            "BEGIN TRANSACTION;\nCREATE TABLE $tableName (id INTEGER PRIMARY KEY);\nCOMMIT;\n"
+        );
 
         ob_start();
         $this->testee->execute([], true);
         $output = ob_get_clean();
 
         self::assertIsString($output);
-        self::assertStringContainsString("Failed to execute migration $filename:", $output);
+        self::assertStringContainsString("Executed migration: $filename", $output);
+        $tables = $this->pdo->query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='$tableName'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        self::assertSame([$tableName], $tables);
+    }
 
+    public function testExecute_changedAppliedMigrationFailsTheCommand(): void
+    {
+        $filename = '001_' . $this->testToken . '_checksum.sql';
+        $tableName = 'migration_test_' . $this->testToken . '_checksum';
+        $this->addTableMigration($filename, $tableName);
+
+        ob_start();
+        $this->testee->execute([], true);
+        ob_end_clean();
+
+        file_put_contents($this->migrationDir . '/' . $filename, "CREATE TABLE {$tableName}_changed (id INTEGER);");
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage("Applied migration changed: $filename");
+        $this->testee->execute([], true);
+    }
+
+    public function testExecute_backfillsChecksumForLegacyLedgerRow(): void
+    {
+        $filename = '001_' . $this->testToken . '_legacy.sql';
+        $tableName = 'migration_test_' . $this->testToken . '_legacy';
+        $this->createMigration($filename, "CREATE TABLE $tableName (id INTEGER PRIMARY KEY);");
+        $this->pdo->prepare('INSERT INTO migration (filename) VALUES (:filename)')
+            ->execute(['filename' => $filename]);
+
+        ob_start();
+        $this->testee->execute([], true);
+        ob_end_clean();
+
+        $stmt = $this->pdo->prepare('SELECT checksum FROM migration WHERE filename = :filename');
+        $stmt->execute(['filename' => $filename]);
+        self::assertSame(
+            hash('sha256', (string)file_get_contents($this->migrationDir . '/' . $filename)),
+            $stmt->fetchColumn(),
+        );
+    }
+
+    public function testExecute_legacyBaselineEffectIsRecordedWithoutReplayingDdl(): void
+    {
+        // The real baseline entry for migration 7. Its effect (image.deleted_at)
+        // exists in the flat test schema, so its invalid body must never run.
+        $filename = '2026-10-28_00-00-00__add_image_deleted_at.sql';
+        $this->createMigration($filename, "-- effect: column:image.deleted_at\nTHIS IS NOT VALID SQL;");
+
+        ob_start();
+        $this->testee->execute([], true);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringContainsString(
+            "Skipped migration (effects already present): $filename",
+            $output,
+        );
         $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM migration WHERE filename = :filename');
         $stmt->execute(['filename' => $filename]);
-        self::assertSame(0, (int)$stmt->fetchColumn());
+        self::assertSame(1, (int)$stmt->fetchColumn());
     }
 
     public function testExecute_missingMigrationDirectory_outputsError(): void

@@ -285,6 +285,7 @@ class TagServiceTest extends FunctionalTestCase
         $countStatement = $this->pdo->prepare('SELECT COUNT(*) FROM tag WHERE name = :name');
         $countStatement->execute(['name' => $normalizedTagName]);
         self::assertSame(1, (int)$countStatement->fetchColumn(), 'Unicode case variants should persist only one tag');
+        $countStatement->closeCursor();
 
         self::assertSame(
             $this->tagService->suggestTags('Ä'),

@@ -13,14 +13,12 @@ namespace SmolCms\Data\Constant;
  */
 enum ContextKey
 {
-    case PAGE_TITLE;
     case AUTHENTICATED_VIA_API;
     case REQUEST_ID;
 
     public function type(): string
     {
         return match ($this) {
-            self::PAGE_TITLE,
             self::REQUEST_ID => 'string',
             self::AUTHENTICATED_VIA_API => 'boolean',
         };

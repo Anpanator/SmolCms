@@ -18,9 +18,6 @@ mkdir -p \
     /tmp/nginx/scgi \
     /tmp/nginx/uwsgi
 
-# A previous container may have stopped while leaving the processor lock file behind.
-rm -f "$APP_ROOT/private/img/processing.lock"
-
 php "$APP_ROOT/src/app.php" --init-db
 php "$APP_ROOT/src/app.php" --migrations --noconfirm
 
@@ -31,14 +28,9 @@ do
     fi
 done
 
-# Background worker: reconcile flat original uploads every second (up to 100 image rows per run).
-# The CLI command holds the processing lock, so overlapping runs exit immediately.
-(
-    while true; do
-        php "$APP_ROOT/src/app.php" --process-images 100 >/dev/null 2>&1 || true
-        sleep 1
-    done
-) &
+# Long-running background worker: one process, one database connection, and
+# the same processing lock as an operator-triggered batch.
+php "$APP_ROOT/src/app.php" --worker 100 >/dev/null 2>&1 &
 image_worker_pid=$!
 
 php-fpm -F --fpm-config /usr/local/etc/php-fpm.conf &

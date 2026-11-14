@@ -4,16 +4,26 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Config;
 
+use PDO;
 use PHPUnit\Framework\TestCase;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Controller\IndexController;
 use SmolCms\Data\Business\Service;
 use SmolCms\Exception\ServiceConflictException;
+use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\Router;
 
 class ServiceConfigurationTest extends TestCase
 {
     private CoreServiceConfiguration $serviceConfiguration;
+
+    public function testPdoServiceUsesTheConfiguredDatabaseConnection(): void
+    {
+        self::assertSame(
+            DatabaseConnection::class,
+            $this->serviceConfiguration->getServiceByIdentifier(PDO::class)?->getClass(),
+        );
+    }
 
     public function testAddService_successForNewService()
     {

@@ -2,10 +2,12 @@
 == Directory Access Restrictions
 
 `FS_DIRECTORY_WHITELIST` in `config.php` is applied as PHP's `open_basedir`
-restriction during startup. It covers the application trees PHP needs and
-`PHP_TEMP_DIR`, so PHP's default upload temporary directory is available. If
-`upload_tmp_dir` is overridden, its location must also be inside the
-restriction; Docker points it into the already-allowed private tree.
+restriction during startup. It covers the application trees PHP needs. The
+system temp directory (`PHP_TEMP_DIR`) is included only when `upload_tmp_dir`
+is unset or not usable, because otherwise PHP's upload temporary directory
+already lives inside the project tree. Docker pins `upload_tmp_dir` into the
+already-allowed private tree and therefore does not expose `/tmp`. If
+`upload_tmp_dir` is overridden elsewhere, add that location to the restriction.
 
 This is defense in depth, not process-start isolation: constants, configuration,
 Composer, and the initial service graph are loaded before the startup action

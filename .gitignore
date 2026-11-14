@@ -2,8 +2,17 @@
 /composer.lock
 /.phpunit.cache/
 /private/db/smolcms.sq3
+/private/db/*.sq3
 /private/img/processing.lock
 /private/*.log
 /private/logs/*.log
+/private/upload/**
+!/private/upload/.gitkeep
+/private/img/sample/**
+!/private/img/sample/.gitkeep
+/private/img/dl/**
+!/private/img/dl/.gitkeep
+/public/img/thumb/**
+!/public/img/thumb/.gitkeep
 /TODOs.adoc
 /work_done.adoc

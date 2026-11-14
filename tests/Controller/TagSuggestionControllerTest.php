@@ -257,11 +257,13 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         $tagIdStatement = $this->pdo->prepare('SELECT id FROM tag WHERE name = :name COLLATE NOCASE');
         $tagIdStatement->execute(['name' => $tagName]);
         $tagId = (int)$tagIdStatement->fetchColumn();
+        $tagIdStatement->closeCursor();
         $approvalStatement = $this->pdo->prepare(
             'SELECT COUNT(*) FROM tag_approval WHERE tag_id = :tag_id AND user_id = :user_id'
         );
         $approvalStatement->execute(['tag_id' => $tagId, 'user_id' => $suggesterId]);
         self::assertSame(1, (int)$approvalStatement->fetchColumn());
+        $approvalStatement->closeCursor();
         self::assertSame(0, $this->countSuggestions($image->getId(), $tagName));
 
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/approve', 'x')->getStatus());
@@ -333,7 +335,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             'SELECT id FROM tag_suggestion WHERE image_id = :image_id AND tag_name = :tag_name COLLATE NOCASE'
         );
         $statement->execute(['image_id' => $imageId, 'tag_name' => $tagName]);
-        return (int)$statement->fetchColumn();
+        $id = (int)$statement->fetchColumn();
+        $statement->closeCursor();
+        return $id;
     }
 
     private function getSuggestionCreated(int $imageId, string $tagName): string
@@ -342,7 +346,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             'SELECT created FROM tag_suggestion WHERE image_id = :image_id AND tag_name = :tag_name COLLATE NOCASE'
         );
         $statement->execute(['image_id' => $imageId, 'tag_name' => $tagName]);
-        return (new DateTime((string)$statement->fetchColumn()))->format('Y-m-d H:i:s');
+        $created = (new DateTime((string)$statement->fetchColumn()))->format('Y-m-d H:i:s');
+        $statement->closeCursor();
+        return $created;
     }
 
     private function countSuggestions(int $imageId, string $tagName): int
@@ -351,6 +357,8 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             'SELECT COUNT(*) FROM tag_suggestion WHERE image_id = :image_id AND tag_name = :tag_name COLLATE NOCASE'
         );
         $statement->execute(['image_id' => $imageId, 'tag_name' => $tagName]);
-        return (int)$statement->fetchColumn();
+        $count = (int)$statement->fetchColumn();
+        $statement->closeCursor();
+        return $count;
     }
 }

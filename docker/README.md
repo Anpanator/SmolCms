@@ -37,9 +37,10 @@ on existing host-owned data for the rootless container user. The development
 image enables `display_errors`.
 
 On startup the container initializes an empty database, applies pending
-migrations, and starts a background worker that processes up to 100 pending
+migrations, and starts a long-running background worker that processes up to 100 pending
 images periodically. Nginx and PHP errors are written to the mounted logs
-directory.
+directory. `deploy.sh` keeps the previous build as `smolcms:dev-previous` for a
+rollback and Compose polls `/healthz` through its healthcheck.
 
 After preparing the host directories, Compose can also be run directly with:
 

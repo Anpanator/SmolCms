@@ -42,7 +42,8 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )->fetchAll(PDO::FETCH_COLUMN);
         foreach ($tableNames as $tableName) {
-            $this->pdo->exec("DROP TABLE IF EXISTS $tableName");
+            $quoted = '"' . str_replace('"', '""', $tableName) . '"';
+            $this->pdo->exec("DROP TABLE IF EXISTS $quoted");
         }
     }
 
@@ -76,6 +77,7 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
 
         self::assertSame(
             'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n"
+            . 'Recorded ' . $this->migrationFileCount() . " baseline migration(s).\n"
             . "Initialization complete.\n",
             $output,
         );
@@ -101,7 +103,10 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )->fetchColumn(),
         );
-        self::assertSame(0, (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn());
+        self::assertSame(
+            $this->migrationFileCount(),
+            (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn(),
+        );
     }
 
     public function testExecute_resetOfEmptyDatabase_reportsNoTablesAndInitializes(): void
@@ -115,6 +120,7 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         self::assertSame(
             "No tables to drop.\n"
             . 'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n"
+            . 'Recorded ' . $this->migrationFileCount() . " baseline migration(s).\n"
             . "Reset complete.\n",
             $output,
         );
@@ -133,7 +139,10 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         self::assertStringContainsString('Proceed? [y/N]', $output);
         self::assertStringContainsString("Dropped table: migration\n", $output);
         self::assertStringContainsString("Reset complete.\n", $output);
-        self::assertSame(0, (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn());
+        self::assertSame(
+            $this->migrationFileCount(),
+            (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn(),
+        );
     }
 
     public function testExecute_resetConfirmationAbortsWithoutDroppingTables(): void
@@ -154,5 +163,30 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
             $this->pdo->query('SELECT filename FROM migration')->fetchColumn(),
         );
         self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn());
+    }
+
+    public function testExecute_resetQuotesAwkwardTableIdentifiers(): void
+    {
+        $this->pdo->exec('CREATE TABLE "select" (id INTEGER PRIMARY KEY)');
+        $this->pdo->exec('CREATE TABLE "odd""name" (id INTEGER PRIMARY KEY)');
+
+        ob_start();
+        $this->initializeDatabaseExecutor->execute(['--reset'], true);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringContainsString('Dropped table: select', $output);
+
+        $tables = $this->pdo->query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('select', 'odd\"name')"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        self::assertSame([], $tables);
+    }
+
+    private function migrationFileCount(): int
+    {
+        $files = glob(MIGRATION_DIR . '/*.sql');
+        self::assertIsArray($files);
+        return count($files);
     }
 }

@@ -1,3 +1,4 @@
+-- effect: table:api_key
 -- Migration: create API key storage
 CREATE TABLE IF NOT EXISTS api_key
 (

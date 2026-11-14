@@ -13,15 +13,30 @@ services:
     ports:
       - "127.0.0.1:${SMOLCMS_DEV_PORT:-8080}:8080"
     user: "10001:10001"
+    # The bind-mounted host directories are group-owned by the deploying host
+    # user's group (see deploy.sh); never join container group 0.
     group_add:
-      - "0"
+      - "${SMOLCMS_DEV_GID:-10001}"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          php -r 'set_error_handler(static fn (): bool => true);
+          $$ctx = stream_context_create(["http" => ["ignore_errors" => true, "timeout" => 2]]);
+          file_get_contents("http://127.0.0.1:8080/healthz", false, $$ctx);
+          restore_error_handler();
+          exit(str_contains($$http_response_header[0] ?? "", "200") ? 0 : 1);'
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     read_only: true
     tmpfs:
-      # 10 concurrent 100 MiB upload bodies plus FastCGI/proxy/SCGI temp-file headroom.
+      # 10 concurrent 105 MiB request bodies plus FastCGI/proxy/SCGI temp-file headroom.
       - /tmp:rw,nosuid,nodev,noexec,size=2g,mode=1777
     volumes:
       - type: bind

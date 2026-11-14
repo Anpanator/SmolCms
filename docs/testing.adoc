@@ -19,8 +19,8 @@ used.
 `FunctionalTestCase` uses an in-memory SQLite database and
 `simulateRequest()` for HTTP-level tests. Its `loginUser()` helper creates a
 user at the default `NOVICE` access level; use the role-specific helper when a
-test needs a higher gate. Database rows persist across methods in a functional
-test class, while sessions are cleared between tests.
+test needs a higher gate. The in-memory schema is rebuilt for every test method,
+so rows and sessions cannot leak across tests regardless of execution order.
 
 PHPUnit's `executionOrder` is `defects`; dependency resolution is configured
 separately. The suite treats warnings, notices, output, risky tests, and other

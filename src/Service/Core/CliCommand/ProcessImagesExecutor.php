@@ -62,14 +62,11 @@ final readonly class ProcessImagesExecutor implements CliCommandExecutor
             );
             throw $exception;
         } finally {
-            try {
-                if (is_file($this->lockFilePath)) {
-                    unlink($this->lockFilePath);
-                }
-            } finally {
-                flock($lock, LOCK_UN);
-                fclose($lock);
-            }
+            // The lock file is a mutex, not state. Unlinking it while another
+            // process may already hold an open descriptor breaks mutual
+            // exclusion, so only release the advisory lock.
+            flock($lock, LOCK_UN);
+            fclose($lock);
         }
     }
 

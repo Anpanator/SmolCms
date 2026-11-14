@@ -6,7 +6,6 @@ namespace SmolCms\Test\Service\DB;
 use PDO;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Data\Persistence\ApiKeyEntity;
-use SmolCms\Data\Persistence\Article;
 use SmolCms\Data\Persistence\AuditLogEntity;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Persistence\ImageTagEntity;
@@ -435,7 +434,6 @@ class QueryBuilderTest extends SimpleTestCase
         $queryBuilder = new QueryBuilder($entityAttributeProcessor);
         $entityClasses = [
             ApiKeyEntity::class,
-            Article::class,
             AuditLogEntity::class,
             ImageEntity::class,
             ImageTagEntity::class,

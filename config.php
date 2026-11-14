@@ -7,9 +7,10 @@ const FS_DIRECTORY_WHITELIST = [
     ROOT_DIR . '/src',
     ROOT_DIR . '/public/js',
     ROOT_DIR . '/public/img',
-    // PHP's upload temp directory when upload_tmp_dir is not overridden (local development
-    // without docker). In docker, php.ini pins upload_tmp_dir to private/upload/tmp instead.
-    PHP_TEMP_DIR,
+    // PHP's system upload temp directory is only needed when upload_tmp_dir is unset or
+    // unusable (local development without docker). Docker pins upload_tmp_dir to
+    // private/upload/tmp, which is already covered by the private directory above.
+    ...PHP_TEMP_DIR_WHITELIST_ENTRIES,
 ];
 
 // In case app-level access checks should be more restrictive, you can be more specific here.

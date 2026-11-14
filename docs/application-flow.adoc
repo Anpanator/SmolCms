@@ -18,7 +18,7 @@
 . `GET /healthz` probes the database and returns `200` or `503` for readiness
   checks.
 
-Image variants are generated asynchronously by `--process-images`; the Docker
-container runs this command in a background worker. See <<_image_uploads>> for
+Image variants are generated asynchronously by the long-running `--worker`;
+`--process-images` remains available for one-off batches. See <<_image_uploads>> for
 the upload lifecycle and <<_error_handling_and_responses>> for response
 behavior.

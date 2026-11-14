@@ -96,6 +96,30 @@ class GenerateMigrationExecutorTest extends SimpleTestCase
         );
     }
 
+    public function testExecute_neutralisesNewlinesInDescriptionBody(): void
+    {
+        $description = "line one\r\nDROP TABLE user;";
+
+        $this->fileSystemAccessService
+            ->expects($this->once())
+            ->method('writeFile')
+            ->with(
+                $this->callback(
+                    fn(string $path): bool => preg_match(
+                            '#^' . preg_quote(ROOT_DIR . '/private/sql/', '#')
+                            . '\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}__line_one__DROP_TABLE_user\\.sql$#',
+                            $path
+                        ) === 1
+                ),
+                "-- Migration: line one  DROP TABLE user;\n"
+            )
+            ->seal();
+
+        ob_start();
+        $this->generateMigrationExecutor->execute([$description]);
+        ob_end_clean();
+    }
+
     public function testExecute_withOnlyUnsafeDescription_usesFallbackFilename(): void
     {
         $description = '/!@#$';

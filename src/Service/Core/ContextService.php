@@ -5,9 +5,7 @@ namespace SmolCms\Service\Core;
 
 use InvalidArgumentException;
 use SmolCms\Data\Constant\ContextKey;
-use SmolCms\Service\Core\Attribute\StatefulService;
 
-#[StatefulService]
 class ContextService
 {
     private array $context = [];

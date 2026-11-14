@@ -8,12 +8,35 @@ use PHPUnit\Framework\TestCase;
 
 class ContainerEntrypointTest extends TestCase
 {
-    public function testImageWorkerRunsEverySecond(): void
+    private function entrypoint(): string
     {
-        $scriptPath = dirname(__DIR__, 2) . '/docker/container-entrypoint.sh';
-        $script = file_get_contents($scriptPath);
+        $script = file_get_contents(dirname(__DIR__, 2) . '/docker/container-entrypoint.sh');
         self::assertIsString($script);
-        self::assertMatchesRegularExpression('/--process-images 100[^\n]*\n\s*sleep 1\b/', $script);
-        self::assertStringNotContainsString('sleep 60', $script);
+        return $script;
+    }
+
+    public function testImageWorkerIsALongRunningProcess(): void
+    {
+        $script = $this->entrypoint();
+        self::assertStringContainsString('--worker 100', $script);
+        self::assertStringNotContainsString('--process-images', $script);
+        self::assertStringNotContainsString('while true', $script);
+    }
+
+    public function testEntrypointDoesNotDeleteTheLiveProcessingLock(): void
+    {
+        $script = $this->entrypoint();
+        self::assertStringNotContainsString('rm -f "$APP_ROOT/private/img/processing.lock"', $script);
+        self::assertStringNotContainsString('processing.lock', $script);
+    }
+
+    public function testEntrypointInitializesBeforeApplyingMigrations(): void
+    {
+        $script = $this->entrypoint();
+        $initPosition = strpos($script, '--init-db');
+        $migrationsPosition = strpos($script, '--migrations --noconfirm');
+        self::assertIsInt($initPosition);
+        self::assertIsInt($migrationsPosition);
+        self::assertLessThan($migrationsPosition, $initPosition);
     }
 }

@@ -46,9 +46,13 @@ these limitations before deploying it:
   The SPA renders user-controlled values as text; other consumers must escape
   data for their output context.
 * The shipped Nginx configuration serves `/public/` as static content, denies
-  `/private/`, and marks protected image locations internal. Treat `/src/` as
-  deployment guidance: do not expose it as static content through another
-  server configuration.
+  `/private/`, marks protected image locations internal, rejects PHP paths and
+  dotfiles, and sends CSP, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, and
+  `Cross-Origin-Resource-Policy: same-site`. It does not terminate TLS: deploy
+  behind a TLS-terminating proxy that redirects HTTP to HTTPS, and add HSTS
+  there. Treat `/src/` as deployment guidance: do not expose it as static
+  content through another server configuration.
 * Every application response sets `Cross-Origin-Resource-Policy: same-site`
   plus a strict Content Security Policy, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`; HTTPS responses

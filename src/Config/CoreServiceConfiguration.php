@@ -11,6 +11,10 @@ use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Asset\JavaScriptIntegrityService;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
 use SmolCms\Service\Core\Action\ContentTypePreControllerAction;
+use SmolCms\Service\Core\CliCommand\BackupDatabaseExecutor;
+use SmolCms\Service\Core\CliCommand\BaselineMigrationsExecutor;
+use SmolCms\Service\Core\CliCommand\RestoreDatabaseExecutor;
+use SmolCms\Service\Core\CliCommand\WorkerExecutor;
 use SmolCms\Service\Core\Action\PreControllerActionFacade;
 use SmolCms\Service\Core\Action\RequestMappingPreControllerAction;
 use SmolCms\Service\Core\Action\SameOriginPreControllerAction;
@@ -24,6 +28,7 @@ use SmolCms\Service\Core\CliCommand\MigrationsExecutor;
 use SmolCms\Service\Core\CliCommand\ProcessImagesExecutor;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
+use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
@@ -66,9 +71,9 @@ class CoreServiceConfiguration
         $services = [
             new Service(
                 identifier: PDO::class,
-                class: null,
+                class: DatabaseConnection::class,
                 parameters: [
-                    'sqlite:' . ROOT_DIR . '/private/db/smolcms.sq3',
+                    'sqlite:' . DATABASE_FILE,
                 ]
             ),
             new Service(
@@ -136,6 +141,26 @@ class CoreServiceConfiguration
                     MIGRATION_DIR,
                     PDO::class,
                     FileSystemAccessService::class,
+                    MIGRATION_BASELINE_FILE,
+                ]
+            ),
+            new Service(
+                identifier: BaselineMigrationsExecutor::class,
+                parameters: [
+                    MigrationsExecutor::class,
+                ]
+            ),
+            new Service(
+                identifier: BackupDatabaseExecutor::class,
+                parameters: [
+                    PDO::class,
+                    DATABASE_FILE,
+                ]
+            ),
+            new Service(
+                identifier: RestoreDatabaseExecutor::class,
+                parameters: [
+                    DATABASE_FILE,
                 ]
             ),
             new Service(
@@ -145,8 +170,12 @@ class CoreServiceConfiguration
                     GenerateMigrationExecutor::class,
                     GenerateJsIntegrityExecutor::class,
                     MigrationsExecutor::class,
+                    BaselineMigrationsExecutor::class,
                     InitializeDatabaseExecutor::class,
+                    BackupDatabaseExecutor::class,
+                    RestoreDatabaseExecutor::class,
                     ProcessImagesExecutor::class,
+                    WorkerExecutor::class,
                 ]
             ),
             new Service(
@@ -263,6 +292,14 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: ProcessImagesExecutor::class,
+                parameters: [
+                    ImageProcessingService::class,
+                    IMAGE_PROCESSING_LOCK_FILE,
+                    LoggingService::class,
+                ]
+            ),
+            new Service(
+                identifier: WorkerExecutor::class,
                 parameters: [
                     ImageProcessingService::class,
                     IMAGE_PROCESSING_LOCK_FILE,
