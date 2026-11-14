@@ -5,6 +5,8 @@ docs
 private/db
 private/logs/*.log
 private/upload
+private/img
+public/img/thumb
 tests
 vendor
 docker/*

@@ -14,7 +14,7 @@
 . An unmatched route returns `404`; a `BadRequestException` maps to `400`, and
   other handler errors or invalid handler results map to `500`.
 
-Image variants are generated asynchronously by `--process-images`; the Docker
-container runs this command in a background worker. See <<_image_uploads>> for
+Image variants are generated asynchronously by the long-running `--worker`;
+`--process-images` remains available for one-off batches. See <<_image_uploads>> for
 the upload lifecycle and <<_error_handling_and_responses>> for response
 behavior.

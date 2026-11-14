@@ -274,11 +274,13 @@ all-or-nothing: if any single file fails, no file from the request is stored.
 
 === Deployment body-size limits
 
-The application does not impose a byte-size limit, but the shipped deployment
-does: `docker/php-dev.ini` and `docker/php-prod.ini` set
-`upload_max_filesize = 100M` and `post_max_size = 100M`, and
-`docker/nginx.conf` sets `client_max_body_size 100m`. These are configuration
-values, not application constants; manual hosts must set compatible limits.
+The shipped deployment accepts an upload budget of 100 MiB per request across
+at most 10 files. `docker/php-dev.ini` and `docker/php-prod.ini` set
+`upload_max_filesize = 25M` and `post_max_size = 105M`, and
+`docker/nginx.conf` sets `client_max_body_size 105m`; the extra 5 MiB covers
+multipart framing without letting the body arrive as empty `$_FILES`. These are
+configuration values, not application constants; manual hosts must set
+compatible limits.
 
 Consequences worth knowing:
 
@@ -328,7 +330,8 @@ A successful call stores each file and creates one image record per file:
 
 A `201` only confirms that the originals and their pending records exist.
 Thumbnails, viewing samples, and download variants are produced later by the
-asynchronous `php src/app.php --process-images` worker. At response time the
+asynchronous `php src/app.php --worker` process (or a one-off
+`--process-images` batch). At response time the
 image is not approved, has no variant files, and is not publicly visible.
 
 Validation is all-or-nothing, but the storage pass is sequential and not

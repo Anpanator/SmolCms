@@ -1,3 +1,4 @@
+-- effect: column:image.deleted_at
 -- Migration: add the soft-delete marker used by the delete queue
 --
 -- SQLite cannot add an IF NOT EXISTS column. The table is rebuilt so this file

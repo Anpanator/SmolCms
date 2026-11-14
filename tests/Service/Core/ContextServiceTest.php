@@ -20,32 +20,32 @@ class ContextServiceTest extends SimpleTestCase
 
     public function testGetContext_ReturnsNullForUnsetKey(): void
     {
-        self::assertNull($this->contextService->getContext(ContextKey::PAGE_TITLE));
+        self::assertNull($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API));
     }
 
     public function testSetContext_StoresAndRetrievesValue(): void
     {
-        $this->contextService->setContext(ContextKey::PAGE_TITLE, 'My Page');
-        self::assertSame('My Page', $this->contextService->getContext(ContextKey::PAGE_TITLE));
+        $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, true);
+        self::assertTrue($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API));
     }
 
     public function testSetContext_OverwritesPreviousValue(): void
     {
-        $this->contextService->setContext(ContextKey::PAGE_TITLE, 'First');
-        $this->contextService->setContext(ContextKey::PAGE_TITLE, 'Second');
-        self::assertSame('Second', $this->contextService->getContext(ContextKey::PAGE_TITLE));
+        $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, true);
+        $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, false);
+        self::assertFalse($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API));
     }
 
     public function testSetContext_ThrowsOnTypeMismatch(): void
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageMatches('/Type mismatch/');
-        $this->contextService->setContext(ContextKey::PAGE_TITLE, 42);
+        $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, 'yes');
     }
 
     public function testSetContext_StoresNullValue(): void
     {
-        $this->contextService->setContext(ContextKey::PAGE_TITLE, null);
-        self::assertNull($this->contextService->getContext(ContextKey::PAGE_TITLE));
+        $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, null);
+        self::assertNull($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API));
     }
 }

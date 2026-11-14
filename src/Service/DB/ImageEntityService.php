@@ -156,6 +156,10 @@ readonly class ImageEntityService extends EntityService
      * newest first. MOD+ viewers can include all pending-review images; other
      * viewers can include only their own.
      *
+     * The two status branches are queried separately so SQLite can use the
+     * status and user indexes without a temporary ORDER BY sort, then merged in
+     * PHP. A single OR predicate still temp-sorted on the live schema.
+     *
      * @param list<string> $tagNames
      * @return array<ImageEntity>
      */
@@ -166,14 +170,46 @@ readonly class ImageEntityService extends EntityService
         ?int $viewerId = null,
         bool $includeAllPending = false,
     ): array {
-        $qc = new QueryCriteria();
-        $qc->select(ImageEntity::class)
+        if ($limit < 1 || $offset > PHP_INT_MAX - $limit) {
+            return [];
+        }
+
+        // Any globally visible row within the requested page is within the same
+        // prefix of its own status branch, so fetch limit + offset per branch.
+        $branchLimit = $limit + $offset;
+
+        $acceptedCriteria = new QueryCriteria();
+        $acceptedCriteria->select(ImageEntity::class)
             ->orderBy('upload_date', QueryCriteria::ORDER_DESC)
             ->orderBy('id', QueryCriteria::ORDER_DESC)
-            ->maxResults($limit)
-            ->skipResults($offset);
-        self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending);
-        return $this->execute($qc) ?? [];
+            ->maxResults($branchLimit);
+        self::applyAcceptedFilter($acceptedCriteria, $tagNames);
+
+        $visible = $this->execute($acceptedCriteria) ?? [];
+
+        if ($includeAllPending || $viewerId !== null) {
+            $pendingCriteria = new QueryCriteria();
+            $pendingCriteria->select(ImageEntity::class)
+                ->orderBy('upload_date', QueryCriteria::ORDER_DESC)
+                ->orderBy('id', QueryCriteria::ORDER_DESC)
+                ->maxResults($branchLimit);
+            self::applyPendingFilter(
+                $pendingCriteria,
+                $tagNames,
+                $includeAllPending ? null : $viewerId,
+            );
+            $visible = array_merge($visible, $this->execute($pendingCriteria) ?? []);
+        }
+
+        usort($visible, static function (ImageEntity $left, ImageEntity $right): int {
+            $dateComparison = $right->getUploadDate() <=> $left->getUploadDate();
+            if ($dateComparison !== 0) {
+                return $dateComparison;
+            }
+            return ($right->getId() ?? 0) <=> ($left->getId() ?? 0);
+        });
+
+        return array_slice($visible, $offset, $limit);
     }
 
     /**
@@ -235,10 +271,13 @@ readonly class ImageEntityService extends EntityService
         ?int $viewerId = null,
         bool $includeAllPending = false,
     ): int {
-        $qc = new QueryCriteria();
-        $qc->select(ImageEntity::class);
-        self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending);
-        return $this->countResults($qc);
+        $total = $this->countAccepted($tagNames);
+        if ($includeAllPending) {
+            $total += $this->countPending($tagNames, null);
+        } elseif ($viewerId !== null) {
+            $total += $this->countPending($tagNames, $viewerId);
+        }
+        return $total;
     }
 
     /**
@@ -292,12 +331,6 @@ readonly class ImageEntityService extends EntityService
 
     public function findRandomTagmeImage(): ?ImageEntity
     {
-        $driver = $this->getDriverName();
-        $tagNameCondition = $driver === 'sqlite'
-            ? 't.name COLLATE NOCASE = :tag_name'
-            : 't.name = :tag_name';
-        $randomOrder = $driver === 'mysql' ? 'RAND()' : 'RANDOM()';
-
         $criteria = new QueryCriteria();
         $criteria->select(ImageEntity::class)
             ->andWhere('(status = :accepted_status OR status = :pending_review_status)')
@@ -305,14 +338,14 @@ readonly class ImageEntityService extends EntityService
             ->andWhere(
                 'id IN (SELECT it.image_id FROM image_tag it '
                 . 'INNER JOIN tag t ON t.id = it.tag_id '
-                . 'WHERE ' . $tagNameCondition . ')'
+                . 'WHERE t.name COLLATE NOCASE = :tag_name)'
             )
             ->withParameters([
                 'accepted_status' => ImageStatus::ACCEPTED->value,
                 'pending_review_status' => ImageStatus::PENDING_REVIEW->value,
                 'tag_name' => 'tagme',
             ])
-            ->orderBy($randomOrder)
+            ->orderBy('RANDOM()')
             ->maxResults(1);
 
         return ($this->execute($criteria) ?? [])[0] ?? null;
@@ -406,8 +439,34 @@ readonly class ImageEntityService extends EntityService
         $parameters = ['status' => ImageStatus::ACCEPTED->value];
         $qc->andWhere('status = :status')
             ->andWhere('deleted_at IS NULL');
+        self::applyTagFilter($qc, $tagNames, $parameters);
+        $qc->withParameters($parameters);
+    }
+
+    /** @param list<string> $tagNames */
+    private static function applyPendingFilter(
+        QueryCriteria $qc,
+        array $tagNames,
+        ?int $viewerId,
+    ): void {
+        $parameters = ['status' => ImageStatus::PENDING_REVIEW->value];
+        $qc->andWhere('status = :status')
+            ->andWhere('deleted_at IS NULL');
+        if ($viewerId !== null) {
+            $qc->andWhere('user_id = :viewer_id');
+            $parameters['viewer_id'] = $viewerId;
+        }
+        self::applyTagFilter($qc, $tagNames, $parameters);
+        $qc->withParameters($parameters);
+    }
+
+    /**
+     * @param list<string> $tagNames
+     * @param array<string, mixed> $parameters
+     */
+    private static function applyTagFilter(QueryCriteria $qc, array $tagNames, array &$parameters): void
+    {
         if ($tagNames === []) {
-            $qc->withParameters($parameters);
             return;
         }
 
@@ -423,52 +482,16 @@ readonly class ImageEntityService extends EntityService
             . 'INNER JOIN tag t ON t.id = it.tag_id '
             . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ') '
             . 'GROUP BY it.image_id HAVING COUNT(DISTINCT it.tag_id) = :tag_count'
-            . ')')
-            ->withParameters($parameters);
+            . ')');
     }
 
     /** @param list<string> $tagNames */
-    private static function applyVisibleFilter(
-        QueryCriteria $qc,
-        array $tagNames,
-        ?int $viewerId,
-        bool $includeAllPending,
-    ): void {
-        $parameters = ['accepted_status' => ImageStatus::ACCEPTED->value];
-        if ($includeAllPending) {
-            $pendingCondition = 'status = :pending_review_status';
-        } elseif ($viewerId !== null) {
-            $pendingCondition = '(status = :pending_review_status AND user_id = :viewer_id)';
-            $parameters['viewer_id'] = $viewerId;
-        } else {
-            $pendingCondition = null;
-        }
-
-        if ($pendingCondition === null) {
-            $qc->andWhere('status = :accepted_status');
-        } else {
-            $parameters['pending_review_status'] = ImageStatus::PENDING_REVIEW->value;
-            $qc->andWhere('(status = :accepted_status OR ' . $pendingCondition . ')');
-        }
-        $qc->andWhere('deleted_at IS NULL');
-
-        if ($tagNames !== []) {
-            $placeholders = [];
-            foreach (array_values($tagNames) as $index => $tagName) {
-                $parameterName = 'tag_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $tagName;
-            }
-            $parameters['tag_count'] = count($tagNames);
-            $qc->andWhere('id IN ('
-                . 'SELECT it.image_id FROM image_tag it '
-                . 'INNER JOIN tag t ON t.id = it.tag_id '
-                . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ') '
-                . 'GROUP BY it.image_id HAVING COUNT(DISTINCT it.tag_id) = :tag_count'
-                . ')');
-        }
-
-        $qc->withParameters($parameters);
+    private function countPending(array $tagNames, ?int $viewerId): int
+    {
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class);
+        self::applyPendingFilter($qc, $tagNames, $viewerId);
+        return $this->countResults($qc);
     }
 
     private function findOneByColumn(string $column, string $value): ?ImageEntity

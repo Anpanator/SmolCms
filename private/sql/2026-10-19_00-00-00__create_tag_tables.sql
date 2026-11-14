@@ -1,3 +1,5 @@
+-- effect: table:tag
+-- effect: table:image_tag
 -- Migration: create tag tables
 CREATE TABLE IF NOT EXISTS tag_category
 (

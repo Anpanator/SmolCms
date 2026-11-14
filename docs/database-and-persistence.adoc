@@ -17,9 +17,9 @@ and excludes `tagme`.
 counts; suggestion and approval records are handled by the tag-suggestion
 services.
 
-`private/init/init.sql` is a MySQL reference, not a parity guarantee: it lacks
-the image table, and the checked-in migrations use SQLite-specific SQL. The
-SQLite schema in `private/init/init_sqlite.sql` is the supported default.
+SQLite is the only supported runtime database. The checked-in migrations use
+SQLite-specific SQL, and `private/init/init_sqlite.sql` is the flattened current
+schema that `--init-db` loads.
 
 Entity services map database columns to typed entities, including dates and
 backed enums. `AccessLevel` is persisted by its backing value and represents a
@@ -38,6 +38,21 @@ $criteria = (new QueryCriteria())
     ->maxResults(1);
 ----
 
-`--migrations` scans pending, non-empty `.sql` files in filename order and
-records each successfully executed filename in the `migration` table; see
-<<_cli_commands>>.
+The SQLite connection enables WAL, a 5-second busy timeout, `synchronous =
+NORMAL`, and foreign-key enforcement. `session.created` and the gallery access
+paths are indexed; see the migration comments for the measured query plans.
+
+`--init-db` loads the flat schema and records every migration file currently
+shipped in `private/sql` with its SHA-256 checksum, because the flat schema is
+kept current by convention. A fresh install therefore has nothing left to
+replay. `--migrations` applies each pending file in filename order inside a
+transaction, records the checksum, and aborts with a non-zero exit status when
+a file fails or an already-applied file changed. Migration 7 keeps its explicit
+`BEGIN`/`COMMIT`, which the runner detects instead of nesting another
+transaction.
+
+`private/init/migration_baseline.txt` lists the historical migrations that old
+flat-schema databases already contain. For a legacy ledger, only those files
+are repaired from their declared `-- effect:` headers; migrations outside the
+manifest always run on existing databases. `--baseline-migrations` is the
+explicit repair command. Migrations are forward-only; see <<_cli_commands>>.

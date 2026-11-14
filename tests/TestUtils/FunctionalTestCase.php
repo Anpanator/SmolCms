@@ -81,7 +81,24 @@ class FunctionalTestCase extends SimpleTestCase
     {
         parent::setUp();
         $this->destroySessions();
+        // Rebuild the schema for every test method. The in-memory database is
+        // cheap to recreate, and executionOrder="defects" means rows must not
+        // leak across methods in a class.
+        self::resetDatabaseSchema();
         $this->initAutowires();
+    }
+
+    protected static function resetDatabaseSchema(): void
+    {
+        $pdo = self::$serviceBuilder->getService(PDO::class);
+        $tableNames = $pdo->query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($tableNames as $tableName) {
+            $quoted = '"' . str_replace('"', '""', $tableName) . '"';
+            $pdo->exec("DROP TABLE IF EXISTS $quoted");
+        }
+        $pdo->exec(file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
     }
 
     protected function initAutowires(): void

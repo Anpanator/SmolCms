@@ -1,3 +1,4 @@
+-- effect: table:image
 -- Migration: create image table
 CREATE TABLE IF NOT EXISTS image
 (

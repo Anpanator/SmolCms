@@ -15,7 +15,8 @@ CREATE TABLE api_key
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id  INTEGER      NOT NULL UNIQUE,
     key_hash VARCHAR(64)  NOT NULL UNIQUE,
-    created  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 );
 
 CREATE TABLE session
@@ -26,21 +27,14 @@ CREATE TABLE session
     data       TEXT        NOT NULL
 );
 
-CREATE TABLE article
-(
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    slug    VARCHAR(255) NOT NULL UNIQUE,
-    title   VARCHAR(255) NOT NULL,
-    state   TEXT         NOT NULL CHECK (state IN ('online', 'draft')),
-    content TEXT         NOT NULL,
-    created DATETIME     NOT NULL,
-    updated DATETIME     NOT NULL
-);
+CREATE INDEX IF NOT EXISTS idx_session_created ON session (created);
 
 CREATE TABLE migration
 (
     filename    VARCHAR(255) NOT NULL PRIMARY KEY,
-    executed_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+    executed_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- Nullable for ledgers written before checksums were introduced.
+    checksum    VARCHAR(64)  NULL
 );
 
 CREATE TABLE image
@@ -65,6 +59,10 @@ CREATE TABLE image
 CREATE INDEX IF NOT EXISTS idx_image_deleted_at ON image (deleted_at);
 CREATE INDEX IF NOT EXISTS idx_image_original_checksum_extension
     ON image (checksum, original_extension);
+CREATE INDEX IF NOT EXISTS idx_image_status_upload_date
+    ON image (status, upload_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_image_user_upload_date
+    ON image (user_id, upload_date DESC, id DESC);
 
 CREATE TABLE tag_category
 (
@@ -89,7 +87,9 @@ CREATE TABLE image_tag
 (
     image_id INTEGER NOT NULL,
     tag_id   INTEGER NOT NULL,
-    PRIMARY KEY (image_id, tag_id)
+    PRIMARY KEY (image_id, tag_id),
+    FOREIGN KEY (image_id) REFERENCES image (id) ON DELETE CASCADE,
+    FOREIGN KEY (tag_id) REFERENCES tag (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_image_tag_tag ON image_tag (tag_id);
@@ -100,7 +100,9 @@ CREATE TABLE user_tag_usage
     tag_id       INTEGER      NOT NULL,
     usage_count  INTEGER      NOT NULL DEFAULT 0,
     last_used_at DATETIME     NULL,
-    PRIMARY KEY (user_id, tag_id)
+    PRIMARY KEY (user_id, tag_id),
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE,
+    FOREIGN KEY (tag_id) REFERENCES tag (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_tag_usage_user_count
@@ -119,7 +121,9 @@ CREATE TABLE tag_suggestion
     tag_name VARCHAR(100) NOT NULL COLLATE NOCASE,
     user_id  INTEGER      NOT NULL,
     created  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (image_id, tag_name)
+    UNIQUE (image_id, tag_name),
+    FOREIGN KEY (image_id) REFERENCES image (id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_tag_suggestion_image ON tag_suggestion (image_id);
@@ -130,7 +134,9 @@ CREATE TABLE tag_approval
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     tag_id   INTEGER  NOT NULL,
     user_id  INTEGER  NOT NULL,
-    created  DATETIME NOT NULL
+    created  DATETIME NOT NULL,
+    FOREIGN KEY (tag_id) REFERENCES tag (id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_tag_approval_tag ON tag_approval (tag_id);
@@ -142,7 +148,8 @@ CREATE TABLE audit_log
     user_id     INTEGER      NOT NULL,
     action_type INTEGER      NOT NULL,
     context     VARCHAR(255) NOT NULL DEFAULT '',
-    created     DATETIME     NOT NULL
+    created     DATETIME     NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_log_user ON audit_log (user_id);

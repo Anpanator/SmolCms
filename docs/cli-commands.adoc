@@ -12,19 +12,42 @@ by themselves.
 
 | `--generate-migration "<description>"`
 | Creates an empty, timestamped SQL migration file in `private/sql`; edit it
-before applying migrations.
+before applying migrations. The description is only a neutralised file comment.
 
 | `--migrations`
-| Applies pending, non-empty `.sql` migrations in filename order and records
-successfully executed filenames in the `migration` table. A confirmation
-prompt can be skipped with `--noconfirm`.
+| Applies pending, non-empty `.sql` migrations in filename order inside a
+transaction and records each filename with its SHA-256 checksum. A changed
+already-applied file aborts the command. A confirmation prompt can be skipped
+with `--noconfirm`.
+
+| `--baseline-migrations`
+| Repairs a legacy ledger by recording the historical baseline files from
+`private/init/migration_baseline.txt` without replaying their DDL. New migration
+files are deliberately not baselined and still run through `--migrations`.
 
 | `--init-db`
-| Initializes an empty database and leaves an existing one unchanged. Add
-`--reset` to drop and recreate its tables; this destructive operation prompts
-unless `--noconfirm` is supplied.
+| Initializes an empty database from the flat schema and records every shipped
+migration with its checksum. Add `--reset` to drop and recreate its tables; this
+destructive operation prompts unless `--noconfirm` is supplied.
 
+| `--backup [<file>]`
+| Writes a consistent SQLite snapshot with `VACUUM INTO`. The default path is
+next to the database with a timestamp.
+
+| `--restore <file>`
+| Validates a backup and atomically replaces the live database file. Stop the
+application and worker before restoring.
+
+| `--worker [batch-size]`
+| Runs the image worker until terminated, reusing one process and one database
+connection. It holds the same lock as `--process-images`.
+
+| `--process-images [batch-size]`
+| Processes one image batch and exits. Default batch size is 100.
 |===
+
+Migrations are forward-only; there is no down command. Write them to be
+idempotent where practical, and take a `--backup` before a risky change.
 
 For example, create and apply a migration:
 
@@ -32,9 +55,20 @@ For example, create and apply a migration:
 ----
 php src/app.php --generate-migration "add image metadata"
 # Edit the generated SQL file.
+php src/app.php --backup
 php src/app.php --migrations --noconfirm
 ----
 
-In CLI mode, the application exits successfully after the command handler
+Restore procedure:
+
+[source,shell]
+----
+# Stop the web tier and worker first.
+php src/app.php --restore /path/to/backup.sq3
+php src/app.php --migrations --noconfirm
+----
+
+In CLI mode, the application exits with status 0 after a command handler
 returns normally, including when it prints the command list. An executor
-exception escapes before that successful exit.
+exception escapes and exits non-zero so a failed migration or restore fails
+container start-up loudly.

@@ -1,0 +1,11 @@
+# Legacy baseline: migrations already reflected by old flat-schema databases.
+# --init-db baselines every file currently present in private/sql; this manifest
+# is only used to repair a legacy ledger without replaying historical DDL.
+2026-10-18_23-57-11__create_image_table.sql
+2026-10-19_00-00-00__create_tag_tables.sql
+2026-10-19_00-00-01__import_tags.sql
+2026-10-19_22-56-46__create_tag_suggestion_approval_audit_tables.sql
+2026-10-22_00-00-00__create_api_key_table.sql
+2026-10-22_00-00-01__create_user_tag_usage.sql
+2026-10-28_00-00-00__add_image_deleted_at.sql
+2026-10-30_00-00-00__add_image_original_lookup_index.sql

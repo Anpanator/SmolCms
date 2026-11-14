@@ -9,6 +9,7 @@ use PDO;
 use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Service\File\FileSystemAccessService;
+use Throwable;
 
 final class InitializeDatabaseExecutor implements CliCommandExecutor
 {
@@ -42,18 +43,18 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
     {
         $reset = in_array('--reset', $arguments, true);
         $driver = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $tableNames = $this->getTableNames($driver);
+        if ($driver !== 'sqlite') {
+            throw new RuntimeException("Unsupported database driver: $driver. SQLite is the supported database.");
+        }
+
+        $tableNames = $this->getTableNames();
 
         if (!$reset && $tableNames !== []) {
             echo "Database is already initialized; no changes made.\n";
             return;
         }
 
-        $initFile = match ($driver) {
-            'sqlite' => ROOT_DIR . '/private/init/init_sqlite.sql',
-            'mysql' => ROOT_DIR . '/private/init/init.sql',
-            default => throw new RuntimeException("Unsupported database driver: $driver"),
-        };
+        $initFile = ROOT_DIR . '/private/init/init_sqlite.sql';
         $sql = $this->fileSystemAccessService->readFile($initFile);
 
         if ($reset && !$noconfirm) {
@@ -69,43 +70,42 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
             echo "No tables to drop.\n";
         }
 
-        if ($reset) {
-            $this->dropTables($driver, $tableNames);
-        }
-
-        $this->pdo->exec($sql);
-        echo "Initialized database from: $initFile\n";
-        echo $reset ? "Reset complete.\n" : "Initialization complete.\n";
-    }
-
-    private function getTableNames(string $driver): array
-    {
-        return match ($driver) {
-            'sqlite' => $this->getSqliteTableNames(),
-            'mysql' => $this->getMySqlTableNames(),
-            default => throw new RuntimeException("Unsupported database driver: $driver"),
-        };
-    }
-
-    private function dropTables(string $driver, array $tableNames): void
-    {
-        if ($driver === 'mysql') {
-            $this->pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+        $foreignKeysWereEnabled = $this->disableForeignKeys();
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
         }
 
         try {
-            foreach ($tableNames as $tableName) {
-                $this->pdo->exec("DROP TABLE IF EXISTS $tableName");
-                echo "Dropped table: $tableName\n";
+            if ($reset) {
+                $this->dropTables($tableNames);
             }
+
+            $this->pdo->exec($sql);
+            $baselineCount = $this->recordPresentMigrations();
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $throwable) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $throwable;
         } finally {
-            if ($driver === 'mysql') {
-                $this->pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
-            }
+            $this->restoreForeignKeys($foreignKeysWereEnabled);
         }
+
+        echo "Initialized database from: $initFile\n";
+        if ($baselineCount > 0) {
+            echo "Recorded $baselineCount baseline migration(s).\n";
+        }
+        echo $reset ? "Reset complete.\n" : "Initialization complete.\n";
     }
 
-    private function getSqliteTableNames(): array
+    /**
+     * @return list<string>
+     */
+    private function getTableNames(): array
     {
         $stmt = $this->pdo->query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -113,11 +113,68 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
         return $stmt->fetchAll(PDO::FETCH_COLUMN);
     }
 
-    private function getMySqlTableNames(): array
+    /**
+     * @param list<string> $tableNames
+     */
+    private function dropTables(array $tableNames): void
     {
-        $stmt = $this->pdo->query(
-            'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'
+        foreach ($tableNames as $tableName) {
+            $this->pdo->exec('DROP TABLE IF EXISTS ' . $this->quoteIdentifier($tableName));
+            echo "Dropped table: $tableName\n";
+        }
+    }
+
+    /**
+     * Records every migration file currently shipped in MIGRATION_DIR. The flat
+     * schema is kept current by convention, so a fresh install has no migration
+     * history left to replay. A database initialized earlier keeps its ledger;
+     * only genuinely new files run on the next --migrations.
+     */
+    private function recordPresentMigrations(): int
+    {
+        $insert = $this->pdo->prepare(
+            'INSERT OR IGNORE INTO migration (filename, checksum) VALUES (:filename, :checksum)'
         );
-        return $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $recorded = 0;
+
+        $filenames = [];
+        foreach ($this->fileSystemAccessService->listFiles(MIGRATION_DIR) as $file) {
+            if (str_ends_with($file, '.sql')) {
+                $filenames[] = $file;
+            }
+        }
+        sort($filenames);
+
+        foreach ($filenames as $filename) {
+            $path = MIGRATION_DIR . '/' . $filename;
+            $insert->execute([
+                'filename' => $filename,
+                'checksum' => hash('sha256', $this->fileSystemAccessService->readFile($path)),
+            ]);
+            $recorded += $insert->rowCount();
+        }
+        return $recorded;
+    }
+
+    private function disableForeignKeys(): bool
+    {
+        $statement = $this->pdo->query('PRAGMA foreign_keys');
+        $enabled = (int)$statement->fetchColumn() === 1;
+        if ($enabled && !$this->pdo->inTransaction()) {
+            $this->pdo->exec('PRAGMA foreign_keys = OFF');
+        }
+        return $enabled;
+    }
+
+    private function restoreForeignKeys(bool $wereEnabled): void
+    {
+        if ($wereEnabled && !$this->pdo->inTransaction()) {
+            $this->pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+
+    private function quoteIdentifier(string $identifier): string
+    {
+        return '"' . str_replace('"', '""', $identifier) . '"';
     }
 }

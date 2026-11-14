@@ -118,10 +118,10 @@ class ProcessImagesExecutorTest extends SimpleTestCase
         // If the lock had leaked, the second run would have been a clean no-op instead.
         self::assertIsString($output);
         self::assertStringContainsString('Processed 0 image(s).', $output);
-        self::assertFileDoesNotExist($this->lockFilePath);
+        self::assertFileExists($this->lockFilePath);
     }
 
-    public function testExecute_processingFailureIsLoggedAndLockFileIsRemoved(): void
+    public function testExecute_processingFailureIsLoggedAndLockFileIsKept(): void
     {
         $exception = new RuntimeException('processing failed');
         $this->imageProcessingService
@@ -143,7 +143,7 @@ class ProcessImagesExecutorTest extends SimpleTestCase
             self::assertSame($exception, $thrown);
         }
 
-        self::assertFileDoesNotExist($this->lockFilePath);
+        self::assertFileExists($this->lockFilePath);
         self::assertSame(
             [[LogLevel::ERROR, 'Image processing worker failed with RuntimeException: processing failed']],
             $loggedErrors

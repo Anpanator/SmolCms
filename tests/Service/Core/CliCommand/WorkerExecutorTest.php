@@ -1,0 +1,199 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Service\Core\CliCommand;
+
+use PHPUnit\Framework\MockObject\MockObject;
+use RuntimeException;
+use SmolCms\Data\Constant\CliCommandFlag;
+use SmolCms\Data\Constant\LogLevel;
+use SmolCms\Service\Core\CliCommand\WorkerExecutor;
+use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\Image\ImageProcessingService;
+use SmolCms\TestUtils\Attributes\Mock;
+use SmolCms\TestUtils\Attributes\Stub;
+use SmolCms\TestUtils\SimpleTestCase;
+
+class WorkerExecutorTest extends SimpleTestCase
+{
+    private const string LOCK_DIR = '/private/upload/test-worker';
+
+    private string $lockFilePath;
+
+    #[Mock(ImageProcessingService::class)]
+    private ImageProcessingService|MockObject $imageProcessingService;
+
+    #[Stub(LoggingService::class)]
+    private LoggingService|MockObject $loggingService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->lockFilePath = ROOT_DIR . self::LOCK_DIR . '/worker-' . bin2hex(random_bytes(8)) . '.lock';
+        if (!is_dir(ROOT_DIR . self::LOCK_DIR) && !mkdir(ROOT_DIR . self::LOCK_DIR, 0777, true)) {
+            throw new RuntimeException('Could not create lock directory for tests.');
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        self::rmDirRecursive(ROOT_DIR . self::LOCK_DIR);
+        parent::tearDown();
+    }
+
+    private static function rmDirRecursive(string $path): void
+    {
+        if (!is_dir($path)) {
+            return;
+        }
+        $items = scandir($path);
+        if ($items === false) {
+            return;
+        }
+        foreach ($items as $item) {
+            if ($item === '.' || $item === '..') {
+                continue;
+            }
+            $itemPath = $path . '/' . $item;
+            if (is_dir($itemPath)) {
+                self::rmDirRecursive($itemPath);
+            } else {
+                unlink($itemPath);
+            }
+        }
+        rmdir($path);
+    }
+
+    private function createTestee(): WorkerExecutor
+    {
+        return new WorkerExecutor($this->imageProcessingService, $this->lockFilePath, $this->loggingService);
+    }
+
+    public function testHandles_returnsWorker(): void
+    {
+        $this->imageProcessingService->expects($this->never())->method('processBatch')->seal();
+        self::assertSame(CliCommandFlag::WORKER, $this->createTestee()->handles());
+    }
+
+    public function testExecute_processesBatchesInOneRunAndSleepsOnlyWhenIdle(): void
+    {
+        $this->imageProcessingService
+            ->expects($this->exactly(3))
+            ->method('processBatch')
+            ->with(25)
+            ->willReturnOnConsecutiveCalls(2, 0, 0)
+            ->seal();
+
+        $sleeps = [];
+        $testee = $this->createTestee();
+        $testee->setMaximumIterations(3);
+        $testee->setSleeper(static function (int $seconds) use (&$sleeps): void {
+            $sleeps[] = $seconds;
+        });
+
+        $testee->execute(['25'], true);
+
+        self::assertSame([1, 1], $sleeps);
+        self::assertFileExists($this->lockFilePath);
+    }
+
+    public function testExecute_processingFailureIsLoggedAndLoopContinues(): void
+    {
+        $this->imageProcessingService
+            ->expects($this->exactly(2))
+            ->method('processBatch')
+            ->willThrowException(new RuntimeException('worker failed'))
+            ->seal();
+        $logEntries = [];
+        $this->loggingService
+            ->method('log')
+            ->willReturnCallback(static function (LogLevel $level, string $message) use (&$logEntries): void {
+                $logEntries[] = [$level, $message];
+            });
+
+        $testee = $this->createTestee();
+        $testee->setMaximumIterations(2);
+        $testee->setSleeper(static function (int $seconds): void {
+        });
+        $testee->execute([], true);
+
+        self::assertSame(
+            [
+                [LogLevel::ERROR, 'Image processing worker failed with RuntimeException: worker failed'],
+                [LogLevel::ERROR, 'Image processing worker failed with RuntimeException: worker failed'],
+            ],
+            $logEntries,
+        );
+    }
+
+    public function testExecute_heldLock_isCleanNoOp(): void
+    {
+        $lock = fopen($this->lockFilePath, 'c');
+        self::assertNotFalse($lock);
+        self::assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+        try {
+            $this->imageProcessingService
+                ->expects($this->never())
+                ->method('processBatch')
+                ->seal();
+
+            $testee = $this->createTestee();
+            $testee->setMaximumIterations(1);
+            $testee->setSleeper(static function (int $seconds): void {
+            });
+            $this->expectOutputString('');
+            $testee->execute([], true);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    public function testExecute_retriesTheLockWhenAnotherWorkerReleasesIt(): void
+    {
+        $lock = fopen($this->lockFilePath, 'c');
+        self::assertNotFalse($lock);
+        self::assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+
+        $this->imageProcessingService
+            ->expects($this->exactly(2))
+            ->method('processBatch')
+            ->with(5)
+            ->willReturn(0)
+            ->seal();
+
+        $released = false;
+        $testee = $this->createTestee();
+        $testee->setMaximumIterations(2);
+        $testee->setSleeper(static function (int $seconds) use ($lock, &$released): void {
+            if (!$released) {
+                $released = true;
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+        });
+        $testee->execute(['5'], true);
+        self::assertTrue($released);
+    }
+
+    public function testExecute_nonNumericBatchSize_printsUsageWithoutProcessing(): void
+    {
+        $this->imageProcessingService
+            ->expects($this->never())
+            ->method('processBatch')
+            ->seal();
+
+        $this->expectOutputString(
+            "Usage: --worker [batch-size]\n"
+            . "Batch size must be a positive integer; default is 100.\n"
+        );
+        $this->createTestee()->execute(['abc'], true);
+    }
+
+    public function testHelptext_mentionsFlagAndUsage(): void
+    {
+        $this->imageProcessingService->expects($this->never())->method('processBatch')->seal();
+        self::assertStringContainsString('--worker', $this->createTestee()->helptext());
+    }
+}

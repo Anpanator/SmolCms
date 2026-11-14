@@ -46,8 +46,12 @@ final readonly class GenerateMigrationExecutor implements CliCommandExecutor
         $filename = $timestamp . '__' . $safeDescription . '.sql';
         $filePath = self::MIGRATION_DIR . '/' . $filename;
 
+        // The description is operator-controlled. Keep it on a single comment
+        // line so it cannot terminate the comment and inject executable SQL.
+        $commentDescription = str_replace(["\r", "\n"], ' ', $description);
+
         try {
-            $this->fileSystemAccessService->writeFile($filePath, "-- Migration: $description\n");
+            $this->fileSystemAccessService->writeFile($filePath, "-- Migration: $commentDescription\n");
             echo "Created migration: $filename\n";
         } catch (FileAccessException $e) {
             echo "Failed to create migration file: " . $e->getMessage() . "\n";

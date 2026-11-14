@@ -40,9 +40,11 @@ private download. Downloads remain in the source format except PNG, which become
 pixel-lossless WebP. The worker moves pending images to the accepted collection
 or moderation queue according to the uploader's role.
 
-Run `php src/app.php --process-images 100` to process a batch; Docker runs the
-same command every second in the background. If another worker holds the lock
-file, this worker exits immediately without processing images. Failed originals
+Run `php src/app.php --process-images 100` to process one batch, or
+`php src/app.php --worker 100` for the long-running worker used by Docker. Both
+honour the same advisory lock, so they never process images concurrently; the
+worker retries the lock while another process holds it. The lock file is never
+deleted. Failed originals
 remain on disk for retry. The original is never served to users. Thumbnails are
 static public files. Accepted-image details and viewing samples are accessible
 anonymously; viewing and download files are delivered through internal Nginx

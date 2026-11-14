@@ -1,3 +1,6 @@
+-- effect: table:tag_suggestion
+-- effect: table:tag_approval
+-- effect: table:audit_log
 -- Migration: create tag suggestion approval audit tables
 CREATE TABLE IF NOT EXISTS tag_suggestion
 (
