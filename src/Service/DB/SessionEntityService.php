@@ -65,4 +65,24 @@ readonly class SessionEntityService extends EntityService
             ->withParameters(["sessionId" => $sessionId]);
         $this->execute($qc);
     }
+
+    /**
+     * Inserts or replaces the row for a session in one statement, so concurrent
+     * writers cannot interleave a read-modify-write sequence and lose a row.
+     */
+    public function upsert(string $sessionId, string $data, DateTime $created): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO session (session_id, created, data)
+             VALUES (:session_id, :created, :data)
+             ON CONFLICT (session_id) DO UPDATE SET
+                 data = excluded.data,
+                 created = excluded.created'
+        );
+        $statement->execute([
+            'session_id' => $sessionId,
+            'created' => $created->format('Y-m-d H:i:s'),
+            'data' => $data,
+        ]);
+    }
 }

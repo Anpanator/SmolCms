@@ -48,7 +48,7 @@ class RequestFactory
             ? $this->decodeJsonBody($rawBody)
             : ($_POST ?: null);
         $files = $_FILES ?: null;
-
+        $clientAddress = $_SERVER['REMOTE_ADDR'] ?? null;
         return new Request(
             url: $url,
             method: $this->resolveMethod($_SERVER['REQUEST_METHOD'] ?? 'GET'),
@@ -59,6 +59,7 @@ class RequestFactory
             contentType: $contentType,
             bodyPresent: $this->hasRequestBody($headers, $postParams, $files)
                 || ($rawBody !== null && $rawBody !== ''),
+            clientAddress: is_string($clientAddress) && $clientAddress !== '' ? $clientAddress : null,
         );
     }
 

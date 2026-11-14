@@ -198,11 +198,12 @@ After the change:
 
 ## Remaining limitations
 
-- Sessions still expire after 24 hours without activity, which matches the
-  browser cookie.
+- Sessions expire after 24 hours without activity and after an absolute
+  30-day lifetime stored in the session data.
 - Removing `~/SmolCms/db`, running `--init-db --reset`, or explicitly deleting
   the database still destroys sessions.
-- The session cookie still lacks the `Secure` flag; HTTPS deployments should
-  set it.
-- Session locking is still not implemented, and session IDs are not regenerated
-  on login.
+- The session cookie's `Secure` flag follows `SESSION_COOKIE_SECURE` in
+  `config.php`; when that constant is `null` it follows the request scheme.
+- Session writes use an atomic upsert, but there is no cross-request session
+  lock, so concurrent writers use last-write-wins semantics.
+- Session IDs are regenerated on login and when the stored role changes.

@@ -349,7 +349,10 @@ class TagApiControllerTest extends FunctionalTestCase
         $associationStatement->execute(['image_id' => $image->getId()]);
         self::assertSame(0, (int)$associationStatement->fetchColumn());
 
-        $entries = $this->auditLogService->getEntries(1, $loginName)['entries'];
+        $entries = array_values(array_filter(
+            $this->auditLogService->getEntries(1, $loginName)['entries'],
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_DELETED->value,
+        ));
         self::assertCount(1, $entries);
         self::assertSame(AuditActionType::TAG_DELETED->value, $entries[0]['actionType']);
         self::assertSame("tag=$tagName", $entries[0]['context']);

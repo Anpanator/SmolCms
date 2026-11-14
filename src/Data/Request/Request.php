@@ -22,6 +22,7 @@ readonly class Request
         public ?array $files = null,
         public ?string $contentType = null,
         public bool $bodyPresent = false,
+        public ?string $clientAddress = null,
     )
     {
     }

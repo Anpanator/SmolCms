@@ -1,20 +1,32 @@
 == Session handling
 
 Session data is stored in the database through PHP's session handler. The
-session cookie lasts 24 hours and is `HttpOnly` and `SameSite=Strict`; the
-`Secure` flag is currently off, so HTTPS deployments should review that
-setting.
+session cookie lasts 24 hours and is `HttpOnly` and `SameSite=Strict`; its
+`Secure` flag comes from the `SESSION_COOKIE_SECURE` constant and, when that
+constant is `null`, from the request scheme. The identifier is regenerated on
+login and whenever the stored role changes, so a fixated identifier cannot
+survive authentication.
 
 At startup, a presented session ID is checked against stored sessions before
 it is resumed. A valid resume refreshes the cookie's expiry for another 24
 hours. Reads and writes also refresh the session's stored activity timestamp,
 and garbage collection expires sessions only after 24 hours without activity,
-matching the cookie lifetime. Session locking is not implemented.
+matching the cookie lifetime.
+
+An absolute 30-day lifetime is stored inside the session data. Once it has
+elapsed, the session is destroyed even if it was active recently; the sliding
+cookie therefore acts as an idle timeout, not as an unlimited extension.
+
+Session writes are a single atomic database upsert, so concurrent requests
+cannot interleave a read-modify-write cycle and lose the row. There is still no
+cross-request session lock, so concurrent writers use last-write-wins
+semantics.
 
 The session user snapshot includes `AccessLevel`, the role used for
-authorization. Protected requests reload the current user role from the
-database, rather than trusting the snapshot alone; see
-<<_precontrolleraction_chain>>.
+authorization. Every request that carries a valid session reloads the current
+user role from the database and refreshes the snapshot, including routes that
+do not require authentication; see <<_precontrolleraction_chain>>. A user whose
+stored `state` is not `active` is rejected and has its session destroyed.
 
 Quick-tags visibility is also session-scoped: it defaults to off and is reset
 when a user logs in (see <<_frontend_single_page_application>>).

@@ -78,6 +78,23 @@ class PasswordServiceTest extends SimpleTestCase
         $this->assertFalse($result);
     }
 
+    public function testVerifyDummy_AlwaysFailsButUsesTheDefaultBcryptCost(): void
+    {
+        $this->userService
+            ->expects($this->never())
+            ->method('saveOrUpdate');
+        $reflection = new \ReflectionClass(PasswordService::class);
+        $dummyHash = $reflection->getConstant('DUMMY_PASSWORD_HASH');
+        self::assertIsString($dummyHash);
+
+        $dummyInfo = password_get_info($dummyHash);
+        $defaultInfo = password_get_info(password_hash('comparison', PASSWORD_DEFAULT));
+        self::assertSame(PASSWORD_BCRYPT, $dummyInfo['algo']);
+        self::assertSame($defaultInfo['options']['cost'] ?? null, $dummyInfo['options']['cost'] ?? null);
+
+        self::assertFalse($this->service->verifyDummy('any-password'));
+    }
+
     public function testVerifyAndRehashIfNeeded_RehashesWhenNeeded(): void
     {
         $password = 'test-password';

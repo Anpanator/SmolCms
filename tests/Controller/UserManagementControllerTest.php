@@ -7,11 +7,13 @@ namespace SmolCms\Test\Controller;
 use DateTime;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -27,6 +29,9 @@ class UserManagementControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
+
+    #[Autowire]
+    private AuditLogService $auditLogService;
 
     public function testUserSearchRequiresModFiltersAndPaginatesThirtyPerPage(): void
     {
@@ -208,6 +213,72 @@ class UserManagementControllerTest extends FunctionalTestCase
         );
     }
 
+    public function testUserUpdateCanChangeStateAndAuditsTheChange(): void
+    {
+        $token = bin2hex(random_bytes(5));
+        $target = $this->createUser('users-state-target-' . $token, 'State Target', AccessLevel::NOVICE);
+        $this->loginUserWithAccessLevel(
+            'users-state-mod-' . $token,
+            'Users State Mod',
+            AccessLevel::MOD,
+        );
+        $actorId = $this->sessionService->getUserData()?->id;
+        self::assertNotNull($actorId);
+
+        $response = $this->simulateUserUpdate($target->getId(), [
+            'displayName' => 'State Target',
+            'accessLevel' => AccessLevel::NOVICE->value,
+            'state' => 'banned',
+        ]);
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame('banned', $this->userService->findOneById($target->getId())->getState());
+
+        $stateAuditEntries = $this->stateAuditEntries($actorId);
+        self::assertCount(1, $stateAuditEntries);
+        self::assertStringContainsString('target_user_id=' . $target->getId(), $stateAuditEntries[0]['context']);
+        self::assertStringContainsString('state=active->banned', $stateAuditEntries[0]['context']);
+
+        $unchanged = $this->simulateUserUpdate($target->getId(), [
+            'displayName' => 'State Target',
+            'accessLevel' => AccessLevel::NOVICE->value,
+            'state' => 'banned',
+        ]);
+        self::assertSame(HttpStatus::OK, $unchanged->getStatus());
+        self::assertCount(1, $this->stateAuditEntries($actorId));
+
+        foreach (['invalid', 'active ', ''] as $invalidState) {
+            self::assertSame(
+                HttpStatus::BAD_REQUEST,
+                $this->simulateUserUpdate($target->getId(), [
+                    'displayName' => 'State Target',
+                    'accessLevel' => AccessLevel::NOVICE->value,
+                    'state' => $invalidState,
+                ])->getStatus(),
+            );
+        }
+        self::assertSame('banned', $this->userService->findOneById($target->getId())->getState());
+    }
+
+    public function testBannedUserSessionIsForbiddenAndDestroyed(): void
+    {
+        $loginName = 'users-banned-session-' . bin2hex(random_bytes(5));
+        $this->loginUser($loginName, 'Banned Session User');
+        $user = $this->userService->findOneByLoginName($loginName);
+        self::assertNotNull($user);
+        $user->setState('banned');
+        $this->userService->update($user);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/profile'),
+            method: HttpMethod::GET,
+        ));
+
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        self::assertNull($this->sessionService->getUserData());
+        self::assertSame(PHP_SESSION_NONE, session_status());
+    }
+
     public function testUserUpdateRequiresIdDisplayNameAndAccessLevel(): void
     {
         $this->loginUserWithAccessLevel(
@@ -343,6 +414,15 @@ class UserManagementControllerTest extends FunctionalTestCase
         );
         $this->userService->saveAsNew($user);
         return $user;
+    }
+
+    /** @return list<array{actionType: int, context: string}> */
+    private function stateAuditEntries(int $actorId): array
+    {
+        return array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser($actorId, 30),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_STATE_CHANGED->value,
+        ));
     }
 
     private function simulateUsersRequest(?array $params = null): Response

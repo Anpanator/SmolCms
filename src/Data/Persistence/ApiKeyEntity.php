@@ -17,6 +17,8 @@ class ApiKeyEntity
         private int $userId,
         private string $keyHash,
         private DateTime $created,
+        private ?DateTime $lastUsedAt,
+        private ?DateTime $expiresAt,
     )
     {
     }
@@ -59,5 +61,25 @@ class ApiKeyEntity
     public function setCreated(DateTime $created): void
     {
         $this->created = $created;
+    }
+
+    public function getLastUsedAt(): ?DateTime
+    {
+        return $this->lastUsedAt;
+    }
+
+    public function setLastUsedAt(?DateTime $lastUsedAt): void
+    {
+        $this->lastUsedAt = $lastUsedAt;
+    }
+
+    public function getExpiresAt(): ?DateTime
+    {
+        return $this->expiresAt;
+    }
+
+    public function setExpiresAt(?DateTime $expiresAt): void
+    {
+        $this->expiresAt = $expiresAt;
     }
 }

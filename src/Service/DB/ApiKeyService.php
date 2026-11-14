@@ -26,17 +26,19 @@ readonly class ApiKeyService extends EntityService
     }
 
     /** Generates and stores the hash of a new API key, replacing any existing key for the user. */
-    public function generateForUser(int $userId): string
+    public function generateForUser(int $userId, ?DateTime $expiresAt = null): string
     {
         $apiKey = bin2hex(random_bytes(32));
 
-        $this->withinTransaction(function () use ($userId, $apiKey): void {
+        $this->withinTransaction(function () use ($userId, $apiKey, $expiresAt): void {
             $this->deleteForUser($userId);
             $this->saveAsNew(new ApiKeyEntity(
                 id: null,
                 userId: $userId,
                 keyHash: hash('sha256', $apiKey),
                 created: new DateTime(),
+                lastUsedAt: null,
+                expiresAt: $expiresAt,
             ));
         });
 
@@ -77,6 +79,11 @@ readonly class ApiKeyService extends EntityService
             return null;
         }
 
+        $now = new DateTime();
+        if ($apiKeyEntity->getExpiresAt() !== null && $apiKeyEntity->getExpiresAt() <= $now) {
+            return null;
+        }
+
         $user = $this->userService->findOneById($apiKeyEntity->getUserId());
 
         // Keep an orphaned key's owner ID so authorization can return 403 instead of treating it as invalid.
@@ -87,6 +94,13 @@ readonly class ApiKeyService extends EntityService
                 accessLevel: AccessLevel::NOVICE,
             );
         }
+
+        if ($user->getState() !== 'active') {
+            return null;
+        }
+
+        $apiKeyEntity->setLastUsedAt($now);
+        $this->update($apiKeyEntity);
 
         return new SessionUserData(
             id: (int)$user->getId(),

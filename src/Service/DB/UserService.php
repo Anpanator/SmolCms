@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\DB;
 
+use DateTime;
 use InvalidArgumentException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Persistence\UserEntity;
@@ -69,9 +70,10 @@ readonly class UserService extends EntityService
         AccessLevel $accessLevel,
         int $actorId,
         ?string $loginName = null,
+        ?string $state = null,
     ): ?UserEntity
     {
-        return $this->withinTransaction(function () use ($id, $displayName, $accessLevel, $actorId, $loginName): ?UserEntity {
+        return $this->withinTransaction(function () use ($id, $displayName, $accessLevel, $actorId, $loginName, $state): ?UserEntity {
             $actor = $this->findOneById($actorId);
             if ($actor === null) {
                 throw new UserUpdateForbiddenException('The user making this update no longer exists.');
@@ -93,6 +95,22 @@ readonly class UserService extends EntityService
             }
             $user->setDisplayName($displayName);
             $user->setAccessLevel($accessLevel);
+            if ($state !== null) {
+                $user->setState($state);
+            }
+            $this->update($user);
+            return $user;
+        });
+    }
+
+    public function recordSuccessfulLogin(int $id): ?UserEntity
+    {
+        return $this->withinTransaction(function () use ($id): ?UserEntity {
+            $user = $this->findOneById($id);
+            if ($user === null) {
+                return null;
+            }
+            $user->setLastLoginDate(new DateTime());
             $this->update($user);
             return $user;
         });

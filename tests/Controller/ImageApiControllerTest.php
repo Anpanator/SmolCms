@@ -16,6 +16,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -34,6 +35,9 @@ class ImageApiControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private UserService $userService;
 
     protected function setUp(): void
     {
@@ -238,6 +242,48 @@ class ImageApiControllerTest extends FunctionalTestCase
             ],
             $body['images'],
         );
+    }
+
+    public function testGetImageListAction_DemotedModeratorLosesPendingVisibilityOnNextRequest(): void
+    {
+        $loginName = 'image-list-demoted-mod-' . bin2hex(random_bytes(4));
+        $this->loginUserWithAccessLevel($loginName, 'Image List Demoted Moderator', AccessLevel::MOD);
+        $sessionUser = $this->sessionService->getUserData();
+        self::assertNotNull($sessionUser);
+        self::assertSame(AccessLevel::MOD, $sessionUser->accessLevel);
+
+        $markerTag = 'image-list-demoted-mod-' . bin2hex(random_bytes(5));
+        $this->tagService->createTag($markerTag);
+        $pending = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $sessionUser->id + 1000,
+            status: ImageStatus::PENDING_REVIEW,
+            uploadDate: new DateTime('2026-10-19 10:00:00'),
+        );
+        $this->tagService->attachTagToImage($pending->getId(), $markerTag);
+
+        $moderatorResponse = $this->simulateListRequest(['tags' => $markerTag]);
+        self::assertSame(HttpStatus::OK, $moderatorResponse->getStatus());
+        self::assertSame(
+            1,
+            json_decode((string)$moderatorResponse->getContent(), true, JSON_THROW_ON_ERROR)['total'],
+        );
+
+        $user = $this->userService->findOneByLoginName($loginName);
+        self::assertNotNull($user);
+        $user->setAccessLevel(AccessLevel::FELLOW);
+        $this->userService->update($user);
+
+        $demotedResponse = $this->simulateListRequest(['tags' => $markerTag]);
+
+        self::assertSame(HttpStatus::OK, $demotedResponse->getStatus());
+        self::assertSame(
+            0,
+            json_decode((string)$demotedResponse->getContent(), true, JSON_THROW_ON_ERROR)['total'],
+        );
+        $refreshedSessionUser = $this->sessionService->getUserData();
+        self::assertNotNull($refreshedSessionUser);
+        self::assertSame(AccessLevel::FELLOW, $refreshedSessionUser->accessLevel);
     }
 
     public function testGetImageListAction_ExcludesQueuedImagesForAnonymousAndModerators(): void

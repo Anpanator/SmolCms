@@ -68,8 +68,9 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         $request = $this->request;
         $handlerArguments = [];
         $this->sessionAuthenticationService
-            ->expects(self::never())
+            ->expects(self::once())
             ->method('resolve')
+            ->willReturn(null)
             ->seal();
         $this->apiKeyAuthenticationService
             ->expects(self::never())
@@ -80,10 +81,103 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->method('findOneById')
             ->seal();
         $this->sessionService->expects(self::never())->method('destroySession');
+        $this->sessionService->expects(self::never())->method('setUserData');
+        $this->sessionService->expects(self::never())->method('regenerateId');
 
         $result = $this->action->process($request, $controller, 'handle', $handlerArguments);
 
         self::assertNull($result);
+    }
+
+    public function testProcessRefreshesSessionSnapshotForUnprotectedHandler(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_NoAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'Stale name', AccessLevel::NOVICE))
+            ->seal();
+        $this->apiKeyAuthenticationService
+            ->expects(self::never())
+            ->method('resolve')
+            ->seal();
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Fresh name'))
+            ->seal();
+        $this->sessionService
+            ->expects(self::once())
+            ->method('regenerateId');
+        $this->sessionService
+            ->expects(self::once())
+            ->method('setUserData')
+            ->with(self::callback(static fn(SessionUserData $data): bool => (
+                $data->id === 1
+                && $data->displayName === 'Fresh name'
+                && $data->accessLevel === AccessLevel::FELLOW
+            )));
+        $this->sessionService->expects(self::never())->method('destroySession');
+
+        $result = $this->action->process($request, $controller, 'handle', $handlerArguments);
+
+        self::assertNull($result);
+    }
+
+    public function testProcessDestroysSessionAndForbidsUnprotectedHandlerForNonActiveUser(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_NoAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'Banned user', AccessLevel::FELLOW))
+            ->seal();
+        $this->apiKeyAuthenticationService->expects(self::never())->method('resolve');
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Banned user', 'banned'))
+            ->seal();
+        $this->sessionService->expects(self::once())->method('destroySession');
+        $this->sessionService->expects(self::never())->method('setUserData');
+        $this->sessionService->expects(self::never())->method('regenerateId');
+
+        $result = $this->action->process($request, $controller, 'handle', $handlerArguments);
+
+        self::assertNotNull($result);
+        self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
+    }
+
+    public function testProcessForbidsAndDestroysSessionForNonActiveUserOnProtectedHandler(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_WithAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'Disabled user', AccessLevel::ADMIN))
+            ->seal();
+        $this->apiKeyAuthenticationService->expects(self::never())->method('resolve');
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::ADMIN, 'Disabled user', 'disabled'))
+            ->seal();
+        $this->sessionService->expects(self::once())->method('destroySession');
+        $this->sessionService->expects(self::never())->method('setUserData');
+
+        $result = $this->action->process($request, $controller, 'restrictedFellow', $handlerArguments);
+
+        self::assertNotNull($result);
+        self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
     }
 
     public function testProcessReturnsUnauthorizedWhenNoSessionOrApiKeyIsPresent(): void
@@ -158,8 +252,13 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->willReturn(new SessionUserData(1, 'Session name', AccessLevel::NOVICE))
             ->seal();
         $this->apiKeyAuthenticationService->expects(self::never())->method('resolve');
-        $this->userService->expects(self::never())->method('findOneById');
-        $this->sessionService->expects(self::never())->method('setUserData');
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::NOVICE, 'Session name'))
+            ->seal();
+        $this->sessionService->expects(self::once())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
 
         $result = $this->action->process($request, $controller, 'corsApiUpload', $handlerArguments);
@@ -185,6 +284,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn($this->createUser(AccessLevel::WIZARD, 'Fresh name'))
             ->seal();
+        $this->sessionService->expects(self::once())->method('regenerateId');
         $this->sessionService->expects(self::once())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
 
@@ -210,6 +310,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn($this->createUser(AccessLevel::FELLOW, 'Session name'))
             ->seal();
+        $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService->expects(self::once())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
 
@@ -257,10 +358,71 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         $this->sessionService
             ->expects(self::never())
             ->method('resumeSession');
+        $this->sessionService
+            ->expects(self::never())
+            ->method('regenerateId');
 
         $result = $this->action->process($request, $controller, 'apiRestrictedFellow', $handlerArguments);
 
         self::assertNull($result);
+    }
+
+    public function testProcessAcceptsApiKeyWithoutRegeneratingSessionIdWhenLevelChanges(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_WithAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(null);
+        $this->apiKeyAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->with(self::identicalTo($request))
+            ->willReturn(new SessionUserData(1, 'Stored name', AccessLevel::NOVICE))
+            ->seal();
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Fresh name'))
+            ->seal();
+        $this->sessionService->expects(self::never())->method('regenerateId');
+        $this->sessionService->expects(self::once())->method('setUserData');
+
+        $result = $this->action->process($request, $controller, 'apiRestrictedFellow', $handlerArguments);
+
+        self::assertNull($result);
+    }
+
+    public function testProcessRejectsApiKeyOfNonActiveOwner(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_WithAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(null);
+        $this->apiKeyAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'Banned owner', AccessLevel::ADMIN))
+            ->seal();
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::ADMIN, 'Banned owner', 'banned'))
+            ->seal();
+        $this->sessionService->expects(self::never())->method('destroySession');
+        $this->sessionService->expects(self::never())->method('setUserData');
+
+        $result = $this->action->process($request, $controller, 'apiRestrictedFellow', $handlerArguments);
+
+        self::assertNotNull($result);
+        self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
     }
 
     public function testProcessForbidsApiKeyUserBelowRequiredAccessLevel(): void
@@ -289,6 +451,9 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         $this->sessionService
             ->expects(self::never())
             ->method('destroySession');
+        $this->sessionService
+            ->expects(self::never())
+            ->method('regenerateId');
 
         $result = $this->action->process($request, $controller, 'apiRestrictedWizard', $handlerArguments);
 
@@ -316,6 +481,9 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn($this->createUser(AccessLevel::NOVICE, 'Current display name'))
             ->seal();
+        $this->sessionService
+            ->expects(self::once())
+            ->method('regenerateId');
         $this->sessionService
             ->expects(self::once())
             ->method('setUserData')
@@ -390,14 +558,18 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
     }
 
-    private function createUser(AccessLevel $accessLevel, string $displayName = 'test'): UserEntity
+    private function createUser(
+        AccessLevel $accessLevel,
+        string $displayName = 'test',
+        string $state = 'active',
+    ): UserEntity
     {
         return new UserEntity(
             id: 1,
             loginName: 'test-user',
             password: 'hashed-password',
             displayName: $displayName,
-            state: 'active',
+            state: $state,
             registerDate: new DateTime('2026-10-20 12:00:00'),
             lastLoginDate: null,
             accessLevel: $accessLevel,

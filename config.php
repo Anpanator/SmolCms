@@ -27,6 +27,10 @@ const FS_APP_LEVEL_WHITELIST = [
     ROOT_DIR . '/public/img',
 ];
 
+// Session cookie Secure flag. true forces it, false disables it, and null derives it from
+// the request scheme (HTTPS or a trusted X-Forwarded-Proto header).
+const SESSION_COOKIE_SECURE = null;
+
 const MIGRATION_DIR = ROOT_DIR . '/private/sql';
 
 const IMAGE_STORAGE_DIR = ROOT_DIR . '/private/upload/img';

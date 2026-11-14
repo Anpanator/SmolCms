@@ -6,7 +6,6 @@ namespace SmolCms\Test\Service\Core\Session;
 
 use ReflectionClass;
 use SmolCms\Data\DTO\SessionUserData;
-use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -23,6 +22,9 @@ class SessionServiceTest extends SimpleTestCase
     /** @var array<string, int|string|bool> */
     private array $originalCookieParams;
 
+    /** @var array<string, mixed> */
+    private array $originalServer;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -30,9 +32,11 @@ class SessionServiceTest extends SimpleTestCase
         $this->originalCookie = $_COOKIE;
         $this->originalSession = $_SESSION ?? [];
         $this->originalCookieParams = session_get_cookie_params();
+        $this->originalServer = $_SERVER;
         $this->closeActiveSession();
         $_COOKIE = [];
         $_SESSION = [];
+        unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO'], $_SERVER['SERVER_PORT']);
 
         $this->sessionService = new SessionService();
     }
@@ -43,6 +47,7 @@ class SessionServiceTest extends SimpleTestCase
         session_set_cookie_params($this->originalCookieParams);
         $_COOKIE = $this->originalCookie;
         $_SESSION = $this->originalSession;
+        $_SERVER = $this->originalServer;
 
         parent::tearDown();
     }
@@ -147,13 +152,194 @@ class SessionServiceTest extends SimpleTestCase
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
     }
 
-    public function testStartSession_ThrowsWhenAlreadyActive(): void
+    public function testStartSession_RegeneratesWhenAlreadyActiveInsteadOfThrowing(): void
     {
         $this->sessionService->startSession();
+        $firstSessionId = session_id();
 
-        $this->expectException(InvalidStateException::class);
-        $this->expectExceptionMessageIsOrContains('Session already started.');
         $this->sessionService->startSession();
+
+        self::assertSame(PHP_SESSION_ACTIVE, session_status());
+        self::assertNotSame($firstSessionId, session_id());
+    }
+
+    public function testRegenerateId_ChangesIdAndKeepsSessionData(): void
+    {
+        $this->sessionService->startSession();
+        $firstSessionId = session_id();
+        $userData = new SessionUserData(7, 'Regenerated User');
+        $this->sessionService->setUserData($userData);
+
+        $this->sessionService->regenerateId();
+
+        self::assertNotSame($firstSessionId, session_id());
+        self::assertSame($userData, $this->sessionService->getUserData());
+    }
+
+    public function testRegenerateId_StartsSessionWhenNoneIsActive(): void
+    {
+        $this->sessionService->regenerateId();
+
+        self::assertSame(PHP_SESSION_ACTIVE, session_status());
+        self::assertNotSame('', session_id());
+    }
+
+    public function testStartSession_StoresAbsoluteLifetime(): void
+    {
+        $before = time();
+
+        $this->sessionService->startSession();
+
+        $key = $this->getAbsoluteExpiryKey();
+        $expiresAt = $_SESSION[$key] ?? null;
+        self::assertIsInt($expiresAt);
+        self::assertGreaterThanOrEqual($before + 30 * 24 * 60 * 60, $expiresAt);
+        self::assertLessThanOrEqual(time() + 30 * 24 * 60 * 60, $expiresAt);
+        self::assertFalse($this->sessionService->isAbsoluteLifetimeExceeded());
+    }
+
+    public function testResumeSession_RejectsSessionPastAbsoluteLifetimeAndDeletesCookie(): void
+    {
+        $this->sessionService->startSession();
+        $sessionId = session_id();
+        $this->sessionService->setUserData(new SessionUserData(1, 'Expired User'));
+        $_SESSION[$this->getAbsoluteExpiryKey()] = time() - 1;
+        self::assertTrue(session_write_close());
+
+        $_SESSION = [];
+        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $emittedCookies = [];
+        $this->sessionService->setCookieEmitter(
+            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
+                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
+            },
+        );
+
+        $this->sessionService->resumeSession();
+
+        self::assertSame(PHP_SESSION_NONE, session_status());
+        self::assertSame([], $_SESSION);
+        self::assertNull($this->sessionService->getUserData());
+        self::assertCount(1, $emittedCookies);
+        self::assertSame('', $emittedCookies[0]['value']);
+        self::assertLessThan(time(), $emittedCookies[0]['options']['expires']);
+    }
+
+    public function testIsAbsoluteLifetimeExceeded_InitializesMissingDeadline(): void
+    {
+        $this->sessionService->startSession();
+        $key = $this->getAbsoluteExpiryKey();
+        unset($_SESSION[$key]);
+
+        self::assertFalse($this->sessionService->isAbsoluteLifetimeExceeded());
+        self::assertIsInt($_SESSION[$key]);
+    }
+
+    public function testDestroySession_EmitsExpiredCookieWithAllAttributes(): void
+    {
+        $emittedCookies = [];
+        $this->sessionService->setCookieEmitter(
+            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
+                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
+            },
+        );
+        $this->sessionService->startSession();
+
+        $this->sessionService->destroySession();
+
+        self::assertCount(1, $emittedCookies);
+        $cookie = $emittedCookies[0];
+        self::assertSame(SessionService::SESSION_NAME, $cookie['name']);
+        self::assertSame('', $cookie['value']);
+        self::assertLessThanOrEqual(time() - 3600, $cookie['options']['expires']);
+        self::assertSame('/', $cookie['options']['path']);
+        self::assertTrue($cookie['options']['httponly']);
+        self::assertSame('Strict', $cookie['options']['samesite']);
+        self::assertArrayHasKey('secure', $cookie['options']);
+    }
+
+    public function testDiscardStaleSessionCookie_EmitsExpiredCookieWithSameSite(): void
+    {
+        $_COOKIE[SessionService::SESSION_NAME] = 'stale-session-id';
+        $emittedCookies = [];
+        $this->sessionService->setCookieEmitter(
+            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
+                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
+            },
+        );
+
+        $this->sessionService->discardStaleSessionCookie();
+
+        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertCount(1, $emittedCookies);
+        self::assertSame('', $emittedCookies[0]['value']);
+        self::assertLessThan(time(), $emittedCookies[0]['options']['expires']);
+        self::assertSame('Strict', $emittedCookies[0]['options']['samesite']);
+    }
+
+    public function testSessionCookieSecure_FollowsExplicitConfiguration(): void
+    {
+        $_SERVER['HTTPS'] = 'on';
+        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(true)));
+
+        unset($_SERVER['HTTPS']);
+        self::assertFalse($this->resumeAndGetEmittedSecure(new SessionService(false)));
+    }
+
+    public function testSessionCookieSecure_DerivesFromRequestSchemeWhenConfigurationIsNull(): void
+    {
+        $_SERVER['HTTPS'] = 'on';
+        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
+
+        unset($_SERVER['HTTPS']);
+        self::assertFalse($this->resumeAndGetEmittedSecure(new SessionService(null)));
+
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
+        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
+    }
+
+    public function testSessionOptions_KeepHttpOnlyAndStrictSameSiteWithoutHardcodedSecureFlag(): void
+    {
+        $reflection = new ReflectionClass(SessionService::class);
+        $options = $reflection->getConstant('SESSION_OPTIONS');
+
+        self::assertIsArray($options);
+        self::assertTrue($options['cookie_httponly']);
+        self::assertSame('Strict', $options['cookie_samesite']);
+        self::assertArrayNotHasKey('cookie_secure', $options);
+    }
+
+    private function resumeAndGetEmittedSecure(SessionService $sessionService): bool
+    {
+        $this->closeActiveSession();
+        session_set_cookie_params($this->originalCookieParams);
+        $_COOKIE = [];
+        $_SESSION = [];
+
+        $sessionService->startSession();
+        $sessionId = session_id();
+        self::assertTrue(session_write_close());
+        $_SESSION = [];
+        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+
+        $emittedCookie = null;
+        $sessionService->setCookieEmitter(
+            static function (string $name, string $value, array $options) use (&$emittedCookie): void {
+                $emittedCookie = ['name' => $name, 'value' => $value, 'options' => $options];
+            },
+        );
+        $sessionService->resumeSession();
+        self::assertIsArray($emittedCookie);
+        self::assertSame($sessionId, $emittedCookie['value']);
+
+        return $emittedCookie['options']['secure'] === true;
+    }
+
+    private function getAbsoluteExpiryKey(): string
+    {
+        $key = (new ReflectionClass(SessionService::class))->getConstant('KEY_ABSOLUTE_EXPIRES_AT');
+        self::assertIsString($key);
+        return $key;
     }
 
     public function testDestroySession_ClearsDataAndClosesSession(): void

@@ -12,10 +12,13 @@ controller handler runs.
 the handler uses session authentication (see <<_security_considerations>>).
 Anonymous requests receive `401`, and authenticated users below the required
 level receive `403`. Requirements vary by feature: some routes require
-`FELLOW` or `MOD`, and permitted users can manage roles through the UI. For
-every protected request, authorization reloads the user's role from the
-database and refreshes the role in the session snapshot, so an old session
-cannot preserve a changed role.
+`FELLOW` or `MOD`, and permitted users can manage roles through the UI. Every
+request that carries a valid session reloads the user's role from the database
+and refreshes the role in the session snapshot, even when the handler has no
+`#[Authenticated]` attribute. A stale role therefore cannot keep access on the
+public image routes. An access-level change also rotates the session
+identifier, and a user whose stored `state` is not `active` receives `403` and
+loses the session.
 
 The content-type check rejects a non-JSON body on an API route with `415`
 before mapping runs. Request mapping supplies either the original `Request` or

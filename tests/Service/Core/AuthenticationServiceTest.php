@@ -57,4 +57,18 @@ class AuthenticationServiceTest extends SimpleTestCase
 
         $this->assertFalse($result, 'Authentication should fail with an incorrect password.');
     }
+
+    public function testAuthenticateUnknownUser_VerifiesAgainstTheDummyHash(): void
+    {
+        $password = 'wrong-password';
+
+        $this->passwordService
+            ->expects($this->once())
+            ->method('verifyDummy')
+            ->with($password)
+            ->willReturn(false)
+            ->seal();
+
+        $this->service->authenticateUnknownUser($password);
+    }
 }

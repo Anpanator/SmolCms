@@ -9,8 +9,19 @@ use SmolCms\Service\DB\UserService;
 
 readonly class PasswordService
 {
+    /**
+     * A real bcrypt hash at the current default cost. Verifying against it keeps the
+     * timing of unknown-user logins close to a normal failed password check.
+     */
+    private const string DUMMY_PASSWORD_HASH = '$2y$12$zGEJVKipDN/1icq4M5DpGejQ4ovf.iUKA1J5lhCBFV5TPQFKryEdS';
+
     public function __construct(private UserService $userService)
     {
+    }
+
+    public function verifyDummy(#[SensitiveParameter] string $password): bool
+    {
+        return password_verify($password, self::DUMMY_PASSWORD_HASH);
     }
 
     public function hash(#[SensitiveParameter] string $password): string
