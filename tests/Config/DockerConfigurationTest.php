@@ -68,4 +68,18 @@ class DockerConfigurationTest extends TestCase
             'the application must not trust the client-supplied Host header',
         );
     }
+
+    public function testImageShipsTheNginxSecurityHeaderSnippet(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $dockerfile = file_get_contents($root . '/docker/Dockerfile');
+        $dockerignore = file_get_contents($root . '/docker/Dockerfile.dockerignore');
+        self::assertIsString($dockerfile);
+        self::assertIsString($dockerignore);
+        self::assertStringContainsString(
+            'COPY docker/nginx-security-headers.conf /etc/nginx/nginx-security-headers.conf',
+            $dockerfile,
+        );
+        self::assertStringContainsString('!docker/nginx-security-headers.conf', $dockerignore);
+    }
 }

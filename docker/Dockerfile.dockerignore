@@ -14,6 +14,7 @@ docker/*
 !docker/Dockerfile.dockerignore
 !docker/container-entrypoint.sh
 !docker/nginx.conf
+!docker/nginx-security-headers.conf
 !docker/php-dev.ini
 !docker/php-fpm-pool.conf
 !docker/php-fpm.conf

@@ -30,6 +30,11 @@ files are deliberately not baselined and still run through `--migrations`.
 migration with its checksum. Add `--reset` to drop and recreate its tables; this
 destructive operation prompts unless `--noconfirm` is supplied.
 
+| `--generate-js-integrity`
+| Rewrites the HTML shell's script integrity hash to match the deployed
+`public/js/main.js`. Run it at the end of every deployment; the Docker image
+does so during its build.
+
 | `--backup [<file>]`
 | Writes a consistent SQLite snapshot with `VACUUM INTO`. The default path is
 next to the database with a timestamp.

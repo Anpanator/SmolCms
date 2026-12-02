@@ -54,6 +54,7 @@ COPY --chown=${APP_UID}:${APP_GID} private/sql/ ./private/sql/
 COPY --chown=${APP_UID}:${APP_GID} private/assets/ ./private/assets/
 
 COPY docker/nginx.conf /etc/nginx/nginx.conf
+COPY docker/nginx-security-headers.conf /etc/nginx/nginx-security-headers.conf
 COPY docker/php-fpm.conf /usr/local/etc/php-fpm.conf
 COPY docker/php-fpm-pool.conf /usr/local/etc/php-fpm.d/www.conf
 COPY docker/container-entrypoint.sh /usr/local/bin/smolcms-entrypoint

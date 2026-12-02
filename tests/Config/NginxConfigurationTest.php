@@ -19,23 +19,6 @@ class NginxConfigurationTest extends TestCase
         return ['docker' => $docker, 'reference' => $reference];
     }
 
-    public function testBothConfigurationsServeTheSameSecurityHeaders(): void
-    {
-        foreach ($this->configurations() as $name => $configuration) {
-            self::assertStringContainsString('Content-Security-Policy', $configuration, $name);
-            self::assertStringContainsString('X-Content-Type-Options "nosniff"', $configuration, $name);
-            self::assertStringContainsString('Referrer-Policy "same-origin"', $configuration, $name);
-            self::assertStringContainsString('X-Frame-Options "DENY"', $configuration, $name);
-            self::assertStringContainsString('Cross-Origin-Resource-Policy "same-site"', $configuration, $name);
-            // Server-level headers are repeated in /public/ because add_header
-            // inheritance stops there.
-            self::assertSame(2, substr_count($configuration, 'add_header X-Content-Type-Options'), $name);
-            self::assertSame(2, substr_count($configuration, 'add_header Referrer-Policy'), $name);
-            self::assertSame(2, substr_count($configuration, 'add_header X-Frame-Options'), $name);
-            self::assertSame(2, substr_count($configuration, 'add_header Content-Security-Policy'), $name);
-        }
-    }
-
     public function testBothConfigurationsIncludeTheReferenceHardening(): void
     {
         foreach ($this->configurations() as $name => $configuration) {

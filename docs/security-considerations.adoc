@@ -66,16 +66,20 @@ these limitations before deploying it:
   data for their output context.
 * The shipped Nginx configuration serves `/public/` as static content, denies
   `/private/`, marks protected image locations internal, rejects PHP paths and
-  dotfiles, and sends CSP, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`, and
-  `Cross-Origin-Resource-Policy: same-site`. It does not terminate TLS: deploy
-  behind a TLS-terminating proxy that redirects HTTP to HTTPS, and add HSTS
-  there. Treat `/src/` as deployment guidance: do not expose it as static
-  content through another server configuration.
-* Every application response sets `Cross-Origin-Resource-Policy: same-site`
-  plus a strict Content Security Policy, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`; HTTPS responses
-  also carry HSTS. Accepted-image details and viewing samples are anonymously
+  dotfiles, and sends `Cross-Origin-Resource-Policy: same-site`, a strict
+  Content Security Policy, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY` on every response
+  it delivers itself, including static files and its own error pages. It does
+  not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP
+  to HTTPS, and add HSTS there. Treat `/src/` as deployment guidance: do not
+  expose it as static content through another server configuration.
+* The same five headers are defined once for nginx
+  (`docker/nginx-security-headers.conf`, included at server level and in
+  `/public/`) and once for PHP (`SetSecurityHeadersStartupAction`, which also
+  adds HSTS on HTTPS). nginx hides the PHP copies so each response carries
+  exactly one instance; deployments that do not use the shipped nginx
+  configuration rely on the PHP ones. A parity test keeps both lists identical.
+  Accepted-image details and viewing samples are anonymously
   accessible, while downloads require authentication. The named image access
   policy separately covers detail, sample, download, tag mutation, and
   suggestions; tagme only extends sample/download/tagging to pending-review
@@ -98,7 +102,8 @@ these limitations before deploying it:
   `X-Forwarded-Proto` so the application derives the public scheme; port
   mappings stay internal, and default public ports need no configuration.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
-  modules are not individually pinned. `APP_DEBUG` defaults to `false`; HTTP
+  modules are not individually pinned. Regenerate it at the end of every
+  deployment (<<_running_the_application>>). `APP_DEBUG` defaults to `false`; HTTP
   error responses never include stack traces. Docker development and its `prod`
   image target are still not by themselves a hardened deployment.
 

@@ -37,7 +37,6 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
-use SmolCms\Service\Core\Startup\SetCrossOriginResourcePolicyStartupAction;
 use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\EntityAttributeProcessor;
@@ -92,9 +91,6 @@ class CoreServiceConfiguration
                 ]
             ),
             new Service(
-                identifier: SetCrossOriginResourcePolicyStartupAction::class,
-            ),
-            new Service(
                 identifier: SetSecurityHeadersStartupAction::class,
             ),
             new Service(
@@ -129,7 +125,6 @@ class CoreServiceConfiguration
                     RestrictDirectoryAccessStartupAction::class,
                     RegisterSessionHandlerStartupAction::class,
                     ResumeSessionStartupAction::class,
-                    SetCrossOriginResourcePolicyStartupAction::class,
                     SetSecurityHeadersStartupAction::class,
                 ]
             ),

@@ -15,11 +15,21 @@ The reference Nginx configuration (`private/references/nginx.conf`) serves
 `src/app.php`. The Docker configuration follows the same boundary. Image
 originals remain private, thumbnails are public static files, and sample and
 download variants are private and delivered only through authenticated
-internal Nginx locations (see <<_image_uploads>>).
+internal Nginx locations (see <<_image_uploads>>). Both configurations include
+`nginx-security-headers.conf` (shipped as
+`docker/nginx-security-headers.conf`); on a manual host, copy it next to the
+main `nginx.conf`, for example into `/etc/nginx/`.
 
 For local smoke testing, run `./deploy.sh` to rebuild and replace the
 `smolcms-dev` container, then verify changes against that deployment. See
 link:docker/README.md[Docker images] for the container workflow.
+
+Every deployment ends with regenerating the HTML shell's script integrity
+hash: `php src/app.php --generate-js-integrity`. It rewrites the `integrity`
+attribute of the `main.js` tag in `private/assets/index.html` to match the
+deployed `public/js/main.js`; with a stale hash the browser refuses the entry
+script and the page stays blank. The Docker image runs the command during its
+build; a manual deployment runs it once `public/js/` is in place.
 
 === Non-Docker PHP-FPM deployments
 

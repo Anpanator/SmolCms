@@ -38,7 +38,9 @@ class SetSecurityHeadersStartupActionTest extends SimpleTestCase
         $output = ob_get_clean();
 
         self::assertSame([
-            "Content-Security-Policy: default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+            'Cross-Origin-Resource-Policy: same-site',
+            "Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
+            . "img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'",
             'X-Content-Type-Options: nosniff',
             'Referrer-Policy: same-origin',
             'X-Frame-Options: DENY',
