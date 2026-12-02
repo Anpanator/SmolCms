@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
+use SmolCms\Service\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
 final readonly class ValidateMaxTagCount implements PropertyValidationAttribute
@@ -13,7 +14,7 @@ final readonly class ValidateMaxTagCount implements PropertyValidationAttribute
     {
     }
 
-    public function validate(mixed $value): bool
+    public function validate(mixed $value, ValidationContext $context): bool
     {
         if ($value === null) {
             return true;

@@ -8,6 +8,7 @@ enum CliCommandFlag: string
 {
     case GENERATE_MIGRATION = 'generate-migration';
     case GENERATE_JS_INTEGRITY = 'generate-js-integrity';
+    case GENERATE_VALIDATION_CONTRACT = 'generate-validation-contract';
     case MIGRATIONS = 'migrations';
     case BASELINE_MIGRATIONS = 'baseline-migrations';
     case BACKUP = 'backup';

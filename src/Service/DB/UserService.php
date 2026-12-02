@@ -15,7 +15,7 @@ use SmolCms\Service\User\UserManagementPolicy;
 
 readonly class UserService extends EntityService
 {
-    private const int SEARCH_PER_PAGE = 30;
+    public const int SEARCH_PER_PAGE = 30;
 
     private UserManagementPolicy $userManagementPolicy;
 

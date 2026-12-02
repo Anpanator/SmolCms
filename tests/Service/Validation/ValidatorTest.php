@@ -4,15 +4,25 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Validation;
 
+use Attribute;
+use SmolCms\Service\Core\ServiceResolver;
 use SmolCms\Service\Validation\Attribute\ValidateAllowList;
 use SmolCms\Service\Validation\Attribute\ValidateDenyList;
 use SmolCms\Service\Validation\Attribute\ValidateObject;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
+use SmolCms\Service\Validation\Attribute\PropertyValidationAttribute;
+use SmolCms\Service\Validation\ValidationContext;
 use SmolCms\Service\Validation\Validator;
+use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestServices\TestServiceResolver;
+use stdClass;
 
 class ValidatorTest extends SimpleTestCase
 {
+    #[Stub(ServiceResolver::class)]
+    private ServiceResolver|\PHPUnit\Framework\MockObject\Stub $serviceResolver;
+
     private Validator $validator;
 
     public function testValidate_success()
@@ -31,6 +41,7 @@ class ValidatorTest extends SimpleTestCase
         $messages = $validationResult->getMessages();
         self::assertCount(1, $messages);
         self::assertArrayHasKey('float', $messages);
+        self::assertStringContainsString('ValidateRange', $messages['float']);
     }
 
     public function testValidate_successWithNestedObjectValidation()
@@ -76,10 +87,43 @@ class ValidatorTest extends SimpleTestCase
         self::assertArrayHasKey('stringDeny', $messages);
     }
 
+    public function testValidate_handsTheResolverAndTheValidatedObjectToAttributes(): void
+    {
+        $service = new stdClass();
+        $this->serviceResolver
+            ->method('getService')
+            ->willReturnCallback(static function (string $identifier) use ($service): object {
+                self::assertSame(stdClass::class, $identifier);
+                return $service;
+            });
+        $validator = new Validator($this->serviceResolver);
+
+        $validationResult = $validator->validate(new TestHelperServiceRule($service));
+
+        self::assertTrue($validationResult->isValid());
+        self::assertSame([], $validationResult->getMessages());
+    }
+
+    public function testValidate_reportsAServiceRuleThatRejectsItsValue(): void
+    {
+        $this->serviceResolver
+            ->method('getService')
+            ->willReturn(new stdClass());
+        $validator = new Validator($this->serviceResolver);
+
+        $validationResult = $validator->validate(new TestHelperServiceRule(new stdClass()));
+
+        self::assertFalse($validationResult->isValid());
+        self::assertSame(
+            ['expectedService' => 'Failed validation: ResolvesService - The resolved service must match the property value.'],
+            $validationResult->getMessages(),
+        );
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
-        $this->validator = new Validator();
+        $this->validator = new Validator(new TestServiceResolver());
     }
 }
 
@@ -114,5 +158,31 @@ class TestHelperNestedValidation {
         #[ValidateObject]
         private TestHelper $testHelper
     ){
+    }
+}
+
+/** The property holds the service the rule expects the context to resolve. */
+class TestHelperServiceRule
+{
+    public function __construct(
+        #[ResolvesService]
+        public object $expectedService,
+    ) {
+    }
+}
+
+#[Attribute(Attribute::TARGET_PROPERTY)]
+final readonly class ResolvesService implements PropertyValidationAttribute
+{
+    public function validate(mixed $value, ValidationContext $context): bool
+    {
+        return $context->object instanceof TestHelperServiceRule
+            && $context->object->expectedService === $value
+            && $context->service(stdClass::class) === $value;
+    }
+
+    public function getErrorMessage(): string
+    {
+        return 'The resolved service must match the property value.';
     }
 }

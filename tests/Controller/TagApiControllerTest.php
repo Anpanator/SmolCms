@@ -374,7 +374,8 @@ class TagApiControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NOT_FOUND, $unknown->getStatus());
         self::assertNull($unknown->getContent());
 
-        foreach ([[], ['name' => ''], ['name' => str_repeat('x', 101)]] as $body) {
+        // Whitespace-only and comma-containing names used to escape as a server error.
+        foreach ([[], ['name' => ''], ['name' => '   '], ['name' => 'has,comma'], ['name' => str_repeat('x', 101)]] as $body) {
             $invalid = $this->simulateApiRequest(HttpMethod::POST, '/api/tags/delete', $body);
             self::assertSame(HttpStatus::BAD_REQUEST, $invalid->getStatus());
             self::assertNull($invalid->getContent());

@@ -5,6 +5,9 @@ Validation attributes describe constraints on request-object properties.
 `Validator` evaluates property rules and can recursively validate nested
 objects with `ValidateObject`; multiple different rules may be applied to one
 property. Null is allowed unless a rule such as `ValidateNotNull` rejects it.
+Request classes stay pure data: every rule is declared as an attribute, and
+handlers and services can assume that a `ValidatedRequest` which reached them
+is well-formed.
 
 [source,php]
 ----
@@ -13,7 +16,7 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
     public function __construct(
         Request $rawRequest,
         #[ValidateNotNull]
-        #[ValidateStringSize(minLength: 1, maxLength: 69)]
+        #[ValidateStringSize(minLength: 1, maxLength: 69, trim: true)]
         public ?string $displayName,
     ) {
         parent::__construct($rawRequest);
@@ -21,10 +24,48 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 }
 ----
 
-The backend validates mapped `ValidatedRequest` objects. The browser mirrors
-field rules in `public/js/validation.js` for faster feedback; it measures
-Unicode code points and keeps email checks aligned, but server validation is
-authoritative. Custom property rules implement `PropertyValidationAttribute`.
-Registration no longer collects an email address: the shared email validator
-remains available and contract-tested, but only fields the application persists
-belong in the request object.
+`ValidateStringSize` measures Unicode code points; `trim: true` ignores
+surrounding whitespace first, as the browser does (never for passwords).
+`ValidateTagName` and `ValidateCategoryName` accept exactly the names
+`TagService` stores; both the service and the attributes derive the rule from
+`TagName`, so they cannot disagree. `ValidateEnumValue(MyEnum::class)` accepts
+the backing values of an enum instead of a hand-maintained list.
+
+=== Rules that need other properties or services
+
+Attribute instances are created by reflection, so they cannot take constructor
+dependencies. Every rule therefore receives a `ValidationContext` as the second
+argument of `validate()`. It carries the object being validated, which lets a
+rule compare sibling properties (`#[ValidateSameAs(property: 'password')]` on a
+password confirmation), and it resolves application services lazily through the
+`ServiceResolver` interface that `ServiceBuilder` implements:
+
+[source,php]
+----
+$tagService = $context->service(TagService::class);
+return $tagService->categoryExists($value);
+----
+
+`CoreServiceConfiguration` wires the resolver into `Validator`. A rule that
+resolves a service should return early for `null` and malformed values, so the
+lookup only runs when it can change the outcome. In unit tests, pass a stub or
+mock resolver to `Validator` or build a `ValidationContext` directly; the
+`TestServiceResolver` under `tests/TestUtils` fails on any lookup, which proves
+that a rule needs no service.
+
+=== Browser contract
+
+The browser repeats the field rules in `public/js/validation.js` for faster
+feedback; server validation remains authoritative. The limits it enforces come
+from `public/js/validationContract.js`, which is generated from the request
+attributes, so the two sides cannot drift. After changing a request attribute,
+regenerate the module and commit it:
+
+[source,shell]
+----
+php src/app.php --generate-validation-contract
+----
+
+`ValidationContractTest` fails while the module is out of date and also checks
+that request classes which share a field, such as `loginName`, apply the same
+rule to it.

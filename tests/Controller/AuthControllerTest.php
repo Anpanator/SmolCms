@@ -449,6 +449,19 @@ class AuthControllerTest extends FunctionalTestCase
         $this->assertNull($response->getContent());
     }
 
+    public function testPostAction_RejectsWhitespaceOnlyLoginNameAsBadRequest(): void
+    {
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => '   ', 'password' => 'secure-password-123'],
+            clientAddress: '203.0.113.5',
+        ));
+
+        self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
+        self::assertNull($response->getContent());
+    }
+
     public function testPostAction_UnauthorizedOnInvalidCredentials(): void
     {
         $request = new Request(

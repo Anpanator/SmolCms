@@ -10,7 +10,7 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 {
     public function __construct(
         Request        $rawRequest,
-        #[ValidateStringSize(minLength: 1, maxLength: 69)]
+        #[ValidateStringSize(minLength: 1, maxLength: 69, trim: true)]
         #[ValidateNotNull]
         public ?string $displayName,
     )

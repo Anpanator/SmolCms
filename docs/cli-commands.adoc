@@ -35,6 +35,11 @@ destructive operation prompts unless `--noconfirm` is supplied.
 `public/js/main.js`. Run it at the end of every deployment; the Docker image
 does so during its build.
 
+| `--generate-validation-contract`
+| Regenerates `public/js/validationContract.js` from the request validation
+attributes. Run it after changing a limit such as a `ValidateStringSize`; a
+test fails while the module is out of date.
+
 | `--backup [<file>]`
 | Writes a consistent SQLite snapshot with `VACUUM INTO`. The default path is
 next to the database with a timestamp.

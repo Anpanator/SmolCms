@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller;
 
-use InvalidArgumentException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpStatus;
@@ -82,13 +81,11 @@ readonly class ImageTagController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
+        $normalizedTagName = TagService::normalizeName($tagName);
         try {
-            $normalizedTagName = TagService::normalizeName($tagName);
             $removed = $this->tagService->removeTagFromImage($imageId, $normalizedTagName);
         } catch (TagmeRemovalBlockedException) {
             return new Response(HttpStatus::CONFLICT);
-        } catch (InvalidArgumentException) {
-            return new Response(HttpStatus::BAD_REQUEST);
         }
         if (!$removed) {
             return new Response(HttpStatus::NOT_FOUND);

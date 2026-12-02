@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
+use SmolCms\Service\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
 readonly class ValidateStringSize implements PropertyValidationAttribute
@@ -11,12 +12,13 @@ readonly class ValidateStringSize implements PropertyValidationAttribute
 
     public function __construct(
         private int  $minLength = 0,
-        private ?int $maxLength = null
-    )
-    {
+        private ?int $maxLength = null,
+        /** Measure the value without leading and trailing whitespace, as the browser does. */
+        private bool $trim = false,
+    ) {
     }
 
-    public function validate(mixed $value): bool
+    public function validate(mixed $value, ValidationContext $context): bool
     {
         if ($value === null) {
             return true;
@@ -24,13 +26,29 @@ readonly class ValidateStringSize implements PropertyValidationAttribute
         if (!is_string($value)) {
             return false;
         }
-        if (mb_strlen($value) < $this->minLength) {
+        $length = mb_strlen($this->trim ? mb_trim($value) : $value);
+        if ($length < $this->minLength) {
             return false;
         }
-        if ($this->maxLength !== null && mb_strlen($value) > $this->maxLength) {
+        if ($this->maxLength !== null && $length > $this->maxLength) {
             return false;
         }
         return true;
+    }
+
+    public function minLength(): int
+    {
+        return $this->minLength;
+    }
+
+    public function maxLength(): ?int
+    {
+        return $this->maxLength;
+    }
+
+    public function trim(): bool
+    {
+        return $this->trim;
     }
 
     public function getErrorMessage(): string

@@ -7,6 +7,7 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\LoginRequest;
@@ -22,7 +23,7 @@ use SmolCms\Service\DB\UserService;
 
 readonly class AuthController
 {
-    private const string ACTIVE_USER_STATE = 'active';
+    private const string ACTIVE_USER_STATE = UserState::ACTIVE->value;
 
     public function __construct(
         private AuthenticationService $authenticationService,
@@ -36,7 +37,7 @@ readonly class AuthController
 
     public function postAction(LoginRequest $request): Response
     {
-        $loginName = $request->loginName ?? '';
+        $loginName = $request->loginName;
         $clientAddress = $request->rawRequest->clientAddress;
         $auditContext = $this->buildLoginAuditContext($loginName, $clientAddress);
         $rateLimitKeys = $this->loginRateLimitKeys($loginName, $clientAddress);
@@ -54,13 +55,13 @@ readonly class AuthController
         $user = $this->userService->findOneByLoginName($loginName);
         if ($user === null) {
             // Keep the unknown-user path as expensive as a real failed password check.
-            $this->authenticationService->authenticateUnknownUser($request->password ?? '');
+            $this->authenticationService->authenticateUnknownUser($request->password);
             $this->recordLoginFailure($rateLimitKeys);
             $this->auditLogService->record(null, AuditActionType::LOGIN_FAILED, $auditContext);
             return new Response(HttpStatus::UNAUTHORIZED);
         }
 
-        $authenticated = $this->authenticationService->authenticate($request->password ?? '', $user);
+        $authenticated = $this->authenticationService->authenticate($request->password, $user);
         if ($authenticated === false || $user->getState() !== self::ACTIVE_USER_STATE) {
             $this->recordLoginFailure($rateLimitKeys);
             $this->auditLogService->record(

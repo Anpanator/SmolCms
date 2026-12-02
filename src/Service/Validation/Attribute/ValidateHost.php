@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
+use SmolCms\Service\Validation\ValidationContext;
 
 /**
  * Class ValidateHost
@@ -30,7 +31,7 @@ readonly class ValidateHost implements PropertyValidationAttribute
     ) {
     }
 
-    public function validate(mixed $value): bool
+    public function validate(mixed $value, ValidationContext $context): bool
     {
         if ($value === null) {
             return true;

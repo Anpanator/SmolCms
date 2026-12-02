@@ -154,6 +154,14 @@ class ImageTagControllerTest extends FunctionalTestCase
                 'tags' => implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT + 1, 'tag')),
             ])->getStatus(),
         );
+        // A single malformed entry makes the whole list invalid instead of being reported as unknown.
+        self::assertSame(
+            HttpStatus::BAD_REQUEST,
+            $this->simulateImageTagsPost('/api/image/tags', [
+                'imageId' => 1,
+                'tags' => 'valid, ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1),
+            ])->getStatus(),
+        );
         self::assertSame(
             HttpStatus::NOT_FOUND,
             $this->simulateImageTagsPost('/api/image/tags', ['imageId' => 999999, 'tags' => 'valid'])->getStatus(),

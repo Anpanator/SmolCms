@@ -201,11 +201,11 @@ function parsePositiveInteger(value, fallback) {
     if (typeof value === 'number') {
         return Number.isSafeInteger(value) && value > 0 ? value : fallback;
     }
-    if (!/^[1-9][0-9]*$/.test(value ?? '')) {
+    if (!/^[0-9]+$/.test(value ?? '')) {
         return fallback;
     }
     const parsed = Number(value);
-    return Number.isSafeInteger(parsed) ? parsed : fallback;
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function createGridStatus(text, kind) {

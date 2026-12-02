@@ -12,7 +12,7 @@ readonly class LoginRequest extends ValidatedRequest
 {
     public function __construct(
         Request       $rawRequest,
-        #[ValidateStringSize(minLength: 1, maxLength: 255)]
+        #[ValidateStringSize(minLength: 1, maxLength: 255, trim: true)]
         #[ValidateNotNull]
         public ?string $loginName,
         #[SensitiveParameter]

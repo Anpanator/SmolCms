@@ -16,14 +16,14 @@ class ValidateStringSizeBytesTest extends PropertyValidationAttributeTestCase
     public function testValidate_successWithStringWithinLimit()
     {
         $testSubject = new ValidateStringSizeBytes(max: 5);
-        $result = $testSubject->validate("1234A");
+        $result = $this->validate($testSubject, "1234A");
         self::assertTrue($result);
     }
 
     public function testValidate_failureWithStringTooLarge()
     {
         $testSubject = new ValidateStringSizeBytes(max: 5);
-        $result = $testSubject->validate("1234AB");
+        $result = $this->validate($testSubject, "1234AB");
         self::assertFalse($result);
     }
 
@@ -31,7 +31,7 @@ class ValidateStringSizeBytesTest extends PropertyValidationAttributeTestCase
     {
         $testSubject = new ValidateStringSizeBytes(max: 8);
         // 😀 = 4 byte character
-        $result = $testSubject->validate("😀😀");
+        $result = $this->validate($testSubject, "😀😀");
         self::assertTrue($result);
     }
 
@@ -39,7 +39,7 @@ class ValidateStringSizeBytesTest extends PropertyValidationAttributeTestCase
     {
         $testSubject = new ValidateStringSizeBytes(max: 7);
         // 😀 = 4 byte character
-        $result = $testSubject->validate("😀😀");
+        $result = $this->validate($testSubject, "😀😀");
         self::assertFalse($result);
     }
 }

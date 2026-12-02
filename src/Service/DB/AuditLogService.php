@@ -14,7 +14,7 @@ use SmolCms\Service\Tag\TagService;
 
 readonly class AuditLogService extends EntityService
 {
-    private const int PER_PAGE = 30;
+    public const int PER_PAGE = 30;
 
     public function __construct(
         PDO $pdo,

@@ -29,8 +29,9 @@ session cookie for authentication; `ApiError.status` carries HTTP failures to
 views, which map status codes to user-facing messages. Page modules live in
 `views/`; shared helpers include `paginatedTable.js`, `moderationQueue.js`,
 `imageMetadata.js`, `tagLinks.js`, and `searchForm.js`. `accessLevel.js` exports
-`hasAccessLevel()`, and `validation.js` mirrors backend field rules for faster
-feedback.
+`hasAccessLevel()`, and `validation.js` repeats the backend field rules for
+faster feedback using the limits of the generated `validationContract.js` (see
+<<_validation>>).
 
 === Upload and moderation behavior
 

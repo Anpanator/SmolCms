@@ -8,6 +8,7 @@ use DateTime;
 use PDO;
 use SensitiveParameter;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\ApiKeyEntity;
 use SmolCms\Service\Core\CaseConverter;
@@ -95,7 +96,7 @@ readonly class ApiKeyService extends EntityService
             );
         }
 
-        if ($user->getState() !== 'active') {
+        if ($user->getState() !== UserState::ACTIVE->value) {
             return null;
         }
 

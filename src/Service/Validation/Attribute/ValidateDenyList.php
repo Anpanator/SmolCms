@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
+use SmolCms\Service\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
 readonly class ValidateDenyList implements PropertyValidationAttribute
@@ -21,7 +22,7 @@ readonly class ValidateDenyList implements PropertyValidationAttribute
     /**
      * @inheritDoc
      */
-    public function validate(mixed $value): bool
+    public function validate(mixed $value, ValidationContext $context): bool
     {
         return !in_array($value, $this->denyValues, true);
     }

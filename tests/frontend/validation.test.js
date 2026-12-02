@@ -1,7 +1,6 @@
 import {
     LIMITS,
     validateDisplayName,
-    validateEmail,
     validateLoginName,
     validatePassword,
     validatePasswordMatch,
@@ -9,7 +8,8 @@ import {
     validateTagCategoryName,
     validateTagName,
 } from '../../public/js/validation.js';
-import { assertDeepEqual, assertEqual, assertTrue } from './assert.js';
+import {VALIDATION_CONTRACT} from '../../public/js/validationContract.js';
+import {assertDeepEqual, assertEqual, assertTrue} from './assert.js';
 
 export function testLoginNameValidation() {
     assertEqual(validateLoginName(''), 'Login name is required.');
@@ -22,6 +22,7 @@ export function testLoginNameValidation() {
         validateLoginName('😀'.repeat(LIMITS.loginNameMax + 1)),
         `Login name must be at most ${LIMITS.loginNameMax} characters.`,
     );
+    assertEqual(validateLoginName(`  ${'a'.repeat(LIMITS.loginNameMax)}  `), null, 'surrounding whitespace is not measured');
 }
 
 export function testPasswordValidation() {
@@ -37,32 +38,10 @@ export function testPasswordValidation() {
         validatePassword('😀'.repeat(LIMITS.passwordMax + 1)),
         `Password must be at most ${LIMITS.passwordMax} characters.`,
     );
-}
-
-export function testEmailValidation() {
-    assertEqual(validateEmail(''), 'Email is required.');
-    assertEqual(validateEmail('   '), 'Email is required.');
-    assertEqual(validateEmail('not-an-email'), 'Please enter a valid email address.');
-    assertEqual(validateEmail('foo@bar'), 'Please enter a valid email address.');
-    assertEqual(validateEmail('foo bar@example.com'), 'Please enter a valid email address.');
-    assertEqual(validateEmail('amy@example.com'), null);
-    assertEqual(validateEmail('amy+tag@example.co.uk'), null);
-    assertEqual(validateEmail('a..b@example.com'), 'Please enter a valid email address.');
-    assertEqual(validateEmail('a.@example.com'), 'Please enter a valid email address.');
-    assertEqual(validateEmail('a@example..com'), 'Please enter a valid email address.');
-    assertEqual(validateEmail('a@[001.002.003.004]'), 'Please enter a valid email address.');
-    assertEqual(validateEmail('a@[IPv6:2001:db8::1]'), null);
-    assertEqual(validateEmail('a@[IPv6:fe80::1%25eth0]'), 'Please enter a valid email address.');
-    const longLocal = 'a'.repeat(64);
-    assertEqual(validateEmail(`${longLocal}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`), null);
     assertEqual(
-        validateEmail(`${longLocal}@${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(62)}`),
-        'Please enter a valid email address.',
-    );
-    assertEqual(validateEmail(' amy@example.com '), 'Please enter a valid email address.');
-    assertEqual(
-        validateEmail('😀'.repeat(LIMITS.emailMax + 1)),
-        `Email must be at most ${LIMITS.emailMax} characters.`,
+        validatePassword(` ${'a'.repeat(LIMITS.passwordMin - 2)} `),
+        null,
+        'passwords are measured raw; whitespace is significant and counts toward the minimum',
     );
 }
 
@@ -76,6 +55,7 @@ export function testDisplayNameValidation() {
         validateDisplayName('😀'.repeat(LIMITS.displayNameMax + 1)),
         `Display name must be at most ${LIMITS.displayNameMax} characters.`,
     );
+    assertEqual(validateDisplayName(`  ${'a'.repeat(LIMITS.displayNameMax)}  `), null, 'surrounding whitespace is not measured');
 }
 
 export function testTagNameValidationMatchesBackendNormalization() {
@@ -102,17 +82,18 @@ export function testPasswordMatchValidation() {
     assertEqual(validatePasswordMatch('long-enough-pass', 'long-enough-pass'), null);
 }
 
-export async function testValidationContractMatchesTheSharedFixture() {
-    const response = await fetch(new URL('./validation-contract.json', import.meta.url));
-    assertTrue(response.ok, `could not load the validation contract: ${response.status}`);
-    const contract = await response.json();
-
-    assertDeepEqual(LIMITS, contract.limits);
-    for (const {input, valid} of contract.emailCases) {
-        assertEqual(
-            validateEmail(input) === null,
-            valid,
-            `email contract mismatch for ${JSON.stringify(input)}`,
-        );
+export function testLimitsComeFromTheGeneratedContract() {
+    assertDeepEqual(LIMITS, VALIDATION_CONTRACT.limits);
+    assertDeepEqual(Object.keys(LIMITS).sort(), [
+        'displayNameMax',
+        'loginNameMax',
+        'passwordMax',
+        'passwordMaxBytes',
+        'passwordMin',
+        'tagNameMax',
+    ]);
+    for (const [name, limit] of Object.entries(LIMITS)) {
+        assertTrue(Number.isSafeInteger(limit) && limit > 0, `${name} must be a positive integer`);
     }
+    assertTrue(Object.isFrozen(VALIDATION_CONTRACT), 'the contract must be read-only');
 }

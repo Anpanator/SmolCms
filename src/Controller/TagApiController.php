@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller;
 
-use InvalidArgumentException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpStatus;
@@ -60,11 +59,7 @@ readonly class TagApiController
     #[Authenticated(AccessLevel::MOD)]
     public function createTagAction(TagCreateRequest $request): Response
     {
-        try {
-            $tag = $this->tagService->createTag($request->name ?? '', $request->category);
-        } catch (InvalidArgumentException) {
-            return new Response(HttpStatus::BAD_REQUEST);
-        }
+        $tag = $this->tagService->createTag($request->name, $request->category);
         if ($tag === null) {
             return new Response(HttpStatus::CONFLICT);
         }
@@ -81,11 +76,7 @@ readonly class TagApiController
     #[Authenticated(AccessLevel::MOD)]
     public function createCategoryAction(TagCategoryCreateRequest $request): Response
     {
-        try {
-            $category = $this->tagService->createCategory($request->name ?? '');
-        } catch (InvalidArgumentException) {
-            return new Response(HttpStatus::BAD_REQUEST);
-        }
+        $category = $this->tagService->createCategory($request->name);
         if ($category === null) {
             return new Response(HttpStatus::CONFLICT);
         }
@@ -96,7 +87,7 @@ readonly class TagApiController
     #[Authenticated(AccessLevel::ADMIN)]
     public function deleteTagAction(TagDeleteRequest $request): Response
     {
-        $tagName = TagService::normalizeName($request->name ?? '');
+        $tagName = TagService::normalizeName($request->name);
         if ($this->tagService->getUsageCount($tagName) === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }

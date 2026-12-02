@@ -35,18 +35,17 @@ class TagServiceTest extends FunctionalTestCase
         );
         $knownName = 'add-existing-' . bin2hex(random_bytes(4));
         $unknownName = 'add-unknown-' . bin2hex(random_bytes(4));
-        $tooLongName = str_repeat('x', 101);
         $this->tagService->createTag($knownName);
 
         self::assertSame(
             [
                 'applied' => [$knownName],
-                'unknown' => [$unknownName, $tooLongName, ''],
+                'unknown' => [$unknownName],
                 'newlyAttached' => [$knownName],
             ],
             $this->tagService->addTagsToImageWithChanges(
                 $image->getId(),
-                [mb_strtoupper($knownName, 'UTF-8'), $unknownName, $tooLongName, ''],
+                [mb_strtoupper($knownName, 'UTF-8'), $unknownName],
             ),
         );
         self::assertSame(
@@ -55,6 +54,18 @@ class TagServiceTest extends FunctionalTestCase
         );
         self::assertSame(1, $this->tagService->getUsageCount($knownName));
         self::assertNull($this->tagService->getUsageCount($unknownName));
+    }
+
+    public function testAddTagsRejectsMalformedNamesInsteadOfClassifyingThemAsUnknown(): void
+    {
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+        );
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->tagService->addTagsToImageWithChanges($image->getId(), ['valid-tag', str_repeat('x', 101)]);
     }
 
     public function testRemoveTagFromImageRequiresTenOtherTagsBeforeRemovingTagme(): void

@@ -20,7 +20,7 @@ class ValidateStringSizeTest extends PropertyValidationAttributeTestCase
     {
         $testee = new ValidateStringSize(minLength: 2, maxLength: 2);
         $testString = "热茶";
-        $result = $testee->validate($testString);
+        $result = $this->validate($testee, $testString);
         assertTrue($result);
     }
 
@@ -28,7 +28,7 @@ class ValidateStringSizeTest extends PropertyValidationAttributeTestCase
     {
         $testee = new ValidateStringSize(maxLength: 10);
         $testString = "1234567890";
-        $result = $testee->validate($testString);
+        $result = $this->validate($testee, $testString);
         assertTrue($result);
     }
 
@@ -36,7 +36,7 @@ class ValidateStringSizeTest extends PropertyValidationAttributeTestCase
     {
         $testee = new ValidateStringSize(maxLength: null);
         $testString = "1234567890";
-        $result = $testee->validate($testString);
+        $result = $this->validate($testee, $testString);
         assertTrue($result);
     }
 
@@ -44,7 +44,7 @@ class ValidateStringSizeTest extends PropertyValidationAttributeTestCase
     {
         $testee = new ValidateStringSize(minLength: 0, maxLength: 0);
         $testString = "";
-        $result = $testee->validate($testString);
+        $result = $this->validate($testee, $testString);
         assertTrue($result);
     }
 
@@ -52,7 +52,7 @@ class ValidateStringSizeTest extends PropertyValidationAttributeTestCase
     {
         $testee = new ValidateStringSize(minLength: 0, maxLength: 5);
         $testString = "123456";
-        $result = $testee->validate($testString);
+        $result = $this->validate($testee, $testString);
         assertFalse($result);
     }
 
@@ -60,7 +60,35 @@ class ValidateStringSizeTest extends PropertyValidationAttributeTestCase
     {
         $testee = new ValidateStringSize(minLength: 2, maxLength: 5);
         $testString = "1";
-        $result = $testee->validate($testString);
+        $result = $this->validate($testee, $testString);
         assertFalse($result);
+    }
+
+    public function testValidate_trimMeasuresTheValueWithoutSurroundingWhitespace()
+    {
+        $testee = new ValidateStringSize(minLength: 1, maxLength: 3, trim: true);
+
+        assertTrue($this->validate($testee, '  a  '));
+        assertTrue($this->validate($testee, " \t abc \n "));
+        assertTrue($this->validate($testee, " \u{00A0}a\u{00A0} "), 'Unicode whitespace is trimmed like in the browser');
+        assertFalse($this->validate($testee, '   '), 'whitespace-only values are empty');
+        assertFalse($this->validate($testee, ' abcd '));
+    }
+
+    public function testValidate_withoutTrimWhitespaceCounts()
+    {
+        $testee = new ValidateStringSize(minLength: 1, maxLength: 3);
+
+        assertTrue($this->validate($testee, '   '), 'a password may consist of spaces');
+        assertFalse($this->validate($testee, '  a  '));
+    }
+
+    public function testGettersExposeTheConfiguredLimits()
+    {
+        $testee = new ValidateStringSize(minLength: 2, maxLength: 5, trim: true);
+
+        self::assertSame(2, $testee->minLength());
+        self::assertSame(5, $testee->maxLength());
+        self::assertSame('String value must have at least 2 characters and no more than 5 characters', $testee->getErrorMessage());
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
+use SmolCms\Service\Validation\ValidationContext;
 
 /**
  * Class ValidateRange
@@ -29,7 +30,7 @@ readonly class ValidateRange implements PropertyValidationAttribute
     /**
      * @inheritDoc
      */
-    public function validate(mixed $value): bool
+    public function validate(mixed $value, ValidationContext $context): bool
     {
         if ($value === null) {
             return true;

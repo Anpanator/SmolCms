@@ -10,15 +10,15 @@ class ValidateAllowListTest extends PropertyValidationAttributeTestCase
 {
     public function testValidate_successWithAllowedValue()
     {
-        $validateDenyList = new ValidateAllowList(['ALLOWED1', true, "ALLOWED3", 3]);
-        $result = $validateDenyList->validate(3);
+        $validateAllowList = new ValidateAllowList(['ALLOWED1', true, "ALLOWED3", 3]);
+        $result = $this->validate($validateAllowList, 3);
         self::assertTrue($result);
     }
 
     public function testValidate_failureWithNotAllowedValue()
     {
-        $validateDenyList = new ValidateAllowList(['ALLOWED1', true, "ALLOWED3", 3]);
-        $result = $validateDenyList->validate(9999);
+        $validateAllowList = new ValidateAllowList(['ALLOWED1', true, "ALLOWED3", 3]);
+        $result = $this->validate($validateAllowList, 9999);
         self::assertFalse($result);
     }
 

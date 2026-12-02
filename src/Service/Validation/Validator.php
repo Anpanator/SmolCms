@@ -8,17 +8,22 @@ namespace SmolCms\Service\Validation;
 use ReflectionAttribute;
 use ReflectionObject;
 use SmolCms\Data\ValidationResult;
+use SmolCms\Service\Core\ServiceResolver;
 use SmolCms\Service\Validation\Attribute\PropertyValidationAttribute;
 use SmolCms\Service\Validation\Attribute\ValidateObject;
 use SmolCms\Service\Validation\Attribute\ValidationAttribute;
 
-#@refactor!
 class Validator
 {
+    public function __construct(private ServiceResolver $serviceResolver)
+    {
+    }
+
     public function validate(object $objectToValidate): ValidationResult
     {
         $isValid = true;
         $messages = [];
+        $context = new ValidationContext($objectToValidate, $this->serviceResolver);
         $refObject = new ReflectionObject($objectToValidate);
         foreach ($refObject->getProperties() as $reflectionProperty) {
             $propertyValue = $reflectionProperty->getValue($objectToValidate);
@@ -42,7 +47,8 @@ class Validator
                     }
                 } elseif ($attribute instanceof PropertyValidationAttribute) {
                     $isPropertyValid = $attribute->validate(
-                        value: $propertyValue
+                        value: $propertyValue,
+                        context: $context,
                     );
                     $isValid = $isValid && $isPropertyValid;
                     if (!$isPropertyValid) {

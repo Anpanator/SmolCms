@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller;
 
-use InvalidArgumentException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
@@ -44,11 +43,7 @@ readonly class TagSuggestionController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        try {
-            $suggested = $this->tagSuggestionService->createSuggestions($imageId, $user->id, $tagNames);
-        } catch (InvalidArgumentException) {
-            return new Response(HttpStatus::BAD_REQUEST);
-        }
+        $suggested = $this->tagSuggestionService->createSuggestions($imageId, $user->id, $tagNames);
 
         return new JsonResponse(['suggested' => $suggested], HttpStatus::CREATED);
     }

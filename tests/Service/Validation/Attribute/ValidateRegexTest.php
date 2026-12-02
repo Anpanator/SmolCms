@@ -16,13 +16,13 @@ class ValidateRegexTest extends PropertyValidationAttributeTestCase
 
     public function testValidateAcceptsMatchingString(): void
     {
-        self::assertTrue($this->propertyValidationAttribute->validate('abc'));
+        self::assertTrue($this->validate($this->propertyValidationAttribute, 'abc'));
     }
 
     public function testValidateRejectsNonMatchingAndNonStringValues(): void
     {
-        self::assertFalse($this->propertyValidationAttribute->validate('Abc'));
-        self::assertFalse($this->propertyValidationAttribute->validate(['abc']));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, 'Abc'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, ['abc']));
     }
 
     public function testGetErrorMessageDescribesFormatValidation(): void

@@ -16,20 +16,20 @@ class ValidateIntegerStringTest extends PropertyValidationAttributeTestCase
 
     public function testValidateAcceptsValueWithinRangeAndLeadingZeroes(): void
     {
-        self::assertTrue($this->propertyValidationAttribute->validate('00010'));
+        self::assertTrue($this->validate($this->propertyValidationAttribute, '00010'));
     }
 
     public function testValidateRejectsZeroOutsideRange(): void
     {
-        self::assertFalse($this->propertyValidationAttribute->validate('000'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '000'));
     }
 
     public function testValidateRejectsNonIntegerStringsAndOverflow(): void
     {
-        self::assertFalse($this->propertyValidationAttribute->validate('-1'));
-        self::assertFalse($this->propertyValidationAttribute->validate('1.5'));
-        self::assertFalse($this->propertyValidationAttribute->validate('11'));
-        self::assertFalse($this->propertyValidationAttribute->validate('999999999999999999999999'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '-1'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '1.5'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '11'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '999999999999999999999999'));
     }
 
     public function testGetErrorMessageDescribesConfiguredBounds(): void

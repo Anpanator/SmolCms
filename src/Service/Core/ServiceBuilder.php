@@ -14,7 +14,7 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Exception\AutowireException;
 
-class ServiceBuilder
+class ServiceBuilder implements ServiceResolver
 {
     /**
      * Constructor metadata is cached per class: autowiring and configured

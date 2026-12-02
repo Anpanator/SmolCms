@@ -11,14 +11,14 @@ class ValidateDenyListTest extends PropertyValidationAttributeTestCase
     public function testValidate_successWithNoDeniedValue()
     {
         $validateDenyList = new ValidateDenyList(['DENIED1', false, "DENIED3"]);
-        $result = $validateDenyList->validate('ALLOWED VALUE');
+        $result = $this->validate($validateDenyList, 'ALLOWED VALUE');
         self::assertTrue($result);
     }
 
     public function testValidate_failureWithDeniedValue()
     {
         $validateDenyList = new ValidateDenyList(['DENIED1', false, "DENIED3"]);
-        $result = $validateDenyList->validate(false);
+        $result = $this->validate($validateDenyList, false);
         self::assertFalse($result);
     }
 

@@ -7,6 +7,7 @@ namespace SmolCms\Service\Core\Action;
 use InvalidArgumentException;
 use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
@@ -24,7 +25,7 @@ use SmolCms\Service\DB\UserService;
 
 final readonly class AuthorizationPreControllerAction implements PreControllerAction
 {
-    private const string ACTIVE_USER_STATE = 'active';
+    private const string ACTIVE_USER_STATE = UserState::ACTIVE->value;
 
     private HandlerMetadata $handlerMetadata;
 

@@ -24,6 +24,7 @@ use SmolCms\Service\Core\ApplicationStartupHandler;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\Core\CliCommand\GenerateJsIntegrityExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateMigrationExecutor;
+use SmolCms\Service\Core\CliCommand\GenerateValidationContractExecutor;
 use SmolCms\Service\Core\CliCommand\InitializeDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\MigrationsExecutor;
 use SmolCms\Service\Core\CliCommand\ProcessImagesExecutor;
@@ -34,6 +35,7 @@ use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
@@ -60,6 +62,7 @@ use SmolCms\Service\Image\WebpImageTypeDetector;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\TagSuggestionService;
 use SmolCms\Service\Validation\ImageUploadValidator;
+use SmolCms\Service\Validation\Validator;
 
 class CoreServiceConfiguration
 {
@@ -69,6 +72,14 @@ class CoreServiceConfiguration
     public function __construct()
     {
         $services = [
+            // Validation attributes receive the container through the Validator so that
+            // rules can look up services (e.g. whether a tag category exists).
+            new Service(
+                identifier: Validator::class,
+                parameters: [
+                    ServiceBuilder::class,
+                ]
+            ),
             new Service(
                 identifier: PDO::class,
                 class: DatabaseConnection::class,
@@ -174,6 +185,7 @@ class CoreServiceConfiguration
                     ContextService::class,
                     GenerateMigrationExecutor::class,
                     GenerateJsIntegrityExecutor::class,
+                    GenerateValidationContractExecutor::class,
                     MigrationsExecutor::class,
                     BaselineMigrationsExecutor::class,
                     InitializeDatabaseExecutor::class,

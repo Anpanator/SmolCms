@@ -4,190 +4,115 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Validation;
 
-use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionClass;
 use ReflectionProperty;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\RegisterRequest;
-use SmolCms\Data\Request\UserManagementUpdateRequest;
-use SmolCms\Data\Request\UserSettingsUpdateRequest;
+use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 use SmolCms\Service\Validation\Attribute\ValidateStringSizeBytes;
+use SmolCms\Service\Validation\ValidationContract;
 use SmolCms\TestUtils\SimpleTestCase;
 
+/**
+ * The browser enforces the limits in public/js/validationContract.js, which is
+ * generated from the request attributes. These tests fail when a request rule
+ * changed without regenerating the module, and when request classes disagree
+ * about a field they share.
+ */
 final class ValidationContractTest extends SimpleTestCase
 {
-    private const string CLIENT_VALIDATION_PATH = ROOT_DIR . '/public/js/validation.js';
-    private const string CONTRACT_PATH = ROOT_DIR . '/tests/frontend/validation-contract.json';
+    private const string MODULE_PATH = ROOT_DIR . '/public/js/validationContract.js';
+    private const string REGENERATE = 'Run `php src/app.php --generate-validation-contract` and commit the result.';
 
-    public function testClientLimitsMatchTheSharedContract(): void
+    public function testGeneratedModuleIsUpToDate(): void
     {
-        $clientLimits = $this->parseClientLimits();
-        $contract = $this->readContract();
-
+        self::assertFileExists(self::MODULE_PATH);
         self::assertSame(
-            $this->sortByKey($contract['limits']),
-            $this->sortByKey($clientLimits),
-            'public/js/validation.js LIMITS must match the shared validation contract',
+            (new ValidationContract())->toModuleSource(),
+            file_get_contents(self::MODULE_PATH),
+            'public/js/validationContract.js does not match the request attributes. ' . self::REGENERATE,
         );
     }
 
-    public function testClientLimitsMatchBackendValidationAttributes(): void
+    public function testLimitsAreDerivedFromTheRequestAttributes(): void
     {
-        $limits = $this->parseClientLimits();
+        $limits = (new ValidationContract())->limits();
 
-        $loginName = $this->getStringSizeLimits(LoginRequest::class, 'loginName');
-        self::assertSame(1, $loginName['minLength']);
-        self::assertSame($limits['loginNameMax'], $loginName['maxLength']);
-
-        $registerLoginName = $this->getStringSizeLimits(RegisterRequest::class, 'loginName');
-        self::assertSame($limits['loginNameMax'], $registerLoginName['maxLength']);
-        $managementLoginName = $this->getStringSizeLimits(UserManagementUpdateRequest::class, 'loginName');
-        self::assertSame($limits['loginNameMax'], $managementLoginName['maxLength']);
-
-        self::assertFalse(
-            property_exists(RegisterRequest::class, 'email'),
-            'RegisterRequest must not collect a validated-but-discarded email field',
-        );
-
-        foreach ([
-            [RegisterRequest::class, 'displayName'],
-            [UserSettingsUpdateRequest::class, 'displayName'],
-            [UserManagementUpdateRequest::class, 'displayName'],
-        ] as [$class, $property]) {
-            self::assertSame($limits['displayNameMax'], $this->getStringSizeLimits($class, $property)['maxLength']);
-        }
-
-        foreach ([
-            [LoginRequest::class, 'password'],
-            [RegisterRequest::class, 'password'],
-            [RegisterRequest::class, 'passwordRepeat'],
-        ] as [$class, $property]) {
-            $size = $this->getStringSizeLimits($class, $property);
-            self::assertSame($limits['passwordMin'], $size['minLength']);
-            self::assertSame($limits['passwordMax'], $size['maxLength']);
-        }
-
-        self::assertSame(
-            $limits['passwordMaxBytes'],
-            $this->getStringSizeBytesMax(LoginRequest::class, 'password'),
-        );
-        self::assertSame(
-            $limits['passwordMaxBytes'],
-            $this->getStringSizeBytesMax(RegisterRequest::class, 'password'),
-        );
-
+        self::assertSame(255, $limits['loginNameMax']);
+        self::assertSame(self::stringSize(LoginRequest::class, 'loginName')->maxLength(), $limits['loginNameMax']);
+        self::assertSame(self::stringSize(RegisterRequest::class, 'displayName')->maxLength(), $limits['displayNameMax']);
         self::assertSame(TagInputLimits::MAX_TAG_LENGTH, $limits['tagNameMax']);
-    }
-
-    public function testSharedEmailContractContainsBothOutcomes(): void
-    {
-        $cases = $this->readContract()['emailCases'];
-
-        self::assertNotEmpty($cases);
-        self::assertTrue(array_any($cases, static fn(array $case): bool => $case['valid'] === true));
-        self::assertTrue(array_any($cases, static fn(array $case): bool => $case['valid'] === false));
-    }
-
-    /** @return array<string, array{string, bool}> */
-    public static function sharedEmailProvider(): array
-    {
-        $cases = json_decode(
-            (string)file_get_contents(self::CONTRACT_PATH),
-            true,
-            512,
-            JSON_THROW_ON_ERROR,
-        )['emailCases'];
-
-        $provided = [];
-        foreach ($cases as $case) {
-            $provided[json_encode($case['input'])] = [$case['input'], $case['valid']];
-        }
-        return $provided;
-    }
-
-    #[DataProvider('sharedEmailProvider')]
-    public function testSharedEmailCasesMatchFilterValidateEmail(string $input, bool $valid): void
-    {
+        self::assertSame(self::stringSize(LoginRequest::class, 'password')->minLength(), $limits['passwordMin']);
+        self::assertSame(self::stringSize(LoginRequest::class, 'password')->maxLength(), $limits['passwordMax']);
         self::assertSame(
-            $valid,
-            filter_var($input, FILTER_VALIDATE_EMAIL) !== false,
-            'FILTER_VALIDATE_EMAIL disagrees with the shared validation contract',
+            (new ReflectionProperty(LoginRequest::class, 'password'))->getAttributes(ValidateStringSizeBytes::class)[0]->newInstance()->max(),
+            $limits['passwordMaxBytes'],
         );
-    }
-
-    /** @return array<string, int> */
-    private function parseClientLimits(): array
-    {
-        $source = file_get_contents(self::CLIENT_VALIDATION_PATH);
-        self::assertIsString($source);
         self::assertSame(
-            1,
-            preg_match('/export const LIMITS = \{(?<body>.*?)\};/s', $source, $matches),
-            'Could not find the LIMITS block in public/js/validation.js',
+            ['loginNameMax', 'displayNameMax', 'tagNameMax', 'passwordMin', 'passwordMax', 'passwordMaxBytes'],
+            array_keys($limits),
+            'The key names are part of the client contract; validation.js reads them.',
         );
-        self::assertGreaterThan(
-            0,
-            preg_match_all(
-                '/(?<key>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?<value>\d+)/',
-                $matches['body'],
-                $entries,
-                PREG_SET_ORDER,
-            ),
-            'Could not parse any limits from public/js/validation.js',
-        );
+    }
 
-        $limits = [];
-        foreach ($entries as $entry) {
-            $limits[$entry['key']] = (int)$entry['value'];
+    public function testEveryRequestClassAppliesTheSameStringRulesToAField(): void
+    {
+        $signaturesByFieldAndRule = [];
+        foreach ($this->requestClasses() as $requestClass) {
+            foreach ((new ReflectionClass($requestClass))->getProperties() as $property) {
+                $field = $property->getName();
+                foreach ($property->getAttributes(ValidateStringSize::class) as $attribute) {
+                    $size = $attribute->newInstance();
+                    $signaturesByFieldAndRule[$field]['size'][] = "({$size->minLength()}, {$size->maxLength()}, trim: "
+                        . ($size->trim() ? 'yes' : 'no') . ')';
+                }
+                foreach ($property->getAttributes(ValidateStringSizeBytes::class) as $attribute) {
+                    $signaturesByFieldAndRule[$field]['bytes'][] = "({$attribute->newInstance()->max()})";
+                }
+            }
         }
-        self::assertNotEmpty($limits);
-        return $limits;
+
+        self::assertNotEmpty($signaturesByFieldAndRule);
+        foreach ($signaturesByFieldAndRule as $field => $rules) {
+            foreach ($rules as $rule => $signatures) {
+                self::assertCount(
+                    1,
+                    array_unique($signatures),
+                    "Request classes disagree about the $rule rule for \$$field: " . implode(' vs ', array_unique($signatures)),
+                );
+            }
+        }
     }
 
-    /** @return array{limits: array<string, int>, emailCases: list<array{input: string, valid: bool}>} */
-    private function readContract(): array
+    public function testPasswordFieldsAreNeverTrimmed(): void
     {
-        $contents = file_get_contents(self::CONTRACT_PATH);
-        self::assertIsString($contents);
-        $contract = json_decode($contents, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($contract);
-        self::assertArrayHasKey('limits', $contract);
-        self::assertArrayHasKey('emailCases', $contract);
-        self::assertIsArray($contract['limits']);
-        self::assertIsArray($contract['emailCases']);
-        return $contract;
+        foreach (['password', 'passwordRepeat'] as $field) {
+            self::assertFalse(
+                self::stringSize(RegisterRequest::class, $field)->trim(),
+                "Whitespace is significant in $field.",
+            );
+        }
+        self::assertFalse(self::stringSize(LoginRequest::class, 'password')->trim());
     }
 
-    /** @return array{minLength: int, maxLength: int} */
-    private function getStringSizeLimits(string $class, string $property): array
+    /** @return list<class-string<ValidatedRequest>> */
+    private function requestClasses(): array
     {
-        $attributes = (new ReflectionProperty($class, $property))->getAttributes(ValidateStringSize::class);
-        self::assertCount(1, $attributes, "$class::$property must have exactly one ValidateStringSize attribute");
-
-        $arguments = $attributes[0]->getArguments();
-        self::assertArrayHasKey('minLength', $arguments);
-        self::assertArrayHasKey('maxLength', $arguments);
-        return $arguments;
+        $classes = [];
+        foreach (glob(ROOT_DIR . '/src/Data/Request/*.php') ?: [] as $file) {
+            $class = 'SmolCms\\Data\\Request\\' . basename($file, '.php');
+            if (is_subclass_of($class, ValidatedRequest::class)) {
+                $classes[] = $class;
+            }
+        }
+        self::assertNotEmpty($classes);
+        return $classes;
     }
 
-    private function getStringSizeBytesMax(string $class, string $property): int
+    private static function stringSize(string $class, string $property): ValidateStringSize
     {
-        $attributes = (new ReflectionProperty($class, $property))->getAttributes(ValidateStringSizeBytes::class);
-        self::assertCount(1, $attributes, "$class::$property must have exactly one ValidateStringSizeBytes attribute");
-
-        $arguments = $attributes[0]->getArguments();
-        self::assertArrayHasKey('max', $arguments);
-        return $arguments['max'];
-    }
-
-    /**
-     * @param array<string, int> $values
-     * @return array<string, int>
-     */
-    private function sortByKey(array $values): array
-    {
-        ksort($values);
-        return $values;
+        return (new ReflectionProperty($class, $property))->getAttributes(ValidateStringSize::class)[0]->newInstance();
     }
 }

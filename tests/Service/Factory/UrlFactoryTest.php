@@ -11,6 +11,7 @@ use SmolCms\Service\Factory\UrlFactory;
 use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestServices\TestServiceResolver;
 
 class UrlFactoryTest extends SimpleTestCase
 {
@@ -66,7 +67,7 @@ class UrlFactoryTest extends SimpleTestCase
             ->seal();
         $this->expectException(InvalidArgumentException::class);
 
-        (new UrlFactory(new Validator()))->createUrlFromUrlString('ftp://example.com/');
+        (new UrlFactory(new Validator(new TestServiceResolver())))->createUrlFromUrlString('ftp://example.com/');
     }
 
     public function testCreateUrlFromUrlString_invalidHostThrowsInvalidArgumentException(): void
@@ -77,7 +78,7 @@ class UrlFactoryTest extends SimpleTestCase
             ->seal();
         $this->expectException(InvalidArgumentException::class);
 
-        (new UrlFactory(new Validator()))->createUrlFromUrlString('https://invalid host/');
+        (new UrlFactory(new Validator(new TestServiceResolver())))->createUrlFromUrlString('https://invalid host/');
     }
 
     public function testCreateUrlFromUrlString_invalidPortThrowsInvalidArgumentException(): void
@@ -88,7 +89,7 @@ class UrlFactoryTest extends SimpleTestCase
             ->seal();
         $this->expectException(InvalidArgumentException::class);
 
-        (new UrlFactory(new Validator()))->createUrlFromUrlString('https://example.com:0/');
+        (new UrlFactory(new Validator(new TestServiceResolver())))->createUrlFromUrlString('https://example.com:0/');
     }
 
     protected function setUp(): void

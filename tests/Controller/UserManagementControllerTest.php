@@ -258,6 +258,17 @@ class UserManagementControllerTest extends FunctionalTestCase
             );
         }
         self::assertSame('banned', $this->userService->findOneById($target->getId())->getState());
+
+        foreach ([150, 999, AccessLevel::ADMIN->value + 1] as $invalidAccessLevel) {
+            self::assertSame(
+                HttpStatus::BAD_REQUEST,
+                $this->simulateUserUpdate($target->getId(), [
+                    'displayName' => 'State Target',
+                    'accessLevel' => $invalidAccessLevel,
+                ])->getStatus(),
+            );
+        }
+        self::assertSame(AccessLevel::NOVICE, $this->userService->findOneById($target->getId())->getAccessLevel());
     }
 
     public function testBannedUserSessionIsRejectedAsUnauthenticatedAndDestroyed(): void

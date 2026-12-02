@@ -10,6 +10,7 @@ use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestServices\TestServiceResolver;
 
 class RegisterRequestTest extends SimpleTestCase
 {
@@ -18,7 +19,46 @@ class RegisterRequestTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->validator = new Validator();
+        $this->validator = new Validator(new TestServiceResolver());
+    }
+
+    public function testMismatchedPasswordRepeatIsRejected(): void
+    {
+        $result = $this->validator->validate($this->createRequest(
+            password: 'secure-password-123',
+            passwordRepeat: 'secure-password-124',
+        ));
+
+        self::assertFalse($result->isValid());
+        self::assertSame(['passwordRepeat'], array_keys($result->getMessages()));
+        self::assertStringContainsString('ValidateSameAs', $result->getMessages()['passwordRepeat']);
+    }
+
+    public function testWhitespaceOnlyLoginNameAndDisplayNameAreRejected(): void
+    {
+        $result = $this->validator->validate(new RegisterRequest(
+            $this->rawRequest(),
+            password: 'secure-password-123',
+            passwordRepeat: 'secure-password-123',
+            displayName: '   ',
+            loginName: "\u{00A0}",
+        ));
+
+        self::assertFalse($result->isValid());
+        self::assertSame(['displayName', 'loginName'], array_keys($result->getMessages()));
+    }
+
+    public function testSurroundingWhitespaceIsNotMeasuredForLoginNameAndDisplayName(): void
+    {
+        $result = $this->validator->validate(new RegisterRequest(
+            $this->rawRequest(),
+            password: 'secure-password-123',
+            passwordRepeat: 'secure-password-123',
+            displayName: '  ' . str_repeat('D', 69) . '  ',
+            loginName: '  amy  ',
+        ));
+
+        self::assertTrue($result->isValid());
     }
 
     public function testPasswordRepeatOverByteLimitIsRejected(): void
@@ -64,14 +104,19 @@ class RegisterRequestTest extends SimpleTestCase
     private function createRequest(string $password, string $passwordRepeat): RegisterRequest
     {
         return new RegisterRequest(
-            new Request(
-                url: new Url(protocol: 'https', host: 'localhost', path: '/register'),
-                method: HttpMethod::POST,
-            ),
+            $this->rawRequest(),
             password: $password,
             passwordRepeat: $passwordRepeat,
             displayName: 'Test User',
             loginName: 'test-user',
+        );
+    }
+
+    private function rawRequest(): Request
+    {
+        return new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/register'),
+            method: HttpMethod::POST,
         );
     }
 }

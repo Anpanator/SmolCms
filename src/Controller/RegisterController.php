@@ -8,6 +8,7 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Response\JsonResponse;
@@ -49,10 +50,6 @@ readonly class RegisterController
             );
         }
 
-        if ($request->password !== $request->passwordRepeat) {
-            return new Response(HttpStatus::BAD_REQUEST);
-        }
-
         $existingUser = $this->userService->findOneByLoginName($request->loginName);
         if ($existingUser !== null) {
             return new Response(HttpStatus::CONFLICT);
@@ -63,7 +60,7 @@ readonly class RegisterController
             loginName: $request->loginName,
             password: $this->passwordService->hash($request->password),
             displayName: $request->displayName,
-            state: 'active',
+            state: UserState::ACTIVE->value,
             registerDate: new DateTime(),
             lastLoginDate: null,
             accessLevel: AccessLevel::NOVICE,

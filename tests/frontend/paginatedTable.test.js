@@ -32,8 +32,18 @@ export function testParsePositiveIntegerUsesSafeFallbacks() {
     assertEqual(parsePositiveInteger('3', 1), 3);
     assertEqual(parsePositiveInteger(4, 1), 4);
     assertEqual(parsePositiveInteger('0', 1), 1);
-    assertEqual(parsePositiveInteger('01', 1), 1);
+    assertEqual(parsePositiveInteger('00', 1), 1);
     assertEqual(parsePositiveInteger('9007199254740992', 1), 1);
+    assertEqual(parsePositiveInteger('-1', 1), 1);
+    assertEqual(parsePositiveInteger('1.5', 1), 1);
+    assertEqual(parsePositiveInteger('1e3', 1), 1);
+    assertEqual(parsePositiveInteger('', 1), 1);
+    assertEqual(parsePositiveInteger(null, 1), 1);
+}
+
+export function testParsePositiveIntegerAcceptsLeadingZerosLikeTheBackend() {
+    assertEqual(parsePositiveInteger('01', 1), 1);
+    assertEqual(parsePositiveInteger('007', 1), 7);
 }
 
 export async function testPaginatedTableUpdatesRowsAndQueryState() {

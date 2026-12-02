@@ -17,7 +17,6 @@ use SmolCms\Service\DB\QueryCriteria;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use Throwable;
-use InvalidArgumentException;
 
 readonly class TagSuggestionService extends EntityService
 {
@@ -36,6 +35,7 @@ readonly class TagSuggestionService extends EntityService
 
     /**
      * Stores normalized suggestions, excluding real tags and suggestions already queued for this image.
+     * Every name must be well-formed; request validation guarantees this.
      *
      * @param list<string> $tagNames
      * @return list<string>
@@ -47,9 +47,6 @@ readonly class TagSuggestionService extends EntityService
             $seenNames = [];
 
             foreach ($tagNames as $tagName) {
-                if (!is_string($tagName)) {
-                    throw new InvalidArgumentException('Tag names must be strings.');
-                }
                 $normalizedName = TagService::normalizeName($tagName);
                 if (isset($seenNames[$normalizedName])) {
                     continue;

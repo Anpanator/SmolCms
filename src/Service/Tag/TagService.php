@@ -6,7 +6,6 @@ namespace SmolCms\Service\Tag;
 
 use InvalidArgumentException;
 use RuntimeException;
-use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Persistence\ImageTagEntity;
 use SmolCms\Data\Persistence\TagCategoryEntity;
@@ -23,21 +22,29 @@ use Throwable;
 readonly class TagService extends EntityService
 {
     private const string DEFAULT_CATEGORY = 'General';
-    private const int BROWSE_PER_PAGE = 25;
+    public const int BROWSE_PER_PAGE = 25;
     private const int SUGGEST_LIMIT = 15;
 
     /** Normalizes and validates a tag name using Unicode lowercase folding. */
     public static function normalizeName(string $name): string
     {
-        $normalized = self::normalizeTagName($name);
-        self::validateName($normalized);
+        $normalized = TagName::normalize($name);
+        TagName::assertValid($normalized);
         return $normalized;
     }
 
     /** Applies Unicode full case folding and normalizes whitespace, without validation. */
     public static function normalizeTagName(string $name): string
     {
-        return mb_convert_case(self::collapseWhitespace($name), MB_CASE_FOLD, 'UTF-8');
+        return TagName::normalize($name);
+    }
+
+    /**
+     * Whether a tag category with this name exists (case-insensitive, like tag creation).
+     */
+    public function categoryExists(string $name): bool
+    {
+        return $this->findCategory(self::normalizeCategoryName($name)) !== null;
     }
 
     /**
@@ -220,6 +227,7 @@ readonly class TagService extends EntityService
 
     /**
      * Applies existing tags and also identifies associations newly created by this call.
+     * Every name must be well-formed; request validation guarantees this.
      *
      * @param list<string> $tagNames
      * @return array{applied: list<string>, unknown: list<string>, newlyAttached: list<string>}
@@ -241,23 +249,7 @@ readonly class TagService extends EntityService
             }
 
             foreach ($tagNames as $tagName) {
-                if (!is_string($tagName)) {
-                    $unknown[] = '';
-                    continue;
-                }
-
-                try {
-                    $normalizedName = self::normalizeName($tagName);
-                } catch (InvalidArgumentException) {
-                    $invalidName = trim($tagName);
-                    $invalidKey = "invalid:$invalidName";
-                    if (!isset($seen[$invalidKey])) {
-                        $seen[$invalidKey] = true;
-                        $unknown[] = $invalidName;
-                    }
-                    continue;
-                }
-
+                $normalizedName = self::normalizeName($tagName);
                 if (isset($seen[$normalizedName])) {
                     continue;
                 }
@@ -811,26 +803,9 @@ readonly class TagService extends EntityService
 
     private static function normalizeCategoryName(string $name): string
     {
-        $normalized = self::collapseWhitespace($name);
-        self::validateName($normalized);
+        $normalized = TagName::normalizeCategory($name);
+        TagName::assertValid($normalized);
         return $normalized;
-    }
-
-    private static function collapseWhitespace(string $name): string
-    {
-        $collapsed = preg_replace('/[\s\p{Z}]+/u', ' ', $name);
-        if ($collapsed === null) {
-            throw new InvalidArgumentException('Name must be valid UTF-8.');
-        }
-        return trim($collapsed);
-    }
-
-    private static function validateName(string $name): void
-    {
-        $length = mb_strlen($name, 'UTF-8');
-        if ($length < 1 || $length > TagInputLimits::MAX_TAG_LENGTH || str_contains($name, ',')) {
-            throw new InvalidArgumentException('Name must be 1–100 characters and must not contain a comma.');
-        }
     }
 
     private static function isUniqueConstraintViolation(Throwable $throwable): bool
