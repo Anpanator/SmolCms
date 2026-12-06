@@ -29,7 +29,7 @@ const PER_PAGE = 25;
 const NO_SEARCH_TEXT = 'Set filters and choose Search.';
 const FILTER_KEYS = [
     'projectIdValue',
-    'title',
+    'q',
     'state',
     'priorityMin',
     'priorityMax',
@@ -79,7 +79,7 @@ export function createProjectSearchView({
     const createdToField = createField({label: 'Created to', name: 'createdTo', type: 'date'});
 
     projectIdValueField.input.value = params.get('projectIdValue') ?? '';
-    titleField.input.value = params.get('title') ?? '';
+    titleField.input.value = params.get('q') ?? params.get('title') ?? '';
     stateField.input.value = params.get('state') ?? '';
     priorityMinField.input.value = params.get('priorityMin') ?? '';
     priorityMaxField.input.value = params.get('priorityMax') ?? '';
@@ -303,7 +303,7 @@ export function createProjectSearchView({
             queryParams.set('projectIdValue', filters.projectIdValue);
         }
         if (filters.title !== '') {
-            queryParams.set('title', filters.title);
+            queryParams.set('q', filters.title);
         }
         if (filters.state !== '') {
             queryParams.set('state', filters.state);

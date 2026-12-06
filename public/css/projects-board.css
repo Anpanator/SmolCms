@@ -138,6 +138,44 @@
     font-weight: 600;
 }
 
+.project-board-create-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    margin-bottom: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.project-board-create-title {
+    width: 100%;
+    margin: 0;
+    font-size: 1rem;
+}
+
+.project-board-create-fields {
+    display: flex;
+    flex: 1 1 32rem;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.project-board-create-fields .field {
+    flex: 1 1 12rem;
+    margin: 0;
+}
+
+.project-board-create-fields .field:first-child {
+    flex-basis: 18rem;
+}
+
+.project-board-create-fields .field:last-child {
+    flex-basis: 100%;
+}
+
 .project-board-columns {
     display: flex;
     gap: var(--space-3);

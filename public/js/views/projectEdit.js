@@ -536,7 +536,7 @@ export function createProjectEditView({
             transferButton.disabled = true;
             await postJson(
                 projectApiPath(RoutePath.API_PROJECT_TRANSFER, {projectId}),
-                {ownerId},
+                {userId: ownerId},
             );
             ownerField.input.value = '';
             await refreshAfterChange();

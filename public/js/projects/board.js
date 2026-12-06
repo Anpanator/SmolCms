@@ -313,9 +313,14 @@ function createColumn(column) {
  * @param {{
  *   onOpenTask?: (taskId: *, card: HTMLElement) => void,
  *   loadDonePage?: (offset: number) => Promise<*>,
+ *   createTaskForm?: HTMLElement|null,
  * }} [options]
  */
-export function createProjectBoard({onOpenTask = () => {}, loadDonePage = async () => null} = {}) {
+export function createProjectBoard({
+    onOpenTask = () => {},
+    loadDonePage = async () => null,
+    createTaskForm = null,
+} = {}) {
     const title = el('h1', {className: 'page-title project-board-title', children: 'Project board'});
     const projectName = el('p', {
         className: 'project-board-project-name',
@@ -327,6 +332,7 @@ export function createProjectBoard({onOpenTask = () => {}, loadDonePage = async 
         className: 'content project-board-content',
         children: [
             el('div', {className: 'project-board-header', children: [title, projectName]}),
+            ...(createTaskForm === null ? [] : [createTaskForm]),
             message,
             columnsElement,
         ],

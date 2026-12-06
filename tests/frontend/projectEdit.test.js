@@ -254,7 +254,7 @@ export async function testTransferIsOwnerOnlyAndRequiresConfirmation() {
 
         const calls = requests(fetchMock, 'POST', '/api/projects/7/transfer');
         assertEqual(calls.length, 1);
-        assertEqual(JSON.stringify(jsonBody(calls[0])), JSON.stringify({ownerId: 2}));
+        assertEqual(JSON.stringify(jsonBody(calls[0])), JSON.stringify({userId: 2}));
         assertTrue(view.querySelector('.project-transfer-section').hidden, 'the previous owner loses the controls');
         const message = view.querySelector('.projects-main > .form-message:not([hidden])');
         assertTrue(message !== null);

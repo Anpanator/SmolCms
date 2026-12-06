@@ -476,10 +476,10 @@ export function createTaskPanel({
                 title: titleValue,
                 description: descriptionControl.value,
                 priority,
-                fieldValues: dynamicEntries.map((entry) => ({
-                    fieldId: entry.field.id,
-                    value: readDynamicValue(entry.field, entry.control),
-                })),
+                fieldValues: Object.fromEntries(dynamicEntries.map((entry) => [
+                    String(entry.field.id),
+                    readDynamicValue(entry.field, entry.control),
+                ])),
             }, submit);
         });
 
@@ -785,7 +785,7 @@ export function createTaskPanel({
 
     async function changeDependency(url, dependencyTaskId, successMessage, conflictMessage) {
         try {
-            await postJson(url, {taskId: dependencyTaskId});
+            await postJson(url, {dependsOnTaskId: dependencyTaskId});
             showMessage(message, successMessage, 'success');
             onChanged();
             await loadTask();

@@ -233,7 +233,7 @@ export async function testPanelEditSavesCoreAndDynamicFieldValues() {
         assertEqual(body.title, 'Updated title');
         assertEqual(body.description, 'Updated description');
         assertEqual(body.priority, 8);
-        const values = Object.fromEntries(body.fieldValues.map((entry) => [String(entry.fieldId), entry.value]));
+        const values = body.fieldValues;
         assertEqual(values['21'], 'updated note');
         assertEqual(values['22'], '8');
         assertEqual(values['23'], '2027-01-01');
@@ -262,7 +262,7 @@ export async function testPanelDependencyAndProjectControlsCallTheRightEndpoints
         ));
         assertTrue(call !== undefined, 'adding a dependency should use the dependencies endpoint');
         assertEqual(call.options.method, 'POST');
-        assertEqual(JSON.parse(call.options.body).taskId, 103);
+        assertEqual(JSON.parse(call.options.body).dependsOnTaskId, 103);
 
         panel.element.querySelector('.project-task-dependency[data-task-id="102"] .project-task-dependency-remove')
             .click();
@@ -271,7 +271,7 @@ export async function testPanelDependencyAndProjectControlsCallTheRightEndpoints
             new URL(item.url, 'http://localhost').pathname === '/api/projects/tasks/101/dependencies/remove'
         ));
         assertTrue(call !== undefined, 'removing a dependency should use the remove endpoint');
-        assertEqual(JSON.parse(call.options.body).taskId, 102);
+        assertEqual(JSON.parse(call.options.body).dependsOnTaskId, 102);
 
         panel.element.querySelector('.project-task-project-remove').click();
         await settle();

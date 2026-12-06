@@ -341,6 +341,47 @@ export async function testUnauthorizedBoardRedirectsToLogin() {
     }
 }
 
+export async function testBoardCreatesTaskInCurrentProject() {
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks' && options.method === 'POST') {
+            return {status: 201, body: {task: {id: 150}}};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = view.querySelector('.project-board-create-form');
+        assertTrue(form !== null, 'the board should offer task creation');
+        form.querySelector('input[name="taskTitle"]').value = 'New task';
+        form.querySelector('input[name="taskPriority"]').value = '7';
+        form.querySelector('textarea[name="taskDescription"]').value = 'Do it.';
+        await submitForm(form);
+        await settle();
+
+        const call = fetchMock.calls.find((item) => (
+            new URL(item.url, 'http://localhost').pathname === '/api/projects/tasks'
+            && item.options.method === 'POST'
+        ));
+        assertTrue(call !== undefined, 'creating a task should POST to the task endpoint');
+        const body = JSON.parse(call.options.body);
+        assertEqual(body.title, 'New task');
+        assertEqual(body.priority, 7);
+        assertEqual(body.description, 'Do it.');
+        assertEqual(body.projectIds.join(','), '1');
+        assertTrue(boardCalls(fetchMock).length >= 2, 'the board should reload after creating a task');
+        assertEqual(form.querySelector('input[name="taskTitle"]').value, '');
+        assertEqual(view.querySelector('.project-board-create-form .form-message').textContent, 'Task created.');
+    } finally {
+        restore();
+    }
+}
+
 export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
     const rules = collectRules(findMainStylesheet());
     const columnsRule = findRule(rules, '.project-board-columns', 'overflow-x:auto');

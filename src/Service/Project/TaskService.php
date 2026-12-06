@@ -766,6 +766,23 @@ readonly class TaskService extends EntityService
     {
         $taskId = $this->requireTaskId($task);
         $summary = $this->buildTaskSummaries([$task], $visibleProjects)[$taskId];
+        $statesByProject = $this->loadStatesForProjects(array_column($summary['projects'], 'projectId'));
+        foreach ($summary['projects'] as &$project) {
+            $states = [];
+            foreach ($statesByProject[$project['projectId']] ?? [] as $state) {
+                if ($state->getId() === null) {
+                    continue;
+                }
+                $states[] = [
+                    'id' => $state->getId(),
+                    'name' => $state->getName(),
+                    'kind' => $state->getKind()->value,
+                    'position' => $state->getPosition(),
+                ];
+            }
+            $project['states'] = $states;
+        }
+        unset($project);
         $summary['dependencies'] = $this->buildDependencies($taskId, $visibleProjects);
         $summary['availableFields'] = $this->buildAvailableFields($taskId, $visibleProjects);
         return $summary;

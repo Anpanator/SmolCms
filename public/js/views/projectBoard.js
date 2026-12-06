@@ -3,9 +3,18 @@
  * opens the task panel in a third grid column; closing the panel releases the
  * space again. Importing this module has no side effects.
  */
-import {get} from '../api.js';
+import {get, postJson} from '../api.js';
 import {el} from '../dom.js';
-import {isAuthError, messageForStatus} from '../forms.js';
+import {
+    clearMessage,
+    createControlField,
+    createField,
+    createMessageBox,
+    isAuthError,
+    messageForStatus,
+    setFieldErrors,
+    showMessage,
+} from '../forms.js';
 import {projectApiPath, RoutePath} from '../routes.js';
 import {createProjectBoard, DONE_PAGE_SIZE} from '../projects/board.js';
 import {createProjectsSidebar} from '../projects/sidebar.js';
@@ -46,6 +55,7 @@ export function createProjectBoardView({
     const board = createProjectBoard({
         onOpenTask: (taskId) => openTask(taskId),
         loadDonePage: (offset) => loadDonePage(offset),
+        createTaskForm: projectId === null ? null : createTaskForm(),
     });
     const layout = el('div', {
         className: 'layout project-board-layout',
@@ -65,6 +75,92 @@ export function createProjectBoardView({
     }
 
     return page;
+
+    function createTaskForm() {
+        const message = createMessageBox();
+        const titleField = createField({label: 'Title', name: 'taskTitle'});
+        const priorityField = createField({
+            label: 'Priority',
+            name: 'taskPriority',
+            type: 'number',
+            value: '5',
+        });
+        priorityField.input.min = '1';
+        priorityField.input.max = '10';
+        priorityField.input.step = '1';
+        const descriptionControl = el('textarea', {
+            className: 'field-input',
+            attributes: {name: 'taskDescription', rows: '2'},
+        });
+        const descriptionField = createControlField({
+            label: 'Description',
+            name: 'taskDescription',
+            control: descriptionControl,
+        });
+        const submit = el('button', {
+            className: 'button button--primary project-board-create-submit',
+            attributes: {type: 'submit'},
+            children: 'Create task',
+        });
+        const form = el('form', {
+            className: 'form project-board-create-form',
+            attributes: {novalidate: 'novalidate'},
+            children: [
+                el('h2', {className: 'project-board-create-title', children: 'New task'}),
+                el('div', {
+                    className: 'project-board-create-fields',
+                    children: [titleField.wrapper, priorityField.wrapper, descriptionField.wrapper],
+                }),
+                message,
+                submit,
+            ],
+        });
+
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            clearMessage(message);
+            const title = titleField.input.value.trim();
+            const priority = Number(priorityField.input.value);
+            const errors = {
+                title: title === '' ? 'Enter a title.' : null,
+                priority: Number.isInteger(priority) && priority >= 1 && priority <= 10
+                    ? null
+                    : 'Priority must be between 1 and 10.',
+            };
+            setFieldErrors({title: titleField, priority: priorityField}, errors);
+            if (Object.values(errors).some(Boolean) || submit.disabled) {
+                return;
+            }
+            void createTask({
+                title,
+                description: descriptionControl.value,
+                priority,
+                projectIds: [projectId],
+            }, form, priorityField, message, submit);
+        });
+
+        return form;
+    }
+
+    async function createTask(body, form, priorityField, message, submit) {
+        submit.disabled = true;
+        try {
+            await postJson(RoutePath.API_PROJECT_TASKS, body);
+            form.reset();
+            priorityField.input.value = '5';
+            showMessage(message, 'Task created.', 'success');
+            await loadBoard();
+            await loadSidebar();
+        } catch (error) {
+            if (isAuthError(error)) {
+                redirectToLogin();
+            } else {
+                showMessage(message, messageForStatus(error?.status ?? 0));
+            }
+        } finally {
+            submit.disabled = false;
+        }
+    }
 
     function redirectToLogin() {
         if (authRedirected) {

@@ -132,7 +132,7 @@ export async function testSearchBuildsQueryRendersRowsAndPaginates() {
         const firstParams = searchParams(searchCalls(fetchMock)[0]);
         assertEqual(firstParams.get('projectId'), '7');
         assertEqual(firstParams.get('projectIdValue'), 'ALP-2');
-        assertEqual(firstParams.get('title'), 'fix');
+        assertEqual(firstParams.get('q'), 'fix');
         assertEqual(firstParams.get('state'), 'WIP');
         assertEqual(firstParams.get('priorityMin'), '3');
         assertEqual(firstParams.get('priorityMax'), '9');
@@ -162,7 +162,7 @@ export async function testSearchBuildsQueryRendersRowsAndPaginates() {
         const pageTwoParams = searchParams(searchCalls(fetchMock).at(-1));
         assertEqual(pageTwoParams.get('page'), '2');
         assertEqual(pageTwoParams.get('projectId'), '7');
-        assertEqual(pageTwoParams.get('title'), 'fix');
+        assertEqual(pageTwoParams.get('q'), 'fix');
         assertEqual(view.querySelector('.pagination-label').textContent, 'Page 2 of 3');
         assertEqual(view.querySelectorAll('.project-search-row').length, 1);
         assertEqual(
@@ -222,13 +222,13 @@ export async function testSearchRowOpensTaskPanelAndClosingKeepsResults() {
 export async function testSearchInitialFiltersFromUrlAutoSearch() {
     const {view, fetchMock, restore} = await createView(
         () => undefined,
-        'project=9&title=deploy&page=2',
+        'project=9&q=deploy&page=2',
     );
     try {
         assertEqual(searchCalls(fetchMock).length, 1);
         const params = searchParams(searchCalls(fetchMock)[0]);
         assertEqual(params.get('projectId'), '9');
-        assertEqual(params.get('title'), 'deploy');
+        assertEqual(params.get('q'), 'deploy');
         assertEqual(params.get('page'), '2');
         assertEqual(view.querySelector('input[name="title"]').value, 'deploy');
     } finally {

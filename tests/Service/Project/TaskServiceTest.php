@@ -68,6 +68,8 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame('Alpha', $firstMembership['projectName']);
         self::assertSame('ALP-3', $firstMembership['projectIdValue']);
         self::assertSame($qaStateId, $firstMembership['stateId']);
+        self::assertContains($qaStateId, array_column($firstMembership['states'], 'id'));
+        self::assertCount(5, $firstMembership['states']);
         self::assertSame('QA', $firstMembership['stateName']);
         self::assertSame('custom', $firstMembership['stateKind']);
         self::assertSame(3, $firstMembership['position']);
