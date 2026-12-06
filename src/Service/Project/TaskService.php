@@ -63,6 +63,7 @@ readonly class TaskService extends EntityService
         private TaskCommentEntityService $taskCommentEntityService,
         private TaskDependencyEntityService $taskDependencyEntityService,
         private TaskFieldValueEntityService $taskFieldValueEntityService,
+        private ProjectTaskFieldFilterService $projectTaskFieldFilterService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -450,6 +451,7 @@ readonly class TaskService extends EntityService
      *     priorityMax?: mixed,
      *     createdFrom?: mixed,
      *     createdTo?: mixed,
+     *     fieldValues?: mixed,
      *     page?: mixed,
      *     perPage?: mixed,
      * } $filters
@@ -475,6 +477,7 @@ readonly class TaskService extends EntityService
         }
         $createdFrom = $this->normalizeDateFilter($filters['createdFrom'] ?? null, 'createdFrom');
         $createdTo = $this->normalizeDateFilter($filters['createdTo'] ?? null, 'createdTo', exclusive: true);
+        $fieldFilters = $this->normalizeSearchFieldFilters($projectId, $filters['fieldValues'] ?? null);
 
         $page = $this->normalizePage($filters['page'] ?? null);
         $perPage = $this->normalizePerPage($filters['perPage'] ?? null);
@@ -490,6 +493,7 @@ readonly class TaskService extends EntityService
             $priorityMax,
             $createdFrom,
             $createdTo,
+            $fieldFilters,
             $perPage,
             ($page - 1) * $perPage,
         );
@@ -1100,6 +1104,24 @@ readonly class TaskService extends EntityService
     private function normalizeFieldId(int|string $fieldId): int
     {
         return $this->normalizePositiveId($fieldId, 'fieldValues');
+    }
+
+    /**
+     * @return list<array{fieldId: int, fieldType: string, value: string}>
+     */
+    private function normalizeSearchFieldFilters(?int $projectId, mixed $fieldValues): array
+    {
+        if ($fieldValues === null || $fieldValues === []) {
+            return [];
+        }
+        if (!is_array($fieldValues)) {
+            throw new ProjectTaskValidationException('Custom field filters must be an object.');
+        }
+        if ($projectId === null) {
+            throw new ProjectTaskValidationException('Custom field filters require a projectId.');
+        }
+
+        return $this->projectTaskFieldFilterService->normalize($projectId, $fieldValues);
     }
 
     private function optionalPositiveInt(mixed $value, string $name): ?int

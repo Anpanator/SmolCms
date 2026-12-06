@@ -16,7 +16,7 @@ function parseProjectId(value) {
     return Number.isSafeInteger(projectId) && projectId > 0 ? projectId : null;
 }
 
-function boardUrl(projectId, doneOffset = 0, filters = {q: '', fieldValues: {}}) {
+function boardUrl(projectId, doneOffset = 0, filters = {q: ''}) {
     const path = projectApiPath(RoutePath.API_PROJECT_BOARD, {projectId});
     const params = new URLSearchParams({
         doneLimit: String(DONE_PAGE_SIZE),
@@ -24,9 +24,6 @@ function boardUrl(projectId, doneOffset = 0, filters = {q: '', fieldValues: {}})
     });
     if (filters.q !== '') {
         params.set('q', filters.q);
-    }
-    for (const [fieldId, value] of Object.entries(filters.fieldValues)) {
-        params.set(`fieldValues[${fieldId}]`, value);
     }
     return `${path}?${params}`;
 }
@@ -45,19 +42,23 @@ export function createProjectBoardView({
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const projectId = parseProjectId(params.get('project'));
-    const sidebar = createProjectsSidebar({activeProjectId: projectId});
     let panel = null;
     let authRedirected = false;
-    let filters = {q: '', fieldValues: {}};
+    let filters = {q: ''};
+    const sidebar = createProjectsSidebar({
+        activeProjectId: projectId,
+        search: projectId === null ? null : {
+            onSubmit: (query) => {
+                filters = {q: query};
+                void loadBoard();
+            },
+        },
+    });
 
     const board = createProjectBoard({
         onOpenTask: (taskId) => openTask(taskId),
         loadDonePage: (offset) => loadDonePage(offset),
         onCreateTask: (stateId) => createEmptyTask(stateId),
-        onFiltersChange: (nextFilters) => {
-            filters = nextFilters;
-            void loadBoard();
-        },
     });
     const layout = el('div', {
         className: 'layout project-board-layout',

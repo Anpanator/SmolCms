@@ -107,3 +107,41 @@ export function testSidebarHandlesMissingProjectCollections() {
         'both empty sections should explain that no projects exist',
     );
 }
+
+export function testSidebarRendersOptionalTaskSearchAndReportsQueries() {
+    const submitted = [];
+    const sidebar = createProjectsSidebar({
+        owned: OWNED,
+        assigned: ASSIGNED,
+        search: {
+            value: 'ALP',
+            onSubmit: (query) => submitted.push(query),
+        },
+    });
+    const form = sidebar.element.querySelector('.projects-sidebar-search');
+    assertTrue(form !== null, 'the board sidebar should render a task search form');
+    assertEqual(form.querySelector('.projects-sidebar-search-input').value, 'ALP');
+    assertEqual(
+        form.querySelector('.projects-sidebar-search-input').getAttribute('placeholder'),
+        'Title or Project ID',
+    );
+    assertEqual(form.querySelector('.field-label').textContent, 'Search board');
+
+    const input = form.querySelector('.projects-sidebar-search-input');
+    input.value = ' docs ';
+    form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+    assertEqual(submitted.at(-1), 'docs', 'submitting should report the trimmed query');
+
+    form.querySelector('.projects-sidebar-search-clear').click();
+    assertEqual(input.value, '', 'clearing should empty the search input');
+    assertEqual(submitted.at(-1), '', 'clearing should reload without a query');
+}
+
+export function testSidebarOmitsTaskSearchByDefault() {
+    const sidebar = createProjectsSidebar({owned: OWNED, assigned: ASSIGNED});
+    assertEqual(
+        sidebar.element.querySelector('.projects-sidebar-search'),
+        null,
+        'pages without board search should not render a dead search form',
+    );
+}

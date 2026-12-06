@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Service\Project;
 
 use DateTime;
-use DateTimeImmutable;
 use PDO;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Constant\ProjectStateKind;
@@ -47,7 +46,6 @@ readonly class ProjectService extends EntityService
     public const int FIELD_NAME_MAX_LENGTH = 100;
     public const int FIELD_OPTION_MAX_LENGTH = 100;
     public const int BOARD_QUERY_MAX_LENGTH = 255;
-    public const int BOARD_FIELD_VALUE_MAX_LENGTH = 1000;
     public const int DEFAULT_DONE_LIMIT = 10;
     public const int MAX_DONE_LIMIT = 50;
 
@@ -67,6 +65,7 @@ readonly class ProjectService extends EntityService
         private TaskEntityService             $taskEntityService,
         private TaskFieldValueEntityService   $taskFieldValueEntityService,
         private ProjectAccessService          $projectAccessService,
+        private ProjectTaskFieldFilterService $projectTaskFieldFilterService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -467,7 +466,7 @@ readonly class ProjectService extends EntityService
         }
 
         $searchQuery = self::normalizeBoardQuery($query);
-        $fieldFilters = $this->normalizeBoardFieldFilters($projectId, $fieldValues);
+        $fieldFilters = $this->projectTaskFieldFilterService->normalize($projectId, $fieldValues);
         $states = $this->projectStateEntityService->findForProject($projectId);
         $columns = [];
         foreach ($states as $state) {
@@ -676,155 +675,6 @@ readonly class ProjectService extends EntityService
         }
 
         return $normalized;
-    }
-
-    /**
-     * @param array<int|string, mixed>|null $fieldValues
-     * @return list<array{fieldId: int, fieldType: string, value: string}>
-     */
-    private function normalizeBoardFieldFilters(int $projectId, ?array $fieldValues): array
-    {
-        if ($fieldValues === null || $fieldValues === []) {
-            return [];
-        }
-
-        $fields = [];
-        foreach ($this->projectTaskFieldEntityService->findForProject($projectId) as $field) {
-            $fieldId = $field->getId();
-            if ($fieldId !== null) {
-                $fields[$fieldId] = $field;
-            }
-        }
-
-        $filters = [];
-        foreach ($fieldValues as $rawFieldId => $rawValue) {
-            $fieldId = self::normalizeBoardFieldId($rawFieldId);
-            $field = $fields[$fieldId]
-                ?? throw new BadRequestException('A field filter does not belong to this project.');
-            $value = self::normalizeBoardFieldFilterValue($field, $rawValue);
-            if ($value === null) {
-                continue;
-            }
-            $filters[] = [
-                'fieldId' => $fieldId,
-                'fieldType' => $field->getFieldType()->value,
-                'value' => $value,
-            ];
-        }
-
-        return $filters;
-    }
-
-    private static function normalizeBoardFieldId(int|string $value): int
-    {
-        if (is_int($value) && $value > 0) {
-            return $value;
-        }
-        if (is_string($value)) {
-            $value = trim($value);
-            if ($value !== '' && ctype_digit($value) && (int)$value > 0) {
-                return (int)$value;
-            }
-        }
-
-        throw new BadRequestException('Field filters must use positive integer field IDs.');
-    }
-
-    private static function normalizeBoardFieldFilterValue(ProjectTaskFieldEntity $field, mixed $value): ?string
-    {
-        if ($value === null) {
-            return null;
-        }
-
-        return match ($field->getFieldType()) {
-            ProjectFieldType::TEXT => self::normalizeBoardTextFilter($value),
-            ProjectFieldType::NUMBER => self::normalizeBoardNumberFilter($value),
-            ProjectFieldType::DATE => self::normalizeBoardDateFilter($value),
-            ProjectFieldType::SELECT => self::normalizeBoardSelectFilter($field, $value),
-            ProjectFieldType::CHECKBOX => self::normalizeBoardCheckboxFilter($value),
-        };
-    }
-
-    private static function normalizeBoardTextFilter(mixed $value): ?string
-    {
-        if (!is_scalar($value)) {
-            throw new BadRequestException('Text field filters must be text.');
-        }
-        $normalized = mb_trim((string)$value);
-        if ($normalized === '') {
-            return null;
-        }
-        if (mb_strlen($normalized) > self::BOARD_FIELD_VALUE_MAX_LENGTH) {
-            throw new BadRequestException(
-                'Text field filters must contain at most ' . self::BOARD_FIELD_VALUE_MAX_LENGTH . ' characters.'
-            );
-        }
-
-        return $normalized;
-    }
-
-    private static function normalizeBoardNumberFilter(mixed $value): ?string
-    {
-        if (is_bool($value) || (!is_string($value) && !is_int($value) && !is_float($value))) {
-            throw new BadRequestException('Number field filters must be numeric.');
-        }
-        $normalized = trim((string)$value);
-        if ($normalized === '') {
-            return null;
-        }
-        if (!is_numeric($normalized)) {
-            throw new BadRequestException('Number field filters must be numeric.');
-        }
-
-        return $normalized;
-    }
-
-    private static function normalizeBoardDateFilter(mixed $value): ?string
-    {
-        if (!is_string($value)) {
-            throw new BadRequestException('Date field filters must use Y-m-d.');
-        }
-        $normalized = trim($value);
-        if ($normalized === '') {
-            return null;
-        }
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $normalized);
-        if ($date === false || $date->format('Y-m-d') !== $normalized) {
-            throw new BadRequestException('Date field filters must use Y-m-d.');
-        }
-
-        return $normalized;
-    }
-
-    private static function normalizeBoardSelectFilter(ProjectTaskFieldEntity $field, mixed $value): ?string
-    {
-        if (is_bool($value) || (!is_string($value) && !is_int($value) && !is_float($value))) {
-            throw new BadRequestException('Select field filters must use one of the field options.');
-        }
-        $normalized = mb_trim((string)$value);
-        if ($normalized === '') {
-            return null;
-        }
-        if (!in_array($normalized, self::decodeOptions($field->getOptions()), true)) {
-            throw new BadRequestException('Select field filters must use one of the field options.');
-        }
-
-        return $normalized;
-    }
-
-    private static function normalizeBoardCheckboxFilter(mixed $value): ?string
-    {
-        if (is_bool($value)) {
-            return $value ? '1' : '0';
-        }
-        if ($value === 1 || $value === '1' || $value === 'true') {
-            return '1';
-        }
-        if ($value === 0 || $value === '0' || $value === 'false') {
-            return '0';
-        }
-
-        throw new BadRequestException('Checkbox field filters must be checked or unchecked.');
     }
 
     /** @return list<array{0: string, 1: ProjectStateKind}> */

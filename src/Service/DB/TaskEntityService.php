@@ -11,8 +11,10 @@ readonly class TaskEntityService extends EntityService
      * Searches tasks that belong to at least one visible project. Every filter
      * is optional; project and state membership filters are expressed as
      * indexed EXISTS subqueries so one task still produces one result row.
+     * Custom-field filters use the same value semantics as the board.
      *
      * @param list<int> $visibleProjectIds
+     * @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters
      * @return array{tasks: list<TaskEntity>, total: int}
      */
     public function search(
@@ -26,6 +28,7 @@ readonly class TaskEntityService extends EntityService
         ?int    $priorityMax = null,
         ?string $createdFrom = null,
         ?string $createdToExclusive = null,
+        array   $fieldFilters = [],
         int     $limit = 25,
         int     $offset = 0,
     ): array
@@ -45,6 +48,7 @@ readonly class TaskEntityService extends EntityService
             $priorityMax,
             $createdFrom,
             $createdToExclusive,
+            $fieldFilters,
         );
         $criteria->orderByColumn('created', QueryCriteria::ORDER_DESC)
             ->orderByColumn('id', QueryCriteria::ORDER_DESC)
@@ -62,6 +66,7 @@ readonly class TaskEntityService extends EntityService
             $priorityMax,
             $createdFrom,
             $createdToExclusive,
+            $fieldFilters,
         );
 
         return [
@@ -83,6 +88,7 @@ readonly class TaskEntityService extends EntityService
 
     /**
      * @param list<int> $visibleProjectIds
+     * @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters
      */
     private function buildSearchCriteria(
         array   $visibleProjectIds,
@@ -95,6 +101,7 @@ readonly class TaskEntityService extends EntityService
         ?int    $priorityMax,
         ?string $createdFrom,
         ?string $createdToExclusive,
+        array   $fieldFilters = [],
     ): QueryCriteria
     {
         $criteria = new QueryCriteria();
@@ -197,6 +204,26 @@ readonly class TaskEntityService extends EntityService
         if ($createdToExclusive !== null) {
             $parameters['search_created_to'] = $createdToExclusive;
             $criteria->andWhereColumn('created', QueryCriteria::OPERATOR_LESS_THAN, 'search_created_to');
+        }
+
+        foreach (array_values($fieldFilters) as $index => $filter) {
+            $alias = 'search_field_' . $index;
+            $idParameter = 'search_field_id_' . $index;
+            $valueParameter = 'search_field_value_' . $index;
+            $parameters[$idParameter] = $filter['fieldId'];
+            $parameters[$valueParameter] = $filter['value'];
+            $condition = 'EXISTS (SELECT 1 FROM task_field_value ' . $alias
+                . ' WHERE ' . $alias . '.task_id = task.id'
+                . ' AND ' . $alias . '.field_id = :' . $idParameter;
+            if ($filter['fieldType'] === 'text') {
+                $parameters[$valueParameter] = '%' . self::escapeLikePattern($filter['value']) . '%';
+                $condition .= ' AND ' . $alias . ".value LIKE :$valueParameter ESCAPE '\\'";
+            } elseif ($filter['fieldType'] === 'number') {
+                $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
+            } else {
+                $condition .= ' AND ' . $alias . ".value = :$valueParameter";
+            }
+            $criteria->andWhereRaw($condition . ')');
         }
 
         return $criteria->withParameters($parameters);

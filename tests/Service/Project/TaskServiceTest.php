@@ -8,6 +8,7 @@ use DateTime;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
@@ -493,6 +494,89 @@ class TaskServiceTest extends FunctionalTestCase
         );
         self::assertSame(4, $this->taskService->search($owner->getId(), ['page' => 3, 'perPage' => 2])['total']);
         self::assertSame([], $this->taskService->search($owner->getId(), ['page' => 3, 'perPage' => 2])['tasks']);
+    }
+
+    public function testSearchFiltersByCustomFields(): void
+    {
+        $owner = $this->createUser('task-search-field-owner');
+        $first = $this->createProjectFixture($owner->getId(), 'SFC');
+        $second = $this->createProjectFixture($owner->getId(), 'SFD');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $summary = $this->createTaskFieldFixture($firstProjectId, 'Summary', ProjectFieldType::TEXT);
+        $severity = $this->createTaskFieldFixture(
+            $firstProjectId,
+            'Severity',
+            ProjectFieldType::SELECT,
+            ['High', 'Low'],
+        );
+        $estimate = $this->createTaskFieldFixture($firstProjectId, 'Estimate', ProjectFieldType::NUMBER);
+        $otherField = $this->createTaskFieldFixture($secondProjectId, 'Other', ProjectFieldType::TEXT);
+
+        $matching = $this->taskService->createTask(
+            $owner->getId(),
+            'Matching task',
+            '',
+            5,
+            [$firstProjectId],
+            fieldValues: [
+                $summary->getId() => 'Needle value',
+                $severity->getId() => 'High',
+                $estimate->getId() => '5',
+            ],
+        );
+        $this->taskService->createTask(
+            $owner->getId(),
+            'Other task',
+            '',
+            5,
+            [$firstProjectId],
+            fieldValues: [
+                $summary->getId() => 'Other value',
+                $severity->getId() => 'Low',
+                $estimate->getId() => '10',
+            ],
+        );
+
+        $byText = $this->taskService->search($owner->getId(), [
+            'projectId' => $firstProjectId,
+            'fieldValues' => [$summary->getId() => 'needle'],
+        ]);
+        self::assertSame([$matching['id']], array_column($byText['tasks'], 'id'));
+
+        $bySelect = $this->taskService->search($owner->getId(), [
+            'projectId' => $firstProjectId,
+            'fieldValues' => [$severity->getId() => 'High'],
+        ]);
+        self::assertSame([$matching['id']], array_column($bySelect['tasks'], 'id'));
+
+        $byNumber = $this->taskService->search($owner->getId(), [
+            'projectId' => $firstProjectId,
+            'fieldValues' => [$estimate->getId() => '5.0'],
+        ]);
+        self::assertSame([$matching['id']], array_column($byNumber['tasks'], 'id'));
+
+        $combined = $this->taskService->search($owner->getId(), [
+            'projectId' => $firstProjectId,
+            'fieldValues' => [
+                $summary->getId() => 'needle',
+                $severity->getId() => 'High',
+            ],
+        ]);
+        self::assertSame([$matching['id']], array_column($combined['tasks'], 'id'));
+
+        $this->assertThrows(
+            BadRequestException::class,
+            fn() => $this->taskService->search($owner->getId(), [
+                'projectId' => $firstProjectId,
+                'fieldValues' => [$otherField->getId() => 'value'],
+            ]),
+        );
+        $this->assertThrowsValidation(
+            fn() => $this->taskService->search($owner->getId(), [
+                'fieldValues' => [$summary->getId() => 'needle'],
+            ]),
+        );
     }
 
     private function createUser(string $prefix): UserEntity

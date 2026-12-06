@@ -112,6 +112,43 @@
     font-size: 0.85rem;
 }
 
+.projects-sidebar-search {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding-bottom: var(--space-3);
+    margin-bottom: var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.projects-sidebar-search .field-label {
+    margin: 0;
+    font-size: 0.8rem;
+}
+
+.projects-sidebar-search .field-input {
+    padding: var(--space-1) var(--space-2);
+    font-size: 0.85rem;
+}
+
+.projects-sidebar-search-actions {
+    display: flex;
+    gap: var(--space-1);
+}
+
+.projects-sidebar-search-actions .button {
+    flex: 1 1 0;
+    width: auto;
+    padding: var(--space-1) var(--space-2);
+    font-size: 0.8rem;
+}
+
+.projects-sidebar-search-clear {
+    border-color: var(--color-border);
+    background: var(--color-surface-alt);
+    color: var(--color-text);
+}
+
 /* ------------------------------------------------------------------ */
 /* Board                                                               */
 /* ------------------------------------------------------------------ */
@@ -138,41 +175,6 @@
     margin-bottom: 0;
     color: var(--color-muted);
     font-weight: 600;
-}
-
-.project-board-filters {
-    gap: var(--space-2);
-    margin-bottom: var(--space-3);
-}
-
-.project-board-filter-grid {
-    display: grid;
-    grid-template-columns: minmax(12rem, 2fr) minmax(0, 1fr);
-    gap: var(--space-2);
-    align-items: end;
-}
-
-.project-board-filter-fields {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-    gap: var(--space-2);
-    align-items: end;
-}
-
-.project-board-filter-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-}
-
-.project-board-filter-actions .button {
-    align-self: auto;
-}
-
-.project-board-filter-clear {
-    border-color: var(--color-border);
-    background: var(--color-surface-alt);
-    color: var(--color-text);
 }
 
 .project-board-columns {
@@ -645,9 +647,5 @@
 
     .project-board-column {
         max-height: none;
-    }
-
-    .project-board-filter-grid {
-        grid-template-columns: minmax(0, 1fr);
     }
 }

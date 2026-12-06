@@ -296,6 +296,115 @@ export async function testSearchRejectsAnInvertedPriorityRangeAndResets() {
     }
 }
 
+export async function testSearchCustomFieldFiltersFollowSelectedProject() {
+    let detailCalls = 0;
+    const {view, fetchMock, restore} = await createView((url) => {
+        if (new URL(url, 'http://localhost').pathname === '/api/projects/7') {
+            detailCalls++;
+            return {
+                status: 200,
+                body: {
+                    project: {id: 7, name: 'Alpha'},
+                    fields: [
+                        {id: 31, name: 'Summary', fieldType: 'text', options: [], position: 1},
+                        {
+                            id: 32,
+                            name: 'Severity',
+                            fieldType: 'select',
+                            options: ['High', 'Low'],
+                            position: 2,
+                        },
+                        {id: 33, name: 'Approved', fieldType: 'checkbox', options: [], position: 3},
+                        {id: 34, name: 'Estimate', fieldType: 'number', options: [], position: 4},
+                    ],
+                },
+            };
+        }
+        return undefined;
+    });
+    try {
+        const form = view.querySelector('.project-search-filters');
+        const customFields = view.querySelector('.project-search-custom-fields');
+        assertTrue(customFields.hidden, 'custom fields are hidden before a project is selected');
+
+        const projectSelect = form.querySelector('select[name="projectId"]');
+        projectSelect.value = '7';
+        projectSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        await flush();
+
+        assertEqual(detailCalls, 1, 'selecting a project should fetch its custom fields');
+        assertEqual(customFields.hidden, false);
+        assertTrue(form.querySelector('[data-field-id="31"] input') !== null);
+        assertEqual(
+            [...form.querySelectorAll('[data-field-id="32"] select option')]
+                .map((option) => option.textContent)
+                .join('|'),
+            'Any|High|Low',
+        );
+        assertEqual(
+            [...form.querySelectorAll('[data-field-id="33"] select option')]
+                .map((option) => option.textContent)
+                .join('|'),
+            'Any|Checked|Unchecked',
+        );
+
+        form.querySelector('[data-field-id="31"] input').value = 'docs';
+        form.querySelector('[data-field-id="32"] select').value = 'High';
+        form.querySelector('[data-field-id="33"] select').value = '1';
+        form.querySelector('[data-field-id="34"] input').value = '5';
+        await submit(form);
+
+        let params = searchParams(searchCalls(fetchMock).at(-1));
+        assertEqual(params.get('projectId'), '7');
+        assertEqual(params.get('fieldValues[31]'), 'docs');
+        assertEqual(params.get('fieldValues[32]'), 'High');
+        assertEqual(params.get('fieldValues[33]'), '1');
+        assertEqual(params.get('fieldValues[34]'), '5');
+
+        projectSelect.value = '';
+        projectSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        await flush();
+
+        assertTrue(customFields.hidden, 'Any project should remove the custom field filters');
+        assertEqual(form.querySelectorAll('[data-field-id]').length, 0);
+
+        await submit(form);
+        params = searchParams(searchCalls(fetchMock).at(-1));
+        assertTrue(
+            [...params.keys()].every((key) => !key.startsWith('fieldValues')),
+            'any-project searches must not send custom field filters',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testSearchRestoresCustomFieldFiltersFromUrl() {
+    const {view, fetchMock, restore} = await createView((url) => {
+        if (new URL(url, 'http://localhost').pathname === '/api/projects/7') {
+            return {
+                status: 200,
+                body: {
+                    project: {id: 7, name: 'Alpha'},
+                    fields: [
+                        {id: 31, name: 'Summary', fieldType: 'text', options: [], position: 1},
+                    ],
+                },
+            };
+        }
+        return undefined;
+    }, 'project=7&fieldValues[31]=docs');
+    try {
+        await flush();
+        const params = searchParams(searchCalls(fetchMock).at(-1));
+        assertEqual(params.get('projectId'), '7');
+        assertEqual(params.get('fieldValues[31]'), 'docs');
+        assertEqual(view.querySelector('[data-field-id="31"] input').value, 'docs');
+    } finally {
+        restore();
+    }
+}
+
 export async function testSearchRedirectsToLoginWhenUnauthorized() {
     const {navigateCalls, restore} = await createView((url) => {
         if (url === '/api/projects') {

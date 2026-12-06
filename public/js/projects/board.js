@@ -7,8 +7,6 @@
 import {el} from '../dom.js';
 import {
     clearMessage,
-    createControlField,
-    createField,
     createMessageBox,
     showMessage,
 } from '../forms.js';
@@ -51,48 +49,6 @@ function normalizeState(source, index) {
             ? Number(firstValue(state.position, state.statePosition, state.state_position))
             : index,
     };
-}
-
-function normalizeOptions(options) {
-    if (Array.isArray(options)) {
-        return options
-            .map((option) => asText(firstValue(option?.value, option), ''))
-            .filter((option) => option !== '');
-    }
-    if (typeof options !== 'string' || options.trim() === '') {
-        return [];
-    }
-    try {
-        const parsed = JSON.parse(options);
-        if (Array.isArray(parsed)) {
-            return parsed
-                .map((option) => asText(firstValue(option?.value, option), ''))
-                .filter((option) => option !== '');
-        }
-    } catch {
-        // Fall through to the comma-separated format.
-    }
-    return options.split(/[,\n]/).map((option) => option.trim()).filter((option) => option !== '');
-}
-
-function normalizeField(source, index) {
-    const field = asObject(source);
-    return {
-        id: firstValue(field.id, field.fieldId, field.field_id),
-        name: asText(firstValue(field.name, field.fieldName, field.field_name), `Field ${index + 1}`),
-        type: asText(firstValue(field.fieldType, field.field_type, field.type), 'text').toLowerCase(),
-        options: normalizeOptions(firstValue(field.options, field.optionValues)),
-        position: Number.isFinite(Number(field.position)) ? Number(field.position) : index,
-    };
-}
-
-function boardFields(root, project) {
-    return asArray(firstValue(
-        project.fields,
-        root.fields,
-        root.projectFields,
-        root.project_fields,
-    )).map(normalizeField).sort((left, right) => left.position - right.position);
 }
 
 function normalizeTask(item, columnState) {
@@ -176,7 +132,7 @@ function boardRoot(payload) {
  *
  * @param {*} payload
  * @returns {{
- *   project: {id: *, name: string, fields: Array<*>},
+ *   project: {id: *, name: string},
  *   columns: Array<{state: *, tasks: Array<*>, hasMore: boolean}>
  * }}
  */
@@ -185,7 +141,6 @@ export function normalizeBoardData(payload) {
     const project = asObject(firstValue(root.project, payload?.project));
     const projectName = asText(firstValue(project.name, root.projectName), '');
     const projectId = firstValue(project.id, root.projectId);
-    const fields = boardFields(root, project);
     const donePage = asObject(root.done);
     let columns = asArray(root.columns).map((column, index) => {
         const source = asObject(column);
@@ -266,7 +221,7 @@ export function normalizeBoardData(payload) {
     }
 
     return {
-        project: {id: projectId, name: projectName, fields},
+        project: {id: projectId, name: projectName},
         columns,
     };
 }
@@ -384,54 +339,23 @@ function createColumn(column, onCreateTask) {
 /**
  * Builds the board content area. `loadDonePage(offset)` must return the next
  * board response (or null when the request failed); `onOpenTask(taskId)` is
- * called for card clicks; `onFiltersChange(filters)` receives
- * `{q, fieldValues}` when the filter form is submitted or cleared.
+ * called for card clicks. Filtering lives in the Projects sidebar.
  *
  * @param {{
  *   onOpenTask?: (taskId: *, card: HTMLElement) => void,
  *   loadDonePage?: (offset: number) => Promise<*>,
  *   onCreateTask?: (stateId: *) => Promise<*>|*,
- *   onFiltersChange?: (filters: {q: string, fieldValues: Object<string, string>}) => void,
  * }} [options]
  */
 export function createProjectBoard({
     onOpenTask = () => {},
     loadDonePage = async () => null,
     onCreateTask = async () => {},
-    onFiltersChange = () => {},
 } = {}) {
     const title = el('h1', {className: 'page-title project-board-title', children: 'Project board'});
     const projectName = el('p', {
         className: 'project-board-project-name',
         attributes: {hidden: 'hidden'},
-    });
-    const searchField = createField({label: 'Search', name: 'q', type: 'search'});
-    searchField.input.classList.add('project-board-search-input');
-    searchField.input.setAttribute('placeholder', 'Title or Project ID');
-    const filterFields = el('div', {className: 'project-board-filter-fields'});
-    const clearFiltersButton = el('button', {
-        className: 'button project-board-filter-clear',
-        attributes: {type: 'button'},
-        children: 'Clear',
-    });
-    const applyFiltersButton = el('button', {
-        className: 'button button--primary project-board-filter-submit',
-        attributes: {type: 'submit'},
-        children: 'Filter',
-    });
-    const filterForm = el('form', {
-        className: 'form project-board-filters',
-        attributes: {novalidate: 'novalidate', 'aria-label': 'Board filters'},
-        children: [
-            el('div', {
-                className: 'project-board-filter-grid',
-                children: [searchField.wrapper, filterFields],
-            }),
-            el('div', {
-                className: 'project-board-filter-actions',
-                children: [clearFiltersButton, applyFiltersButton],
-            }),
-        ],
     });
     const message = createMessageBox();
     const columnsElement = el('div', {className: 'project-board-columns'});
@@ -439,15 +363,12 @@ export function createProjectBoard({
         className: 'content project-board-content',
         children: [
             el('div', {className: 'project-board-header', children: [title, projectName]}),
-            filterForm,
             message,
             columnsElement,
         ],
     });
     let doneColumn = null;
     let loadingDone = false;
-    let filterEntries = [];
-    let activeFilters = {q: '', fieldValues: {}};
 
     columnsElement.addEventListener('click', (event) => {
         const target = event.target;
@@ -460,87 +381,6 @@ export function createProjectBoard({
         }
         onOpenTask(card.getAttribute('data-task-id'), card);
     });
-
-    filterForm.addEventListener('submit', (event) => {
-        event.preventDefault();
-        applyFilters(readFilters());
-    });
-    clearFiltersButton.addEventListener('click', () => {
-        searchField.input.value = '';
-        for (const entry of filterEntries) {
-            entry.control.value = '';
-        }
-        applyFilters({q: '', fieldValues: {}});
-    });
-
-    function createFilterControl(field, index, value) {
-        let control;
-        if (field.type === 'select') {
-            control = el('select', {
-                className: 'field-input',
-                children: [
-                    el('option', {attributes: {value: ''}, children: 'Any'}),
-                    ...field.options.map((option) => el('option', {
-                        attributes: {value: option},
-                        children: option,
-                    })),
-                ],
-            });
-        } else if (field.type === 'checkbox') {
-            control = el('select', {
-                className: 'field-input',
-                children: [
-                    el('option', {attributes: {value: ''}, children: 'Any'}),
-                    el('option', {attributes: {value: '1'}, children: 'Checked'}),
-                    el('option', {attributes: {value: '0'}, children: 'Unchecked'}),
-                ],
-            });
-        } else {
-            const type = field.type === 'number' || field.type === 'date' ? field.type : 'search';
-            control = el('input', {className: 'field-input', attributes: {type}});
-        }
-        control.value = value === undefined || value === null ? '' : String(value);
-        const fieldControl = createControlField({
-            label: field.name,
-            name: `fieldFilter-${field.id ?? index}`,
-            control,
-            className: 'field project-board-filter-field',
-        });
-        fieldControl.wrapper.setAttribute('data-field-id', field.id ?? '');
-        return {
-            field,
-            wrapper: fieldControl.wrapper,
-            control: fieldControl.control,
-        };
-    }
-
-    function renderFilterFields(fields) {
-        filterEntries = fields.map((field, index) => createFilterControl(
-            field,
-            index,
-            activeFilters.fieldValues[String(field.id)],
-        ));
-        filterFields.replaceChildren(...filterEntries.map((entry) => entry.wrapper));
-    }
-
-    function readFilters() {
-        const fieldValues = {};
-        for (const entry of filterEntries) {
-            const value = String(entry.control.value ?? '').trim();
-            if (entry.field.id !== undefined && entry.field.id !== null && value !== '') {
-                fieldValues[entry.field.id] = value;
-            }
-        }
-        return {
-            q: searchField.input.value.trim(),
-            fieldValues,
-        };
-    }
-
-    function applyFilters(filters) {
-        activeFilters = {q: filters.q, fieldValues: {...filters.fieldValues}};
-        onFiltersChange(activeFilters);
-    }
 
     function setLoading(text = 'Loading board…') {
         clearMessage(message);
@@ -557,7 +397,6 @@ export function createProjectBoard({
         projectName.textContent = name;
         projectName.hidden = name === '';
         clearMessage(message);
-        renderFilterFields(data.project.fields);
         doneColumn = null;
         columnsElement.replaceChildren();
         if (data.columns.length === 0) {

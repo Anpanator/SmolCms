@@ -59,7 +59,17 @@ function projectSection(title, projects, activeProjectId, className) {
 }
 
 /**
- * @param {{owned?: Array<*>, assigned?: Array<*>, activeProjectId?: number|string|null}} options
+ * @param {{
+ *   owned?: Array<*>,
+ *   assigned?: Array<*>,
+ *   activeProjectId?: number|string|null,
+ *   search?: null|{
+ *     label?: string,
+ *     placeholder?: string,
+ *     value?: string,
+ *     onSubmit?: (query: string) => void,
+ *   },
+ * }} options
  * @returns {{
  *   element: HTMLElement,
  *   setProjects: (owned: Array<*>, assigned: Array<*>) => void,
@@ -70,11 +80,13 @@ export function createProjectsSidebar({
     owned = [],
     assigned = [],
     activeProjectId = null,
+    search = null,
 } = {}) {
     let ownedProjects = Array.isArray(owned) ? owned : [];
     let assignedProjects = Array.isArray(assigned) ? assigned : [];
     let active = activeProjectId;
 
+    const searchForm = search === null ? null : createSearchForm(search);
     const ownedSection = el('div', {className: 'projects-sidebar-owned'});
     const assignedSection = el('div', {className: 'projects-sidebar-assigned'});
     const element = el('aside', {
@@ -97,10 +109,60 @@ export function createProjectsSidebar({
                     }),
                 ],
             }),
+            ...(searchForm === null ? [] : [searchForm]),
             ownedSection,
             assignedSection,
         ],
     });
+
+    function createSearchForm({label = 'Search board', placeholder = 'Title or Project ID', value = '', onSubmit = () => {}} = {}) {
+        const input = el('input', {
+            className: 'field-input projects-sidebar-search-input',
+            attributes: {
+                id: 'projects-sidebar-search',
+                name: 'q',
+                type: 'search',
+                placeholder,
+            },
+        });
+        input.value = value;
+        const form = el('form', {
+            className: 'projects-sidebar-search',
+            attributes: {novalidate: 'novalidate', 'aria-label': 'Board task search'},
+            children: [
+                el('label', {
+                    className: 'field-label',
+                    attributes: {for: input.id},
+                    children: label,
+                }),
+                input,
+                el('div', {
+                    className: 'projects-sidebar-search-actions',
+                    children: [
+                        el('button', {
+                            className: 'button projects-sidebar-search-clear',
+                            attributes: {type: 'button'},
+                            children: 'Clear',
+                        }),
+                        el('button', {
+                            className: 'button button--primary projects-sidebar-search-submit',
+                            attributes: {type: 'submit'},
+                            children: 'Filter',
+                        }),
+                    ],
+                }),
+            ],
+        });
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            onSubmit(input.value.trim());
+        });
+        form.querySelector('.projects-sidebar-search-clear').addEventListener('click', () => {
+            input.value = '';
+            onSubmit('');
+        });
+        return form;
+    }
 
     function render() {
         ownedSection.replaceChildren(

@@ -487,6 +487,13 @@ class TaskControllerTest extends FunctionalTestCase
         $this->createTaskViaApi('Other work', [$secondProjectId], ['priority' => 1]);
         $this->transitionStateBetween(HttpMethod::POST, $firstProjectId, $firstTask['id'], $first['states']['WIP']->getId());
 
+        $createdField = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/' . $firstProjectId . '/fields',
+            ['name' => 'Summary', 'fieldType' => 'text'],
+        ));
+        $summaryFieldId = $createdField['fields'][0]['id'];
+
         $byTitle = $this->searchTasks(['q' => 'login']);
         self::assertSame([$firstTask['id']], array_column($byTitle['tasks'], 'id'));
         self::assertSame(1, $byTitle['total']);
@@ -530,11 +537,31 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame(4, $pageTwo['total']);
         self::assertCount(2, $pageTwo['tasks']);
 
+        $fieldTask = $this->createTaskViaApi('Field target', [$firstProjectId], [
+            'fieldValues' => [$summaryFieldId => 'Needle value'],
+        ]);
+        $byField = $this->searchTasks([
+            'projectId' => (string)$firstProjectId,
+            'fieldValues' => [$summaryFieldId => 'needle'],
+        ]);
+        self::assertSame([$fieldTask['id']], array_column($byField['tasks'], 'id'));
+        self::assertSame(1, $byField['total']);
+        self::assertSame(
+            0,
+            $this->searchTasks([
+                'projectId' => (string)$firstProjectId,
+                'fieldValues' => [$summaryFieldId => 'missing'],
+            ])['total'],
+        );
+
         foreach ([
             ['projectId' => 'abc'],
             ['perPage' => '101'],
             ['priorityMin' => '0'],
             ['createdFrom' => '2026-13-01'],
+            ['fieldValues' => [$summaryFieldId => 'needle']],
+            ['projectId' => (string)$firstProjectId, 'fieldValues' => [999_999 => 'needle']],
+            ['projectId' => (string)$firstProjectId, 'fieldValues' => [$summaryFieldId => ['nested']]],
         ] as $invalidQuery) {
             $invalid = $this->simulateApiRequest(
                 HttpMethod::GET,

@@ -7,6 +7,7 @@ namespace SmolCms\Data\Request\Project;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\ValidatedRequest;
+use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
 use SmolCms\Service\Validation\Attribute\ValidateIntegerString;
 use SmolCms\Service\Validation\Attribute\ValidateRegex;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
@@ -21,6 +22,13 @@ readonly class TaskSearchRequest extends ValidatedRequest
         #[FromQuery]
         #[ValidateIntegerString(min: 1, max: PHP_INT_MAX)]
         public ?string $projectId = null,
+        #[FromQuery]
+        #[OpenApiProperty(
+            description: 'Map of custom field ID to filter value. Requires projectId.',
+            style: 'deepObject',
+            additionalPropertiesType: 'string',
+        )]
+        public ?array $fieldValues = null,
         #[FromQuery]
         #[ValidateStringSize(maxLength: 255, trim: true)]
         public ?string $projectIdValue = null,

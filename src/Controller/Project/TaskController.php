@@ -71,6 +71,7 @@ readonly class TaskController
             'priorityMax' => $request->priorityMax,
             'createdFrom' => $request->createdFrom,
             'createdTo' => $request->createdTo,
+            'fieldValues' => $request->fieldValues,
             'page' => $request->page,
             'perPage' => $request->perPage,
         ]));

@@ -44,14 +44,16 @@ card or a search row opens the same closable task panel on the right for
 editing, state changes, dependencies, project memberships, comments, and
 deletion.
 
-Board filters apply to every column, column counts, and Done pagination. The
-search box (`q`) matches part of a task title or Project ID. Custom field
-filters use `fieldValues[<fieldId>]=<value>` and match the stored value: text
-fields search partially and case-insensitively, number fields compare
-numerically, and date, select, and checkbox fields match exactly. The board
-response includes the project `fields` so the SPA can build the filter controls.
+The board's task search lives in the Projects sidebar. It applies to every
+column, column counts, and Done pagination; the search box (`q`) matches part of
+a task title or Project ID.
 
 Task search filters by exact Project ID, partial title (`q`), state, priority
-range, and creation date. The generated API reference is available at
-`/public/openapi/projects.json`, as described in <<_api_documentation>>; it
-documents `Authorization: Bearer <apiKey>` authentication.
+range, and creation date. Selecting a project loads that project's dynamic
+fields as additional filters; "Any project" removes them. Custom field filters
+use `fieldValues[<fieldId>]=<value>` and match the stored value: text fields
+search partially and case-insensitively, number fields compare numerically, and
+date, select, and checkbox fields match exactly. The generated API reference is
+available at `/public/openapi/projects.json`, as described in
+<<_api_documentation>>; it documents `Authorization: Bearer <apiKey>`
+authentication.

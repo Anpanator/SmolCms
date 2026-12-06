@@ -112,8 +112,27 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
     }
 
-    public function testTaskCommentEndpointsAreDocumented(): void
+    public function testTaskSearchFieldFilterQueryParameterIsDocumented(): void
     {
+        $spec = $this->generator->generate();
+        $parameters = $spec['paths']['/api/projects/tasks/search']['get']['parameters'];
+        $byName = array_column($parameters, null, 'name');
+
+        self::assertSame('query', $byName['fieldValues']['in']);
+        self::assertSame('deepObject', $byName['fieldValues']['style']);
+        self::assertTrue($byName['fieldValues']['explode']);
+        self::assertSame(
+            [
+                'type' => 'object',
+                'additionalProperties' => ['type' => 'string'],
+                'nullable' => true,
+                'description' => 'Map of custom field ID to filter value. Requires projectId.',
+            ],
+            $byName['fieldValues']['schema'],
+        );
+    }
+
+    public function testTaskCommentEndpointsAreDocumented(): void    {
         $spec = $this->generator->generate();
         $collection = $spec['paths']['/api/projects/tasks/{taskId}/comments'];
         self::assertSame('taskGetCommentsAction', $collection['get']['operationId']);

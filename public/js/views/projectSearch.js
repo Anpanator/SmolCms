@@ -15,7 +15,10 @@ import {
 import {createPagination} from '../pagination.js';
 import {parsePositiveInteger} from '../paginatedTable.js';
 import {
+    fieldOptionsOf,
+    fieldTypeOf,
     handleApiError,
+    normalizeProjectDetail,
     normalizeProjectList,
     normalizeTask,
     parseEntityId,
@@ -52,6 +55,7 @@ export function createProjectSearchView({
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const initialPage = parsePositiveInteger(params.get('page'), 1);
     const initialProjectId = parseEntityId(params.get('project') ?? params.get('projectId'));
+    const initialFieldValues = readFieldValuesFromParams(params);
     const sidebar = createProjectsSidebar({owned: [], assigned: [], activeProjectId: null});
 
     const projectSelect = el('select', {
@@ -60,6 +64,15 @@ export function createProjectSearchView({
         children: el('option', {attributes: {value: ''}, children: 'Any project'}),
     });
     const projectField = createControlField({label: 'Project', name: 'projectId', control: projectSelect});
+    const customFieldsGrid = el('div', {className: 'project-search-custom-fields-grid'});
+    const customFieldsFieldset = el('fieldset', {
+        className: 'project-search-custom-fields',
+        attributes: {hidden: 'hidden'},
+        children: [
+            el('legend', {className: 'project-search-custom-fields-title', children: 'Project fields'}),
+            customFieldsGrid,
+        ],
+    });
     const projectIdValueField = createField({
         label: 'Project ID',
         name: 'projectIdValue',
@@ -114,6 +127,7 @@ export function createProjectSearchView({
                     createdToField.wrapper,
                 ],
             }),
+            customFieldsFieldset,
             el('div', {
                 className: 'project-search-actions',
                 children: [resetButton, searchButton],
@@ -214,6 +228,8 @@ export function createProjectSearchView({
 
     let currentFilters = null;
     let requestId = 0;
+    let customFieldEntries = [];
+    let customFieldsRequestId = 0;
 
     filterForm.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -223,6 +239,9 @@ export function createProjectSearchView({
         }
         currentFilters = filters;
         runSearch(1);
+    });
+    projectSelect.addEventListener('change', () => {
+        void loadCustomFields(parseEntityId(projectSelect.value));
     });
     resetButton.addEventListener('click', resetSearch);
 
@@ -235,6 +254,10 @@ export function createProjectSearchView({
             const {owned, assigned} = normalizeProjectList(data);
             sidebar.setProjects(owned, assigned);
             populateProjectOptions([...owned, ...assigned], initialProjectId);
+            const selectedProjectId = parseEntityId(projectSelect.value);
+            if (selectedProjectId !== null) {
+                await loadCustomFields(selectedProjectId, initialFieldValues);
+            }
             if (hasInitialFilters()) {
                 const filters = readFilters();
                 if (filters !== null) {
@@ -268,8 +291,105 @@ export function createProjectSearchView({
     }
 
     function hasInitialFilters() {
-        return initialProjectId !== null
-            || FILTER_KEYS.some((key) => (params.get(key) ?? '').trim() !== '');
+        return parseEntityId(projectSelect.value) !== null
+            || FILTER_KEYS.some((key) => (params.get(key) ?? '').trim() !== '')
+            || Object.keys(initialFieldValues).length > 0;
+    }
+
+    async function loadCustomFields(projectId, values = {}) {
+        const request = ++customFieldsRequestId;
+        clearCustomFields();
+        if (projectId === null) {
+            return;
+        }
+        customFieldsFieldset.hidden = false;
+        customFieldsGrid.replaceChildren(el('p', {
+            className: 'project-search-custom-fields-status',
+            children: 'Loading project fields…',
+        }));
+        try {
+            const data = await get(projectApiPath(RoutePath.API_PROJECT, {projectId}));
+            if (request !== customFieldsRequestId) {
+                return;
+            }
+            renderCustomFields(normalizeProjectDetail(data).fields, values);
+        } catch (error) {
+            if (request !== customFieldsRequestId) {
+                return;
+            }
+            clearCustomFields();
+            handleApiError(error, searchMessage, navigate);
+        }
+    }
+
+    function renderCustomFields(fields, values) {
+        customFieldEntries = fields.map((field, index) => createCustomFieldFilter(
+            field,
+            index,
+            values?.[String(field.id)],
+        ));
+        customFieldsGrid.replaceChildren(...customFieldEntries.map((entry) => entry.wrapper));
+        customFieldsFieldset.hidden = customFieldEntries.length === 0;
+    }
+
+    function createCustomFieldFilter(field, index, value) {
+        const fieldType = fieldTypeOf(field);
+        let control;
+        if (fieldType === 'select') {
+            control = el('select', {
+                className: 'field-input',
+                children: [
+                    el('option', {attributes: {value: ''}, children: 'Any'}),
+                    ...fieldOptionsOf(field).map((option) => el('option', {
+                        attributes: {value: option},
+                        children: option,
+                    })),
+                ],
+            });
+        } else if (fieldType === 'checkbox') {
+            control = el('select', {
+                className: 'field-input',
+                children: [
+                    el('option', {attributes: {value: ''}, children: 'Any'}),
+                    el('option', {attributes: {value: '1'}, children: 'Checked'}),
+                    el('option', {attributes: {value: '0'}, children: 'Unchecked'}),
+                ],
+            });
+        } else {
+            const type = fieldType === 'number' || fieldType === 'date' ? fieldType : 'search';
+            control = el('input', {className: 'field-input', attributes: {type}});
+        }
+        control.value = value === undefined || value === null ? '' : String(value);
+        const name = `fieldFilter-${field.id ?? index}`;
+        const fieldControl = createControlField({
+            label: String(field.name ?? `Field ${index + 1}`),
+            name,
+            control,
+            className: 'field project-search-custom-field',
+        });
+        fieldControl.wrapper.setAttribute('data-field-id', field.id ?? '');
+        return {
+            fieldId: field.id,
+            wrapper: fieldControl.wrapper,
+            control: fieldControl.control,
+        };
+    }
+
+    function clearCustomFields() {
+        customFieldEntries = [];
+        customFieldsGrid.replaceChildren();
+        customFieldsFieldset.hidden = true;
+    }
+
+    function readCustomFieldValues() {
+        const fieldValues = {};
+        for (const entry of customFieldEntries) {
+            const value = String(entry.control.value ?? '').trim();
+            if (entry.fieldId !== undefined && entry.fieldId !== null && value !== '') {
+                fieldValues[entry.fieldId] = value;
+            }
+        }
+        return fieldValues;
     }
 
     function readFilters() {
@@ -282,6 +402,7 @@ export function createProjectSearchView({
             priorityMax: priorityMaxField.input.value.trim(),
             createdFrom: createdFromField.input.value.trim(),
             createdTo: createdToField.input.value.trim(),
+            fieldValues: readCustomFieldValues(),
         };
         if (filters.priorityMin !== '' && filters.priorityMax !== ''
             && Number(filters.priorityMin) > Number(filters.priorityMax)) {
@@ -319,6 +440,9 @@ export function createProjectSearchView({
         }
         if (filters.createdTo !== '') {
             queryParams.set('createdTo', filters.createdTo);
+        }
+        for (const [fieldId, value] of Object.entries(filters.fieldValues)) {
+            queryParams.set(`fieldValues[${fieldId}]`, value);
         }
         const path = projectApiPath(RoutePath.API_PROJECT_TASK_SEARCH);
         return `${path}?${queryParams.toString()}`;
@@ -435,6 +559,8 @@ export function createProjectSearchView({
 
     function resetSearch() {
         projectSelect.value = '';
+        customFieldsRequestId++;
+        clearCustomFields();
         for (const field of [
             projectIdValueField,
             titleField,
@@ -454,6 +580,17 @@ export function createProjectSearchView({
         searchButton.disabled = false;
         closePanel();
     }
+}
+
+function readFieldValuesFromParams(params) {
+    const fieldValues = {};
+    for (const [key, value] of params) {
+        const match = /^fieldValues\[(\d+)\]$/.exec(key);
+        if (match !== null && value.trim() !== '') {
+            fieldValues[match[1]] = value;
+        }
+    }
+    return fieldValues;
 }
 
 function createStatusRow(text) {

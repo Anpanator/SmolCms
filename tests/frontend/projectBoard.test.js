@@ -44,19 +44,6 @@ function boardResponse({done = doneTasks(201, 10), doneHasMore = true} = {}) {
     };
 }
 
-const BOARD_FIELDS = [
-    {id: 21, name: 'Summary', fieldType: 'text', options: [], required: false, position: 1},
-    {id: 22, name: 'Severity', fieldType: 'select', options: ['High', 'Low'], required: false, position: 2},
-    {id: 23, name: 'Approved', fieldType: 'checkbox', options: [], required: false, position: 3},
-    {id: 24, name: 'Estimate', fieldType: 'number', options: [], required: false, position: 4},
-];
-
-function boardResponseWithFields() {
-    const response = boardResponse();
-    response.project.fields = BOARD_FIELDS;
-    return response;
-}
-
 function taskDetail() {
     return {
         task: {
@@ -186,58 +173,36 @@ export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
     }
 }
 
-export async function testBoardFiltersBySearchTextAndCustomFields() {
+export async function testBoardSearchLivesInSidebar() {
     const {view, fetchMock, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects') {
             return projectListResponse();
         }
         if (path === '/api/projects/1/board') {
-            return {status: 200, body: boardResponseWithFields()};
+            return {status: 200, body: boardResponse()};
         }
         return {status: 204};
     });
     try {
-        const filterForm = view.querySelector('.project-board-filters');
-        assertTrue(filterForm !== null, 'the board should render a filter form');
-        const search = filterForm.querySelector('.project-board-search-input');
-        assertTrue(search !== null, 'the filter form should have a text search input');
-        assertTrue(filterForm.querySelector('[data-field-id="21"] input') !== null);
-        assertTrue(filterForm.querySelector('[data-field-id="24"] input[type="number"]') !== null);
         assertEqual(
-            [...filterForm.querySelectorAll('[data-field-id="22"] select option')]
-                .map((option) => option.textContent)
-                .join('|'),
-            'Any|High|Low',
+            view.querySelector('.project-board-filters'),
+            null,
+            'the board content should not render its own filter form',
         );
-        assertEqual(
-            [...filterForm.querySelectorAll('[data-field-id="23"] select option')]
-                .map((option) => option.textContent)
-                .join('|'),
-            'Any|Checked|Unchecked',
-        );
+        const filterForm = view.querySelector('.projects-sidebar-search');
+        assertTrue(filterForm !== null, 'the sidebar should render the board task search');
+        const search = filterForm.querySelector('.projects-sidebar-search-input');
+        assertEqual(search.getAttribute('placeholder'), 'Title or Project ID');
 
         search.value = 'ALP';
-        filterForm.querySelector('[data-field-id="21"] input').value = 'docs';
-        filterForm.querySelector('[data-field-id="22"] select').value = 'High';
-        filterForm.querySelector('[data-field-id="23"] select').value = '1';
-        filterForm.querySelector('[data-field-id="24"] input').value = '5';
         await submitForm(filterForm);
 
         let calls = boardCalls(fetchMock);
-        assertEqual(calls.length, 2, 'submitting filters should reload the board once');
+        assertEqual(calls.length, 2, 'submitting the sidebar search should reload the board once');
         let parsed = new URL(calls[1].url, 'http://localhost');
-        assertEqual(parsed.searchParams.get('doneOffset'), '0', 'filtering should restart done pagination');
+        assertEqual(parsed.searchParams.get('doneOffset'), '0', 'searching should restart done pagination');
         assertEqual(parsed.searchParams.get('q'), 'ALP');
-        assertEqual(parsed.searchParams.get('fieldValues[21]'), 'docs');
-        assertEqual(parsed.searchParams.get('fieldValues[22]'), 'High');
-        assertEqual(parsed.searchParams.get('fieldValues[23]'), '1');
-        assertEqual(parsed.searchParams.get('fieldValues[24]'), '5');
-        assertEqual(
-            filterForm.querySelector('[data-field-id="22"] select').value,
-            'High',
-            'filters should survive the board re-render',
-        );
 
         view.querySelector('.project-board-show-more').click();
         await settle();
@@ -246,19 +211,17 @@ export async function testBoardFiltersBySearchTextAndCustomFields() {
         assertEqual(calls.length, 3, 'showing more should request another done page');
         parsed = new URL(calls[2].url, 'http://localhost');
         assertEqual(parsed.searchParams.get('doneOffset'), '10');
-        assertEqual(parsed.searchParams.get('q'), 'ALP', 'done pages should keep the applied search');
-        assertEqual(parsed.searchParams.get('fieldValues[22]'), 'High');
+        assertEqual(parsed.searchParams.get('q'), 'ALP', 'done pages should keep the sidebar search');
 
-        view.querySelector('.project-board-filter-clear').click();
+        view.querySelector('.projects-sidebar-search-clear').click();
         await settle();
 
         calls = boardCalls(fetchMock);
-        assertEqual(calls.length, 4, 'clearing filters should reload the board');
+        assertEqual(calls.length, 4, 'clearing the sidebar search should reload the board');
         parsed = new URL(calls[3].url, 'http://localhost');
         assertEqual(parsed.searchParams.get('doneOffset'), '0');
         assertEqual(parsed.searchParams.get('q'), null);
-        assertEqual(parsed.searchParams.get('fieldValues[21]'), null);
-        assertEqual(filterForm.querySelector('.project-board-search-input').value, '');
+        assertEqual(filterForm.querySelector('.projects-sidebar-search-input').value, '');
     } finally {
         restore();
     }
@@ -547,8 +510,26 @@ export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
     );
     assertTrue(findRule(rules, '.projects-sidebar-item--active') !== undefined, 'the active sidebar item should be styled');
     assertTrue(findRule(rules, '.project-task-panel') !== undefined, 'the task panel should be styled');
-    assertTrue(findRule(rules, '.project-board-filter-grid') !== undefined, 'board filters should be laid out');
-    assertTrue(findRule(rules, '.project-board-filter-fields') !== undefined, 'custom field filters should be laid out');
+    assertTrue(
+        findRule(rules, '.projects-sidebar-search') !== undefined,
+        'the board task search should be laid out in the sidebar',
+    );
+    assertTrue(
+        findRule(rules, '.project-task-fields-table') !== undefined,
+        'task fields should be laid out as a compact table',
+    );
+    assertTrue(
+        findRule(rules, '.project-task-description', 'resize:none') !== undefined,
+        'the task description should not be resizable',
+    );
+    assertTrue(
+        findRule(rules, '.project-task-description', 'overflow-y:hidden') !== undefined,
+        'the task description should hide its scrollbar while it grows with content',
+    );
+    assertTrue(
+        findRule(rules, '.project-search-custom-fields[hidden]', 'display:none') !== undefined,
+        'custom field filters should disappear when any project is selected',
+    );
 }
 
 function findMainStylesheet() {
