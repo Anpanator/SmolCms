@@ -11,7 +11,6 @@ use SmolCms\Controller\Project\OpenApiFixtureController;
 use SmolCms\Data\Business\Route;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\ProjectStateKind;
-use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\OpenApi\ProjectOpenApiGenerator;
 use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -130,41 +129,32 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         }
     }
 
-    public function testSecuritySchemesAllowSessionCookieOrBearerToken(): void
+    public function testSecuritySchemesTargetBearerTokens(): void
     {
         $spec = $this->generator->generate();
 
         self::assertSame(
             [
-                ['sessionCookie' => []],
                 ['bearerAuth' => []],
             ],
             $spec['security'],
         );
-        self::assertSame(
-            [
-                'type' => 'apiKey',
-                'in' => 'cookie',
-                'name' => SessionService::SESSION_NAME,
-                'description' => 'Browser session cookie created by `POST /login`. '
-                    . 'Same-origin requests use it automatically; unsafe requests also need '
-                    . 'the `X-CSRF-Token` returned by `GET /api/session`.',
-            ],
-            $spec['components']['securitySchemes']['sessionCookie'],
-        );
+        self::assertArrayNotHasKey('sessionCookie', $spec['components']['securitySchemes']);
         self::assertSame(
             [
                 'type' => 'http',
                 'scheme' => 'bearer',
-                'bearerFormat' => 'SmolCms API key',
-                'description' => 'Personal API key returned once by `POST /api/profile/api-key`. '
-                    . 'Send it as `Authorization: Bearer <apiKey>`. API-key requests need no '
-                    . 'browser session and are exempt from CSRF checks.',
+                'bearerFormat' => 'API key',
+                'description' => '`Authorization: Bearer <apiKey>`',
             ],
             $spec['components']['securitySchemes']['bearerAuth'],
         );
-        self::assertStringContainsString('## Authentication', $spec['info']['description']);
-        self::assertStringContainsString('Authorization: Bearer <apiKey>', $spec['info']['description']);
+        self::assertSame(
+            "JSON API for projects, tasks, project members, states, fields, dependencies, and boards.\n\n"
+            . "## Authentication\n\n"
+            . '`Authorization: Bearer <apiKey>`',
+            $spec['info']['description'],
+        );
     }
 
     public function testRequestSchemaInfersTypesAndValidationAttributes(): void

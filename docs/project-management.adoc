@@ -37,4 +37,4 @@ editing, state changes, dependencies, project memberships, and deletion.
 Search filters by exact Project ID, partial title (`q`), state, priority range,
 and creation date. The generated API reference is available at
 `/public/openapi/projects.json`, as described in <<_api_documentation>>; it
-documents both session-cookie and Bearer API-key authentication.
+documents `Authorization: Bearer <apiKey>` authentication.
