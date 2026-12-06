@@ -1,1 +1,479 @@
 /* Landing, edit, and search styles for the Projects area. */
+
+.page.projects-page {
+    max-width: var(--max-width);
+    margin: 0 auto;
+    padding: var(--space-4);
+}
+
+.projects-workspace {
+    display: grid;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+    min-width: 0;
+}
+
+.projects-sidebar-slot,
+.projects-main {
+    min-width: 0;
+}
+
+.projects-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.projects-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.page .projects-page-title {
+    margin: 0;
+    text-align: left;
+}
+
+.projects-area-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+}
+
+.projects-area-link {
+    font-weight: 600;
+}
+
+.projects-status,
+.projects-empty {
+    margin: 0;
+    color: var(--color-muted);
+}
+
+.projects-status {
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.projects-groups,
+.projects-list-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.projects-section-title {
+    margin: 0 0 var(--space-3);
+    font-size: 1.25rem;
+}
+
+.projects-group {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.projects-card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: var(--space-3);
+    list-style: none;
+}
+
+.projects-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.projects-card-title {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: 1.1rem;
+}
+
+.projects-card-name {
+    color: var(--color-text);
+}
+
+.projects-card-name:hover,
+.projects-card-name:focus-visible {
+    color: var(--color-accent-strong);
+}
+
+.projects-card-meta {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+.projects-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: auto;
+    font-size: 0.9rem;
+}
+
+.projects-create-panel {
+    margin-top: var(--space-2);
+}
+
+.projects-create-form {
+    gap: var(--space-3);
+}
+
+/* ------------------------------------------------------------------ */
+/* Edit page                                                           */
+/* ------------------------------------------------------------------ */
+
+.project-edit-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.project-edit-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.project-edit-section .form {
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.project-edit-note {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.9rem;
+}
+
+.project-edit-subtitle {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.project-identity-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+}
+
+.project-readonly-field .field-input {
+    background: var(--color-surface-alt);
+    color: var(--color-muted);
+}
+
+.project-members-list,
+.project-states-list,
+.project-fields-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    list-style: none;
+}
+
+.project-member {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2);
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.project-member-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.project-member-id {
+    color: var(--color-muted);
+    font-size: 0.85rem;
+}
+
+.project-member .button {
+    margin-left: auto;
+    flex: 0 0 auto;
+    padding: var(--space-1) var(--space-3);
+    font-size: 0.85rem;
+}
+
+.project-state-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2);
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.project-state-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.project-state-name {
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.project-state-kind {
+    padding: 0 var(--space-2);
+    border-radius: var(--radius);
+    background: var(--color-surface-alt);
+    color: var(--color-muted);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+}
+
+.project-state-mandatory {
+    color: var(--color-muted);
+    font-size: 0.8rem;
+    font-style: italic;
+}
+
+.project-state-actions {
+    display: grid;
+    grid-template-columns: auto minmax(8rem, 1fr) auto;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.project-state-replacement-label {
+    color: var(--color-muted);
+    font-size: 0.85rem;
+}
+
+.project-state-actions .button {
+    padding: var(--space-1) var(--space-3);
+    font-size: 0.85rem;
+}
+
+.project-field-create-grid {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1fr) minmax(8rem, 0.6fr) minmax(10rem, 1fr) auto;
+    align-items: end;
+    gap: var(--space-3);
+}
+
+.project-checkbox-field {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-2);
+    font-size: 0.9rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.project-checkbox-input {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-accent);
+}
+
+.project-field-row {
+    min-width: 0;
+    padding: var(--space-2);
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.project-field-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.project-field-grid {
+    display: grid;
+    grid-template-columns: minmax(9rem, 1fr) minmax(7rem, 0.5fr) minmax(10rem, 1fr) auto;
+    align-items: end;
+    gap: var(--space-2);
+}
+
+.project-field-label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    color: var(--color-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.project-field-grid .project-checkbox-field {
+    padding-bottom: var(--space-2);
+}
+
+.project-field-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
+.project-field-actions .button {
+    padding: var(--space-1) var(--space-3);
+    font-size: 0.85rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* Task search                                                         */
+/* ------------------------------------------------------------------ */
+
+.project-search-filters {
+    gap: var(--space-3);
+}
+
+.project-search-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: var(--space-3);
+}
+
+.project-search-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.project-search-actions .button {
+    align-self: auto;
+}
+
+.project-search-reset {
+    border-color: var(--color-border);
+    background: var(--color-surface-alt);
+    color: var(--color-text);
+}
+
+.project-search-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+    min-width: 0;
+}
+
+.project-search-workspace--with-panel {
+    grid-template-columns: minmax(0, 2fr) minmax(18rem, 1fr);
+}
+
+.project-search-results-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.project-search-panel-slot {
+    min-width: 0;
+}
+
+.project-search-table {
+    font-size: 0.9rem;
+}
+
+.project-search-table th {
+    white-space: nowrap;
+}
+
+.project-search-row {
+    cursor: pointer;
+}
+
+.project-search-row:hover,
+.project-search-row:focus-visible {
+    background: var(--color-surface-alt);
+    outline: none;
+}
+
+.project-search-row:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+}
+
+.project-search-title-cell {
+    min-width: 8rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.project-search-description-cell {
+    min-width: 12rem;
+    max-width: 28rem;
+    overflow-wrap: anywhere;
+}
+
+.project-search-priority-cell,
+.project-search-created-cell {
+    white-space: nowrap;
+}
+
+.project-search-project-ids-cell,
+.project-search-states-cell {
+    overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ */
+/* Small screens                                                       */
+/* ------------------------------------------------------------------ */
+
+@media (max-width: 48rem) {
+    .projects-workspace,
+    .project-search-workspace--with-panel,
+    .project-identity-grid,
+    .project-state-actions,
+    .project-field-create-grid,
+    .project-field-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .project-state-replacement-label {
+        padding-top: var(--space-1);
+    }
+
+    .project-member {
+        flex-wrap: wrap;
+    }
+
+    .project-member .button {
+        margin-left: 0;
+    }
+}
