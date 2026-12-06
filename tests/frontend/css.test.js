@@ -249,6 +249,21 @@ export function testFocusedLayoutDoesNotShowAnOutline(fixture) {
     }
 }
 
+export function testFocusedViewContainerDoesNotShowAnOutline(fixture) {
+    const container = document.createElement('main');
+    container.className = 'view-container';
+    container.tabIndex = -1;
+    fixture.append(container);
+
+    try {
+        container.focus();
+        assertEqual(document.activeElement, container, 'the router should focus the view container');
+        assertEqual(getComputedStyle(container).outlineStyle, 'none', 'the main view should not show an outline');
+    } finally {
+        container.remove();
+    }
+}
+
 export function testHomeGridStartsAtTopNextToSidebarColumn() {
     const fixture = document.getElementById('test-fixture');
     const layout = document.createElement('div');

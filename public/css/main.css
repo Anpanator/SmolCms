@@ -210,6 +210,12 @@ h3 {
     margin: 0 auto;
 }
 
+/* The router focuses this non-interactive container after navigation (and
+   browsers restore that focus on reload); no focus ring is needed. */
+.view-container:focus {
+    outline: none;
+}
+
 .view-container:has(> .home-layout),
 .view-container:has(> .image-layout),
 .view-container:has(> .tagme-layout) {
