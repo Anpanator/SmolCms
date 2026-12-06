@@ -20,6 +20,9 @@ class CliCommandHandlerTest extends SimpleTestCase
     #[Stub(CliCommandExecutor::class)]
     private CliCommandExecutor|MockObject $generateJsIntegrityExecutor;
 
+    #[Stub(CliCommandExecutor::class)]
+    private CliCommandExecutor|MockObject $generateOpenApiExecutor;
+
     #[Mock(CliCommandExecutor::class)]
     private CliCommandExecutor|MockObject $migrationsExecutor;
 
@@ -50,6 +53,12 @@ class CliCommandHandlerTest extends SimpleTestCase
         $this->generateJsIntegrityExecutor
             ->method('helptext')
             ->willReturn('Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.');
+        $this->generateOpenApiExecutor
+            ->method('handles')
+            ->willReturn(CliCommandFlag::GENERATE_OPENAPI);
+        $this->generateOpenApiExecutor
+            ->method('helptext')
+            ->willReturn('Regenerate public/openapi/projects.json from the project route table and request classes.');
         $this->migrationsExecutor
             ->method('handles')
             ->willReturn(CliCommandFlag::MIGRATIONS);
@@ -66,6 +75,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             $this->contextService,
             $this->generateMigrationExecutor,
             $this->generateJsIntegrityExecutor,
+            $this->generateOpenApiExecutor,
             $this->migrationsExecutor,
             $this->resetDbExecutor,
         );
@@ -96,6 +106,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             "Available commands:\n"
             . "  --generate-migration  Generate a new migration file.\n"
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
+            . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
             . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
@@ -145,6 +156,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             "Available commands:\n"
             . "  --generate-migration  Generate a new migration file.\n"
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
+            . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
             . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
@@ -235,6 +247,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             "Available commands:\n"
             . "  --generate-migration  Generate a new migration file.\n"
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
+            . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
             . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
@@ -274,6 +287,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             $this->contextService,
             $this->generateMigrationExecutor,
             $this->generateJsIntegrityExecutor,
+            $this->generateOpenApiExecutor,
             $this->migrationsExecutor,
             $this->resetDbExecutor,
         );
@@ -337,6 +351,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             "Available commands:\n"
             . "  --generate-migration  Generate a new migration file.\n"
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
+            . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
             . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
@@ -363,6 +378,37 @@ class CliCommandHandlerTest extends SimpleTestCase
 
         $this->expectOutputString('');
         $this->handler->runCommand();
+    }
+
+    public function testRunCommand_generateOpenApiFlag_callsExecutor(): void
+    {
+        $GLOBALS['argv'] = ['script.php', '--generate-openapi'];
+
+        $this->migrationsExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $this->resetDbExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $this->generateMigrationExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+
+        $called = false;
+        $this->generateOpenApiExecutor
+            ->method('execute')
+            ->willReturnCallback(function (array $arguments, bool $noconfirm) use (&$called): void {
+                $called = true;
+                self::assertSame([], $arguments);
+                self::assertFalse($noconfirm);
+            });
+
+        $this->expectOutputString('');
+        $this->handler->runCommand();
+        self::assertTrue($called);
     }
 
     public function testRunCommand_noconfirmWithInitDb_passesTrue(): void

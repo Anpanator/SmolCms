@@ -40,6 +40,12 @@ does so during its build.
 attributes. Run it after changing a limit such as a `ValidateStringSize`; a
 test fails while the module is out of date.
 
+| `--generate-openapi`
+| Regenerates `public/openapi/projects.json` from the project controller routes
+and request DTOs. Only handlers in `SmolCms\Controller\Project` are included.
+Run it after changing those controllers or their request classes; the Docker
+image does so during its build, and the file is served statically.
+
 | `--backup [<file>]`
 | Writes a consistent SQLite snapshot with `VACUUM INTO`. The default path is
 next to the database with a timestamp.

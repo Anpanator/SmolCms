@@ -64,6 +64,13 @@ currently this covers `POST /upload-image`. The upload endpoint also answers
 `OPTIONS` preflight requests so cross-origin browser clients can upload with an
 API key.
 
+The project management endpoints have a generated OpenAPI 3.0 document at
+`/public/openapi/projects.json`. It is derived from the
+`SmolCms\Controller\Project` routes and their request DTOs, contains only those
+endpoints, and is regenerated during the image build by
+`php src/app.php --generate-openapi` (run it locally after changing the project
+controllers or request classes). The generated file is not tracked.
+
 == Security and operations
 
 Session-authenticated unsafe requests rely on the browser's

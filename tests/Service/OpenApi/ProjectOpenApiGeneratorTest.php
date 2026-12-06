@@ -1,0 +1,301 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Service\OpenApi;
+
+require_once __DIR__ . '/Fixture/OpenApiFixtureController.php';
+
+use SmolCms\Config\RoutingConfiguration;
+use SmolCms\Controller\Project\OpenApiFixtureController;
+use SmolCms\Data\Business\Route;
+use SmolCms\Data\Constant\HttpMethod;
+use SmolCms\Data\Constant\ProjectStateKind;
+use SmolCms\Service\OpenApi\ProjectOpenApiGenerator;
+use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
+use SmolCms\TestUtils\SimpleTestCase;
+
+class ProjectOpenApiGeneratorTest extends SimpleTestCase
+{
+    private const string PROJECT_CONTROLLER_NAMESPACE = 'SmolCms\\Controller\\Project\\';
+
+    private RoutingConfiguration $routingConfiguration;
+    private ProjectOpenApiGenerator $generator;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->routingConfiguration = new RoutingConfiguration();
+        $this->generator = new ProjectOpenApiGenerator($this->routingConfiguration);
+    }
+
+    public function testDocumentContainsExactlyTheProjectRoutes(): void
+    {
+        $spec = $this->generator->generate();
+
+        self::assertSame('3.0.3', $spec['openapi']);
+        self::assertSame('SmolCms Project Management API', $spec['info']['title']);
+        self::assertSame('1.0.0', $spec['info']['version']);
+        self::assertSame([['url' => '/']], $spec['servers']);
+
+        $expected = $this->expectedProjectRoutes();
+        self::assertNotEmpty($expected);
+        self::assertCount(count($expected), $spec['paths']);
+        foreach ($expected as $path => $methods) {
+            self::assertArrayHasKey($path, $spec['paths']);
+            foreach (array_keys($methods) as $method) {
+                self::assertArrayHasKey(strtolower($method), $spec['paths'][$path]);
+            }
+        }
+
+        self::assertArrayNotHasKey('/upload-image', $spec['paths']);
+        self::assertArrayNotHasKey('/api/images', $spec['paths']);
+        self::assertArrayNotHasKey('/login', $spec['paths']);
+        foreach (array_keys($spec['paths']) as $path) {
+            self::assertStringStartsWith('/api/projects', $path);
+        }
+    }
+
+    public function testPathParametersAreRequiredStrings(): void
+    {
+        $spec = $this->generator->generate();
+        foreach ($this->expectedProjectRoutes() as $path => $methods) {
+            preg_match_all('/\{([^}]+)}/', $path, $matches);
+            foreach (array_keys($methods) as $method) {
+                $operation = $spec['paths'][$path][strtolower($method)];
+                $pathParameters = array_values(array_filter(
+                    $operation['parameters'] ?? [],
+                    static fn(array $parameter): bool => $parameter['in'] === 'path',
+                ));
+                self::assertCount(count($matches[1]), $pathParameters);
+                foreach ($matches[1] as $name) {
+                    $parameter = array_values(array_filter(
+                        $pathParameters,
+                        static fn(array $candidate): bool => $candidate['name'] === $name,
+                    ));
+                    self::assertCount(1, $parameter);
+                    self::assertTrue($parameter[0]['required']);
+                    self::assertSame(['type' => 'string'], $parameter[0]['schema']);
+                }
+            }
+        }
+    }
+
+    public function testOperationsUseControllerNamesForIdsTagsAndSummaries(): void
+    {
+        $spec = $this->generator->generate();
+
+        $board = $spec['paths']['/api/projects/{projectId}/board']['get'];
+        self::assertSame('projectGetBoardAction', $board['operationId']);
+        self::assertSame(['Projects'], $board['tags']);
+        self::assertSame('Get board', $board['summary']);
+
+        $task = $spec['paths']['/api/projects/tasks/{taskId}']['get'];
+        self::assertSame('taskGetAction', $task['operationId']);
+        self::assertSame(['Tasks'], $task['tags']);
+        self::assertSame('Get', $task['summary']);
+
+        self::assertSame(
+            ['name' => 'Projects', 'description' => 'Projects, members, states, fields, and boards.'],
+            $spec['tags'][0],
+        );
+        self::assertSame(
+            ['name' => 'Tasks', 'description' => 'Tasks, project membership, dependencies, and state transitions.'],
+            $spec['tags'][1],
+        );
+    }
+
+    public function testResponsesCoverSuccessAndErrorCases(): void
+    {
+        $spec = $this->generator->generate();
+
+        $list = $spec['paths']['/api/projects']['get'];
+        self::assertSame('Success', $list['responses']['200']['description']);
+        self::assertSame('array', $list['responses']['200']['content']['application/json']['schema']['type']);
+
+        $create = $spec['paths']['/api/projects']['post'];
+        self::assertSame('Created', $create['responses']['201']['description']);
+
+        $delete = $spec['paths']['/api/projects/tasks/{taskId}']['delete'];
+        self::assertSame(['description' => 'No content'], $delete['responses']['204']);
+        self::assertArrayNotHasKey('200', $delete['responses']);
+
+        foreach ($spec['paths'] as $operations) {
+            foreach ($operations as $operation) {
+                foreach (['400', '401', '403', '404', '409'] as $status) {
+                    self::assertArrayHasKey($status, $operation['responses']);
+                }
+            }
+        }
+    }
+
+    public function testSecuritySchemesAllowSessionCookieOrBearerToken(): void
+    {
+        $spec = $this->generator->generate();
+
+        self::assertSame(
+            [
+                ['sessionCookie' => []],
+                ['bearerAuth' => []],
+            ],
+            $spec['security'],
+        );
+        self::assertSame(
+            [
+                'type' => 'apiKey',
+                'in' => 'cookie',
+                'name' => 'PHPSESSID',
+            ],
+            $spec['components']['securitySchemes']['sessionCookie'],
+        );
+        self::assertSame(
+            [
+                'type' => 'http',
+                'scheme' => 'bearer',
+            ],
+            $spec['components']['securitySchemes']['bearerAuth'],
+        );
+    }
+
+    public function testRequestSchemaInfersTypesAndValidationAttributes(): void
+    {
+        $schema = $this->generator->schemaForRequestClass(OpenApiFixtureRequest::class);
+
+        self::assertSame('object', $schema['type']);
+        self::assertSame(['title', 'priority'], $schema['required']);
+        self::assertArrayNotHasKey('rawRequest', $schema['properties']);
+        self::assertArrayNotHasKey('files', $schema['properties']);
+        self::assertArrayNotHasKey('search', $schema['properties']);
+
+        self::assertSame(
+            [
+                'type' => 'string',
+                'minLength' => 1,
+                'maxLength' => 120,
+                'description' => 'Task title',
+            ],
+            $schema['properties']['title'],
+        );
+        self::assertSame(
+            [
+                'type' => 'integer',
+                'minimum' => 1.0,
+                'maximum' => 10.0,
+            ],
+            $schema['properties']['priority'],
+        );
+        self::assertSame(
+            [
+                'type' => 'number',
+                'nullable' => true,
+                'minimum' => 0.5,
+                'maximum' => 9.5,
+            ],
+            $schema['properties']['weight'],
+        );
+        self::assertSame(
+            [
+                'type' => 'string',
+                'nullable' => true,
+                'enum' => array_column(ProjectStateKind::cases(), 'value'),
+            ],
+            $schema['properties']['kind'],
+        );
+        self::assertSame(
+            [
+                'type' => 'string',
+                'nullable' => true,
+                'pattern' => '/^[a-z][a-z0-9-]*$/',
+            ],
+            $schema['properties']['slug'],
+        );
+        self::assertSame(
+            [
+                'type' => 'array',
+                'items' => ['type' => 'string'],
+                'nullable' => true,
+            ],
+            $schema['properties']['labels'],
+        );
+        self::assertSame(
+            [
+                'type' => 'boolean',
+                'nullable' => true,
+            ],
+            $schema['properties']['archived'],
+        );
+    }
+
+    public function testFixtureControllerProducesQueryParametersAndARequestBodySchema(): void
+    {
+        $configuration = new class extends RoutingConfiguration {
+            public function getRoutes(): array
+            {
+                return [
+                    'FIXTURE' => new Route(
+                        path: '/api/projects/{projectId}/fixture',
+                        method: HttpMethod::POST,
+                        controller: OpenApiFixtureController::class,
+                        handler: 'createAction',
+                    ),
+                ];
+            }
+        };
+        $generator = new ProjectOpenApiGenerator($configuration);
+        $spec = $generator->generate();
+        $operation = $spec['paths']['/api/projects/{projectId}/fixture']['post'];
+
+        self::assertCount(2, $operation['parameters']);
+        self::assertSame('projectId', $operation['parameters'][0]['name']);
+        self::assertSame('path', $operation['parameters'][0]['in']);
+        self::assertSame('search', $operation['parameters'][1]['name']);
+        self::assertSame('query', $operation['parameters'][1]['in']);
+        self::assertFalse($operation['parameters'][1]['required']);
+        self::assertSame(
+            [
+                'type' => 'string',
+                'nullable' => true,
+                'minLength' => 1,
+                'maxLength' => 50,
+            ],
+            $operation['parameters'][1]['schema'],
+        );
+
+        self::assertSame(
+            ['$ref' => '#/components/schemas/OpenApiFixtureRequest'],
+            $operation['requestBody']['content']['application/json']['schema'],
+        );
+        self::assertTrue($operation['requestBody']['required']);
+        self::assertSame(
+            $generator->schemaForRequestClass(OpenApiFixtureRequest::class),
+            $spec['components']['schemas']['OpenApiFixtureRequest'],
+        );
+        self::assertSame('Created', $operation['responses']['201']['description']);
+    }
+
+    public function testJsonOutputIsValidAndDeterministic(): void
+    {
+        $json = $this->generator->toJson();
+        self::assertStringEndsWith("\n", $json);
+        self::assertSame($json, $this->generator->toJson());
+        self::assertSame($json, (new ProjectOpenApiGenerator(new RoutingConfiguration()))->toJson());
+
+        $decoded = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        self::assertSame('3.0.3', $decoded['openapi']);
+    }
+
+    /**
+     * @return array<string, array<string, true>>
+     */
+    private function expectedProjectRoutes(): array
+    {
+        $routes = [];
+        foreach ($this->routingConfiguration->getRoutes() as $route) {
+            if (str_starts_with($route->controller, self::PROJECT_CONTROLLER_NAMESPACE)) {
+                $routes[$route->path][$route->method->value] = true;
+            }
+        }
+        return $routes;
+    }
+}
