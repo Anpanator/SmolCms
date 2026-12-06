@@ -64,4 +64,18 @@ readonly class ProjectStateEntityService extends EntityService
             ->withParameters(['project_id' => $projectId]);
         $this->execute($criteria);
     }
+
+    public function deleteOneForProject(int $projectId, int $stateId): bool
+    {
+        if ($this->findOneForProject($projectId, $stateId) === null) {
+            return false;
+        }
+        $criteria = new QueryCriteria();
+        $criteria->delete(ProjectStateEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
+            ->withParameters(['id' => $stateId, 'project_id' => $projectId]);
+        $this->execute($criteria);
+        return true;
+    }
 }
