@@ -86,6 +86,10 @@ export const RoutePath = Object.freeze({
     API_PROJECT_TASK_ADD_DEPENDENCY: '/api/projects/tasks/{taskId}/dependencies',
     API_PROJECT_TASK_REMOVE_DEPENDENCY: '/api/projects/tasks/{taskId}/dependencies/remove',
     API_PROJECT_TASK_STATE: '/api/projects/{projectId}/tasks/{taskId}/state',
+    API_PROJECT_TASK_COMMENTS: '/api/projects/tasks/{taskId}/comments',
+    API_PROJECT_TASK_COMMENTS_POST: '/api/projects/tasks/{taskId}/comments',
+    API_PROJECT_TASK_COMMENT_UPDATE: '/api/projects/tasks/{taskId}/comments/{commentId}',
+    API_PROJECT_TASK_COMMENT_DELETE: '/api/projects/tasks/{taskId}/comments/{commentId}',
 });
 
 /** Build the public profile URL for a valid positive user ID. */

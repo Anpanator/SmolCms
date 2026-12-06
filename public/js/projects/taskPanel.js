@@ -18,6 +18,8 @@ import {
 import {createConfirmDialog} from '../modal.js';
 import {projectApiPath, RoutePath} from '../routes.js';
 
+const MAX_COMMENT_BODY_LENGTH = 10000;
+
 function asArray(value) {
     return Array.isArray(value) ? value : [];
 }
@@ -248,6 +250,36 @@ function normalizeDependencies(task, response) {
     }).filter((dependency) => dependency.taskId !== undefined);
 }
 
+function normalizeComment(entry) {
+    const comment = asObject(entry);
+    const author = asObject(comment.author);
+    return {
+        id: firstValue(comment.id, comment.commentId, comment.comment_id),
+        authorId: firstValue(comment.authorId, comment.author_id, author.id),
+        authorDisplayName: asText(firstValue(
+            comment.authorDisplayName,
+            comment.author_display_name,
+            author.displayName,
+            author.display_name,
+        ), 'Unknown'),
+        body: asText(firstValue(comment.body, comment.text), ''),
+        created: asText(firstValue(comment.created, comment.createdAt, comment.created_at), ''),
+        updated: asText(firstValue(comment.updated, comment.updatedAt, comment.updated_at), ''),
+        edited: comment.edited === true,
+        canEdit: comment.canEdit === true,
+        canDelete: comment.canDelete === true,
+    };
+}
+
+function normalizeComments(payload) {
+    const entries = Array.isArray(payload)
+        ? payload
+        : asArray(asObject(payload).comments);
+    return entries
+        .map((entry) => normalizeComment(entry))
+        .filter((comment) => comment.id !== undefined);
+}
+
 function normalizeTaskDetail(payload, activeProjectId) {
     const response = asObject(payload);
     const task = asObject(firstValue(response.task, response));
@@ -331,6 +363,9 @@ export function createTaskPanel({
         ],
     });
     let currentTask = null;
+    let comments = [];
+    let commentsElements = null;
+    let commentsRequestId = 0;
     let closed = false;
     let requestId = 0;
 
@@ -404,11 +439,13 @@ export function createTaskPanel({
             editForm.element,
             createMembershipsSection(task),
             createDependenciesSection(task),
+            createCommentsSection(),
             el('section', {
                 className: 'project-task-danger-zone',
                 children: createDeleteButton(task),
             }),
         );
+        void loadComments();
     }
 
     function createEditForm(task) {
@@ -791,6 +828,276 @@ export function createTaskPanel({
             await loadTask();
         } catch (error) {
             handleError(error, conflictMessage);
+        }
+    }
+
+    function createCommentsSection() {
+        const status = el('p', {
+            className: 'project-task-empty project-task-comments-status',
+            children: 'Loading comments…',
+        });
+        const list = el('ul', {
+            className: 'project-task-comments',
+            attributes: {hidden: 'hidden'},
+        });
+        const bodyInput = el('textarea', {
+            className: 'field-input project-task-comment-input',
+            attributes: {
+                name: 'body',
+                rows: '3',
+                placeholder: 'Write a comment…',
+                maxlength: String(MAX_COMMENT_BODY_LENGTH),
+            },
+        });
+        bodyInput.id = 'project-task-comment-body';
+        const submit = el('button', {
+            className: 'button project-task-comment-submit',
+            attributes: {type: 'submit'},
+            children: 'Add comment',
+        });
+        const form = el('form', {
+            className: 'project-task-inline-form project-task-comment-form',
+            attributes: {novalidate: 'novalidate'},
+            children: [
+                el('label', {
+                    className: 'field-label',
+                    attributes: {for: bodyInput.id},
+                    children: 'Add a comment',
+                }),
+                bodyInput,
+                submit,
+            ],
+        });
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            void addComment(bodyInput.value, submit);
+        });
+        commentsElements = {status, list, form, bodyInput, submit};
+
+        return el('section', {
+            className: 'project-task-section project-task-comment-section',
+            children: [
+                el('h3', {className: 'project-task-section-title', children: 'Comments'}),
+                status,
+                list,
+                form,
+            ],
+        });
+    }
+
+    async function loadComments() {
+        const elements = commentsElements;
+        if (closed || elements === null) {
+            return;
+        }
+        const currentRequest = ++commentsRequestId;
+        elements.status.hidden = false;
+        elements.status.textContent = 'Loading comments…';
+        try {
+            const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK_COMMENTS, {taskId}));
+            if (closed || currentRequest !== commentsRequestId || commentsElements !== elements) {
+                return;
+            }
+            comments = normalizeComments(data);
+            renderComments(elements);
+        } catch (error) {
+            if (closed || currentRequest !== commentsRequestId || commentsElements !== elements) {
+                return;
+            }
+            if (isAuthError(error)) {
+                navigate(RoutePath.LOGIN);
+                return;
+            }
+            elements.list.hidden = true;
+            elements.status.hidden = false;
+            elements.status.textContent = 'Could not load comments.';
+        }
+    }
+
+    function renderComments(elements) {
+        if (comments.length === 0) {
+            elements.list.replaceChildren();
+            elements.list.hidden = true;
+            elements.status.hidden = false;
+            elements.status.textContent = 'No comments yet.';
+            return;
+        }
+        elements.status.hidden = true;
+        elements.list.hidden = false;
+        elements.list.replaceChildren(...comments.map((comment) => createCommentItem(comment)));
+    }
+
+    function createCommentItem(comment) {
+        const item = el('li', {
+            className: 'project-task-comment',
+            attributes: {'data-comment-id': comment.id ?? ''},
+        });
+        const actions = [];
+        if (comment.canEdit) {
+            const edit = el('button', {
+                className: 'button button--link project-task-comment-edit',
+                attributes: {type: 'button'},
+                children: 'Edit',
+            });
+            edit.addEventListener('click', () => startEditingComment(item, comment));
+            actions.push(edit);
+        }
+        if (comment.canDelete) {
+            const remove = el('button', {
+                className: 'button button--link project-task-comment-delete',
+                attributes: {type: 'button'},
+                children: 'Delete',
+            });
+            remove.addEventListener('click', () => void deleteComment(comment, remove));
+            actions.push(remove);
+        }
+
+        item.replaceChildren(
+            el('div', {
+                className: 'project-task-comment-header',
+                children: [
+                    el('span', {
+                        className: 'project-task-comment-author',
+                        children: comment.authorDisplayName,
+                    }),
+                    el('span', {
+                        className: 'project-task-comment-date',
+                        children: comment.edited && comment.updated !== ''
+                            ? `${displayDate(comment.created)} · edited ${displayDate(comment.updated)}`
+                            : displayDate(comment.created),
+                    }),
+                ],
+            }),
+            el('p', {className: 'project-task-comment-body', children: comment.body}),
+            ...(actions.length === 0 ? [] : [el('div', {
+                className: 'project-task-comment-actions',
+                children: actions,
+            })]),
+        );
+        return item;
+    }
+
+    function startEditingComment(item, comment) {
+        const input = el('textarea', {
+            className: 'field-input project-task-comment-edit-body',
+            attributes: {
+                name: 'body',
+                rows: '3',
+                maxlength: String(MAX_COMMENT_BODY_LENGTH),
+                'aria-label': 'Edit comment',
+            },
+        });
+        input.value = comment.body;
+        const save = el('button', {
+            className: 'button button--primary project-task-comment-save',
+            attributes: {type: 'submit'},
+            children: 'Save',
+        });
+        const cancel = el('button', {
+            className: 'button project-task-comment-cancel',
+            attributes: {type: 'button'},
+            children: 'Cancel',
+        });
+        const form = el('form', {
+            className: 'project-task-comment-edit-form',
+            attributes: {novalidate: 'novalidate'},
+            children: [
+                input,
+                el('div', {
+                    className: 'project-task-comment-actions',
+                    children: [save, cancel],
+                }),
+            ],
+        });
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            void saveComment(comment, input.value, save);
+        });
+        cancel.addEventListener('click', () => void loadComments());
+        item.replaceChildren(form);
+        input.focus();
+    }
+
+    async function addComment(value, button) {
+        if (button.disabled) {
+            return;
+        }
+        const body = value.trim();
+        if (body === '') {
+            showMessage(message, 'Enter a comment.');
+            return;
+        }
+        clearMessage(message);
+        button.disabled = true;
+        try {
+            await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_COMMENTS, {taskId}), {body});
+            if (commentsElements?.bodyInput?.isConnected) {
+                commentsElements.bodyInput.value = '';
+            }
+            showMessage(message, 'Comment added.', 'success');
+            await loadComments();
+        } catch (error) {
+            handleError(error);
+        } finally {
+            if (button.isConnected) {
+                button.disabled = false;
+            }
+        }
+    }
+
+    async function saveComment(comment, value, button) {
+        if (button.disabled) {
+            return;
+        }
+        const body = value.trim();
+        if (body === '') {
+            showMessage(message, 'Enter a comment.');
+            return;
+        }
+        clearMessage(message);
+        button.disabled = true;
+        try {
+            await request(projectApiPath(RoutePath.API_PROJECT_TASK_COMMENT_UPDATE, {
+                taskId,
+                commentId: comment.id,
+            }), {method: 'PATCH', body: {body}});
+            showMessage(message, 'Comment updated.', 'success');
+            await loadComments();
+        } catch (error) {
+            handleError(error);
+            if (button.isConnected) {
+                button.disabled = false;
+            }
+        }
+    }
+
+    async function deleteComment(comment, button) {
+        if (button.disabled) {
+            return;
+        }
+        button.disabled = true;
+        try {
+            const dialog = createConfirmDialog({
+                message: 'Delete this comment? This cannot be undone.',
+                confirmLabel: 'Delete comment',
+                cancelLabel: 'Keep comment',
+            });
+            if (!(await dialog.result)) {
+                return;
+            }
+            clearMessage(message);
+            await request(projectApiPath(RoutePath.API_PROJECT_TASK_COMMENT_DELETE, {
+                taskId,
+                commentId: comment.id,
+            }), {method: 'DELETE'});
+            showMessage(message, 'Comment deleted.', 'success');
+            await loadComments();
+        } catch (error) {
+            handleError(error);
+        } finally {
+            if (button.isConnected) {
+                button.disabled = false;
+            }
         }
     }
 

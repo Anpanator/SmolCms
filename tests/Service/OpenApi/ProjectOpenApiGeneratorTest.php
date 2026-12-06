@@ -12,6 +12,7 @@ use SmolCms\Data\Business\Route;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\ProjectStateKind;
 use SmolCms\Service\OpenApi\ProjectOpenApiGenerator;
+use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -111,6 +112,42 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
     }
 
+    public function testTaskCommentEndpointsAreDocumented(): void
+    {
+        $spec = $this->generator->generate();
+        $collection = $spec['paths']['/api/projects/tasks/{taskId}/comments'];
+        self::assertSame('taskGetCommentsAction', $collection['get']['operationId']);
+        self::assertSame('Get comments', $collection['get']['summary']);
+        self::assertSame('taskCreateCommentAction', $collection['post']['operationId']);
+        self::assertSame('Create comment', $collection['post']['summary']);
+        self::assertSame('Created', $collection['post']['responses']['201']['description']);
+        self::assertSame(
+            ['$ref' => '#/components/schemas/TaskCommentRequest'],
+            $collection['post']['requestBody']['content']['application/json']['schema'],
+        );
+
+        $schema = $spec['components']['schemas']['TaskCommentRequest'];
+        self::assertSame(['body'], array_keys($schema['properties']));
+        self::assertSame(['body'], $schema['required']);
+        self::assertSame(
+            [
+                'type' => 'string',
+                'nullable' => true,
+                'minLength' => 1,
+                'maxLength' => TaskCommentService::MAX_BODY_LENGTH,
+                'description' => 'Comment text.',
+            ],
+            $schema['properties']['body'],
+        );
+
+        $item = $spec['paths']['/api/projects/tasks/{taskId}/comments/{commentId}'];
+        self::assertSame('taskUpdateCommentAction', $item['patch']['operationId']);
+        self::assertSame('Update comment', $item['patch']['summary']);
+        self::assertSame(['description' => 'No content'], $item['delete']['responses']['204']);
+        self::assertSame('taskDeleteCommentAction', $item['delete']['operationId']);
+        self::assertSame('Delete comment', $item['delete']['summary']);
+    }
+
     public function testOperationsUseControllerNamesForIdsTagsAndSummaries(): void
     {
         $spec = $this->generator->generate();
@@ -130,7 +167,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             $spec['tags'][0],
         );
         self::assertSame(
-            ['name' => 'Tasks', 'description' => 'Tasks, project membership, dependencies, and state transitions.'],
+            ['name' => 'Tasks', 'description' => 'Tasks, project membership, dependencies, comments, and state transitions.'],
             $spec['tags'][1],
         );
     }
@@ -180,7 +217,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             $spec['components']['securitySchemes']['bearerAuth'],
         );
         self::assertSame(
-            "JSON API for projects, tasks, project members, states, fields, dependencies, and boards.\n\n"
+            "JSON API for projects, tasks, project members, states, fields, dependencies, boards, and comments.\n\n"
             . "## Authentication\n\n"
             . '`Authorization: Bearer <apiKey>`',
             $spec['info']['description'],

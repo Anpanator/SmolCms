@@ -28,6 +28,7 @@ use SmolCms\Service\DB\ProjectStateEntityService;
 use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
 use SmolCms\Service\DB\QueryBuilder;
+use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\TaskDependencyEntityService;
 use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
@@ -59,6 +60,7 @@ readonly class TaskService extends EntityService
         private ProjectTaskEntityService $projectTaskEntityService,
         private ProjectTaskFieldEntityService $projectTaskFieldEntityService,
         private TaskEntityService        $taskEntityService,
+        private TaskCommentEntityService $taskCommentEntityService,
         private TaskDependencyEntityService $taskDependencyEntityService,
         private TaskFieldValueEntityService $taskFieldValueEntityService,
     )
@@ -252,6 +254,7 @@ readonly class TaskService extends EntityService
         }
 
         $this->withinTransaction(function () use ($taskId): void {
+            $this->taskCommentEntityService->deleteForTask($taskId);
             $this->taskDependencyEntityService->deleteForTask($taskId);
             $this->taskDependencyEntityService->deleteWhereDependsOn($taskId);
             $this->taskFieldValueEntityService->deleteForTask($taskId);
@@ -497,6 +500,18 @@ readonly class TaskService extends EntityService
             'perPage' => $perPage,
             'total' => $result['total'],
         ];
+    }
+
+    /**
+     * Whether the actor sees the task through at least one owned or assigned
+     * project. Missing and invisible tasks are deliberately indistinguishable.
+     */
+    public function isTaskVisible(int $actorId, int $taskId): bool
+    {
+        if ($taskId <= 0 || $this->taskEntityService->findOneById($taskId) === null) {
+            return false;
+        }
+        return $this->visibleMemberships($taskId, $this->visibleProjectMap($actorId)) !== [];
     }
 
     /** @return array<int, ProjectEntity> Keyed by project ID. */

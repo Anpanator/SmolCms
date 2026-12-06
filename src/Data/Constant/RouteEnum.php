@@ -98,6 +98,10 @@ enum RouteEnum
     case API_PROJECT_TASK_ADD_DEPENDENCY;
     case API_PROJECT_TASK_REMOVE_DEPENDENCY;
     case API_PROJECT_TASK_STATE;
+    case API_PROJECT_TASK_COMMENTS;
+    case API_PROJECT_TASK_COMMENTS_POST;
+    case API_PROJECT_TASK_COMMENT_UPDATE;
+    case API_PROJECT_TASK_COMMENT_DELETE;
 
     public function path(): string
     {
@@ -188,6 +192,10 @@ enum RouteEnum
             self::API_PROJECT_TASK_ADD_DEPENDENCY => '/api/projects/tasks/{taskId}/dependencies',
             self::API_PROJECT_TASK_REMOVE_DEPENDENCY => '/api/projects/tasks/{taskId}/dependencies/remove',
             self::API_PROJECT_TASK_STATE => '/api/projects/{projectId}/tasks/{taskId}/state',
+            self::API_PROJECT_TASK_COMMENTS,
+            self::API_PROJECT_TASK_COMMENTS_POST => '/api/projects/tasks/{taskId}/comments',
+            self::API_PROJECT_TASK_COMMENT_UPDATE,
+            self::API_PROJECT_TASK_COMMENT_DELETE => '/api/projects/tasks/{taskId}/comments/{commentId}',
         };
     }
 }

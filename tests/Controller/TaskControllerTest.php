@@ -14,6 +14,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
+use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
@@ -41,6 +42,10 @@ class TaskControllerTest extends FunctionalTestCase
             [HttpMethod::POST, '/api/projects/tasks/1/dependencies'],
             [HttpMethod::POST, '/api/projects/tasks/1/dependencies/remove'],
             [HttpMethod::POST, '/api/projects/1/tasks/1/state'],
+            [HttpMethod::GET, '/api/projects/tasks/1/comments'],
+            [HttpMethod::POST, '/api/projects/tasks/1/comments'],
+            [HttpMethod::PATCH, '/api/projects/tasks/1/comments/1'],
+            [HttpMethod::DELETE, '/api/projects/tasks/1/comments/1'],
         ];
 
         foreach ($routes as [$method, $path]) {
@@ -589,6 +594,132 @@ class TaskControllerTest extends FunctionalTestCase
         );
         self::assertSame(HttpStatus::OK, $searched->getStatus());
         self::assertSame(1, $this->decode($searched)['total']);
+    }
+
+    public function testTaskCommentsSupportCrudAndAuthorPermissions(): void
+    {
+        $ownerId = $this->loginTaskUser('comment-owner');
+        $fixture = $this->createProjectFixture($ownerId, 'COM');
+        $projectId = $fixture['project']->getId();
+        $task = $this->createTaskViaApi('Commented task', [$projectId]);
+        $taskId = $task['id'];
+        $commentsPath = '/api/projects/tasks/' . $taskId . '/comments';
+
+        $empty = $this->simulateApiRequest(HttpMethod::GET, $commentsPath);
+        self::assertSame(HttpStatus::OK, $empty->getStatus());
+        self::assertSame(['comments' => []], $this->decode($empty));
+
+        $invalid = $this->simulateApiRequest(HttpMethod::POST, $commentsPath, ['body' => '   ']);
+        self::assertSame(HttpStatus::BAD_REQUEST, $invalid->getStatus());
+        $tooLong = $this->simulateApiRequest(HttpMethod::POST, $commentsPath, [
+            'body' => str_repeat('x', TaskCommentService::MAX_BODY_LENGTH + 1),
+        ]);
+        self::assertSame(HttpStatus::BAD_REQUEST, $tooLong->getStatus());
+        $missingBody = $this->simulateApiRequest(HttpMethod::POST, $commentsPath, []);
+        self::assertSame(HttpStatus::BAD_REQUEST, $missingBody->getStatus());
+
+        $created = $this->simulateApiRequest(HttpMethod::POST, $commentsPath, [
+            'body' => '  First comment  ',
+        ]);
+        self::assertSame(HttpStatus::CREATED, $created->getStatus());
+        $comment = $this->decode($created);
+        self::assertSame($taskId, $comment['taskId']);
+        self::assertSame($ownerId, $comment['authorId']);
+        self::assertSame('First comment', $comment['body']);
+        self::assertTrue($comment['canEdit']);
+        self::assertTrue($comment['canDelete']);
+        self::assertFalse($comment['edited']);
+        $commentId = $comment['id'];
+
+        $listed = $this->decode($this->simulateApiRequest(HttpMethod::GET, $commentsPath));
+        self::assertCount(1, $listed['comments']);
+        self::assertSame($commentId, $listed['comments'][0]['id']);
+
+        $updated = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            $commentsPath . '/' . $commentId,
+            ['body' => 'Updated comment'],
+        );
+        self::assertSame(HttpStatus::OK, $updated->getStatus());
+        $updatedComment = $this->decode($updated);
+        self::assertSame('Updated comment', $updatedComment['body']);
+        self::assertTrue($updatedComment['edited']);
+
+        $deleted = $this->simulateApiRequest(
+            HttpMethod::DELETE,
+            $commentsPath . '/' . $commentId,
+        );
+        self::assertSame(HttpStatus::NO_CONTENT, $deleted->getStatus());
+        self::assertNull($deleted->getContent());
+        self::assertSame(
+            [],
+            $this->decode($this->simulateApiRequest(HttpMethod::GET, $commentsPath))['comments'],
+        );
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::DELETE,
+                $commentsPath . '/' . $commentId,
+            )->getStatus(),
+        );
+
+        $shared = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            ['body' => 'Shared comment'],
+        ));
+        $sharedId = $shared['id'];
+
+        $memberId = $this->loginTaskUser('comment-member');
+        $this->addProjectMemberFixture($projectId, $memberId);
+        $memberView = $this->decode($this->simulateApiRequest(HttpMethod::GET, $commentsPath));
+        self::assertFalse($memberView['comments'][0]['canEdit']);
+        self::assertFalse($memberView['comments'][0]['canDelete']);
+        self::assertSame(
+            HttpStatus::FORBIDDEN,
+            $this->simulateApiRequest(
+                HttpMethod::PATCH,
+                $commentsPath . '/' . $sharedId,
+                ['body' => 'Hijacked'],
+            )->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::FORBIDDEN,
+            $this->simulateApiRequest(
+                HttpMethod::DELETE,
+                $commentsPath . '/' . $sharedId,
+            )->getStatus(),
+        );
+
+        $this->loginTaskUser('comment-stranger');
+        foreach ([
+            [HttpMethod::GET, $commentsPath, null],
+            [HttpMethod::POST, $commentsPath, ['body' => 'Nope']],
+            [HttpMethod::PATCH, $commentsPath . '/' . $sharedId, ['body' => 'Nope']],
+            [HttpMethod::DELETE, $commentsPath . '/' . $sharedId, null],
+        ] as [$method, $path, $params]) {
+            $response = $this->simulateApiRequest($method, $path, $params ?? []);
+            self::assertSame(HttpStatus::NOT_FOUND, $response->getStatus(), $path);
+            self::assertNull($response->getContent(), $path);
+        }
+
+        foreach (['abc', '0', '-1'] as $malformedId) {
+            self::assertSame(
+                HttpStatus::NOT_FOUND,
+                $this->simulateApiRequest(
+                    HttpMethod::GET,
+                    '/api/projects/tasks/' . $malformedId . '/comments',
+                )->getStatus(),
+            );
+            self::assertSame(
+                HttpStatus::NOT_FOUND,
+                $this->simulateApiRequest(
+                    HttpMethod::PATCH,
+                    $commentsPath . '/' . $malformedId,
+                    ['body' => 'Nope'],
+                )->getStatus(),
+            );
+        }
     }
 
     private function loginTaskUser(string $prefix): int

@@ -102,7 +102,7 @@ final readonly class ProjectOpenApiGenerator
                 'title' => 'SmolCms Project Management API',
                 'version' => '1.0.0',
                 'description' => "JSON API for projects, tasks, project members, states, fields, "
-                    . "dependencies, and boards.\n\n"
+                    . "dependencies, boards, and comments.\n\n"
                     . "## Authentication\n\n"
                     . "`Authorization: Bearer <apiKey>`",
             ],
@@ -116,7 +116,7 @@ final readonly class ProjectOpenApiGenerator
                 static fn(string $name): array => [
                     'name' => $name,
                     'description' => $name === 'Tasks'
-                        ? 'Tasks, project membership, dependencies, and state transitions.'
+                        ? 'Tasks, project membership, dependencies, comments, and state transitions.'
                         : 'Projects, members, states, fields, and boards.',
                 ],
                 array_keys($tags),

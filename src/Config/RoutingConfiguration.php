@@ -526,6 +526,30 @@ class RoutingConfiguration
                 controller: TaskController::class,
                 handler: 'updateStateAction',
             ),
+            RouteEnum::API_PROJECT_TASK_COMMENTS->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_COMMENTS->path(),
+                method: HttpMethod::GET,
+                controller: TaskController::class,
+                handler: 'getCommentsAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_COMMENTS_POST->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_COMMENTS_POST->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'createCommentAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_COMMENT_UPDATE->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_COMMENT_UPDATE->path(),
+                method: HttpMethod::PATCH,
+                controller: TaskController::class,
+                handler: 'updateCommentAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_COMMENT_DELETE->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_COMMENT_DELETE->path(),
+                method: HttpMethod::DELETE,
+                controller: TaskController::class,
+                handler: 'deleteCommentAction',
+            ),
         ];
     }
 

@@ -52,11 +52,11 @@ class SchemaMigrationTest extends SimpleTestCase
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
 
-        foreach (['project', 'project_member', 'project_state', 'project_task_field', 'task', 'project_task', 'task_dependency', 'task_field_value'] as $table) {
+        foreach (['project', 'project_member', 'project_state', 'project_task_field', 'task', 'project_task', 'task_dependency', 'task_field_value', 'task_comment'] as $table) {
             self::assertContains($table, $tables, "Missing project management table $table");
         }
 
-        foreach (['project_member', 'project_state', 'project_task_field', 'project_task', 'task_dependency', 'task_field_value'] as $table) {
+        foreach (['project_member', 'project_state', 'project_task_field', 'project_task', 'task_dependency', 'task_field_value', 'task_comment'] as $table) {
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
@@ -69,6 +69,7 @@ class SchemaMigrationTest extends SimpleTestCase
             'idx_project_task_project_state_priority',
             'idx_task_dependency_depends_on',
             'idx_task_field_value_field',
+            'idx_task_comment_task',
         ] as $index) {
             self::assertContains($index, $indexes, "Missing project management index $index");
         }
@@ -84,6 +85,7 @@ class SchemaMigrationTest extends SimpleTestCase
             'SELECT id FROM project_task WHERE project_id = 1 AND state_id = 2',
             'SELECT id FROM project_member WHERE user_id = 1 ORDER BY project_id',
             'SELECT id FROM project_task WHERE task_id = 1',
+            'SELECT id FROM task_comment WHERE task_id = 1 ORDER BY id',
         ];
         foreach ($plans as $sql) {
             $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);

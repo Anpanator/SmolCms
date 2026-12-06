@@ -535,6 +535,84 @@
     min-width: 0;
 }
 
+.project-task-comment-form {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.project-task-comment-form .field-label,
+.project-task-comment-form .field-input {
+    flex: 1 1 auto;
+}
+
+.project-task-comment-form .project-task-comment-submit {
+    align-self: flex-end;
+}
+
+.project-task-comments {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.project-task-comment {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.project-task-comment-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+}
+
+.project-task-comment-author {
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.project-task-comment-date {
+    color: var(--color-muted);
+    font-size: 0.75rem;
+}
+
+.project-task-comment-body {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.project-task-comment-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.project-task-comment-actions .button {
+    width: auto;
+    font-size: 0.85rem;
+}
+
+.project-task-comment-edit-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.project-task-comment-edit-form .field-input {
+    width: 100%;
+}
+
 .project-task-danger-zone {
     padding-top: var(--space-3);
     border-top: 1px solid var(--color-border);

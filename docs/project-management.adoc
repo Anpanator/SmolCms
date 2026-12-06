@@ -26,13 +26,23 @@ Dynamic project fields support text, number, date, select, and checkbox values.
 A task inherits the fields of all projects it belongs to. Field values survive
 removing the task from a project; deleting a field deletes its values.
 
+=== Comments
+
+Any user who can see a task can read and add comments from the task panel.
+Comments show their author and timestamps and are shared across every project
+the task belongs to. Only the author can edit or delete a comment; deleting the
+task deletes its comments. The API exposes
+`GET`/`POST /api/projects/tasks/{taskId}/comments` and
+`PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`.
+
 === Board and search
 
 The board shows one column per state. The Done column loads the ten most recent
 tasks and offers "Show more"; other columns show all tasks. Each column's `+`
 action creates a blank task in that state and opens it for editing. Clicking a
 card or a search row opens the same closable task panel on the right for
-editing, state changes, dependencies, project memberships, and deletion.
+editing, state changes, dependencies, project memberships, comments, and
+deletion.
 
 Board filters apply to every column, column counts, and Done pagination. The
 search box (`q`) matches part of a task title or Project ID. Custom field

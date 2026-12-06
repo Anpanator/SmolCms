@@ -7,6 +7,7 @@ namespace SmolCms\Controller\Project;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
+use SmolCms\Data\Request\Project\TaskCommentRequest;
 use SmolCms\Data\Request\Project\TaskCreateRequest;
 use SmolCms\Data\Request\Project\TaskDependencyRequest;
 use SmolCms\Data\Request\Project\TaskProjectRequest;
@@ -17,13 +18,15 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Service\Project\TaskService;
 
 readonly class TaskController
 {
     public function __construct(
-        private TaskService    $taskService,
-        private SessionService $sessionService,
+        private TaskService        $taskService,
+        private TaskCommentService $taskCommentService,
+        private SessionService     $sessionService,
     )
     {
     }
@@ -231,6 +234,96 @@ readonly class TaskController
         return $task === null
             ? new Response(HttpStatus::NOT_FOUND)
             : new JsonResponse($task);
+    }
+
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function getCommentsAction(EmptyRequest $request, string $taskId): Response
+    {
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $comments = $this->taskCommentService->listComments($actor->id, $taskId);
+        return $comments === null
+            ? new Response(HttpStatus::NOT_FOUND)
+            : new JsonResponse(['comments' => $comments]);
+    }
+
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function createCommentAction(TaskCommentRequest $request, string $taskId): Response
+    {
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $comment = $this->taskCommentService->createComment(
+            $actor->id,
+            $taskId,
+            (string)$request->body,
+        );
+        return $comment === null
+            ? new Response(HttpStatus::NOT_FOUND)
+            : new JsonResponse($comment, HttpStatus::CREATED);
+    }
+
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function updateCommentAction(
+        TaskCommentRequest $request,
+        string             $taskId,
+        string             $commentId,
+    ): Response
+    {
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        $commentId = self::parsePositiveInt($commentId);
+        if ($taskId === null || $commentId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $comment = $this->taskCommentService->updateComment(
+            $actor->id,
+            $taskId,
+            $commentId,
+            (string)$request->body,
+        );
+        return $comment === null
+            ? new Response(HttpStatus::NOT_FOUND)
+            : new JsonResponse($comment);
+    }
+
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function deleteCommentAction(
+        EmptyRequest $request,
+        string       $taskId,
+        string       $commentId,
+    ): Response
+    {
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        $commentId = self::parsePositiveInt($commentId);
+        if ($taskId === null || $commentId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        return $this->taskCommentService->deleteComment($actor->id, $taskId, $commentId)
+            ? new JsonResponse(status: HttpStatus::NO_CONTENT)
+            : new Response(HttpStatus::NOT_FOUND);
     }
 
     private static function parsePositiveInt(string $value): ?int

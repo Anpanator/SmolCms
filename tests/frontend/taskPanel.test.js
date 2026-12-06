@@ -65,6 +65,37 @@ function stateCalls(fetchMock) {
     ));
 }
 
+function commentCalls(fetchMock, method = null) {
+    return fetchMock.calls.filter((call) => {
+        if (new URL(call.url, 'http://localhost').pathname !== '/api/projects/tasks/101/comments') {
+            return false;
+        }
+        return method === null || call.options.method === method;
+    });
+}
+
+function commentItemCalls(fetchMock) {
+    return fetchMock.calls.filter((call) => (
+        /^\/api\/projects\/tasks\/101\/comments\/\d+$/.test(new URL(call.url, 'http://localhost').pathname)
+    ));
+}
+
+function taskComment(overrides = {}) {
+    return {
+        id: 201,
+        taskId: 101,
+        authorId: 7,
+        authorDisplayName: 'Alice',
+        body: 'First comment',
+        created: '2026-12-06 10:00:00',
+        updated: '2026-12-06 10:00:00',
+        edited: false,
+        canEdit: true,
+        canDelete: true,
+        ...overrides,
+    };
+}
+
 async function mountPanel(handler, {onChanged = () => {}, onClose = () => {}, navigate = () => {}} = {}) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
@@ -323,6 +354,146 @@ export async function testPanelDeletesAfterConfirmationAndCloses() {
         assertEqual(changes, 1, 'deleting should refresh the board');
         assertEqual(closes, 1, 'deleting should close the panel');
         assertEqual(panel.element.isConnected, false);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelRendersCommentsAndAddsOne() {
+    let comments = [taskComment()];
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            if (options.method === 'POST') {
+                const body = JSON.parse(options.body).body;
+                const created = taskComment({
+                    id: 202,
+                    authorId: 8,
+                    authorDisplayName: 'Bob',
+                    body,
+                    created: '2026-12-06 11:00:00',
+                    updated: '2026-12-06 11:00:00',
+                });
+                comments = [...comments, created];
+                return {status: 201, body: created};
+            }
+            return {status: 200, body: {comments}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        assertEqual(commentCalls(fetchMock, 'GET').length, 1, 'the panel should load comments');
+        const items = panel.element.querySelectorAll('.project-task-comment');
+        assertEqual(items.length, 1, 'the existing comment should be rendered');
+        assertEqual(items[0].querySelector('.project-task-comment-author').textContent, 'Alice');
+        assertEqual(items[0].querySelector('.project-task-comment-body').textContent, 'First comment');
+        assertTrue(items[0].querySelector('.project-task-comment-edit') !== null);
+        assertTrue(items[0].querySelector('.project-task-comment-delete') !== null);
+
+        const form = panel.element.querySelector('.project-task-comment-form');
+        form.querySelector('textarea[name="body"]').value = 'Second comment';
+        await submitForm(form);
+
+        const posts = commentCalls(fetchMock, 'POST');
+        assertEqual(posts.length, 1, 'adding a comment should POST once');
+        assertEqual(JSON.parse(posts[0].options.body).body, 'Second comment');
+        assertEqual(
+            panel.element.querySelector('.project-task-comment-form textarea').value,
+            '',
+            'the input should be cleared after a successful add',
+        );
+        const rendered = panel.element.querySelectorAll('.project-task-comment');
+        assertEqual(rendered.length, 2, 'the list should reload with the new comment');
+        assertEqual(rendered[1].querySelector('.project-task-comment-body').textContent, 'Second comment');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Comment added.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelEditsAndDeletesOwnComment() {
+    let comments = [taskComment()];
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments}};
+        }
+        if (path === '/api/projects/tasks/101/comments/201') {
+            if (options.method === 'PATCH') {
+                comments = [taskComment({
+                    body: JSON.parse(options.body).body,
+                    updated: '2026-12-06 12:00:00',
+                    edited: true,
+                })];
+                return {status: 200, body: comments[0]};
+            }
+            if (options.method === 'DELETE') {
+                comments = [];
+                return {status: 204};
+            }
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        panel.element.querySelector('.project-task-comment-edit').click();
+        await settle();
+
+        const editForm = panel.element.querySelector('.project-task-comment-edit-form');
+        assertTrue(editForm !== null, 'editing should replace the comment with a form');
+        const textarea = editForm.querySelector('textarea');
+        assertEqual(textarea.value, 'First comment');
+        textarea.value = 'Edited comment';
+        await submitForm(editForm);
+
+        const patches = commentItemCalls(fetchMock).filter((call) => call.options.method === 'PATCH');
+        assertEqual(patches.length, 1, 'saving an edit should PATCH once');
+        assertEqual(
+            new URL(patches[0].url, 'http://localhost').pathname,
+            '/api/projects/tasks/101/comments/201',
+        );
+        assertEqual(JSON.parse(patches[0].options.body).body, 'Edited comment');
+        assertEqual(
+            panel.element.querySelector('.project-task-comment-body').textContent,
+            'Edited comment',
+            'the list should reload with the edited body',
+        );
+        assertTrue(
+            panel.element.querySelector('.project-task-comment-date').textContent.includes('edited'),
+            'an edited comment should show its update time',
+        );
+
+        panel.element.querySelector('.project-task-comment-delete').click();
+        assertTrue(document.querySelector('.confirm-dialog') !== null, 'deleting should ask for confirmation');
+        document.querySelector('.confirm-dialog .button--primary').click();
+        await settle();
+
+        const deletes = commentItemCalls(fetchMock).filter((call) => call.options.method === 'DELETE');
+        assertEqual(deletes.length, 1, 'confirming should delete the comment');
+        assertEqual(panel.element.querySelectorAll('.project-task-comment').length, 0);
+        assertEqual(
+            panel.element.querySelector('.project-task-comments-status').textContent,
+            'No comments yet.',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelHidesCommentActionsForOtherAuthors() {
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {
+                status: 200,
+                body: {comments: [taskComment({canEdit: false, canDelete: false})]},
+            };
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        assertTrue(panel.element.querySelector('.project-task-comment-body') !== null);
+        assertEqual(panel.element.querySelector('.project-task-comment-edit'), null);
+        assertEqual(panel.element.querySelector('.project-task-comment-delete'), null);
     } finally {
         restore();
     }
