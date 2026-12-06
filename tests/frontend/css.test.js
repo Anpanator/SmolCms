@@ -25,6 +25,8 @@ function collectRules(sheet) {
                     selector: rule.selectorText.replace(/\s+/g, ' '),
                     text: rule.cssText.replace(/\s+/g, '').toLowerCase(),
                 });
+            } else if (rule.styleSheet !== undefined && rule.styleSheet !== null) {
+                collectFrom(rule.styleSheet.cssRules);
             } else if (rule.cssRules !== undefined) {
                 collectFrom(rule.cssRules);
             }
@@ -246,6 +248,22 @@ export function testFocusedLayoutDoesNotShowAnOutline(fixture) {
         assertEqual(getComputedStyle(layout).outlineStyle, 'none', 'focused layouts should not show an outline');
     } finally {
         layout.remove();
+    }
+}
+
+export function testProjectsPagesUseTheFullViewportWidth() {
+    const rules = collectRules(findMainStylesheet());
+
+    for (const selector of [
+        '.view-container:has(> .projects-page)',
+        '.view-container:has(> .project-board-page)',
+        '.page.projects-page',
+        '.page.project-board-page',
+    ]) {
+        assertTrue(
+            findRule(rules, selector, 'max-width:none') !== undefined,
+            `${selector} should not cap the Projects layout width`,
+        );
     }
 }
 

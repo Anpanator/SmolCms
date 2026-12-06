@@ -222,6 +222,13 @@ h3 {
     max-width: var(--gallery-max-width);
 }
 
+/* The Projects workspace spans the viewport so its sidebar sits at the left
+   edge and the board/search views get the remaining width. */
+.view-container:has(> .projects-page),
+.view-container:has(> .project-board-page) {
+    max-width: none;
+}
+
 .layout {
     display: grid;
     grid-template-columns: var(--sidebar-width) 1fr;

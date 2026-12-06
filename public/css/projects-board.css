@@ -1,7 +1,9 @@
 /* Board, sidebar, and task-panel styles for the Projects area. */
 
 .page.project-board-page {
-    max-width: var(--gallery-max-width);
+    width: 100%;
+    max-width: none;
+    margin: 0;
     padding: 0;
 }
 
