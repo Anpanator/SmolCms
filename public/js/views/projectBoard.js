@@ -42,6 +42,7 @@ export function createProjectBoardView({
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const projectId = parseProjectId(params.get('project'));
+    const initialTaskId = parseProjectId(params.get('task'));
     let panel = null;
     let authRedirected = false;
     let filters = {q: ''};
@@ -75,6 +76,9 @@ export function createProjectBoardView({
         board.setMessage('Choose a project to view its board.');
     } else {
         void loadBoard();
+        if (initialTaskId !== null) {
+            openTask(initialTaskId);
+        }
     }
 
     return page;

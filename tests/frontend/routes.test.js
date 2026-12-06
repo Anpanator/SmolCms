@@ -1,5 +1,5 @@
 import {assertDeepEqual, assertEqual, assertTrue} from './assert.js';
-import {RoutePath, userProfileHref} from '../../public/js/routes.js';
+import {projectTaskHref, RoutePath, userProfileHref} from '../../public/js/routes.js';
 
 async function readSource(relativeUrl) {
     const response = await fetch(new URL(relativeUrl, import.meta.url));
@@ -51,6 +51,16 @@ export async function testQuickTagsUsesSharedRouteConstants() {
 
     const urlLiterals = [...source.matchAll(/(['"])(\/(?:api|login)[^'"]*)\1/g)].map((match) => match[2]);
     assertDeepEqual(urlLiterals, [], 'quickTags must not contain hard-coded client URLs');
+}
+
+export function testProjectTaskHrefTargetsTheBoardAndTask() {
+    assertEqual(projectTaskHref(1, 2), '/projects/board?project=1&task=2');
+    assertEqual(projectTaskHref('3', '4'), '/projects/board?project=3&task=4');
+
+    for (const invalidId of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 'x', null]) {
+        assertEqual(projectTaskHref(invalidId, 2), null, `${String(invalidId)} should not form a task URL`);
+        assertEqual(projectTaskHref(1, invalidId), null, `${String(invalidId)} should not form a task URL`);
+    }
 }
 
 export async function testUserProfileHrefRequiresPositiveSafeInteger() {

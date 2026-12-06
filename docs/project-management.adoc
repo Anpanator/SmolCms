@@ -46,7 +46,8 @@ deletion.
 
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done pagination; the search box (`q`) matches part of
-a task title or Project ID.
+a task title or Project ID. A board URL with `task=<taskId>` opens that task in
+the panel directly; dependency titles in the panel use this link.
 
 Task search filters by exact Project ID, partial title (`q`), state, priority
 range, and creation date. Selecting a project loads that project's dynamic

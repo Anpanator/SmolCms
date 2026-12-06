@@ -108,6 +108,20 @@ export function projectEditHref(projectId) {
     return `${RoutePath.PROJECT_EDIT}?project=${encodeURIComponent(String(projectId))}`;
 }
 
+/** Board URL that opens one task in the task panel. */
+export function projectTaskHref(projectId, taskId) {
+    const project = positiveId(projectId);
+    const task = positiveId(taskId);
+    return project === null || task === null
+        ? null
+        : `${projectBoardHref(project)}&task=${task}`;
+}
+
+function positiveId(value) {
+    const id = Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 /** Fill `{placeholders}` in one of the project API route constants. */
 export function projectApiPath(template, parameters) {
     return String(template).replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, (match, name) => {

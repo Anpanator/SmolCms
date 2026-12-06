@@ -46,9 +46,12 @@ function taskDetail({stateId = 11, stateName = 'TODO', dependencies = null} = {}
                 {fieldId: 24, value: 'bug'},
                 {fieldId: 25, value: '1'},
             ],
-            dependencies: dependencies ?? [
-                {taskId: 102, title: 'Blocker', projectIdValue: 'ALP-2'},
-            ],
+            dependencies: dependencies ?? [{
+                taskId: 102,
+                title: 'Blocker',
+                projectIdValue: 'ALP-2',
+                projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'ALP-2'}],
+            }],
         },
     };
 }
@@ -172,7 +175,39 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
             panel.element.querySelector('.project-task-dependency').textContent.includes('ALP-2 Blocker'),
             'dependencies should show the task and project ID',
         );
+        const dependencyLink = panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-link',
+        );
+        assertTrue(dependencyLink !== null, 'the dependency title should be a link');
+        assertEqual(dependencyLink.textContent, 'Blocker');
+        assertEqual(dependencyLink.getAttribute('href'), '/projects/board?project=2&task=102');
         assertEqual(taskCalls(fetchMock).length, 1, 'the panel should fetch the task detail exactly once');
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependencyLinkPrefersTheActiveProject() {
+    const dependencies = [{
+        taskId: 104,
+        title: 'Shared blocker',
+        projectIdValue: 'BET-4',
+        projects: [
+            {projectId: 2, projectName: 'Beta', projectIdValue: 'BET-4'},
+            {projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-4'},
+        ],
+    }];
+    const {panel, restore} = await mountPanel(() => ({
+        status: 200,
+        body: taskDetail({dependencies}),
+    }));
+    try {
+        const label = panel.element.querySelector('.project-task-dependency[data-task-id="104"]');
+        assertTrue(label.textContent.includes('ALP-4 Shared blocker'), 'the active project ID should be shown');
+        assertEqual(
+            label.querySelector('.project-task-dependency-link').getAttribute('href'),
+            '/projects/board?project=1&task=104',
+        );
     } finally {
         restore();
     }

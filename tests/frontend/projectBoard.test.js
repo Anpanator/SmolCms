@@ -90,14 +90,14 @@ function projectListCalls(fetchMock) {
     ));
 }
 
-async function mountBoard(handler) {
+async function mountBoard(handler, query = {project: '1'}) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
     const navigateCalls = [];
     const view = createProjectBoardView({
         session: {getUser: () => testUser()},
         navigate: (path) => navigateCalls.push(path),
-        query: new URLSearchParams({project: '1'}),
+        query: new URLSearchParams(query),
     });
     document.getElementById('test-fixture').append(view);
     await settle();
@@ -326,6 +326,38 @@ export async function testCardClickOpensThePanelAndCloseRestoresTheBoardWidth() 
             'closing the panel should release its grid column');
         assertEqual(layout.querySelector('.project-task-panel'), null, 'the panel should be removed');
         assertEqual(gridColumns(layout).length, 2, 'closing the panel should return the board to two columns');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskQueryOpensTheTaskPanelDirectly() {
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {project: '1', task: '101'});
+    try {
+        const layout = view.querySelector('.project-board-layout');
+        assertTrue(
+            layout.classList.contains('project-board-layout--panel-open'),
+            'a task query should open the panel layout',
+        );
+        const panel = layout.querySelector('.project-task-panel');
+        assertTrue(panel !== null, 'a task query should append the task panel');
+        assertTrue(panel.textContent.includes('Task ALP-101'), 'the panel should load the linked task');
+        assertTrue(
+            fetchMock.calls.some((call) => call.url === '/api/projects/tasks/101'),
+            'the panel should fetch the linked task',
+        );
     } finally {
         restore();
     }

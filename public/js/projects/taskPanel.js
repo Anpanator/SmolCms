@@ -16,7 +16,7 @@ import {
     showMessage,
 } from '../forms.js';
 import {createConfirmDialog} from '../modal.js';
-import {projectApiPath, RoutePath} from '../routes.js';
+import {projectApiPath, projectTaskHref, RoutePath} from '../routes.js';
 
 const MAX_COMMENT_BODY_LENGTH = 10000;
 
@@ -220,7 +220,7 @@ function normalizeFieldValues(value) {
     return map;
 }
 
-function normalizeDependencies(task, response) {
+function normalizeDependencies(task, response, activeProjectId) {
     const dependencies = asArray(firstValue(
         task.dependencies,
         task.dependsOn,
@@ -230,6 +230,18 @@ function normalizeDependencies(task, response) {
     return dependencies.map((entry) => {
         const source = asObject(entry);
         const dependencyTask = asObject(firstValue(source.task, source.dependsOn, source.depends_on));
+        const projects = asArray(firstValue(source.projects, dependencyTask.projects))
+            .map((entry) => {
+                const project = asObject(entry);
+                return {
+                    projectId: firstValue(project.projectId, project.project_id, project.id),
+                    projectIdValue: asText(firstValue(project.projectIdValue, project.project_id_value), ''),
+                };
+            })
+            .filter((project) => project.projectId !== undefined);
+        const targetProject = projects.find(
+            (project) => String(project.projectId) === String(activeProjectId),
+        ) ?? projects[0];
         return {
             taskId: firstValue(
                 source.dependsOnTaskId,
@@ -240,7 +252,9 @@ function normalizeDependencies(task, response) {
                 source.id,
             ),
             title: asText(firstValue(source.title, dependencyTask.title), ''),
+            projectId: targetProject?.projectId,
             projectIdValue: asText(firstValue(
+                targetProject?.projectIdValue,
                 source.projectIdValue,
                 source.project_id_value,
                 dependencyTask.projectIdValue,
@@ -298,7 +312,7 @@ function normalizeTaskDetail(payload, activeProjectId) {
             response.field_values,
             task.values,
         )),
-        dependencies: normalizeDependencies(task, response),
+        dependencies: normalizeDependencies(task, response, activeProjectId),
     };
 }
 
@@ -309,9 +323,8 @@ function displayDate(value) {
     return String(value);
 }
 
-function dependencyLabel(dependency) {
-    const title = dependency.title || `Task #${dependency.taskId}`;
-    return dependency.projectIdValue === '' ? title : `${dependency.projectIdValue} ${title}`;
+function dependencyTitle(dependency) {
+    return dependency.title || `Task #${dependency.taskId}`;
 }
 
 function readDynamicValue(field, control) {
@@ -847,13 +860,23 @@ export function createTaskPanel({
                 'The dependency could not be removed.',
             );
         });
+        const dependencyHref = projectTaskHref(dependency.projectId, dependency.taskId);
         return el('li', {
             className: 'project-task-dependency',
             attributes: {'data-task-id': dependency.taskId ?? ''},
             children: [
                 el('span', {
                     className: 'project-task-dependency-label',
-                    children: dependencyLabel(dependency),
+                    children: [
+                        dependency.projectIdValue === '' ? null : `${dependency.projectIdValue} `,
+                        dependencyHref === null
+                            ? dependencyTitle(dependency)
+                            : el('a', {
+                                className: 'project-task-dependency-link',
+                                attributes: {href: dependencyHref},
+                                children: dependencyTitle(dependency),
+                            }),
+                    ],
                 }),
                 remove,
             ],
