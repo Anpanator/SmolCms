@@ -54,6 +54,20 @@ readonly class TaskFieldValueEntityService extends EntityService
         return $result[0] ?? null;
     }
 
+    public function deleteOne(int $taskId, int $fieldId): bool
+    {
+        $value = $this->findOne($taskId, $fieldId);
+        if ($value === null) {
+            return false;
+        }
+        $criteria = new QueryCriteria();
+        $criteria->delete(TaskFieldValueEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->withParameters(['id' => $value->getId()]);
+        $this->execute($criteria);
+        return true;
+    }
+
     public function deleteForTask(int $taskId): void
     {
         $criteria = new QueryCriteria();

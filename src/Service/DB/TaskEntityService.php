@@ -7,6 +7,221 @@ use SmolCms\Data\Persistence\TaskEntity;
 
 readonly class TaskEntityService extends EntityService
 {
+    /**
+     * Searches tasks that belong to at least one visible project. Every filter
+     * is optional; project and state membership filters are expressed as
+     * indexed EXISTS subqueries so one task still produces one result row.
+     *
+     * @param list<int> $visibleProjectIds
+     * @return array{tasks: list<TaskEntity>, total: int}
+     */
+    public function search(
+        array   $visibleProjectIds,
+        ?int    $projectId = null,
+        ?string $projectIdValue = null,
+        ?int    $stateId = null,
+        ?string $stateName = null,
+        ?string $titleQuery = null,
+        ?int    $priorityMin = null,
+        ?int    $priorityMax = null,
+        ?string $createdFrom = null,
+        ?string $createdToExclusive = null,
+        int     $limit = 25,
+        int     $offset = 0,
+    ): array
+    {
+        if ($visibleProjectIds === []) {
+            return ['tasks' => [], 'total' => 0];
+        }
+
+        $criteria = $this->buildSearchCriteria(
+            $visibleProjectIds,
+            $projectId,
+            $projectIdValue,
+            $stateId,
+            $stateName,
+            $titleQuery,
+            $priorityMin,
+            $priorityMax,
+            $createdFrom,
+            $createdToExclusive,
+        );
+        $criteria->orderByColumn('created', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
+            ->maxResults($limit)
+            ->skipResults($offset);
+
+        $countCriteria = $this->buildSearchCriteria(
+            $visibleProjectIds,
+            $projectId,
+            $projectIdValue,
+            $stateId,
+            $stateName,
+            $titleQuery,
+            $priorityMin,
+            $priorityMax,
+            $createdFrom,
+            $createdToExclusive,
+        );
+
+        return [
+            'tasks' => $this->execute($criteria) ?? [],
+            'total' => $this->countResults($countCriteria),
+        ];
+    }
+
+    public function deleteById(int $id): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->delete(TaskEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->withParameters(['id' => $id]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+        return $statement->rowCount() > 0;
+    }
+
+    /**
+     * @param list<int> $visibleProjectIds
+     */
+    private function buildSearchCriteria(
+        array   $visibleProjectIds,
+        ?int    $projectId,
+        ?string $projectIdValue,
+        ?int    $stateId,
+        ?string $stateName,
+        ?string $titleQuery,
+        ?int    $priorityMin,
+        ?int    $priorityMax,
+        ?string $createdFrom,
+        ?string $createdToExclusive,
+    ): QueryCriteria
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(TaskEntity::class);
+        $parameters = [];
+
+        $criteria->andWhereRaw(
+            'EXISTS (SELECT 1 FROM project_task pt_visible WHERE pt_visible.task_id = task.id'
+            . ' AND pt_visible.project_id IN ('
+            . $this->buildIntegerPlaceholders('search_visible', $visibleProjectIds, $parameters)
+            . '))'
+        );
+
+        if ($projectId !== null) {
+            $parameters['search_project'] = $projectId;
+            $criteria->andWhereRaw(
+                'EXISTS (SELECT 1 FROM project_task pt_project WHERE pt_project.task_id = task.id'
+                . ' AND pt_project.project_id = :search_project)'
+            );
+        }
+
+        if ($projectIdValue !== null) {
+            $parameters['search_project_id_value'] = $projectIdValue;
+            $valueCondition = 'EXISTS (SELECT 1 FROM project_task pt_value'
+                . ' WHERE pt_value.task_id = task.id'
+                . ' AND pt_value.project_id_value = :search_project_id_value'
+                . ' AND pt_value.project_id IN ('
+                . $this->buildIntegerPlaceholders('search_value_visible', $visibleProjectIds, $parameters)
+                . ')';
+            if ($projectId !== null) {
+                $parameters['search_value_project'] = $projectId;
+                $valueCondition .= ' AND pt_value.project_id = :search_value_project';
+            }
+            $criteria->andWhereRaw($valueCondition . ')');
+        }
+
+        if ($stateId !== null) {
+            $parameters['search_state'] = $stateId;
+            $stateCondition = 'EXISTS (SELECT 1 FROM project_task pt_state'
+                . ' WHERE pt_state.task_id = task.id'
+                . ' AND pt_state.state_id = :search_state'
+                . ' AND pt_state.project_id IN ('
+                . $this->buildIntegerPlaceholders('search_state_visible', $visibleProjectIds, $parameters)
+                . ')';
+            if ($projectId !== null) {
+                $parameters['search_state_project'] = $projectId;
+                $stateCondition .= ' AND pt_state.project_id = :search_state_project';
+            }
+            $criteria->andWhereRaw($stateCondition . ')');
+        }
+
+        if ($stateName !== null) {
+            $parameters['search_state_name'] = $stateName;
+            $stateNameCondition = 'EXISTS (SELECT 1 FROM project_task pt_state_name'
+                . ' JOIN project_state ps_state_name ON ps_state_name.id = pt_state_name.state_id'
+                . ' WHERE pt_state_name.task_id = task.id'
+                . ' AND ps_state_name.name = :search_state_name COLLATE NOCASE'
+                . ' AND pt_state_name.project_id IN ('
+                . $this->buildIntegerPlaceholders(
+                    'search_state_name_visible',
+                    $visibleProjectIds,
+                    $parameters,
+                )
+                . ')';
+            if ($projectId !== null) {
+                $parameters['search_state_name_project'] = $projectId;
+                $stateNameCondition .= ' AND pt_state_name.project_id = :search_state_name_project';
+            }
+            $criteria->andWhereRaw($stateNameCondition . ')');
+        }
+
+        if ($titleQuery !== null && $titleQuery !== '') {
+            $parameters['search_title'] = '%' . self::escapeLikePattern($titleQuery) . '%';
+            $criteria->andWhereRaw("title LIKE :search_title ESCAPE '\\'");
+        }
+        if ($priorityMin !== null) {
+            $parameters['search_priority_min'] = $priorityMin;
+            $criteria->andWhereColumn(
+                'priority',
+                QueryCriteria::OPERATOR_GREATER_THAN_OR_EQUALS,
+                'search_priority_min',
+            );
+        }
+        if ($priorityMax !== null) {
+            $parameters['search_priority_max'] = $priorityMax;
+            $criteria->andWhereColumn(
+                'priority',
+                QueryCriteria::OPERATOR_LESS_THAN_OR_EQUALS,
+                'search_priority_max',
+            );
+        }
+        if ($createdFrom !== null) {
+            $parameters['search_created_from'] = $createdFrom;
+            $criteria->andWhereColumn(
+                'created',
+                QueryCriteria::OPERATOR_GREATER_THAN_OR_EQUALS,
+                'search_created_from',
+            );
+        }
+        if ($createdToExclusive !== null) {
+            $parameters['search_created_to'] = $createdToExclusive;
+            $criteria->andWhereColumn('created', QueryCriteria::OPERATOR_LESS_THAN, 'search_created_to');
+        }
+
+        return $criteria->withParameters($parameters);
+    }
+
+    /**
+     * @param list<int> $values
+     * @param array<string, int> $parameters
+     */
+    private function buildIntegerPlaceholders(string $prefix, array $values, array &$parameters): string
+    {
+        $placeholders = [];
+        foreach (array_values($values) as $index => $value) {
+            $name = $prefix . '_' . $index;
+            $parameters[$name] = $value;
+            $placeholders[] = ':' . $name;
+        }
+        return implode(', ', $placeholders);
+    }
+
+    private static function escapeLikePattern(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
     public function findOneById(int $id): ?TaskEntity
     {
         $criteria = new QueryCriteria();

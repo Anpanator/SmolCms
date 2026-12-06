@@ -1,0 +1,669 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Controller;
+
+use DateTime;
+use SmolCms\Data\Business\Url;
+use SmolCms\Data\Constant\HttpHeader;
+use SmolCms\Data\Constant\HttpMethod;
+use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ProjectFieldType;
+use SmolCms\Data\Request\Request;
+use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\ApiKeyService;
+use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\ProjectTaskFixtureTrait;
+
+class TaskControllerTest extends FunctionalTestCase
+{
+    use ProjectTaskFixtureTrait;
+
+    #[Autowire]
+    private SessionService $sessionService;
+
+    #[Autowire]
+    private ApiKeyService $apiKeyService;
+
+    public function testAllTaskEndpointsRequireAuthentication(): void
+    {
+        $routes = [
+            [HttpMethod::POST, '/api/projects/tasks'],
+            [HttpMethod::GET, '/api/projects/tasks/search'],
+            [HttpMethod::GET, '/api/projects/tasks/1'],
+            [HttpMethod::PATCH, '/api/projects/tasks/1'],
+            [HttpMethod::DELETE, '/api/projects/tasks/1'],
+            [HttpMethod::POST, '/api/projects/tasks/1/projects'],
+            [HttpMethod::POST, '/api/projects/tasks/1/projects/remove'],
+            [HttpMethod::POST, '/api/projects/tasks/1/dependencies'],
+            [HttpMethod::POST, '/api/projects/tasks/1/dependencies/remove'],
+            [HttpMethod::POST, '/api/projects/1/tasks/1/state'],
+        ];
+
+        foreach ($routes as [$method, $path]) {
+            $response = $this->simulateApiRequest($method, $path, []);
+            self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus(), $path);
+            self::assertNull($response->getContent(), $path);
+        }
+    }
+
+    public function testCreateAndGetReturnBoardCompatibleDetailAndMalformedIdsAreNotFound(): void
+    {
+        $ownerId = $this->loginTaskUser('create');
+        $first = $this->createProjectFixture($ownerId, 'CRT', nextTaskNumber: 4, name: 'Create Alpha');
+        $second = $this->createProjectFixture($ownerId, 'CRB', nextTaskNumber: 2, name: 'Create Beta');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $qaStateId = $first['states']['QA']->getId();
+
+        $created = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
+            'title' => '  Full task  ',
+            'description' => 'Created through the API',
+            'priority' => 6,
+            'projectIds' => [$firstProjectId, $secondProjectId],
+            'dependencyIds' => [],
+            'fieldValues' => [],
+            'initialStates' => [$firstProjectId => $qaStateId],
+        ]);
+        self::assertSame(HttpStatus::CREATED, $created->getStatus());
+        $detail = $this->decode($created);
+        self::assertSame('Full task', $detail['title']);
+        self::assertSame('Created through the API', $detail['description']);
+        self::assertSame(6, $detail['priority']);
+        self::assertIsInt($detail['id']);
+        self::assertArrayHasKey('created', $detail);
+        self::assertArrayHasKey('updated', $detail);
+        self::assertCount(2, $detail['projects']);
+        self::assertSame([], $detail['fieldValues']);
+        self::assertSame([], $detail['dependencies']);
+        self::assertSame([], $detail['availableFields']);
+        self::assertSame('CRT-4', $detail['projects'][0]['projectIdValue']);
+        self::assertSame('QA', $detail['projects'][0]['stateName']);
+        self::assertSame('custom', $detail['projects'][0]['stateKind']);
+        self::assertSame('CRB-2', $detail['projects'][1]['projectIdValue']);
+        self::assertSame('TODO', $detail['projects'][1]['stateName']);
+
+        $fetched = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $detail['id']);
+        self::assertSame(HttpStatus::OK, $fetched->getStatus());
+        self::assertSame($detail, $this->decode($fetched));
+
+        foreach (['abc', '0', '-1', '1.2'] as $malformedId) {
+            $response = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $malformedId);
+            self::assertSame(HttpStatus::NOT_FOUND, $response->getStatus(), $malformedId);
+            self::assertNull($response->getContent());
+        }
+        $missing = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/999999');
+        self::assertSame(HttpStatus::NOT_FOUND, $missing->getStatus());
+
+        $invalidPriority = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $detail['id'],
+            ['priority' => 11],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $invalidPriority->getStatus());
+
+        $missingProjects = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
+            'title' => 'No project',
+            'priority' => 5,
+        ]);
+        self::assertSame(HttpStatus::BAD_REQUEST, $missingProjects->getStatus());
+
+        $invisibleProject = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
+            'title' => 'Invisible project',
+            'priority' => 5,
+            'projectIds' => [$firstProjectId, 999999],
+        ]);
+        self::assertSame(HttpStatus::NOT_FOUND, $invisibleProject->getStatus());
+
+        $wrongState = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
+            'title' => 'Wrong state',
+            'priority' => 5,
+            'projectIds' => [$firstProjectId],
+            'initialStates' => [$secondProjectId => $second['states']['TODO']->getId()],
+        ]);
+        self::assertSame(HttpStatus::BAD_REQUEST, $wrongState->getStatus());
+
+        $updated = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $detail['id'],
+            ['title' => 'Renamed task', 'description' => 'Updated', 'priority' => 9],
+        );
+        self::assertSame(HttpStatus::OK, $updated->getStatus());
+        $updatedDetail = $this->decode($updated);
+        self::assertSame('Renamed task', $updatedDetail['title']);
+        self::assertSame('Updated', $updatedDetail['description']);
+        self::assertSame(9, $updatedDetail['priority']);
+
+        $toDelete = $this->createTaskViaApi('Delete me', [$firstProjectId]);
+        $deleted = $this->simulateApiRequest(
+            HttpMethod::DELETE,
+            '/api/projects/tasks/' . $toDelete['id'],
+        );
+        self::assertSame(HttpStatus::NO_CONTENT, $deleted->getStatus());
+        self::assertNull($deleted->getContent());
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $toDelete['id'])->getStatus(),
+        );
+    }
+
+    public function testTaskIsHiddenFromUnrelatedUsersAndVisibleToAssignedMembers(): void
+    {
+        $ownerId = $this->loginTaskUser('hidden-owner');
+        $fixture = $this->createProjectFixture($ownerId, 'HID');
+        $projectId = $fixture['project']->getId();
+        $task = $this->createTaskViaApi('Hidden task', [$projectId]);
+        $taskId = $task['id'];
+
+        $strangerId = $this->loginTaskUser('hidden-stranger');
+        $strangerProject = $this->createProjectFixture($strangerId, 'STR');
+
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $taskId)->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::PATCH,
+                '/api/projects/tasks/' . $taskId,
+                ['title' => 'Stolen'],
+            )->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(HttpMethod::DELETE, '/api/projects/tasks/' . $taskId)->getStatus(),
+        );
+        self::assertSame(0, $this->searchTasks([])['total']);
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::POST,
+                '/api/projects/tasks/' . $taskId . '/projects',
+                ['projectId' => $strangerProject['project']->getId()],
+            )->getStatus(),
+        );
+
+        $this->addProjectMemberFixture($projectId, $strangerId);
+        $visible = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $taskId);
+        self::assertSame(HttpStatus::OK, $visible->getStatus());
+        self::assertSame(1, $this->searchTasks([])['total']);
+    }
+
+    public function testAddAndRemoveProjectRejectsDuplicateAndLastMembership(): void
+    {
+        $ownerId = $this->loginTaskUser('membership');
+        $first = $this->createProjectFixture($ownerId, 'MEA', nextTaskNumber: 1);
+        $second = $this->createProjectFixture($ownerId, 'MEB', nextTaskNumber: 5);
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $task = $this->createTaskViaApi('Membership task', [$firstProjectId]);
+        $taskId = $task['id'];
+
+        $added = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $taskId . '/projects',
+            ['projectId' => $secondProjectId],
+        );
+        self::assertSame(HttpStatus::OK, $added->getStatus());
+        $withBoth = $this->decode($added);
+        self::assertCount(2, $withBoth['projects']);
+        self::assertSame('MEB-5', $withBoth['projects'][1]['projectIdValue']);
+
+        $duplicate = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $taskId . '/projects',
+            ['projectId' => $secondProjectId],
+        );
+        self::assertSame(HttpStatus::CONFLICT, $duplicate->getStatus());
+
+        $removed = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $taskId . '/projects/remove',
+            ['projectId' => $firstProjectId],
+        );
+        self::assertSame(HttpStatus::OK, $removed->getStatus());
+        $remaining = $this->decode($removed);
+        self::assertCount(1, $remaining['projects']);
+        self::assertSame($secondProjectId, $remaining['projects'][0]['projectId']);
+
+        $lastRemoval = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $taskId . '/projects/remove',
+            ['projectId' => $secondProjectId],
+        );
+        self::assertSame(HttpStatus::CONFLICT, $lastRemoval->getStatus());
+        self::assertNull($lastRemoval->getContent());
+    }
+
+    public function testStateTransitionsGateOnDoneDependenciesAndAllowBackwardsMoves(): void
+    {
+        $ownerId = $this->loginTaskUser('state');
+        $first = $this->createProjectFixture($ownerId, 'STA');
+        $second = $this->createProjectFixture($ownerId, 'STB');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+
+        $blocker = $this->createTaskViaApi('Blocker', [$firstProjectId]);
+        $blocked = $this->createTaskViaApi('Blocked', [$firstProjectId, $secondProjectId]);
+        $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $blocked['id'] . '/dependencies',
+            ['dependsOnTaskId' => $blocker['id']],
+        );
+
+        self::assertSame(
+            HttpStatus::CONFLICT,
+            $this->transitionState($firstProjectId, $blocked['id'], $first['states']['WIP']->getId())->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::CONFLICT,
+            $this->transitionState($secondProjectId, $blocked['id'], $second['states']['WIP']->getId())->getStatus(),
+        );
+
+        self::assertSame(
+            HttpStatus::OK,
+            $this->transitionState($firstProjectId, $blocker['id'], $first['states']['Done']->getId())->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::CONFLICT,
+            $this->transitionState($secondProjectId, $blocked['id'], $second['states']['WIP']->getId())->getStatus(),
+        );
+        $inWip = $this->transitionState($firstProjectId, $blocked['id'], $first['states']['WIP']->getId());
+        self::assertSame(HttpStatus::OK, $inWip->getStatus());
+        self::assertSame('WIP', $this->decode($inWip)['projects'][0]['stateName']);
+
+        $backwards = $this->transitionState($firstProjectId, $blocked['id'], $first['states']['TODO']->getId());
+        self::assertSame(HttpStatus::OK, $backwards->getStatus());
+        self::assertSame('TODO', $this->decode($backwards)['projects'][0]['stateName']);
+
+        $withUnmetDependency = $this->createTaskViaApi('Backwards with blocker', [$firstProjectId]);
+        $unfinished = $this->createTaskViaApi('Unfinished blocker', [$firstProjectId]);
+        self::assertSame(
+            HttpStatus::OK,
+            $this->transitionState(
+                $firstProjectId,
+                $withUnmetDependency['id'],
+                $first['states']['WIP']->getId(),
+            )->getStatus(),
+        );
+        $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $withUnmetDependency['id'] . '/dependencies',
+            ['dependsOnTaskId' => $unfinished['id']],
+        );
+        $backwardsWithUnmetDependency = $this->transitionState(
+            $firstProjectId,
+            $withUnmetDependency['id'],
+            $first['states']['TODO']->getId(),
+        );
+        self::assertSame(HttpStatus::OK, $backwardsWithUnmetDependency->getStatus());
+
+        $foreignState = $this->transitionState(
+            $firstProjectId,
+            $blocked['id'],
+            $second['states']['TODO']->getId(),
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $foreignState->getStatus());
+    }
+
+    public function testDependencyConflictsAreRejected(): void
+    {
+        $ownerId = $this->loginTaskUser('dependency');
+        $fixture = $this->createProjectFixture($ownerId, 'DCN');
+        $projectId = $fixture['project']->getId();
+        $first = $this->createTaskViaApi('First', [$projectId]);
+        $second = $this->createTaskViaApi('Second', [$projectId]);
+        $third = $this->createTaskViaApi('Third', [$projectId]);
+
+        $added = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $first['id'] . '/dependencies',
+            ['dependsOnTaskId' => $second['id']],
+        );
+        self::assertSame(HttpStatus::OK, $added->getStatus());
+        self::assertSame($second['id'], $this->decode($added)['dependencies'][0]['id']);
+        $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $second['id'] . '/dependencies',
+            ['dependsOnTaskId' => $third['id']],
+        );
+
+        foreach ([
+            [$third['id'], $first['id']],
+            [$first['id'], $second['id']],
+            [$first['id'], $first['id']],
+        ] as [$taskId, $dependencyId]) {
+            $conflict = $this->simulateApiRequest(
+                HttpMethod::POST,
+                '/api/projects/tasks/' . $taskId . '/dependencies',
+                ['dependsOnTaskId' => $dependencyId],
+            );
+            self::assertSame(HttpStatus::CONFLICT, $conflict->getStatus());
+            self::assertNull($conflict->getContent());
+        }
+
+        $removed = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $first['id'] . '/dependencies/remove',
+            ['dependsOnTaskId' => $second['id']],
+        );
+        self::assertSame(HttpStatus::OK, $removed->getStatus());
+        self::assertSame([], $this->decode($removed)['dependencies']);
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::POST,
+                '/api/projects/tasks/' . $first['id'] . '/dependencies/remove',
+                ['dependsOnTaskId' => $second['id']],
+            )->getStatus(),
+        );
+    }
+
+    public function testDynamicFieldsAreInheritedValidatedAndRetainedAfterProjectRemoval(): void
+    {
+        $ownerId = $this->loginTaskUser('fields');
+        $first = $this->createProjectFixture($ownerId, 'FLA');
+        $second = $this->createProjectFixture($ownerId, 'FLB');
+        $third = $this->createProjectFixture($ownerId, 'FLC');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $thirdProjectId = $third['project']->getId();
+
+        $text = $this->createTaskFieldFixture($firstProjectId, 'Summary', ProjectFieldType::TEXT);
+        $number = $this->createTaskFieldFixture($firstProjectId, 'Amount', ProjectFieldType::NUMBER, position: 1);
+        $date = $this->createTaskFieldFixture($firstProjectId, 'Due', ProjectFieldType::DATE, position: 2);
+        $select = $this->createTaskFieldFixture(
+            $firstProjectId,
+            'Severity',
+            ProjectFieldType::SELECT,
+            ['Low', 'High'],
+            position: 3,
+        );
+        $checkbox = $this->createTaskFieldFixture(
+            $firstProjectId,
+            'Approved',
+            ProjectFieldType::CHECKBOX,
+            required: true,
+            position: 4,
+        );
+        $secondText = $this->createTaskFieldFixture($secondProjectId, 'Customer', ProjectFieldType::TEXT);
+        $thirdText = $this->createTaskFieldFixture($thirdProjectId, 'Hidden', ProjectFieldType::TEXT);
+
+        $task = $this->createTaskViaApi('Dynamic task', [$firstProjectId, $secondProjectId], [
+            'fieldValues' => [
+                $text->getId() => 'Hello',
+                $number->getId() => 42,
+                $date->getId() => '2026-12-06',
+                $select->getId() => 'High',
+                $checkbox->getId() => true,
+                $secondText->getId() => 'Acme',
+            ],
+        ]);
+        self::assertSame('Hello', $task['fieldValues'][$text->getId()]);
+        self::assertSame('42', $task['fieldValues'][$number->getId()]);
+        self::assertSame('1', $task['fieldValues'][$checkbox->getId()]);
+        self::assertSame('Acme', $task['fieldValues'][$secondText->getId()]);
+        self::assertCount(6, $task['availableFields']);
+        $approved = $this->findField($task['availableFields'], $checkbox->getId());
+        self::assertTrue($approved['required']);
+        $severity = $this->findField($task['availableFields'], $select->getId());
+        self::assertSame(['Low', 'High'], $severity['options']);
+
+        foreach ([
+            [$number->getId() => 'abc'],
+            [$date->getId() => '2026-02-30'],
+            [$select->getId() => 'Critical'],
+            [$checkbox->getId() => 2],
+            [$text->getId() => str_repeat('x', 1001)],
+            [$thirdText->getId() => 'Not inherited'],
+        ] as $invalidFieldValues) {
+            $invalid = $this->simulateApiRequest(
+                HttpMethod::PATCH,
+                '/api/projects/tasks/' . $task['id'],
+                ['fieldValues' => $invalidFieldValues],
+            );
+            self::assertSame(HttpStatus::BAD_REQUEST, $invalid->getStatus());
+            self::assertNull($invalid->getContent());
+        }
+
+        $removed = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $task['id'] . '/projects/remove',
+            ['projectId' => $firstProjectId],
+        );
+        self::assertSame(HttpStatus::OK, $removed->getStatus());
+        $remaining = $this->decode($removed);
+        self::assertSame('Hello', $remaining['fieldValues'][$text->getId()]);
+        self::assertSame('Acme', $remaining['fieldValues'][$secondText->getId()]);
+        self::assertCount(1, $remaining['availableFields']);
+        self::assertSame($secondText->getId(), $remaining['availableFields'][0]['id']);
+        self::assertArrayNotHasKey($checkbox->getId(), array_column($remaining['availableFields'], 'id', 'id'));
+    }
+
+    public function testSearchFiltersPaginationAndShape(): void
+    {
+        $ownerId = $this->loginTaskUser('search');
+        $first = $this->createProjectFixture($ownerId, 'SRA');
+        $second = $this->createProjectFixture($ownerId, 'SRB');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+
+        $firstTask = $this->createTaskViaApi('Fix login bug', [$firstProjectId], ['priority' => 2]);
+        $secondTask = $this->createTaskViaApi('Fix logout bug', [$firstProjectId], ['priority' => 8]);
+        $thirdTask = $this->createTaskViaApi('Write docs', [$secondProjectId], [
+            'priority' => 5,
+            'initialStates' => [$secondProjectId => $second['states']['QA']->getId()],
+        ]);
+        $this->createTaskViaApi('Other work', [$secondProjectId], ['priority' => 1]);
+        $this->transitionStateBetween(HttpMethod::POST, $firstProjectId, $firstTask['id'], $first['states']['WIP']->getId());
+
+        $byTitle = $this->searchTasks(['q' => 'login']);
+        self::assertSame([$firstTask['id']], array_column($byTitle['tasks'], 'id'));
+        self::assertSame(1, $byTitle['total']);
+        self::assertSame(1, $byTitle['page']);
+        self::assertSame(25, $byTitle['perPage']);
+        self::assertSame(
+            ['id', 'title', 'description', 'priority', 'created', 'updated', 'projects', 'fieldValues'],
+            array_keys($byTitle['tasks'][0]),
+        );
+
+        $byProject = $this->searchTasks(['projectId' => (string)$firstProjectId]);
+        self::assertSame(2, $byProject['total']);
+        self::assertSame([$secondTask['id'], $firstTask['id']], array_column($byProject['tasks'], 'id'));
+
+        $byProjectIdValue = $this->searchTasks([
+            'projectIdValue' => $firstTask['projects'][0]['projectIdValue'],
+        ]);
+        self::assertSame([$firstTask['id']], array_column($byProjectIdValue['tasks'], 'id'));
+
+        $byStateId = $this->searchTasks([
+            'stateId' => (string)$first['states']['WIP']->getId(),
+            'projectId' => (string)$firstProjectId,
+        ]);
+        self::assertSame([$firstTask['id']], array_column($byStateId['tasks'], 'id'));
+
+        $byState = $this->searchTasks(['state' => 'qa']);
+        self::assertSame([$thirdTask['id']], array_column($byState['tasks'], 'id'));
+
+        $byPriority = $this->searchTasks(['priorityMin' => '5', 'priorityMax' => '8']);
+        self::assertSame(2, $byPriority['total']);
+        self::assertSame([$thirdTask['id'], $secondTask['id']], array_column($byPriority['tasks'], 'id'));
+
+        $today = (new DateTime())->format('Y-m-d');
+        self::assertSame(4, $this->searchTasks(['createdFrom' => $today, 'createdTo' => $today])['total']);
+        self::assertSame(0, $this->searchTasks(['createdFrom' => '2999-01-01'])['total']);
+        self::assertSame(0, $this->searchTasks(['createdTo' => '2000-01-01'])['total']);
+
+        $pageTwo = $this->searchTasks(['page' => '2', 'perPage' => '2']);
+        self::assertSame(2, $pageTwo['page']);
+        self::assertSame(2, $pageTwo['perPage']);
+        self::assertSame(4, $pageTwo['total']);
+        self::assertCount(2, $pageTwo['tasks']);
+
+        foreach ([
+            ['projectId' => 'abc'],
+            ['perPage' => '101'],
+            ['priorityMin' => '0'],
+            ['createdFrom' => '2026-13-01'],
+        ] as $invalidQuery) {
+            $invalid = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/search',
+                $invalidQuery,
+            );
+            self::assertSame(HttpStatus::BAD_REQUEST, $invalid->getStatus(), json_encode($invalidQuery));
+        }
+
+        $strangerId = $this->loginTaskUser('search-stranger');
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/search',
+                ['projectId' => (string)$firstProjectId],
+            )->getStatus(),
+        );
+        self::assertSame(0, $this->searchTasks([])['total']);
+    }
+
+    public function testApiKeyAuthenticationWorksWithoutASession(): void
+    {
+        $ownerId = $this->loginTaskUser('api-key');
+        $fixture = $this->createProjectFixture($ownerId, 'KEY');
+        $projectId = $fixture['project']->getId();
+        $apiKey = $this->apiKeyService->generateForUser($ownerId);
+        $this->sessionService->destroySession();
+        $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey];
+
+        $created = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks',
+            [
+                'title' => 'API key task',
+                'priority' => 5,
+                'projectIds' => [$projectId],
+            ],
+            $headers,
+        );
+        self::assertSame(HttpStatus::CREATED, $created->getStatus());
+        $task = $this->decode($created);
+
+        $fetched = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/' . $task['id'],
+            headers: $headers,
+        );
+        self::assertSame(HttpStatus::OK, $fetched->getStatus());
+        self::assertSame('API key task', $this->decode($fetched)['title']);
+
+        $searched = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/search',
+            [],
+            $headers,
+        );
+        self::assertSame(HttpStatus::OK, $searched->getStatus());
+        self::assertSame(1, $this->decode($searched)['total']);
+    }
+
+    private function loginTaskUser(string $prefix): int
+    {
+        $this->loginUser($prefix . '-' . bin2hex(random_bytes(4)), 'Task Controller User');
+        $user = $this->sessionService->getUserData();
+        self::assertNotNull($user);
+        return $user->id;
+    }
+
+    /** @param list<int> $projectIds @param array<string, mixed> $overrides */
+    private function createTaskViaApi(
+        string $title,
+        array  $projectIds,
+        array  $overrides = [],
+    ): array
+    {
+        $response = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
+            'title' => $title,
+            'description' => '',
+            'priority' => 5,
+            'projectIds' => $projectIds,
+            ...$overrides,
+        ]);
+        self::assertSame(HttpStatus::CREATED, $response->getStatus());
+        return $this->decode($response);
+    }
+
+    private function transitionState(int $projectId, int $taskId, ?int $stateId): Response
+    {
+        return $this->transitionStateBetween(
+            HttpMethod::POST,
+            $projectId,
+            $taskId,
+            $stateId,
+        );
+    }
+
+    private function transitionStateBetween(
+        HttpMethod $method,
+        int        $projectId,
+        int        $taskId,
+        ?int       $stateId,
+    ): Response
+    {
+        return $this->simulateApiRequest(
+            $method,
+            '/api/projects/' . $projectId . '/tasks/' . $taskId . '/state',
+            ['stateId' => $stateId],
+        );
+    }
+
+    /** @param array<string, string> $query @return array<string, mixed> */
+    private function searchTasks(array $query): array
+    {
+        $response = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/search', $query);
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        return $this->decode($response);
+    }
+
+    /** @param array<string, mixed> $params @param array<string, string> $headers */
+    private function simulateApiRequest(
+        HttpMethod $method,
+        string     $path,
+        array      $params = [],
+        array      $headers = [],
+    ): Response
+    {
+        return $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: $path),
+            method: $method,
+            headers: $headers,
+            postParams: in_array($method, [HttpMethod::POST, HttpMethod::PATCH], true) ? $params : null,
+            getParams: $method === HttpMethod::GET ? $params : null,
+        ));
+    }
+
+    /** @return array<string, mixed> */
+    private function decode(Response $response): array
+    {
+        $decoded = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        return $decoded;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $fields
+     * @return array<string, mixed>
+     */
+    private function findField(array $fields, ?int $fieldId): array
+    {
+        foreach ($fields as $field) {
+            if ($field['id'] === $fieldId) {
+                return $field;
+            }
+        }
+        self::fail('Field not found in available fields.');
+    }
+}

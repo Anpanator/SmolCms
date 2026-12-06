@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Data\Request\Project;
+
+use SmolCms\Data\Request\Attribute\FromQuery;
+use SmolCms\Data\Request\Request;
+use SmolCms\Data\Request\ValidatedRequest;
+use SmolCms\Service\Validation\Attribute\ValidateIntegerString;
+use SmolCms\Service\Validation\Attribute\ValidateRegex;
+use SmolCms\Service\Validation\Attribute\ValidateStringSize;
+
+readonly class TaskSearchRequest extends ValidatedRequest
+{
+    public function __construct(
+        Request $rawRequest,
+        #[FromQuery]
+        #[ValidateStringSize(maxLength: 255, trim: true)]
+        public ?string $q = null,
+        #[FromQuery]
+        #[ValidateIntegerString(min: 1, max: PHP_INT_MAX)]
+        public ?string $projectId = null,
+        #[FromQuery]
+        #[ValidateStringSize(maxLength: 255, trim: true)]
+        public ?string $projectIdValue = null,
+        #[FromQuery]
+        #[ValidateIntegerString(min: 1, max: PHP_INT_MAX)]
+        public ?string $stateId = null,
+        #[FromQuery]
+        #[ValidateStringSize(maxLength: 100, trim: true)]
+        public ?string $state = null,
+        #[FromQuery]
+        #[ValidateIntegerString(min: 1, max: 10)]
+        public ?string $priorityMin = null,
+        #[FromQuery]
+        #[ValidateIntegerString(min: 1, max: 10)]
+        public ?string $priorityMax = null,
+        #[FromQuery]
+        #[ValidateRegex('/^\d{4}-\d{2}-\d{2}$/')]
+        public ?string $createdFrom = null,
+        #[FromQuery]
+        #[ValidateRegex('/^\d{4}-\d{2}-\d{2}$/')]
+        public ?string $createdTo = null,
+        #[FromQuery]
+        #[ValidateIntegerString(min: 1, max: 1_000_000_000)]
+        public ?string $page = null,
+        #[FromQuery]
+        #[ValidateIntegerString(min: 1, max: 100)]
+        public ?string $perPage = null,
+    )
+    {
+        parent::__construct($rawRequest);
+    }
+}
