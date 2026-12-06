@@ -1,0 +1,397 @@
+import {assertEqual, assertTrue, settle} from './assert.js';
+import {mockFetch, submitForm, testUser, useFetch} from './mocks.js';
+import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
+
+const OWNED = [
+    {id: 1, name: 'Alpha'},
+    {id: 2, name: 'Beta'},
+];
+const ASSIGNED = [
+    {id: 3, name: 'Gamma'},
+];
+
+function card(id, title, projectIdValue) {
+    return {id, title, projectIdValue, priority: 5, created: '2026-12-01T10:00:00Z'};
+}
+
+function doneTasks(start, count) {
+    return Array.from({length: count}, (_, index) => {
+        const id = start + index;
+        return card(id, `Done task ${id}`, `ALP-${id}`);
+    });
+}
+
+function boardResponse({done = doneTasks(201, 10), doneHasMore = true} = {}) {
+    return {
+        project: {id: 1, name: 'Alpha'},
+        columns: [
+            {
+                state: {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                tasks: [card(101, 'Refine the board', 'ALP-101')],
+                hasMore: false,
+            },
+            {
+                state: {id: 12, name: 'TODO', kind: 'todo', position: 2},
+                tasks: [card(102, 'Write the tests', 'ALP-102')],
+                hasMore: false,
+            },
+            {
+                state: {id: 15, name: 'Done', kind: 'done', position: 5},
+                tasks: done,
+                hasMore: doneHasMore,
+            },
+        ],
+    };
+}
+
+function taskDetail() {
+    return {
+        task: {
+            id: 101,
+            title: 'Refine the board',
+            description: 'Make it usable.',
+            priority: 6,
+            created: '2026-12-01T10:00:00Z',
+            memberships: [{
+                projectId: 1,
+                projectName: 'Alpha',
+                projectIdValue: 'ALP-101',
+                stateId: 11,
+                stateName: 'Refinement',
+                states: [
+                    {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                    {id: 15, name: 'Done', kind: 'done', position: 5},
+                ],
+            }],
+            availableFields: [],
+            fieldValues: [],
+            dependencies: [],
+        },
+    };
+}
+
+function projectListResponse() {
+    return {status: 200, body: {owned: OWNED, assigned: ASSIGNED}};
+}
+
+function boardCalls(fetchMock) {
+    return fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === '/api/projects/1/board'
+    ));
+}
+
+function projectListCalls(fetchMock) {
+    return fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === '/api/projects'
+    ));
+}
+
+async function mountBoard(handler) {
+    const fetchMock = mockFetch(handler);
+    const restore = useFetch(fetchMock);
+    const navigateCalls = [];
+    const view = createProjectBoardView({
+        session: {getUser: () => testUser()},
+        navigate: (path) => navigateCalls.push(path),
+        query: new URLSearchParams({project: '1'}),
+    });
+    document.getElementById('test-fixture').append(view);
+    await settle();
+    return {
+        view,
+        fetchMock,
+        navigateCalls,
+        restore() {
+            view.remove();
+            restore();
+        },
+    };
+}
+
+export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        return {status: 204};
+    });
+    try {
+        assertTrue(view.querySelector('.projects-sidebar') !== null, 'the shared Projects sidebar should be rendered');
+        assertEqual(
+            view.querySelector('.projects-sidebar-section--owned .projects-sidebar-title').textContent,
+            'Owned by you',
+        );
+        assertEqual(
+            view.querySelector('.projects-sidebar-section--assigned .projects-sidebar-title').textContent,
+            'Shared with you',
+        );
+        assertEqual(
+            view.querySelector('.projects-sidebar-item--active')?.getAttribute('data-project-id'),
+            '1',
+            'the board project should be active in the sidebar',
+        );
+
+        assertEqual(projectListCalls(fetchMock).length, 1, 'the sidebar should load GET /api/projects');
+        assertEqual(boardCalls(fetchMock).length, 1, 'the board should load once');
+        assertEqual(
+            boardCalls(fetchMock)[0].url,
+            '/api/projects/1/board?doneLimit=10&doneOffset=0',
+            'the initial board request should ask for the first done page',
+        );
+
+        const columns = [...view.querySelectorAll('.project-board-column')];
+        assertEqual(
+            columns.map((column) => column.querySelector('.project-board-column-title').textContent).join('|'),
+            'Refinement|TODO|Done',
+            'columns should follow API order',
+        );
+        assertEqual(columns[0].getAttribute('data-state-kind'), 'custom');
+        const firstCard = columns[0].querySelector('.project-board-card');
+        assertEqual(firstCard.querySelector('.project-board-card-title').textContent, 'Refine the board');
+        assertEqual(
+            firstCard.querySelector('.project-board-card-id').textContent,
+            'ALP-101',
+            'cards should show the project ID value',
+        );
+        assertEqual(columns[2].querySelectorAll('.project-board-card').length, 10, 'Done should start with ten tasks');
+        assertTrue(columns[2].querySelector('.project-board-show-more') !== null);
+        assertEqual(
+            view.querySelector('.project-board-project-name').textContent,
+            'Alpha',
+            'the board should show the project name',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDoneShowMoreAppendsTheNextPageAndHidesAtTheEnd() {
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/projects') {
+            return projectListResponse();
+        }
+        if (parsed.pathname === '/api/projects/1/board') {
+            const offset = Number(parsed.searchParams.get('doneOffset'));
+            return {
+                status: 200,
+                body: boardResponse({
+                    done: offset === 0 ? doneTasks(201, 10) : doneTasks(211, 10),
+                    doneHasMore: offset === 0,
+                }),
+            };
+        }
+        return {status: 204};
+    });
+    try {
+        const doneColumn = view.querySelector('[data-state-kind="done"]');
+        const showMore = doneColumn.querySelector('.project-board-show-more');
+        assertEqual(doneColumn.querySelectorAll('.project-board-card').length, 10);
+
+        showMore.click();
+        await settle();
+
+        const calls = boardCalls(fetchMock);
+        assertEqual(calls.length, 2, 'Show more should request one more page');
+        assertEqual(calls[1].url, '/api/projects/1/board?doneLimit=10&doneOffset=10');
+        assertEqual(
+            doneColumn.querySelectorAll('.project-board-card').length,
+            20,
+            'the next done page should be appended',
+        );
+        assertEqual(
+            doneColumn.querySelector('.project-board-card:last-child .project-board-card-id').textContent,
+            'ALP-220',
+        );
+        assertEqual(
+            doneColumn.querySelector('.project-board-show-more'),
+            null,
+            'Show more should disappear when the API reports no more tasks',
+        );
+        assertEqual(doneColumn.querySelector('.project-board-column-count').textContent, '20');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCardClickOpensThePanelAndCloseRestoresTheBoardWidth() {
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const layout = view.querySelector('.project-board-layout');
+        assertEqual(layout.classList.contains('project-board-layout--panel-open'), false);
+
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+
+        assertTrue(layout.classList.contains('project-board-layout--panel-open'),
+            'opening the task should apply the panel layout class');
+        const panel = layout.querySelector('.project-task-panel');
+        assertTrue(panel !== null, 'the task panel should be appended to the board layout');
+        assertTrue(panel.classList.contains('project-task-panel'));
+        assertTrue(panel.textContent.includes('Task ALP-101'), 'the panel should load the clicked task');
+        assertTrue(
+            fetchMock.calls.some((call) => call.url === '/api/projects/tasks/101'),
+            'the panel should fetch the task detail endpoint',
+        );
+
+        panel.querySelector('.project-task-close').click();
+        await settle();
+        assertEqual(layout.classList.contains('project-board-layout--panel-open'), false,
+            'closing the panel should release its grid column');
+        assertEqual(layout.querySelector('.project-task-panel'), null, 'the panel should be removed');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelMutationsRefreshTheBoardAndSidebar() {
+    let boardLoads = 0;
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/projects') {
+            return projectListResponse();
+        }
+        if (parsed.pathname === '/api/projects/1/board') {
+            boardLoads++;
+            return {status: 200, body: boardResponse()};
+        }
+        if (parsed.pathname === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: taskDetail()};
+        }
+        if (parsed.pathname === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 204};
+        }
+        return {status: 204};
+    });
+    try {
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+
+        const titleInput = view.querySelector('.project-task-edit-form input[name="title"]');
+        titleInput.value = 'Updated board task';
+        const listCallsBefore = projectListCalls(fetchMock).length;
+        await submitForm(view.querySelector('.project-task-edit-form'));
+
+        assertTrue(
+            fetchMock.calls.some((call) => call.url === '/api/projects/tasks/101' && call.options.method === 'PATCH'),
+            'saving the edit form should PATCH the task',
+        );
+        assertTrue(boardLoads >= 2, 'a task mutation should refresh the board');
+        assertTrue(
+            projectListCalls(fetchMock).length > listCallsBefore,
+            'a task mutation should refresh the sidebar project list',
+        );
+        assertTrue(view.querySelector('.project-task-panel') !== null, 'refreshing the board should keep the panel open');
+    } finally {
+        restore();
+    }
+}
+
+export async function testBoardErrorsUseUserFacingMessages() {
+    const {view, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 404};
+        }
+        return {status: 204};
+    });
+    try {
+        const message = view.querySelector('.project-board-content > .form-message');
+        assertEqual(message.hidden, false, 'a board load error should be visible');
+        assertEqual(message.textContent, 'This item no longer exists.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testUnauthorizedBoardRedirectsToLogin() {
+    const {navigateCalls, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 401};
+        }
+        return {status: 204};
+    });
+    try {
+        assertEqual(navigateCalls.join('|'), '/login', 'a 401 should navigate to the login page');
+    } finally {
+        restore();
+    }
+}
+
+export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
+    const rules = collectRules(findMainStylesheet());
+    const columnsRule = findRule(rules, '.project-board-columns', 'overflow-x:auto');
+    assertTrue(columnsRule !== undefined, 'board columns should scroll horizontally');
+    const columnRule = findRule(rules, '.project-board-column', 'min-width:');
+    assertTrue(columnRule !== undefined, 'board columns should declare a minimum width');
+    assertTrue(
+        columnRule.text.includes('flex-shrink:0') || columnRule.text.includes('flex:0017rem'),
+        'board columns should not shrink below their width',
+    );
+    const panelRule = findRule(rules, '.project-board-layout--panel-open', 'grid-template-columns');
+    assertTrue(panelRule !== undefined, 'the open panel should change the board grid');
+    assertTrue(
+        panelRule.text.includes('2fr') && panelRule.text.includes('1fr'),
+        'the task panel should occupy about one third of the board width',
+    );
+    assertTrue(findRule(rules, '.projects-sidebar-item--active') !== undefined, 'the active sidebar item should be styled');
+    assertTrue(findRule(rules, '.project-task-panel') !== undefined, 'the task panel should be styled');
+}
+
+function findMainStylesheet() {
+    for (const sheet of document.styleSheets) {
+        if ((sheet.href ?? '').endsWith('/public/css/main.css')) {
+            return sheet;
+        }
+    }
+    throw new Error('main.css stylesheet not found on the runner page');
+}
+
+function collectRules(sheet) {
+    const rules = [];
+    const visit = (cssRules) => {
+        for (const rule of cssRules) {
+            if (rule instanceof CSSStyleRule) {
+                rules.push({
+                    selector: rule.selectorText.replace(/\s+/g, ' '),
+                    text: rule.cssText.replace(/\s+/g, '').toLowerCase(),
+                });
+                continue;
+            }
+            if (rule.styleSheet !== undefined && rule.styleSheet !== null) {
+                visit(rule.styleSheet.cssRules);
+            } else if (rule.cssRules !== undefined) {
+                visit(rule.cssRules);
+            }
+        }
+    };
+    visit(sheet.cssRules);
+    return rules;
+}
+
+function findRule(rules, selectorPart, textPart = '') {
+    return rules.find((rule) => rule.selector.includes(selectorPart) && rule.text.includes(textPart));
+}

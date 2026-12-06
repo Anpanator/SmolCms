@@ -10,6 +10,10 @@ function projectLink(project, activeProjectId) {
     const projectId = project?.id;
     const isActive = activeProjectId !== null && String(activeProjectId) === String(projectId);
     const name = typeof project?.name === 'string' ? project.name : '';
+    const linkAttributes = {href: projectBoardHref(projectId)};
+    if (isActive) {
+        linkAttributes['aria-current'] = 'page';
+    }
     return el('li', {
         className: `projects-sidebar-item${isActive ? ' projects-sidebar-item--active' : ''}`,
         attributes: {'data-project-id': projectId ?? ''},
@@ -25,7 +29,7 @@ function projectLink(project, activeProjectId) {
             }),
             el('a', {
                 className: 'projects-sidebar-link',
-                attributes: {href: projectBoardHref(projectId)},
+                attributes: linkAttributes,
                 children: name,
             }),
         ],
