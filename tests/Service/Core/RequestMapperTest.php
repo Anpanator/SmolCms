@@ -124,6 +124,17 @@ class RequestMapperTest extends SimpleTestCase
         self::assertSame($request, $result->rawRequest);
     }
 
+    public function testMapRequestSkipsBuiltinPathParameters(): void
+    {
+        $request = $this->createRequest(postParams: ['name' => 'Alice']);
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'pathParamAction');
+
+        self::assertInstanceOf(SimpleTestRequest::class, $result);
+        self::assertSame('Alice', $result->name);
+        self::assertSame($request, $result->rawRequest);
+    }
+
     public function testMapRequestIgnoresFilesWhenRequestTypeDoesNotDeclareFiles(): void
     {
         $request = $this->createRequest(files: ['image' => ['name' => 'image.jpg']]);
@@ -233,6 +244,10 @@ class TestController
     }
 
     public function validatedAction(SimpleTestRequest $request): void
+    {
+    }
+
+    public function pathParamAction(string $projectId, int $fieldId, SimpleTestRequest $request): void
     {
     }
 
