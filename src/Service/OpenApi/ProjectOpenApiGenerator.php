@@ -17,6 +17,7 @@ use SmolCms\Data\Business\Route;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\ValidatedRequest;
+use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
 use SmolCms\Service\Validation\Attribute\ValidateEnumValue;
 use SmolCms\Service\Validation\Attribute\ValidateNotNull;
@@ -87,7 +88,7 @@ final readonly class ProjectOpenApiGenerator
                 'sessionCookie' => [
                     'type' => 'apiKey',
                     'in' => 'cookie',
-                    'name' => 'PHPSESSID',
+                    'name' => SessionService::SESSION_NAME,
                 ],
                 'bearerAuth' => [
                     'type' => 'http',

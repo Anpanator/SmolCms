@@ -11,6 +11,7 @@ use SmolCms\Controller\Project\OpenApiFixtureController;
 use SmolCms\Data\Business\Route;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\ProjectStateKind;
+use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\OpenApi\ProjectOpenApiGenerator;
 use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -144,7 +145,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             [
                 'type' => 'apiKey',
                 'in' => 'cookie',
-                'name' => 'PHPSESSID',
+                'name' => SessionService::SESSION_NAME,
             ],
             $spec['components']['securitySchemes']['sessionCookie'],
         );
