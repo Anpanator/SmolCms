@@ -65,6 +65,23 @@ function defaultResponse(url, options = {}) {
         const tasks = page === 2 ? [TASKS[1]] : TASKS;
         return {status: 200, body: {tasks, page, perPage: 25, total: 51}};
     }
+    const detailMatch = parsed.pathname.match(/^\/api\/projects\/tasks\/(\d+)$/);
+    if (detailMatch && (options.method ?? 'GET') === 'GET') {
+        const task = TASKS.find((entry) => String(entry.id) === detailMatch[1]);
+        if (task !== undefined) {
+            return {
+                status: 200,
+                body: {
+                    task: {
+                        ...task,
+                        fieldValues: {},
+                        availableFields: [],
+                        dependencies: [],
+                    },
+                },
+            };
+        }
+    }
     return {status: 200, body: null};
 }
 
@@ -158,7 +175,7 @@ export async function testSearchBuildsQueryRendersRowsAndPaginates() {
 }
 
 export async function testSearchRowOpensTaskPanelAndClosingKeepsResults() {
-    const {view, restore} = await createView();
+    const {view, fetchMock, restore} = await createView();
     try {
         const form = view.querySelector('.project-search-filters');
         form.querySelector('select[name="projectId"]').value = '7';
@@ -175,7 +192,13 @@ export async function testSearchRowOpensTaskPanelAndClosingKeepsResults() {
         ));
         const panel = slot.querySelector('.project-task-panel');
         assertTrue(panel !== null, 'the task panel should be inserted on the right');
-        assertTrue(panel.textContent.includes('42'), 'the panel should receive the clicked task ID');
+        const panelTitle = panel.querySelector('input[name="title"]');
+        assertTrue(panelTitle !== null && panelTitle.value === 'Fix board', 'the panel should load the clicked task');
+        assertTrue(
+            fetchMock.calls.some((call) => new URL(call.url, 'http://localhost').pathname
+                === '/api/projects/tasks/42'),
+            'the panel should fetch the clicked task ID',
+        );
         assertTrue(
             view.querySelector('.project-search-row[data-task-id="42"]') !== null,
             'search results stay visible while the panel is open',

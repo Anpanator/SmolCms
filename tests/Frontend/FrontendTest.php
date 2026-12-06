@@ -17,7 +17,9 @@ use function trim;
 
 final class FrontendTest extends SimpleTestCase
 {
-    private const CHROMIUM_FLAGS = '--headless=new --no-sandbox --disable-gpu --allow-file-access-from-files --virtual-time-budget=20000 --dump-dom';
+    // The suite's settle() helpers advance virtual time; the Projects modules
+    // pushed the total past the old 20-second budget.
+    private const CHROMIUM_FLAGS = '--headless=new --no-sandbox --disable-gpu --allow-file-access-from-files --virtual-time-budget=60000 --dump-dom';
 
     public function testFrontendSuiteIsGreenInHeadlessChromium(): void
     {
