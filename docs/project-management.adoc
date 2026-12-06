@@ -1,0 +1,38 @@
+== Project management
+
+The Projects area (`/projects`) adds projects, tasks, a per-state board, task
+search, and project administration. Every project and task endpoint requires
+`AccessLevel::NOVICE`; API keys work without a browser session.
+
+=== Visibility and ownership
+
+A project is visible to its owner and its assigned members. Members can edit
+project content, but only the owner can transfer ownership. Transferring adds
+the previous owner as a member. A project is created with an immutable slug and
+task short; renaming changes only the display name.
+
+=== Tasks and Project IDs
+
+A task can belong to one or more projects and has a separate state in each.
+Each membership receives a Project ID of the form `{taskShort}-{sequence}`,
+allocated per project and shown on board cards and in search results.
+
+Project states default to Refinement, TODO, WIP, QA, and Done. TODO, WIP, and
+Done are mandatory; removing a custom state requires a replacement state, and
+affected tasks are reassigned. Moving a task to WIP or a later state is blocked
+until all of its dependencies are Done in that project.
+
+Dynamic project fields support text, number, date, select, and checkbox values.
+A task inherits the fields of all projects it belongs to. Field values survive
+removing the task from a project; deleting a field deletes its values.
+
+=== Board and search
+
+The board shows one column per state. The Done column loads the ten most recent
+tasks and offers "Show more"; other columns show all tasks. Clicking a card or a
+search row opens a closable task panel on the right for editing, state changes,
+dependencies, project memberships, and deletion.
+
+Search filters by exact Project ID, partial title (`q`), state, priority range,
+and creation date. The generated API reference is available at
+`/public/openapi/projects.json`, as described in <<_api_documentation>>.
