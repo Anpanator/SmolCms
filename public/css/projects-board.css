@@ -383,34 +383,62 @@
     font-size: 0.9rem;
 }
 
-.project-task-meta {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
+.project-task-fields-table {
+    width: 100%;
+    overflow: hidden;
     background: var(--color-bg);
     border: 1px solid var(--color-border);
+    border-collapse: separate;
+    border-spacing: 0;
     border-radius: var(--radius);
+    table-layout: fixed;
 }
 
-.project-task-meta-item {
-    min-width: 0;
+.project-task-fields-table th,
+.project-task-fields-table td {
+    padding: 0.2rem 0.45rem;
+    border-bottom: 1px solid var(--color-border);
+    text-align: left;
+    vertical-align: middle;
 }
 
-.project-task-meta-label {
+.project-task-fields-table tr:last-child th,
+.project-task-fields-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.project-task-fields-table th {
+    width: 34%;
     color: var(--color-muted);
-    font-size: 0.7rem;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: 0.75rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
-.project-task-meta-value {
-    overflow-wrap: anywhere;
+.project-task-fields-table .field-input {
+    padding: 0.2rem 0.45rem;
+    font-size: 0.75rem;
+    line-height: 1.25;
+}
+
+.project-task-fields-table .field-error {
+    margin: 0.15rem 0 0;
+    font-size: 0.7rem;
+}
+
+.project-task-fields-table .project-task-checkbox {
+    width: auto;
 }
 
 .project-task-edit-form {
     padding: var(--space-3);
     box-shadow: none;
+}
+
+.project-task-description {
+    min-height: 2.75rem;
+    overflow-y: hidden;
+    resize: none;
 }
 
 .project-task-section {
@@ -421,20 +449,6 @@
 
 .project-task-section-title {
     font-size: 0.95rem;
-}
-
-.project-task-dynamic-fields {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-    padding: var(--space-2);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius);
-}
-
-.project-task-dynamic-fields .project-task-section-title {
-    padding: 0 var(--space-1);
 }
 
 .project-task-checkbox {

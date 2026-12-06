@@ -325,6 +325,58 @@ function isChecked(value) {
     return value === true || value === 1 || value === '1' || value === 'true' || value === 'on';
 }
 
+function resizeDescription(control) {
+    control.style.height = 'auto';
+    control.style.height = `${control.scrollHeight}px`;
+}
+
+function createReadonlyFieldRow(label, value) {
+    return el('tr', {
+        className: 'project-task-field-row',
+        children: [
+            el('th', {
+                className: 'project-task-field-label',
+                attributes: {scope: 'row'},
+                children: label,
+            }),
+            el('td', {className: 'project-task-field-value', children: value}),
+        ],
+    });
+}
+
+function createControlFieldRow(label, control, errorElement = null, fieldId = null) {
+    const row = el('tr', {
+        className: 'project-task-field-row',
+        children: [
+            el('th', {
+                className: 'project-task-field-label',
+                attributes: {scope: 'row'},
+                children: el('label', {attributes: {for: control.id}, children: label}),
+            }),
+            el('td', {className: 'project-task-field-value', children: [control, errorElement]}),
+        ],
+    });
+    if (fieldId !== null) {
+        row.setAttribute('data-field-id', fieldId ?? '');
+    }
+    return row;
+}
+
+function createFieldsTable(task, priorityControl, priorityError, dynamicEntries) {
+    return el('table', {
+        className: 'project-task-fields-table',
+        attributes: {'aria-label': 'Task fields'},
+        children: el('tbody', {
+            children: [
+                createReadonlyFieldRow('Task ID', task.id ?? ''),
+                createReadonlyFieldRow('Created', displayDate(task.created)),
+                createControlFieldRow('Priority', priorityControl, priorityError),
+                ...dynamicEntries.map((entry) => entry.row),
+            ],
+        }),
+    });
+}
+
 /**
  * @param {{
  *   taskId?: number|string|null,
@@ -429,13 +481,6 @@ export function createTaskPanel({
         }
         const editForm = createEditForm(task);
         body.replaceChildren(
-            el('dl', {
-                className: 'project-task-meta',
-                children: [
-                    metaItem('Task ID', task.id ?? ''),
-                    metaItem('Created', displayDate(task.created)),
-                ],
-            }),
             editForm.element,
             createMembershipsSection(task),
             createDependenciesSection(task),
@@ -445,6 +490,7 @@ export function createTaskPanel({
                 children: createDeleteButton(task),
             }),
         );
+        resizeDescription(editForm.descriptionControl);
         void loadComments();
     }
 
@@ -452,24 +498,26 @@ export function createTaskPanel({
         const titleField = createField({label: 'Title', name: 'title', value: task.title});
         const descriptionControl = el('textarea', {
             className: 'field-input project-task-description',
-            attributes: {name: 'description', rows: '4'},
+            attributes: {name: 'description', rows: '1'},
         });
         descriptionControl.value = task.description;
+        descriptionControl.addEventListener('input', () => resizeDescription(descriptionControl));
         const descriptionField = createControlField({
             label: 'Description',
             name: 'description',
             control: descriptionControl,
         });
-        const priorityField = createField({
-            label: 'Priority',
-            name: 'priority',
-            type: 'number',
-            value: String(task.priority),
+        const priorityControl = el('input', {
+            className: 'field-input project-task-field-control',
+            attributes: {name: 'priority', id: 'field-priority', type: 'number', min: '1', max: '10', step: '1'},
         });
-        priorityField.input.min = '1';
-        priorityField.input.max = '10';
-        priorityField.input.step = '1';
+        priorityControl.value = String(task.priority);
+        const priorityError = el('p', {
+            className: 'field-error',
+            attributes: {hidden: 'hidden'},
+        });
         const dynamicEntries = task.fields.map((field) => createDynamicField(field, task.fieldValues));
+        const fieldsTable = createFieldsTable(task, priorityControl, priorityError, dynamicEntries);
         const submit = el('button', {
             className: 'button button--primary project-task-save',
             attributes: {type: 'submit'},
@@ -479,26 +527,22 @@ export function createTaskPanel({
             className: 'form project-task-edit-form',
             attributes: {novalidate: 'novalidate'},
             children: [
+                fieldsTable,
                 titleField.wrapper,
                 descriptionField.wrapper,
-                priorityField.wrapper,
-                ...(dynamicEntries.length === 0 ? [] : [el('fieldset', {
-                    className: 'project-task-dynamic-fields',
-                    children: [
-                        el('legend', {className: 'project-task-section-title', children: 'Project fields'}),
-                        ...dynamicEntries.map((entry) => entry.wrapper),
-                    ],
-                })]),
                 submit,
             ],
         });
-        const fields = {title: titleField, priority: priorityField};
+        const fields = {
+            title: titleField,
+            priority: {input: priorityControl, errorElement: priorityError},
+        };
 
         form.addEventListener('submit', (event) => {
             event.preventDefault();
             clearMessage(message);
             const titleValue = titleField.input.value.trim();
-            const priority = Number(priorityField.input.value);
+            const priority = Number(priorityControl.value);
             const errors = {
                 title: titleValue === '' ? 'Enter a title.' : null,
                 priority: Number.isInteger(priority) && priority >= 1 && priority <= 10
@@ -520,7 +564,7 @@ export function createTaskPanel({
             }, submit);
         });
 
-        return {element: form};
+        return {element: form, descriptionControl};
     }
 
     function createDynamicField(field, values) {
@@ -552,17 +596,13 @@ export function createTaskPanel({
             });
             control.value = value === undefined || value === null ? '' : String(value);
         }
-        const fieldControl = createControlField({
-            label: field.name,
-            name: `projectField-${field.id}`,
-            control,
-            className: 'field project-task-field',
-        });
-        fieldControl.wrapper.setAttribute('data-field-id', field.id ?? '');
+        const name = `projectField-${field.id}`;
+        control.id = `field-${name}`;
+        control.setAttribute('name', name);
         return {
             field,
-            wrapper: fieldControl.wrapper,
-            control: fieldControl.control,
+            row: createControlFieldRow(field.name, control, null, field.id),
+            control,
         };
     }
 
@@ -1136,15 +1176,5 @@ export function createTaskPanel({
                 button.disabled = false;
             }
         }
-    }
-
-    function metaItem(label, value) {
-        return el('div', {
-            className: 'project-task-meta-item',
-            children: [
-                el('dt', {className: 'project-task-meta-label', children: label}),
-                el('dd', {className: 'project-task-meta-value', children: value}),
-            ],
-        });
     }
 }

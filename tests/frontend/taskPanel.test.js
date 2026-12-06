@@ -125,17 +125,25 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
     const {panel, fetchMock, restore} = await mountPanel(() => ({status: 200, body: taskDetail()}));
     try {
         assertEqual(panel.element.querySelector('.project-task-panel-title').textContent, 'Task ALP-101');
+        const fieldsTable = panel.element.querySelector('.project-task-fields-table');
+        assertTrue(fieldsTable !== null, 'task fields should be rendered as a table');
+        assertTrue(
+            panel.element.querySelector('.project-task-edit-form').firstElementChild === fieldsTable,
+            'the fields table should appear above the title',
+        );
+        assertEqual(
+            [...fieldsTable.querySelectorAll('th')].map((cell) => cell.textContent).join('|'),
+            'Task ID|Created|Priority|Notes|Estimate|Due|Kind|Blocked',
+        );
+        const fieldRows = fieldsTable.querySelectorAll('.project-task-field-row');
+        assertEqual(fieldRows[0].querySelector('.project-task-field-value').textContent, '101');
+        assertEqual(
+            fieldRows[1].querySelector('.project-task-field-value').textContent,
+            '2026-12-01T10:00:00Z',
+        );
+        assertEqual(fieldsTable.querySelector('input[name="priority"]').value, '7');
         assertEqual(panel.element.querySelector('input[name="title"]').value, 'Ship the board');
         assertEqual(panel.element.querySelector('textarea[name="description"]').value, 'Build the board and panel.');
-        assertEqual(panel.element.querySelector('input[name="priority"]').value, '7');
-        assertEqual(
-            panel.element.querySelector('.project-task-meta-item .project-task-meta-value').textContent,
-            '101',
-        );
-        assertTrue(
-            panel.element.textContent.includes('2026-12-01T10:00:00Z'),
-            'the created date should be displayed',
-        );
 
         const membership = panel.element.querySelector('.project-task-membership[data-project-id="1"]');
         assertEqual(membership.querySelector('.project-task-project-id').textContent, 'ALP-101');
@@ -169,6 +177,31 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         restore();
     }
 }
+
+export async function testDescriptionIsNotResizableAndGrowsWithContent() {
+    const {panel, restore} = await mountPanel(() => ({status: 200, body: taskDetail()}));
+    try {
+        const description = panel.element.querySelector('textarea[name="description"]');
+        assertEqual(getComputedStyle(description).resize, 'none', 'the description should not be resizable');
+        const initialHeight = Number.parseFloat(description.style.height);
+        assertTrue(Number.isFinite(initialHeight) && initialHeight > 0, 'the description should start with a height');
+
+        description.value = 'Long description.\n'.repeat(20);
+        description.dispatchEvent(new Event('input', {bubbles: true}));
+        const grownHeight = Number.parseFloat(description.style.height);
+        assertTrue(grownHeight > initialHeight, 'the description should grow with its content');
+
+        description.value = 'Short.';
+        description.dispatchEvent(new Event('input', {bubbles: true}));
+        assertTrue(
+            Number.parseFloat(description.style.height) < grownHeight,
+            'the description should shrink when content is removed',
+        );
+    } finally {
+        restore();
+    }
+}
+
 
 export async function testPanelUpdatesStateAndRefreshesTheTask() {
     let stateId = 11;
