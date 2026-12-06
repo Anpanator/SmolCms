@@ -74,6 +74,10 @@ function projectListResponse() {
     return {status: 200, body: {owned: OWNED, assigned: ASSIGNED}};
 }
 
+function gridColumns(element) {
+    return getComputedStyle(element).gridTemplateColumns.split(' ').filter(Boolean);
+}
+
 function boardCalls(fetchMock) {
     return fetchMock.calls.filter((call) => (
         new URL(call.url, 'http://localhost').pathname === '/api/projects/1/board'
@@ -250,11 +254,24 @@ export async function testCardClickOpensThePanelAndCloseRestoresTheBoardWidth() 
             'the panel should fetch the task detail endpoint',
         );
 
+        const boardContent = layout.querySelector('.project-board-content');
+        const sidebar = layout.querySelector('.projects-sidebar');
+        assertEqual(gridColumns(layout).length, 3, 'the open panel should add a third grid column');
+        assertTrue(
+            sidebar.getBoundingClientRect().right <= boardContent.getBoundingClientRect().left,
+            'the board should sit to the right of the sidebar',
+        );
+        assertTrue(
+            boardContent.getBoundingClientRect().right <= panel.getBoundingClientRect().left,
+            'the panel should sit beside the board, not wrap below it',
+        );
+
         panel.querySelector('.project-task-close').click();
         await settle();
         assertEqual(layout.classList.contains('project-board-layout--panel-open'), false,
             'closing the panel should release its grid column');
         assertEqual(layout.querySelector('.project-task-panel'), null, 'the panel should be removed');
+        assertEqual(gridColumns(layout).length, 2, 'closing the panel should return the board to two columns');
     } finally {
         restore();
     }
