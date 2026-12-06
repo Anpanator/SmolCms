@@ -51,6 +51,45 @@ class SchemaMigrationTest extends SimpleTestCase
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
+
+        foreach (['project', 'project_member', 'project_state', 'project_task_field', 'task', 'project_task', 'task_dependency', 'task_field_value'] as $table) {
+            self::assertContains($table, $tables, "Missing project management table $table");
+        }
+
+        foreach (['project_member', 'project_state', 'project_task_field', 'project_task', 'task_dependency', 'task_field_value'] as $table) {
+            $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
+            self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
+        }
+
+        foreach ([
+            'idx_project_member_user',
+            'idx_project_state_mandatory_kind',
+            'idx_project_task_project_id_value',
+            'idx_project_task_project_state_changed',
+            'idx_project_task_project_state_priority',
+            'idx_task_dependency_depends_on',
+            'idx_task_field_value_field',
+        ] as $index) {
+            self::assertContains($index, $indexes, "Missing project management index $index");
+        }
+    }
+
+    public function testProjectTaskLookupsUseIndexesWithoutTemporarySort(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->exec((string)file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
+
+        $plans = [
+            'SELECT id FROM project_task WHERE project_id_value = \'ABC-1\'',
+            'SELECT id FROM project_task WHERE project_id = 1 AND state_id = 2',
+            'SELECT id FROM project_member WHERE user_id = 1 ORDER BY project_id',
+            'SELECT id FROM project_task WHERE task_id = 1',
+        ];
+        foreach ($plans as $sql) {
+            $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
+            $planText = implode("\n", array_column($plan, 'detail'));
+            self::assertStringContainsString('INDEX', $planText, "Expected an index for: $sql\n$planText");
+        }
     }
 
     public function testGalleryQueryPlansUseTheNewIndexesWithoutTemporarySort(): void
