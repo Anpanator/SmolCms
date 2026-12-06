@@ -70,6 +70,34 @@ enum RouteEnum
     case API_PROFILE_API_KEY_DELETE;
     case API_USER_PROFILE;
     case API_TAGME_RANDOM;
+    case PROJECTS;
+    case PROJECT_BOARD;
+    case PROJECT_EDIT;
+    case PROJECT_SEARCH;
+    case API_PROJECTS;
+    case API_PROJECTS_POST;
+    case API_PROJECT;
+    case API_PROJECT_UPDATE;
+    case API_PROJECT_MEMBERS;
+    case API_PROJECT_MEMBER_REMOVE;
+    case API_PROJECT_TRANSFER;
+    case API_PROJECT_STATES;
+    case API_PROJECT_STATES_POST;
+    case API_PROJECT_STATE_REMOVE;
+    case API_PROJECT_FIELDS;
+    case API_PROJECT_FIELD_UPDATE;
+    case API_PROJECT_FIELD_REMOVE;
+    case API_PROJECT_BOARD;
+    case API_PROJECT_TASKS;
+    case API_PROJECT_TASK_SEARCH;
+    case API_PROJECT_TASK;
+    case API_PROJECT_TASK_UPDATE;
+    case API_PROJECT_TASK_DELETE;
+    case API_PROJECT_TASK_ADD_PROJECT;
+    case API_PROJECT_TASK_REMOVE_PROJECT;
+    case API_PROJECT_TASK_ADD_DEPENDENCY;
+    case API_PROJECT_TASK_REMOVE_DEPENDENCY;
+    case API_PROJECT_TASK_STATE;
 
     public function path(): string
     {
@@ -132,6 +160,34 @@ enum RouteEnum
             self::API_PROFILE_API_KEY_DELETE => '/api/profile/api-key',
             self::API_USER_PROFILE => '/api/user/profile',
             self::API_TAGME_RANDOM => '/api/tagme/random',
+            self::PROJECTS => '/projects',
+            self::PROJECT_BOARD => '/projects/board',
+            self::PROJECT_EDIT => '/projects/edit',
+            self::PROJECT_SEARCH => '/projects/search',
+            self::API_PROJECTS,
+            self::API_PROJECTS_POST => '/api/projects',
+            self::API_PROJECT,
+            self::API_PROJECT_UPDATE => '/api/projects/{projectId}',
+            self::API_PROJECT_MEMBERS => '/api/projects/{projectId}/members',
+            self::API_PROJECT_MEMBER_REMOVE => '/api/projects/{projectId}/members/remove',
+            self::API_PROJECT_TRANSFER => '/api/projects/{projectId}/transfer',
+            self::API_PROJECT_STATES,
+            self::API_PROJECT_STATES_POST => '/api/projects/{projectId}/states',
+            self::API_PROJECT_STATE_REMOVE => '/api/projects/{projectId}/states/remove',
+            self::API_PROJECT_FIELDS => '/api/projects/{projectId}/fields',
+            self::API_PROJECT_FIELD_UPDATE => '/api/projects/{projectId}/fields/{fieldId}',
+            self::API_PROJECT_FIELD_REMOVE => '/api/projects/{projectId}/fields/remove',
+            self::API_PROJECT_BOARD => '/api/projects/{projectId}/board',
+            self::API_PROJECT_TASKS => '/api/projects/tasks',
+            self::API_PROJECT_TASK_SEARCH => '/api/projects/tasks/search',
+            self::API_PROJECT_TASK,
+            self::API_PROJECT_TASK_UPDATE,
+            self::API_PROJECT_TASK_DELETE => '/api/projects/tasks/{taskId}',
+            self::API_PROJECT_TASK_ADD_PROJECT => '/api/projects/tasks/{taskId}/projects',
+            self::API_PROJECT_TASK_REMOVE_PROJECT => '/api/projects/tasks/{taskId}/projects/remove',
+            self::API_PROJECT_TASK_ADD_DEPENDENCY => '/api/projects/tasks/{taskId}/dependencies',
+            self::API_PROJECT_TASK_REMOVE_DEPENDENCY => '/api/projects/tasks/{taskId}/dependencies/remove',
+            self::API_PROJECT_TASK_STATE => '/api/projects/{projectId}/tasks/{taskId}/state',
         };
     }
 }

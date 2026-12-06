@@ -55,6 +55,7 @@ function sessionItems(user, activePath) {
     if (user) {
         const items = [
             navItem(navLink(RoutePath.START_PAGE, 'Home', activePath)),
+            navItem(navLink(RoutePath.PROJECTS, 'Projects', activePath)),
             navItem(navLink(RoutePath.UPLOAD_IMAGE, 'Upload Image', activePath)),
             navItem(navLink(RoutePath.TAGME_QUEUE, 'Tagme', activePath)),
         ];

@@ -9,6 +9,9 @@
 /* Custom properties                                                   */
 /* ------------------------------------------------------------------ */
 
+@import url('./projects-board.css');
+@import url('./projects-admin.css');
+
 :root {
     --color-bg: #f4f1ea;
     --color-surface: #ffffff;

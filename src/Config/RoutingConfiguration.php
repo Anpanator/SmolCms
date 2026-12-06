@@ -16,6 +16,8 @@ use SmolCms\Controller\ImageTagController;
 use SmolCms\Controller\ImageUploadController;
 use SmolCms\Controller\IndexController;
 use SmolCms\Controller\ProfileController;
+use SmolCms\Controller\Project\ProjectController;
+use SmolCms\Controller\Project\TaskController;
 use SmolCms\Controller\RegisterController;
 use SmolCms\Controller\TagApiController;
 use SmolCms\Controller\TagmeController;
@@ -359,6 +361,170 @@ class RoutingConfiguration
                 method: HttpMethod::GET,
                 controller: TagmeController::class,
                 handler: 'getRandomAction',
+            ),
+            RouteEnum::PROJECTS->name => new Route(
+                path: RouteEnum::PROJECTS->path(),
+                method: HttpMethod::GET,
+                controller: IndexController::class,
+            ),
+            RouteEnum::PROJECT_BOARD->name => new Route(
+                path: RouteEnum::PROJECT_BOARD->path(),
+                method: HttpMethod::GET,
+                controller: IndexController::class,
+            ),
+            RouteEnum::PROJECT_EDIT->name => new Route(
+                path: RouteEnum::PROJECT_EDIT->path(),
+                method: HttpMethod::GET,
+                controller: IndexController::class,
+            ),
+            RouteEnum::PROJECT_SEARCH->name => new Route(
+                path: RouteEnum::PROJECT_SEARCH->path(),
+                method: HttpMethod::GET,
+                controller: IndexController::class,
+            ),
+            RouteEnum::API_PROJECTS->name => new Route(
+                path: RouteEnum::API_PROJECTS->path(),
+                method: HttpMethod::GET,
+                controller: ProjectController::class,
+                handler: 'getListAction',
+            ),
+            RouteEnum::API_PROJECTS_POST->name => new Route(
+                path: RouteEnum::API_PROJECTS_POST->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'createAction',
+            ),
+            RouteEnum::API_PROJECT->name => new Route(
+                path: RouteEnum::API_PROJECT->path(),
+                method: HttpMethod::GET,
+                controller: ProjectController::class,
+                handler: 'getAction',
+            ),
+            RouteEnum::API_PROJECT_UPDATE->name => new Route(
+                path: RouteEnum::API_PROJECT_UPDATE->path(),
+                method: HttpMethod::PATCH,
+                controller: ProjectController::class,
+                handler: 'updateAction',
+            ),
+            RouteEnum::API_PROJECT_MEMBERS->name => new Route(
+                path: RouteEnum::API_PROJECT_MEMBERS->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'addMemberAction',
+            ),
+            RouteEnum::API_PROJECT_MEMBER_REMOVE->name => new Route(
+                path: RouteEnum::API_PROJECT_MEMBER_REMOVE->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'removeMemberAction',
+            ),
+            RouteEnum::API_PROJECT_TRANSFER->name => new Route(
+                path: RouteEnum::API_PROJECT_TRANSFER->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'transferAction',
+            ),
+            RouteEnum::API_PROJECT_STATES->name => new Route(
+                path: RouteEnum::API_PROJECT_STATES->path(),
+                method: HttpMethod::GET,
+                controller: ProjectController::class,
+                handler: 'getStatesAction',
+            ),
+            RouteEnum::API_PROJECT_STATES_POST->name => new Route(
+                path: RouteEnum::API_PROJECT_STATES_POST->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'createStateAction',
+            ),
+            RouteEnum::API_PROJECT_STATE_REMOVE->name => new Route(
+                path: RouteEnum::API_PROJECT_STATE_REMOVE->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'removeStateAction',
+            ),
+            RouteEnum::API_PROJECT_FIELDS->name => new Route(
+                path: RouteEnum::API_PROJECT_FIELDS->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'createFieldAction',
+            ),
+            RouteEnum::API_PROJECT_FIELD_UPDATE->name => new Route(
+                path: RouteEnum::API_PROJECT_FIELD_UPDATE->path(),
+                method: HttpMethod::PATCH,
+                controller: ProjectController::class,
+                handler: 'updateFieldAction',
+            ),
+            RouteEnum::API_PROJECT_FIELD_REMOVE->name => new Route(
+                path: RouteEnum::API_PROJECT_FIELD_REMOVE->path(),
+                method: HttpMethod::POST,
+                controller: ProjectController::class,
+                handler: 'removeFieldAction',
+            ),
+            RouteEnum::API_PROJECT_BOARD->name => new Route(
+                path: RouteEnum::API_PROJECT_BOARD->path(),
+                method: HttpMethod::GET,
+                controller: ProjectController::class,
+                handler: 'getBoardAction',
+            ),
+            RouteEnum::API_PROJECT_TASKS->name => new Route(
+                path: RouteEnum::API_PROJECT_TASKS->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'createAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_SEARCH->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_SEARCH->path(),
+                method: HttpMethod::GET,
+                controller: TaskController::class,
+                handler: 'searchAction',
+            ),
+            RouteEnum::API_PROJECT_TASK->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK->path(),
+                method: HttpMethod::GET,
+                controller: TaskController::class,
+                handler: 'getAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_UPDATE->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_UPDATE->path(),
+                method: HttpMethod::PATCH,
+                controller: TaskController::class,
+                handler: 'updateAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_DELETE->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_DELETE->path(),
+                method: HttpMethod::DELETE,
+                controller: TaskController::class,
+                handler: 'deleteAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_ADD_PROJECT->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_ADD_PROJECT->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'addProjectAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_REMOVE_PROJECT->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_REMOVE_PROJECT->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'removeProjectAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_ADD_DEPENDENCY->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_ADD_DEPENDENCY->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'addDependencyAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_REMOVE_DEPENDENCY->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_REMOVE_DEPENDENCY->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'removeDependencyAction',
+            ),
+            RouteEnum::API_PROJECT_TASK_STATE->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_STATE->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'updateStateAction',
             ),
         ];
     }

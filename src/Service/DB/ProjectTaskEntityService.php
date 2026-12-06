@@ -1,0 +1,141 @@
+<?php
+declare(strict_types=1);
+
+namespace SmolCms\Service\DB;
+
+use SmolCms\Data\Persistence\ProjectTaskEntity;
+
+readonly class ProjectTaskEntityService extends EntityService
+{
+    /** @return list<ProjectTaskEntity> */
+    public function findForProject(int $projectId): array
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
+            ->withParameters(['project_id' => $projectId])
+            ->orderByColumn('sequence');
+        return $this->execute($criteria) ?? [];
+    }
+
+    /** @return list<ProjectTaskEntity> */
+    public function findForTask(int $taskId): array
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('task_id', QueryCriteria::OPERATOR_EQUALS, 'task_id')
+            ->withParameters(['task_id' => $taskId])
+            ->orderByColumn('id');
+        return $this->execute($criteria) ?? [];
+    }
+
+    public function findOne(int $projectId, int $taskId): ?ProjectTaskEntity
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
+            ->andWhereColumn('task_id', QueryCriteria::OPERATOR_EQUALS, 'task_id')
+            ->withParameters(['project_id' => $projectId, 'task_id' => $taskId])
+            ->maxResults(1);
+        $result = $this->execute($criteria);
+        return $result[0] ?? null;
+    }
+
+    /**
+     * @param list<int> $taskIds
+     * @return list<ProjectTaskEntity>
+     */
+    public function findForTaskIds(array $taskIds): array
+    {
+        if ($taskIds === []) {
+            return [];
+        }
+        $parameters = [];
+        $placeholders = [];
+        foreach (array_values(array_unique($taskIds)) as $index => $taskId) {
+            $name = 'membership_task_' . $index;
+            $placeholders[] = ':' . $name;
+            $parameters[$name] = $taskId;
+        }
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereRaw('task_id IN (' . implode(', ', $placeholders) . ')')
+            ->withParameters($parameters)
+            ->orderByColumn('id');
+        return $this->execute($criteria) ?? [];
+    }
+
+    /** @return list<ProjectTaskEntity> */
+    public function findByProjectIdValue(string $projectIdValue): array
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('project_id_value', QueryCriteria::OPERATOR_EQUALS, 'project_id_value')
+            ->withParameters(['project_id_value' => $projectIdValue])
+            ->orderByColumn('id');
+        return $this->execute($criteria) ?? [];
+    }
+
+    /** @return list<ProjectTaskEntity> */
+    public function findForProjectState(
+        int $projectId,
+        int $stateId,
+        ?int $limit = null,
+        int $offset = 0,
+    ): array {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
+            ->andWhereColumn('state_id', QueryCriteria::OPERATOR_EQUALS, 'state_id')
+            ->withParameters(['project_id' => $projectId, 'state_id' => $stateId])
+            ->orderByRaw('state_changed_at', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC);
+        if ($limit !== null) {
+            $criteria->maxResults($limit)->skipResults($offset);
+        }
+        return $this->execute($criteria) ?? [];
+    }
+
+    public function countForProjectState(int $projectId, int $stateId): int
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
+            ->andWhereColumn('state_id', QueryCriteria::OPERATOR_EQUALS, 'state_id')
+            ->withParameters(['project_id' => $projectId, 'state_id' => $stateId]);
+        return $this->countResults($criteria);
+    }
+
+    public function findMaxSequenceForProject(int $projectId): int
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
+            ->withParameters(['project_id' => $projectId])
+            ->orderByColumn('sequence', QueryCriteria::ORDER_DESC)
+            ->maxResults(1);
+        $result = $this->execute($criteria);
+        return $result[0]?->getSequence() ?? 0;
+    }
+
+    /** @return list<ProjectTaskEntity> */
+    public function findForProjects(array $projectIds): array
+    {
+        if ($projectIds === []) {
+            return [];
+        }
+        $parameters = [];
+        $placeholders = [];
+        foreach (array_values(array_unique($projectIds)) as $index => $projectId) {
+            $name = 'membership_project_' . $index;
+            $placeholders[] = ':' . $name;
+            $parameters[$name] = $projectId;
+        }
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereRaw('project_id IN (' . implode(', ', $placeholders) . ')')
+            ->withParameters($parameters)
+            ->orderByColumn('id');
+        return $this->execute($criteria) ?? [];
+    }
+}

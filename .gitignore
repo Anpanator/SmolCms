@@ -15,5 +15,6 @@
 !/private/img/dl/.gitkeep
 /public/img/thumb/**
 !/public/img/thumb/.gitkeep
+/public/openapi/projects.json
 /TODOs.adoc
 /work_done.adoc

@@ -34,7 +34,7 @@ export async function testLoggedInNavRendersUserAndLogout() {
     try {
         const nav = createHeaderNav({ session, navigate: () => {} });
         const links = [...nav.element.querySelectorAll('a.nav-link')].map((link) => link.getAttribute('href'));
-        assertEqual(JSON.stringify(links), JSON.stringify(['/', '/upload-image', '/tagme', '/user?id=1', '/settings']));
+        assertEqual(JSON.stringify(links), JSON.stringify(['/', '/projects', '/upload-image', '/tagme', '/user?id=1', '/settings']));
         assertEqual(nav.element.querySelector('.nav-submenu-trigger')?.textContent, 'Amy', 'display name should title the account dropdown');
         assertEqual(nav.element.querySelector('.has-submenu .submenu a[href="/user?id=1"]')?.textContent, 'Profile');
         assertEqual(nav.element.querySelector('.has-submenu .submenu a[href="/settings"]')?.textContent, 'Settings');
@@ -158,7 +158,7 @@ export async function testModQueueLinkVisibleForModerators() {
             assertEqual(
                 JSON.stringify(links),
                 JSON.stringify([
-                    '/', '/upload-image', '/tagme', '/review', '/tag-queue', '/delete-queue', '/tags',
+                    '/', '/projects', '/upload-image', '/tagme', '/review', '/tag-queue', '/delete-queue', '/tags',
                     '/users', '/audit-log', '/user?id=1', '/settings',
                 ]),
                 'moderation and internal links should precede both account links',

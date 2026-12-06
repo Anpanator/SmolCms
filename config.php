@@ -15,6 +15,7 @@ ConfigLoader::defineIfUndefined('FS_DIRECTORY_WHITELIST', [
     ROOT_DIR . '/src',
     ROOT_DIR . '/public/js',
     ROOT_DIR . '/public/img',
+    ROOT_DIR . '/public/openapi',
     // PHP's system upload temp directory is only needed when upload_tmp_dir is unset or
     // unusable (local development without docker). Docker pins upload_tmp_dir to
     // private/upload/tmp, which is already covered by the private directory above.
@@ -34,6 +35,7 @@ ConfigLoader::defineIfUndefined('FS_APP_LEVEL_WHITELIST', [
     ROOT_DIR . '/private/assets',
     ROOT_DIR . '/public/js',
     ROOT_DIR . '/public/img',
+    ROOT_DIR . '/public/openapi',
 ]);
 
 // Session cookie Secure flag. true forces it, false disables it, and null derives it from

@@ -27,6 +27,10 @@ export function testMainRouteRegistryCoversEveryClientPage() {
         RoutePath.TAGS_PAGE,
         RoutePath.USER_MANAGEMENT,
         RoutePath.AUDIT_LOG,
+        RoutePath.PROJECTS,
+        RoutePath.PROJECT_BOARD,
+        RoutePath.PROJECT_EDIT,
+        RoutePath.PROJECT_SEARCH,
     ];
 
     assertEqual(Object.keys(routes).join('|'), expected.join('|'));
