@@ -89,10 +89,17 @@ final readonly class ProjectOpenApiGenerator
                     'type' => 'apiKey',
                     'in' => 'cookie',
                     'name' => SessionService::SESSION_NAME,
+                    'description' => 'Browser session cookie created by `POST /login`. '
+                        . 'Same-origin requests use it automatically; unsafe requests also need '
+                        . 'the `X-CSRF-Token` returned by `GET /api/session`.',
                 ],
                 'bearerAuth' => [
                     'type' => 'http',
                     'scheme' => 'bearer',
+                    'bearerFormat' => 'SmolCms API key',
+                    'description' => 'Personal API key returned once by `POST /api/profile/api-key`. '
+                        . 'Send it as `Authorization: Bearer <apiKey>`. API-key requests need no '
+                        . 'browser session and are exempt from CSRF checks.',
                 ],
             ],
         ];
@@ -106,8 +113,17 @@ final readonly class ProjectOpenApiGenerator
                 'title' => 'SmolCms Project Management API',
                 'version' => '1.0.0',
                 'description' => 'JSON API for projects, tasks, project members, states, fields, '
-                    . 'dependencies, and boards. Every endpoint requires an authenticated user '
-                    . 'with novice access or higher.',
+                    . "dependencies, and boards. Every endpoint requires an authenticated user\n"
+                    . "with novice access or higher.\n\n"
+                    . "## Authentication\n\n"
+                    . "Use one of the two authentication schemes declared for every operation:\n\n"
+                    . "* **Browser session:** sign in with `POST /login`; the HttpOnly `session` "
+                    . "cookie is sent automatically for same-origin requests. Unsafe requests also "
+                    . "need the `X-CSRF-Token` returned by `GET /api/session`.\n"
+                    . "* **API key:** users with WIZARD access or higher can create a key with "
+                    . "`POST /api/profile/api-key` (the plaintext key is returned once), then send "
+                    . "`Authorization: Bearer <apiKey>`. API-key requests work without a browser "
+                    . "session and are exempt from CSRF checks.",
             ],
             'servers' => [
                 ['url' => '/'],

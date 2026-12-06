@@ -146,6 +146,9 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
                 'type' => 'apiKey',
                 'in' => 'cookie',
                 'name' => SessionService::SESSION_NAME,
+                'description' => 'Browser session cookie created by `POST /login`. '
+                    . 'Same-origin requests use it automatically; unsafe requests also need '
+                    . 'the `X-CSRF-Token` returned by `GET /api/session`.',
             ],
             $spec['components']['securitySchemes']['sessionCookie'],
         );
@@ -153,9 +156,15 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             [
                 'type' => 'http',
                 'scheme' => 'bearer',
+                'bearerFormat' => 'SmolCms API key',
+                'description' => 'Personal API key returned once by `POST /api/profile/api-key`. '
+                    . 'Send it as `Authorization: Bearer <apiKey>`. API-key requests need no '
+                    . 'browser session and are exempt from CSRF checks.',
             ],
             $spec['components']['securitySchemes']['bearerAuth'],
         );
+        self::assertStringContainsString('## Authentication', $spec['info']['description']);
+        self::assertStringContainsString('Authorization: Bearer <apiKey>', $spec['info']['description']);
     }
 
     public function testRequestSchemaInfersTypesAndValidationAttributes(): void

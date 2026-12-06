@@ -358,7 +358,7 @@ export async function testUnauthorizedBoardRedirectsToLogin() {
     }
 }
 
-export async function testBoardCreatesTaskInCurrentProject() {
+export async function testColumnAddButtonCreatesEmptyTaskInStateAndOpensPanel() {
     const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects') {
@@ -368,32 +368,71 @@ export async function testBoardCreatesTaskInCurrentProject() {
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks' && options.method === 'POST') {
-            return {status: 201, body: {task: {id: 150}}};
+            return {status: 201, body: {id: 150}};
+        }
+        if (path === '/api/projects/tasks/150') {
+            return {
+                status: 200,
+                body: {
+                    task: {
+                        id: 150,
+                        title: '',
+                        description: '',
+                        priority: 1,
+                        created: '2026-12-06T10:00:00Z',
+                        memberships: [{
+                            projectId: 1,
+                            projectName: 'Alpha',
+                            projectIdValue: 'ALP-150',
+                            stateId: 12,
+                            stateName: 'TODO',
+                            states: [
+                                {id: 12, name: 'TODO', kind: 'todo', position: 2},
+                                {id: 13, name: 'WIP', kind: 'wip', position: 3},
+                            ],
+                        }],
+                        availableFields: [],
+                        fieldValues: {},
+                        dependencies: [],
+                    },
+                },
+            };
         }
         return {status: 204};
     });
     try {
-        const form = view.querySelector('.project-board-create-form');
-        assertTrue(form !== null, 'the board should offer task creation');
-        form.querySelector('input[name="taskTitle"]').value = 'New task';
-        form.querySelector('input[name="taskPriority"]').value = '7';
-        form.querySelector('textarea[name="taskDescription"]').value = 'Do it.';
-        await submitForm(form);
+        assertEqual(view.querySelector('.project-board-create-form'), null, 'the New task form should be removed');
+        assertEqual(
+            view.querySelectorAll('.project-board-add-task').length,
+            3,
+            'every column should provide an add button',
+        );
+
+        const addButton = view.querySelector('.project-board-column[data-state-id="12"] .project-board-add-task');
+        assertTrue(addButton !== null, 'the TODO column should provide an add button');
+        addButton.click();
+        await settle();
         await settle();
 
         const call = fetchMock.calls.find((item) => (
             new URL(item.url, 'http://localhost').pathname === '/api/projects/tasks'
             && item.options.method === 'POST'
         ));
-        assertTrue(call !== undefined, 'creating a task should POST to the task endpoint');
+        assertTrue(call !== undefined, 'the add button should POST a new task');
         const body = JSON.parse(call.options.body);
-        assertEqual(body.title, 'New task');
-        assertEqual(body.priority, 7);
-        assertEqual(body.description, 'Do it.');
+        assertEqual(body.title, '');
+        assertEqual(body.description, '');
+        assertEqual(body.priority, 1);
         assertEqual(body.projectIds.join(','), '1');
-        assertTrue(boardCalls(fetchMock).length >= 2, 'the board should reload after creating a task');
-        assertEqual(form.querySelector('input[name="taskTitle"]').value, '');
-        assertEqual(view.querySelector('.project-board-create-form .form-message').textContent, 'Task created.');
+        assertEqual(JSON.stringify(body.initialStates), JSON.stringify({'1': 12}));
+        assertTrue(boardCalls(fetchMock).length >= 2, 'the board should reload after creating the task');
+        const panel = view.querySelector('.project-task-panel');
+        assertTrue(panel !== null, 'the new task should open in the panel');
+        assertEqual(panel.querySelector('input[name="title"]').value, '');
+        assertTrue(
+            fetchMock.calls.some((item) => item.url === '/api/projects/tasks/150'),
+            'the panel should load the newly created task',
+        );
     } finally {
         restore();
     }

@@ -50,6 +50,27 @@ class TaskControllerTest extends FunctionalTestCase
         }
     }
 
+    public function testCreateEmptyTaskInRequestedState(): void
+    {
+        $ownerId = $this->loginTaskUser('empty');
+        $fixture = $this->createProjectFixture($ownerId, 'EPT', nextTaskNumber: 3);
+        $projectId = $fixture['project']->getId();
+
+        $response = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
+            'title' => '',
+            'priority' => 1,
+            'projectIds' => [$projectId],
+            'initialStates' => [$projectId => $fixture['states']['WIP']->getId()],
+        ]);
+
+        self::assertSame(HttpStatus::CREATED, $response->getStatus());
+        $detail = $this->decode($response);
+        self::assertSame('', $detail['title']);
+        self::assertSame(1, $detail['priority']);
+        self::assertSame('EPT-3', $detail['projects'][0]['projectIdValue']);
+        self::assertSame('WIP', $detail['projects'][0]['stateName']);
+    }
+
     public function testCreateAndGetReturnBoardCompatibleDetailAndMalformedIdsAreNotFound(): void
     {
         $ownerId = $this->loginTaskUser('create');

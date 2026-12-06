@@ -258,7 +258,7 @@ function createCard(task) {
     return card;
 }
 
-function createColumn(column) {
+function createColumn(column, onCreateTask) {
     const tasksElement = el('div', {
         className: 'project-board-column-tasks',
         children: column.tasks.length > 0
@@ -269,6 +269,27 @@ function createColumn(column) {
         className: 'project-board-column-count',
         attributes: {'aria-label': `${column.tasks.length} tasks`},
         children: String(column.tasks.length),
+    });
+    const addButton = el('button', {
+        className: 'project-board-add-task',
+        attributes: {
+            type: 'button',
+            'data-state-id': column.state.id ?? '',
+            title: `Add task to ${column.state.name || 'state'}`,
+            'aria-label': `Add task to ${column.state.name || 'state'}`,
+        },
+        children: '+',
+    });
+    addButton.addEventListener('click', () => {
+        if (addButton.disabled) {
+            return;
+        }
+        addButton.disabled = true;
+        void Promise.resolve(onCreateTask(column.state.id)).finally(() => {
+            if (addButton.isConnected) {
+                addButton.disabled = false;
+            }
+        });
     });
     const showMore = column.state.kind === 'done' && column.hasMore
         ? el('button', {
@@ -289,7 +310,10 @@ function createColumn(column) {
                 className: 'project-board-column-header',
                 children: [
                     el('h2', {className: 'project-board-column-title', children: column.state.name || 'State'}),
-                    count,
+                    el('div', {
+                        className: 'project-board-column-actions',
+                        children: [count, addButton],
+                    }),
                 ],
             }),
             tasksElement,
@@ -313,13 +337,13 @@ function createColumn(column) {
  * @param {{
  *   onOpenTask?: (taskId: *, card: HTMLElement) => void,
  *   loadDonePage?: (offset: number) => Promise<*>,
- *   createTaskForm?: HTMLElement|null,
+ *   onCreateTask?: (stateId: *) => Promise<*>|*,
  * }} [options]
  */
 export function createProjectBoard({
     onOpenTask = () => {},
     loadDonePage = async () => null,
-    createTaskForm = null,
+    onCreateTask = async () => {},
 } = {}) {
     const title = el('h1', {className: 'page-title project-board-title', children: 'Project board'});
     const projectName = el('p', {
@@ -332,7 +356,6 @@ export function createProjectBoard({
         className: 'content project-board-content',
         children: [
             el('div', {className: 'project-board-header', children: [title, projectName]}),
-            ...(createTaskForm === null ? [] : [createTaskForm]),
             message,
             columnsElement,
         ],
@@ -375,7 +398,7 @@ export function createProjectBoard({
         }
 
         for (const [index, column] of data.columns.entries()) {
-            const rendered = createColumn(column);
+            const rendered = createColumn(column, onCreateTask);
             columnsElement.append(rendered.element);
             if (column.state.kind === 'done' || (column.state.kind === '' && index === data.columns.length - 1)) {
                 doneColumn = rendered;

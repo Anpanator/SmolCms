@@ -29,10 +29,12 @@ removing the task from a project; deleting a field deletes its values.
 === Board and search
 
 The board shows one column per state. The Done column loads the ten most recent
-tasks and offers "Show more"; other columns show all tasks. Clicking a card or a
-search row opens a closable task panel on the right for editing, state changes,
-dependencies, project memberships, and deletion.
+tasks and offers "Show more"; other columns show all tasks. Each column's `+`
+action creates a blank task in that state and opens it for editing. Clicking a
+card or a search row opens the same closable task panel on the right for
+editing, state changes, dependencies, project memberships, and deletion.
 
 Search filters by exact Project ID, partial title (`q`), state, priority range,
 and creation date. The generated API reference is available at
-`/public/openapi/projects.json`, as described in <<_api_documentation>>.
+`/public/openapi/projects.json`, as described in <<_api_documentation>>; it
+documents both session-cookie and Bearer API-key authentication.

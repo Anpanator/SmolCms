@@ -10,12 +10,12 @@ use SmolCms\Service\Validation\Attribute\ValidateNotNull;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 
+
 readonly class TaskCreateRequest extends ValidatedRequest
 {
     public function __construct(
         Request $rawRequest,
-        #[ValidateNotNull]
-        #[ValidateStringSize(minLength: 1, maxLength: 255, trim: true)]
+        #[ValidateStringSize(maxLength: 255, trim: true)]
         public ?string $title,
         #[ValidateNotNull]
         #[ValidateRange(min: 1, max: 10)]

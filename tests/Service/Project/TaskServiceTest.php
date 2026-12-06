@@ -31,6 +31,28 @@ class TaskServiceTest extends FunctionalTestCase
     #[Autowire]
     private UserService $userService;
 
+    public function testCreateEmptyTaskUsesTheRequestedState(): void
+    {
+        $owner = $this->createUser('task-empty-owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'EMP', nextTaskNumber: 9);
+        $projectId = $fixture['project']->getId();
+
+        $detail = $this->taskService->createTask(
+            $owner->getId(),
+            '',
+            '',
+            1,
+            [$projectId],
+            initialStates: [$projectId => $fixture['states']['WIP']->getId()],
+        );
+
+        self::assertSame('', $detail['title']);
+        self::assertSame('', $detail['description']);
+        self::assertSame(1, $detail['priority']);
+        self::assertSame('EMP-9', $detail['projects'][0]['projectIdValue']);
+        self::assertSame('WIP', $detail['projects'][0]['stateName']);
+    }
+
     public function testCreateTaskAllocatesPerProjectIdsAndDefaultStates(): void
     {
         $owner = $this->createUser('task-create-owner');

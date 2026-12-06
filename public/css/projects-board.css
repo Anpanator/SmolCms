@@ -140,44 +140,6 @@
     font-weight: 600;
 }
 
-.project-board-create-form {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    margin-bottom: var(--space-3);
-    background: var(--color-surface);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius);
-}
-
-.project-board-create-title {
-    width: 100%;
-    margin: 0;
-    font-size: 1rem;
-}
-
-.project-board-create-fields {
-    display: flex;
-    flex: 1 1 32rem;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-}
-
-.project-board-create-fields .field {
-    flex: 1 1 12rem;
-    margin: 0;
-}
-
-.project-board-create-fields .field:first-child {
-    flex-basis: 18rem;
-}
-
-.project-board-create-fields .field:last-child {
-    flex-basis: 100%;
-}
-
 .project-board-columns {
     display: flex;
     gap: var(--space-3);
@@ -216,12 +178,45 @@
 
 .project-board-column-header {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
     padding-bottom: var(--space-2);
     margin-bottom: var(--space-2);
     border-bottom: 1px solid var(--color-border);
+}
+
+.project-board-column-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.project-board-add-task {
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface-alt);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.project-board-add-task:hover,
+.project-board-add-task:focus-visible {
+    border-color: var(--color-accent);
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+}
+
+.project-board-add-task:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .project-board-column-title {
