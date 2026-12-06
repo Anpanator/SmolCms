@@ -24,6 +24,7 @@ use SmolCms\Service\Core\ApplicationStartupHandler;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\Core\CliCommand\GenerateJsIntegrityExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateMigrationExecutor;
+use SmolCms\Service\Core\CliCommand\GenerateOpenApiExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateValidationContractExecutor;
 use SmolCms\Service\Core\CliCommand\InitializeDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\MigrationsExecutor;
@@ -186,6 +187,7 @@ class CoreServiceConfiguration
                     GenerateMigrationExecutor::class,
                     GenerateJsIntegrityExecutor::class,
                     GenerateValidationContractExecutor::class,
+                    GenerateOpenApiExecutor::class,
                     MigrationsExecutor::class,
                     BaselineMigrationsExecutor::class,
                     InitializeDatabaseExecutor::class,
