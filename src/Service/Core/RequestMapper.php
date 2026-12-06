@@ -5,6 +5,7 @@ namespace SmolCms\Service\Core;
 
 use ReflectionClass;
 use ReflectionException;
+use ReflectionNamedType;
 use RuntimeException;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\Request;
@@ -44,14 +45,15 @@ readonly class RequestMapper
         $refClassOfClassToMap = null;
         foreach ($refParams as $refParam) {
             $paramType = $refParam->getType();
-            if (!$paramType) {
+            // Path parameters and other builtin values are supplied separately by the router.
+            if (!$paramType instanceof ReflectionNamedType || $paramType->isBuiltin()) {
                 continue;
             }
             // If a plain Request parameter is found, no mapping needs to be done
             if ($paramType->getName() === Request::class) {
                 return $request;
             }
-            $refClassOfClassToMap = new ReflectionClass($refParam->getType()->getName());
+            $refClassOfClassToMap = new ReflectionClass($paramType->getName());
             $topAncestor = $this->getTopAncestor($refClassOfClassToMap);
             if ($topAncestor->getName() !== ValidatedRequest::class) {
                 continue;
