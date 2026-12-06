@@ -1,0 +1,124 @@
+/**
+ * Shared Projects sidebar. Project pages own the data loading; this module only
+ * renders owned and assigned projects, the edit affordances, and area links.
+ * Importing this module has no side effects.
+ */
+import {el} from '../dom.js';
+import {projectBoardHref, projectEditHref, RoutePath} from '../routes.js';
+
+function projectLink(project, activeProjectId) {
+    const projectId = project?.id;
+    const isActive = activeProjectId !== null && String(activeProjectId) === String(projectId);
+    const name = typeof project?.name === 'string' ? project.name : '';
+    return el('li', {
+        className: `projects-sidebar-item${isActive ? ' projects-sidebar-item--active' : ''}`,
+        attributes: {'data-project-id': projectId ?? ''},
+        children: [
+            el('a', {
+                className: 'projects-sidebar-edit',
+                attributes: {
+                    href: projectEditHref(projectId),
+                    'aria-label': `Edit project ${name}`,
+                    title: `Edit project ${name}`,
+                },
+                children: '✎',
+            }),
+            el('a', {
+                className: 'projects-sidebar-link',
+                attributes: {href: projectBoardHref(projectId)},
+                children: name,
+            }),
+        ],
+    });
+}
+
+function projectSection(title, projects, activeProjectId, className) {
+    if (!Array.isArray(projects) || projects.length === 0) {
+        return el('section', {
+            className: `projects-sidebar-section ${className}`,
+            children: [
+                el('h2', {className: 'projects-sidebar-title', children: title}),
+                el('p', {className: 'projects-sidebar-empty', children: 'None yet.'}),
+            ],
+        });
+    }
+    return el('section', {
+        className: `projects-sidebar-section ${className}`,
+        children: [
+            el('h2', {className: 'projects-sidebar-title', children: title}),
+            el('ul', {
+                className: 'projects-sidebar-list',
+                children: projects.map((project) => projectLink(project, activeProjectId)),
+            }),
+        ],
+    });
+}
+
+/**
+ * @param {{owned?: Array<*>, assigned?: Array<*>, activeProjectId?: number|string|null}} options
+ * @returns {{
+ *   element: HTMLElement,
+ *   setProjects: (owned: Array<*>, assigned: Array<*>) => void,
+ *   setActive: (projectId: number|string|null) => void,
+ * }}
+ */
+export function createProjectsSidebar({
+    owned = [],
+    assigned = [],
+    activeProjectId = null,
+} = {}) {
+    let ownedProjects = Array.isArray(owned) ? owned : [];
+    let assignedProjects = Array.isArray(assigned) ? assigned : [];
+    let active = activeProjectId;
+
+    const ownedSection = el('div', {className: 'projects-sidebar-owned'});
+    const assignedSection = el('div', {className: 'projects-sidebar-assigned'});
+    const element = el('aside', {
+        className: 'projects-sidebar',
+        attributes: {'aria-label': 'Projects'},
+        children: [
+            el('nav', {
+                className: 'projects-sidebar-nav',
+                attributes: {'aria-label': 'Projects navigation'},
+                children: [
+                    el('a', {
+                        className: 'projects-sidebar-area-link',
+                        attributes: {href: RoutePath.PROJECTS},
+                        children: 'All projects',
+                    }),
+                    el('a', {
+                        className: 'projects-sidebar-area-link',
+                        attributes: {href: RoutePath.PROJECT_SEARCH},
+                        children: 'Search tasks',
+                    }),
+                ],
+            }),
+            ownedSection,
+            assignedSection,
+        ],
+    });
+
+    function render() {
+        ownedSection.replaceChildren(
+            projectSection('Owned by you', ownedProjects, active, 'projects-sidebar-section--owned'),
+        );
+        assignedSection.replaceChildren(
+            projectSection('Shared with you', assignedProjects, active, 'projects-sidebar-section--assigned'),
+        );
+    }
+
+    render();
+
+    return {
+        element,
+        setProjects(nextOwned = [], nextAssigned = []) {
+            ownedProjects = Array.isArray(nextOwned) ? nextOwned : [];
+            assignedProjects = Array.isArray(nextAssigned) ? nextAssigned : [];
+            render();
+        },
+        setActive(projectId) {
+            active = projectId;
+            render();
+        },
+    };
+}

@@ -94,3 +94,22 @@ export function userProfileHref(userId) {
         ? `${RoutePath.USER_PROFILE}?id=${userId}`
         : null;
 }
+
+/** Project page links used by the Projects area. */
+export function projectBoardHref(projectId) {
+    return `${RoutePath.PROJECT_BOARD}?project=${encodeURIComponent(String(projectId))}`;
+}
+
+export function projectEditHref(projectId) {
+    return `${RoutePath.PROJECT_EDIT}?project=${encodeURIComponent(String(projectId))}`;
+}
+
+/** Fill `{placeholders}` in one of the project API route constants. */
+export function projectApiPath(template, parameters) {
+    return String(template).replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, (match, name) => {
+        const value = parameters?.[name];
+        return value === undefined || value === null
+            ? match
+            : encodeURIComponent(String(value));
+    });
+}
