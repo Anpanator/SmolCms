@@ -118,6 +118,27 @@ readonly class ProjectTaskEntityService extends EntityService
         return $result[0]?->getSequence() ?? 0;
     }
 
+    public function deleteMembership(int $projectId, int $taskId): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->delete(ProjectTaskEntity::class)
+            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
+            ->andWhereColumn('task_id', QueryCriteria::OPERATOR_EQUALS, 'task_id')
+            ->withParameters(['project_id' => $projectId, 'task_id' => $taskId]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+        return $statement->rowCount() > 0;
+    }
+
+    public function deleteForTask(int $taskId): void
+    {
+        $criteria = new QueryCriteria();
+        $criteria->delete(ProjectTaskEntity::class)
+            ->andWhereColumn('task_id', QueryCriteria::OPERATOR_EQUALS, 'task_id')
+            ->withParameters(['task_id' => $taskId]);
+        $this->execute($criteria);
+    }
+
     /** @return list<ProjectTaskEntity> */
     public function findForProjects(array $projectIds): array
     {

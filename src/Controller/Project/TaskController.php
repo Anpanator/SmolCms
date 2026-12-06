@@ -1,64 +1,244 @@
 <?php
+
 declare(strict_types=1);
 
 namespace SmolCms\Controller\Project;
 
+use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
+use SmolCms\Data\Request\Project\TaskCreateRequest;
+use SmolCms\Data\Request\Project\TaskDependencyRequest;
+use SmolCms\Data\Request\Project\TaskProjectRequest;
+use SmolCms\Data\Request\Project\TaskSearchRequest;
+use SmolCms\Data\Request\Project\TaskStateRequest;
+use SmolCms\Data\Request\Project\TaskUpdateRequest;
+use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Attribute\Authenticated;
+use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Project\TaskService;
 
-/**
- * Task management endpoints. Implemented by the task-domain work package.
- */
 readonly class TaskController
 {
-    public function createAction(EmptyRequest $request): Response
+    public function __construct(
+        private TaskService    $taskService,
+        private SessionService $sessionService,
+    )
     {
-        return new Response(HttpStatus::NO_CONTENT);
     }
 
-    public function searchAction(EmptyRequest $request): Response
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function createAction(TaskCreateRequest $request): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+
+        $task = $this->taskService->createTask(
+            $actor->id,
+            (string)$request->title,
+            $request->description ?? '',
+            (int)$request->priority,
+            $request->projectIds ?? [],
+            $request->dependencyIds ?? [],
+            $request->fieldValues ?? [],
+            $request->initialStates ?? [],
+        );
+
+        return new JsonResponse($task, HttpStatus::CREATED);
     }
 
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function searchAction(TaskSearchRequest $request): Response
+    {
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+
+        return new JsonResponse($this->taskService->search($actor->id, [
+            'q' => $request->q,
+            'projectId' => $request->projectId,
+            'projectIdValue' => $request->projectIdValue,
+            'stateId' => $request->stateId,
+            'state' => $request->state,
+            'priorityMin' => $request->priorityMin,
+            'priorityMax' => $request->priorityMax,
+            'createdFrom' => $request->createdFrom,
+            'createdTo' => $request->createdTo,
+            'page' => $request->page,
+            'perPage' => $request->perPage,
+        ]));
+    }
+
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getAction(EmptyRequest $request, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $task = $this->taskService->getTask($actor->id, $taskId);
+        return $task === null
+            ? new Response(HttpStatus::NOT_FOUND)
+            : new JsonResponse($task);
     }
 
-    public function updateAction(EmptyRequest $request, string $taskId): Response
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function updateAction(TaskUpdateRequest $request, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $task = $this->taskService->updateTask(
+            $actor->id,
+            $taskId,
+            $request->title,
+            $request->description,
+            $request->priority,
+            $request->fieldValues,
+        );
+        return $task === null
+            ? new Response(HttpStatus::NOT_FOUND)
+            : new JsonResponse($task);
     }
 
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function deleteAction(EmptyRequest $request, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        return $this->taskService->deleteTask($actor->id, $taskId)
+            ? new JsonResponse(status: HttpStatus::NO_CONTENT)
+            : new Response(HttpStatus::NOT_FOUND);
     }
 
-    public function addProjectAction(EmptyRequest $request, string $taskId): Response
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function addProjectAction(TaskProjectRequest $request, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        return new JsonResponse($this->taskService->addProject(
+            $actor->id,
+            $taskId,
+            (int)$request->projectId,
+        ));
     }
 
-    public function removeProjectAction(EmptyRequest $request, string $taskId): Response
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function removeProjectAction(TaskProjectRequest $request, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        return new JsonResponse($this->taskService->removeProject(
+            $actor->id,
+            $taskId,
+            (int)$request->projectId,
+        ));
     }
 
-    public function addDependencyAction(EmptyRequest $request, string $taskId): Response
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function addDependencyAction(TaskDependencyRequest $request, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        return new JsonResponse($this->taskService->addDependency(
+            $actor->id,
+            $taskId,
+            (int)$request->dependsOnTaskId,
+        ));
     }
 
-    public function removeDependencyAction(EmptyRequest $request, string $taskId): Response
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function removeDependencyAction(TaskDependencyRequest $request, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        return new JsonResponse($this->taskService->removeDependency(
+            $actor->id,
+            $taskId,
+            (int)$request->dependsOnTaskId,
+        ));
     }
 
-    public function updateStateAction(EmptyRequest $request, string $projectId, string $taskId): Response
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function updateStateAction(TaskStateRequest $request, string $projectId, string $taskId): Response
     {
-        return new Response(HttpStatus::NO_CONTENT);
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $projectId = self::parsePositiveInt($projectId);
+        $taskId = self::parsePositiveInt($taskId);
+        if ($projectId === null || $taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $task = $this->taskService->updateState(
+            $actor->id,
+            $projectId,
+            $taskId,
+            (int)$request->stateId,
+        );
+        return $task === null
+            ? new Response(HttpStatus::NOT_FOUND)
+            : new JsonResponse($task);
+    }
+
+    private static function parsePositiveInt(string $value): ?int
+    {
+        if ($value === '' || !ctype_digit($value)) {
+            return null;
+        }
+        $parsed = (int)$value;
+        return $parsed > 0 ? $parsed : null;
     }
 }

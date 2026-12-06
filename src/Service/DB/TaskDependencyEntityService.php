@@ -54,4 +54,22 @@ readonly class TaskDependencyEntityService extends EntityService
         $this->execute($criteria);
         return true;
     }
+
+    public function deleteForTask(int $taskId): void
+    {
+        $criteria = new QueryCriteria();
+        $criteria->delete(TaskDependencyEntity::class)
+            ->andWhereColumn('task_id', QueryCriteria::OPERATOR_EQUALS, 'task_id')
+            ->withParameters(['task_id' => $taskId]);
+        $this->execute($criteria);
+    }
+
+    public function deleteWhereDependsOn(int $taskId): void
+    {
+        $criteria = new QueryCriteria();
+        $criteria->delete(TaskDependencyEntity::class)
+            ->andWhereColumn('depends_on_task_id', QueryCriteria::OPERATOR_EQUALS, 'depends_on_task_id')
+            ->withParameters(['depends_on_task_id' => $taskId]);
+        $this->execute($criteria);
+    }
 }

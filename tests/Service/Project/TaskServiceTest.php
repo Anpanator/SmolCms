@@ -1,0 +1,516 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Service\Project;
+
+use DateTime;
+use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\ProjectFieldType;
+use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Exception\ProjectTaskConflictException;
+use SmolCms\Exception\ProjectTaskNotFoundException;
+use SmolCms\Exception\ProjectTaskValidationException;
+use SmolCms\Service\DB\ProjectEntityService;
+use SmolCms\Service\DB\UserService;
+use SmolCms\Service\Project\TaskService;
+use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\ProjectTaskFixtureTrait;
+
+class TaskServiceTest extends FunctionalTestCase
+{
+    use ProjectTaskFixtureTrait;
+
+    #[Autowire]
+    private TaskService $taskService;
+
+    #[Autowire]
+    private ProjectEntityService $projectEntityService;
+
+    #[Autowire]
+    private UserService $userService;
+
+    public function testCreateTaskAllocatesPerProjectIdsAndDefaultStates(): void
+    {
+        $owner = $this->createUser('task-create-owner');
+        $first = $this->createProjectFixture($owner->getId(), 'ALP', nextTaskNumber: 3, name: 'Alpha');
+        $second = $this->createProjectFixture($owner->getId(), 'BET', nextTaskNumber: 7, name: 'Beta');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $qaStateId = $first['states']['QA']->getId();
+
+        $detail = $this->taskService->createTask(
+            $owner->getId(),
+            '  First task  ',
+            'Task description',
+            5,
+            [$firstProjectId, $secondProjectId],
+            initialStates: [$firstProjectId => $qaStateId],
+        );
+
+        self::assertSame('First task', $detail['title']);
+        self::assertSame('Task description', $detail['description']);
+        self::assertSame(5, $detail['priority']);
+        self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $detail['created']);
+        self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $detail['updated']);
+        self::assertSame([], $detail['fieldValues']);
+        self::assertSame([], $detail['dependencies']);
+        self::assertSame([], $detail['availableFields']);
+        self::assertCount(2, $detail['projects']);
+
+        $projectsBySlug = [];
+        foreach ($detail['projects'] as $project) {
+            $projectsBySlug[$project['slug']] = $project;
+        }
+        $firstMembership = $projectsBySlug[$first['project']->getSlug()];
+        self::assertSame($firstProjectId, $firstMembership['projectId']);
+        self::assertSame('Alpha', $firstMembership['projectName']);
+        self::assertSame('ALP-3', $firstMembership['projectIdValue']);
+        self::assertSame($qaStateId, $firstMembership['stateId']);
+        self::assertSame('QA', $firstMembership['stateName']);
+        self::assertSame('custom', $firstMembership['stateKind']);
+        self::assertSame(3, $firstMembership['position']);
+
+        $secondMembership = $projectsBySlug[$second['project']->getSlug()];
+        self::assertSame('BET-7', $secondMembership['projectIdValue']);
+        self::assertSame('TODO', $secondMembership['stateName']);
+        self::assertSame('todo', $secondMembership['stateKind']);
+
+        self::assertSame(4, $this->projectEntityService->findOneById($firstProjectId)?->getNextTaskNumber());
+        self::assertSame(8, $this->projectEntityService->findOneById($secondProjectId)?->getNextTaskNumber());
+
+        $secondTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Second task',
+            '',
+            1,
+            [$firstProjectId],
+        );
+        self::assertSame('ALP-4', $secondTask['projects'][0]['projectIdValue']);
+    }
+
+    public function testVisibilityIsScopedToOwnedAndAssignedProjects(): void
+    {
+        $owner = $this->createUser('task-visible-owner');
+        $stranger = $this->createUser('task-visible-stranger');
+        $fixture = $this->createProjectFixture($owner->getId(), 'VIS');
+        $projectId = $fixture['project']->getId();
+
+        $detail = $this->taskService->createTask(
+            $owner->getId(),
+            'Visible task',
+            '',
+            5,
+            [$projectId],
+        );
+        $taskId = $detail['id'];
+
+        self::assertNotNull($this->taskService->getTask($owner->getId(), $taskId));
+        self::assertNull($this->taskService->getTask($stranger->getId(), $taskId));
+        self::assertNull($this->taskService->updateTask($stranger->getId(), $taskId, 'Nope', null, null, null));
+        self::assertFalse($this->taskService->deleteTask($stranger->getId(), $taskId));
+        self::assertSame(
+            ['tasks' => [], 'page' => 1, 'perPage' => 25, 'total' => 0],
+            $this->taskService->search($stranger->getId(), []),
+        );
+        $strangerProject = $this->createProjectFixture($stranger->getId(), 'OWN');
+        $this->assertThrowsNotFound(
+            fn() => $this->taskService->addProject($stranger->getId(), $taskId, $strangerProject['project']->getId()),
+        );
+
+        $this->addProjectMemberFixture($projectId, $stranger->getId());
+        self::assertNotNull($this->taskService->getTask($stranger->getId(), $taskId));
+        self::assertSame(1, $this->taskService->search($stranger->getId(), [])['total']);
+    }
+
+    public function testAddAndRemoveProjectKeepsFieldValuesAndRejectsLastRemoval(): void
+    {
+        $owner = $this->createUser('task-membership-owner');
+        $first = $this->createProjectFixture($owner->getId(), 'ONE', nextTaskNumber: 2);
+        $second = $this->createProjectFixture($owner->getId(), 'TWO', nextTaskNumber: 9);
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $field = $this->createTaskFieldFixture($firstProjectId, 'Notes', ProjectFieldType::TEXT);
+
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Movable task',
+            '',
+            4,
+            [$firstProjectId],
+            fieldValues: [$field->getId() => 'kept value'],
+        );
+        $taskId = $task['id'];
+
+        $withSecondProject = $this->taskService->addProject($owner->getId(), $taskId, $secondProjectId);
+        self::assertCount(2, $withSecondProject['projects']);
+        $secondMembership = $withSecondProject['projects'][1];
+        self::assertSame('TWO-9', $secondMembership['projectIdValue']);
+        self::assertSame('TODO', $secondMembership['stateName']);
+        self::assertSame(10, $this->projectEntityService->findOneById($secondProjectId)?->getNextTaskNumber());
+        $this->assertThrowsConflict(
+            fn() => $this->taskService->addProject($owner->getId(), $taskId, $secondProjectId),
+        );
+
+        $afterRemoval = $this->taskService->removeProject($owner->getId(), $taskId, $firstProjectId);
+        self::assertCount(1, $afterRemoval['projects']);
+        self::assertSame($secondProjectId, $afterRemoval['projects'][0]['projectId']);
+        self::assertSame('kept value', $afterRemoval['fieldValues'][$field->getId()]);
+        self::assertSame([], $afterRemoval['availableFields']);
+
+        $this->assertThrowsConflict(
+            fn() => $this->taskService->removeProject($owner->getId(), $taskId, $secondProjectId),
+        );
+
+        $readded = $this->taskService->addProject($owner->getId(), $taskId, $firstProjectId);
+        self::assertCount(2, $readded['projects']);
+        self::assertSame('ONE-3', $readded['projects'][1]['projectIdValue']);
+        self::assertSame('kept value', $readded['fieldValues'][$field->getId()]);
+        self::assertCount(1, $readded['availableFields']);
+    }
+
+    public function testDependenciesRejectCyclesSelfAndDuplicatesAndCanBeRemoved(): void
+    {
+        $owner = $this->createUser('task-dependency-owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DEP');
+        $projectId = $fixture['project']->getId();
+        $first = $this->taskService->createTask($owner->getId(), 'First', '', 5, [$projectId]);
+        $second = $this->taskService->createTask($owner->getId(), 'Second', '', 5, [$projectId]);
+        $third = $this->taskService->createTask($owner->getId(), 'Third', '', 5, [$projectId]);
+
+        $detail = $this->taskService->addDependency($owner->getId(), $first['id'], $second['id']);
+        self::assertSame([$second['id']], array_column($detail['dependencies'], 'id'));
+        self::assertSame('Second', $detail['dependencies'][0]['title']);
+        $this->taskService->addDependency($owner->getId(), $second['id'], $third['id']);
+
+        $this->assertThrowsConflict(
+            fn() => $this->taskService->addDependency($owner->getId(), $third['id'], $first['id']),
+        );
+        $this->assertThrowsConflict(
+            fn() => $this->taskService->addDependency($owner->getId(), $first['id'], $second['id']),
+        );
+        $this->assertThrowsConflict(
+            fn() => $this->taskService->addDependency($owner->getId(), $first['id'], $first['id']),
+        );
+
+        $removed = $this->taskService->removeDependency($owner->getId(), $first['id'], $second['id']);
+        self::assertSame([], $removed['dependencies']);
+        $this->assertThrowsNotFound(
+            fn() => $this->taskService->removeDependency($owner->getId(), $first['id'], $second['id']),
+        );
+        $readded = $this->taskService->addDependency($owner->getId(), $first['id'], $second['id']);
+        self::assertSame([$second['id']], array_column($readded['dependencies'], 'id'));
+    }
+
+    public function testStateTransitionRequiresDoneDependenciesInSameProjectAndAllowsBackwards(): void
+    {
+        $owner = $this->createUser('task-state-owner');
+        $first = $this->createProjectFixture($owner->getId(), 'STA');
+        $second = $this->createProjectFixture($owner->getId(), 'STB');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+
+        $blocker = $this->taskService->createTask($owner->getId(), 'Blocker', '', 5, [$firstProjectId]);
+        $blocked = $this->taskService->createTask(
+            $owner->getId(),
+            'Blocked',
+            '',
+            5,
+            [$firstProjectId, $secondProjectId],
+        );
+        $this->taskService->addDependency($owner->getId(), $blocked['id'], $blocker['id']);
+
+        $this->assertThrowsConflict(fn() => $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $blocked['id'],
+            $first['states']['WIP']->getId(),
+        ));
+        $this->assertThrowsConflict(fn() => $this->taskService->updateState(
+            $owner->getId(),
+            $secondProjectId,
+            $blocked['id'],
+            $second['states']['WIP']->getId(),
+        ));
+
+        $doneBlocker = $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $blocker['id'],
+            $first['states']['Done']->getId(),
+        );
+        self::assertSame('Done', $doneBlocker['projects'][0]['stateName']);
+        $this->assertThrowsConflict(fn() => $this->taskService->updateState(
+            $owner->getId(),
+            $secondProjectId,
+            $blocked['id'],
+            $second['states']['WIP']->getId(),
+        ));
+
+        $inWip = $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $blocked['id'],
+            $first['states']['WIP']->getId(),
+        );
+        self::assertSame('WIP', $inWip['projects'][0]['stateName']);
+        $backToTodo = $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $blocked['id'],
+            $first['states']['TODO']->getId(),
+        );
+        self::assertSame('TODO', $backToTodo['projects'][0]['stateName']);
+
+        $withUnmetDependency = $this->taskService->createTask(
+            $owner->getId(),
+            'Backwards allowed',
+            '',
+            5,
+            [$firstProjectId],
+        );
+        $unfinished = $this->taskService->createTask($owner->getId(), 'Unfinished', '', 5, [$firstProjectId]);
+        $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $withUnmetDependency['id'],
+            $first['states']['WIP']->getId(),
+        );
+        $this->taskService->addDependency($owner->getId(), $withUnmetDependency['id'], $unfinished['id']);
+        $backwards = $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $withUnmetDependency['id'],
+            $first['states']['TODO']->getId(),
+        );
+        self::assertSame('TODO', $backwards['projects'][0]['stateName']);
+    }
+
+    public function testDynamicFieldsInheritAcrossProjectsAndValidateTypes(): void
+    {
+        $owner = $this->createUser('task-fields-owner');
+        $first = $this->createProjectFixture($owner->getId(), 'FLD');
+        $second = $this->createProjectFixture($owner->getId(), 'FL2');
+        $third = $this->createProjectFixture($owner->getId(), 'FL3');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $thirdProjectId = $third['project']->getId();
+
+        $text = $this->createTaskFieldFixture($firstProjectId, 'Summary', ProjectFieldType::TEXT);
+        $number = $this->createTaskFieldFixture($firstProjectId, 'Amount', ProjectFieldType::NUMBER, position: 1);
+        $date = $this->createTaskFieldFixture($firstProjectId, 'Due', ProjectFieldType::DATE, position: 2);
+        $select = $this->createTaskFieldFixture(
+            $firstProjectId,
+            'Severity',
+            ProjectFieldType::SELECT,
+            ['Low', 'High'],
+            position: 3,
+        );
+        $checkbox = $this->createTaskFieldFixture(
+            $firstProjectId,
+            'Approved',
+            ProjectFieldType::CHECKBOX,
+            position: 4,
+        );
+        $secondText = $this->createTaskFieldFixture($secondProjectId, 'Customer', ProjectFieldType::TEXT);
+        $thirdText = $this->createTaskFieldFixture($thirdProjectId, 'Hidden', ProjectFieldType::TEXT);
+
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Field task',
+            '',
+            5,
+            [$firstProjectId, $secondProjectId],
+            fieldValues: [
+                $text->getId() => 'Hello',
+                $number->getId() => 12.5,
+                $date->getId() => '2026-12-06',
+                $select->getId() => 'High',
+                $checkbox->getId() => true,
+                $secondText->getId() => 'Acme',
+            ],
+        );
+        $taskId = $task['id'];
+
+        self::assertSame('Hello', $task['fieldValues'][$text->getId()]);
+        self::assertSame('12.5', $task['fieldValues'][$number->getId()]);
+        self::assertSame('2026-12-06', $task['fieldValues'][$date->getId()]);
+        self::assertSame('High', $task['fieldValues'][$select->getId()]);
+        self::assertSame('1', $task['fieldValues'][$checkbox->getId()]);
+        self::assertSame('Acme', $task['fieldValues'][$secondText->getId()]);
+        self::assertCount(6, $task['availableFields']);
+        $severityField = array_values(array_filter(
+            $task['availableFields'],
+            static fn(array $field): bool => $field['id'] === $select->getId(),
+        ))[0];
+        self::assertSame(['Low', 'High'], $severityField['options']);
+        self::assertFalse($severityField['required']);
+
+        $invalidValues = [
+            [$number->getId() => 'not-a-number'],
+            [$date->getId() => '2026-02-30'],
+            [$select->getId() => 'Critical'],
+            [$checkbox->getId() => 2],
+            [$text->getId() => str_repeat('x', 1001)],
+            [$thirdText->getId() => 'not available'],
+        ];
+        foreach ($invalidValues as $invalidValue) {
+            $this->assertThrowsValidation(
+                fn() => $this->taskService->updateTask(
+                    $owner->getId(),
+                    $taskId,
+                    null,
+                    null,
+                    null,
+                    $invalidValue,
+                ),
+            );
+        }
+
+        $updated = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            'Updated field task',
+            null,
+            7,
+            [$number->getId() => '99', $text->getId() => null],
+        );
+        self::assertSame('Updated field task', $updated['title']);
+        self::assertSame(7, $updated['priority']);
+        self::assertSame('99', $updated['fieldValues'][$number->getId()]);
+        self::assertArrayNotHasKey($text->getId(), $updated['fieldValues']);
+    }
+
+    public function testSearchFiltersAndPagination(): void
+    {
+        $owner = $this->createUser('task-search-owner');
+        $first = $this->createProjectFixture($owner->getId(), 'SRA');
+        $second = $this->createProjectFixture($owner->getId(), 'SRB');
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+
+        $firstTask = $this->taskService->createTask($owner->getId(), 'Fix login bug', '', 2, [$firstProjectId]);
+        $secondTask = $this->taskService->createTask($owner->getId(), 'Fix logout bug', '', 8, [$firstProjectId]);
+        $thirdTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Write docs',
+            '',
+            5,
+            [$secondProjectId],
+            initialStates: [$secondProjectId => $second['states']['QA']->getId()],
+        );
+        $this->taskService->createTask($owner->getId(), 'Other work', '', 1, [$secondProjectId]);
+        $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $firstTask['id'],
+            $first['states']['WIP']->getId(),
+        );
+
+        $byTitle = $this->taskService->search($owner->getId(), ['q' => 'login']);
+        self::assertSame([$firstTask['id']], array_column($byTitle['tasks'], 'id'));
+        self::assertSame(1, $byTitle['total']);
+        self::assertSame(1, $byTitle['page']);
+        self::assertSame(25, $byTitle['perPage']);
+
+        $byProject = $this->taskService->search($owner->getId(), ['projectId' => $firstProjectId]);
+        self::assertSame(2, $byProject['total']);
+        self::assertSame(
+            [$secondTask['id'], $firstTask['id']],
+            array_column($byProject['tasks'], 'id'),
+        );
+
+        $byProjectIdValue = $this->taskService->search($owner->getId(), [
+            'projectIdValue' => $firstTask['projects'][0]['projectIdValue'],
+        ]);
+        self::assertSame([$firstTask['id']], array_column($byProjectIdValue['tasks'], 'id'));
+        self::assertSame(1, $byProjectIdValue['total']);
+
+        $byStateId = $this->taskService->search($owner->getId(), [
+            'stateId' => $first['states']['WIP']->getId(),
+            'projectId' => $firstProjectId,
+        ]);
+        self::assertSame([$firstTask['id']], array_column($byStateId['tasks'], 'id'));
+
+        $byStateName = $this->taskService->search($owner->getId(), ['state' => 'qa']);
+        self::assertSame([$thirdTask['id']], array_column($byStateName['tasks'], 'id'));
+
+        $byPriority = $this->taskService->search($owner->getId(), ['priorityMin' => 5, 'priorityMax' => 8]);
+        self::assertSame(2, $byPriority['total']);
+        self::assertSame([$thirdTask['id'], $secondTask['id']], array_column($byPriority['tasks'], 'id'));
+
+        $today = (new DateTime())->format('Y-m-d');
+        $byDate = $this->taskService->search($owner->getId(), [
+            'createdFrom' => $today,
+            'createdTo' => $today,
+        ]);
+        self::assertSame(4, $byDate['total']);
+        self::assertSame(0, $this->taskService->search(
+            $owner->getId(),
+            ['createdFrom' => '2999-01-01'],
+        )['total']);
+        self::assertSame(0, $this->taskService->search(
+            $owner->getId(),
+            ['createdTo' => '2000-01-01'],
+        )['total']);
+
+        $firstPage = $this->taskService->search($owner->getId(), ['page' => 1, 'perPage' => 2]);
+        self::assertCount(2, $firstPage['tasks']);
+        self::assertSame(4, $firstPage['total']);
+        $secondPage = $this->taskService->search($owner->getId(), ['page' => 2, 'perPage' => 2]);
+        self::assertCount(2, $secondPage['tasks']);
+        self::assertSame(
+            [],
+            array_intersect(
+                array_column($firstPage['tasks'], 'id'),
+                array_column($secondPage['tasks'], 'id'),
+            ),
+        );
+        self::assertSame(4, $this->taskService->search($owner->getId(), ['page' => 3, 'perPage' => 2])['total']);
+        self::assertSame([], $this->taskService->search($owner->getId(), ['page' => 3, 'perPage' => 2])['tasks']);
+    }
+
+    private function createUser(string $prefix): UserEntity
+    {
+        $user = new UserEntity(
+            id: null,
+            loginName: $prefix . '-' . bin2hex(random_bytes(4)),
+            password: $this->hashTestPassword('secure-password-123'),
+            displayName: 'Task Test User',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+        return $user;
+    }
+
+    private function assertThrowsValidation(callable $operation): void
+    {
+        $this->assertThrows(ProjectTaskValidationException::class, $operation);
+    }
+
+    private function assertThrowsConflict(callable $operation): void
+    {
+        $this->assertThrows(ProjectTaskConflictException::class, $operation);
+    }
+
+    private function assertThrowsNotFound(callable $operation): void
+    {
+        $this->assertThrows(ProjectTaskNotFoundException::class, $operation);
+    }
+
+    /** @param class-string<\Throwable> $exceptionClass */
+    private function assertThrows(string $exceptionClass, callable $operation): void
+    {
+        try {
+            $operation();
+        } catch (\Throwable $throwable) {
+            self::assertInstanceOf($exceptionClass, $throwable);
+            return;
+        }
+        self::fail("Expected $exceptionClass to be thrown.");
+    }
+}
