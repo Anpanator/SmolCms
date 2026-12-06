@@ -1,0 +1,109 @@
+import {assertEqual, assertTrue} from './assert.js';
+import {createProjectsSidebar} from '../../public/js/projects/sidebar.js';
+import {projectBoardHref, projectEditHref} from '../../public/js/routes.js';
+
+const OWNED = [
+    {id: 1, name: 'Alpha'},
+    {id: 2, name: 'Beta'},
+];
+const ASSIGNED = [
+    {id: 3, name: 'Gamma'},
+];
+
+function sidebarWithProjectData(activeProjectId = null) {
+    return createProjectsSidebar({
+        owned: OWNED,
+        assigned: ASSIGNED,
+        activeProjectId,
+    });
+}
+
+export function testSidebarRendersOwnedAndAssignedSectionsWithEditLinks() {
+    const sidebar = sidebarWithProjectData(1);
+    const ownedSection = sidebar.element.querySelector('.projects-sidebar-section--owned');
+    const assignedSection = sidebar.element.querySelector('.projects-sidebar-section--assigned');
+
+    assertEqual(ownedSection.querySelector('.projects-sidebar-title').textContent, 'Owned by you');
+    assertEqual(assignedSection.querySelector('.projects-sidebar-title').textContent, 'Shared with you');
+    assertEqual(
+        [...sidebar.element.querySelectorAll('.projects-sidebar-area-link')].map((link) => link.textContent).join('|'),
+        'All projects|Search tasks',
+        'the sidebar should link to both Projects areas',
+    );
+
+    const ownedItems = ownedSection.querySelectorAll('.projects-sidebar-item');
+    assertEqual(ownedItems.length, 2, 'all owned projects should be listed');
+    assertEqual(ownedItems[0].getAttribute('data-project-id'), '1');
+    assertEqual(ownedItems[0].querySelector('.projects-sidebar-link').textContent, 'Alpha');
+    assertEqual(ownedItems[0].querySelector('.projects-sidebar-link').getAttribute('href'), projectBoardHref(1));
+    assertEqual(ownedItems[0].querySelector('.projects-sidebar-edit').getAttribute('href'), projectEditHref(1));
+    assertEqual(
+        ownedItems[0].querySelector('.projects-sidebar-edit').textContent,
+        '✎',
+        'the edit affordance should be a pencil before the project link',
+    );
+    assertEqual(
+        ownedItems[0].querySelector('.projects-sidebar-edit').getAttribute('aria-label'),
+        'Edit project Alpha',
+    );
+    assertTrue(
+        ownedItems[0].querySelector('.projects-sidebar-edit').nextElementSibling
+            .classList.contains('projects-sidebar-link'),
+        'the edit affordance should precede the project link',
+    );
+
+    const assignedItems = assignedSection.querySelectorAll('.projects-sidebar-item');
+    assertEqual(assignedItems.length, 1);
+    assertEqual(assignedItems[0].querySelector('.projects-sidebar-link').textContent, 'Gamma');
+    assertEqual(assignedItems[0].querySelector('.projects-sidebar-edit').getAttribute('href'), projectEditHref(3));
+}
+
+export function testSidebarMarksTheActiveProjectAndUpdatesInPlace() {
+    const sidebar = sidebarWithProjectData(2);
+    const activeItem = sidebar.element.querySelector('.projects-sidebar-item--active');
+    assertEqual(activeItem.getAttribute('data-project-id'), '2');
+    assertEqual(
+        activeItem.querySelector('.projects-sidebar-link').getAttribute('aria-current'),
+        'page',
+        'the active board link should be announced as the current page',
+    );
+    assertEqual(
+        sidebar.element.querySelectorAll('.projects-sidebar-item--active').length,
+        1,
+        'only the active project should be highlighted',
+    );
+
+    sidebar.setActive(1);
+    assertEqual(
+        sidebar.element.querySelector('.projects-sidebar-item--active').getAttribute('data-project-id'),
+        '1',
+    );
+    assertEqual(
+        sidebar.element.querySelector('[data-project-id="2"] .projects-sidebar-link').getAttribute('aria-current'),
+        null,
+    );
+
+    sidebar.setProjects([{id: 9, name: 'New project'}], []);
+    assertEqual(
+        sidebar.element.querySelector('.projects-sidebar-section--owned .projects-sidebar-link').textContent,
+        'New project',
+    );
+    assertEqual(
+        sidebar.element.querySelectorAll('.projects-sidebar-section--assigned .projects-sidebar-item').length,
+        0,
+    );
+    assertEqual(
+        sidebar.element.querySelector('.projects-sidebar-section--assigned .projects-sidebar-empty')?.textContent,
+        'None yet.',
+    );
+}
+
+export function testSidebarHandlesMissingProjectCollections() {
+    const sidebar = createProjectsSidebar({owned: null, assigned: undefined});
+    assertEqual(sidebar.element.querySelectorAll('.projects-sidebar-item').length, 0);
+    assertEqual(
+        sidebar.element.querySelectorAll('.projects-sidebar-empty').length,
+        2,
+        'both empty sections should explain that no projects exist',
+    );
+}
