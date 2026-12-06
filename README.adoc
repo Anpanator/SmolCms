@@ -10,9 +10,6 @@ the extensions declared in `composer.json`, and SQLite as its runtime database.
 The repository has no `LICENSE` file or `license` field in `composer.json`;
 review licensing before reuse.
 
-The latest security and architecture review, with a prioritised remediation
-plan, is in link:SECURITY_ARCHITECTURE_PLAN.adoc[SECURITY_ARCHITECTURE_PLAN.adoc].
-
 toc::[]
 
 include::docs/installation-and-setup.adoc[]
