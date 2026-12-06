@@ -315,12 +315,18 @@ final readonly class ProjectOpenApiGenerator
                 continue;
             }
 
-            $parameters[] = [
+            $queryParameter = [
                 'name' => $name,
                 'in' => 'query',
                 'required' => $this->hasAttribute($property, $parameter, ValidateNotNull::class),
                 'schema' => $this->schemaForParameter($parameter, $property),
             ];
+            $openApiProperty = $this->firstAttribute($property, $parameter, OpenApiProperty::class);
+            if ($openApiProperty instanceof OpenApiProperty && $openApiProperty->style !== null) {
+                $queryParameter['style'] = $openApiProperty->style;
+                $queryParameter['explode'] = true;
+            }
+            $parameters[] = $queryParameter;
         }
         return $parameters;
     }
@@ -381,6 +387,17 @@ final readonly class ProjectOpenApiGenerator
     private function schemaForParameter(ReflectionParameter $parameter, ?ReflectionProperty $property): array
     {
         $schema = $this->typeSchema($parameter);
+        $openApiProperty = $this->firstAttribute($property, $parameter, OpenApiProperty::class);
+        if ($openApiProperty instanceof OpenApiProperty && $openApiProperty->additionalPropertiesType !== null) {
+            $nullable = $schema['nullable'] ?? false;
+            $schema = [
+                'type' => 'object',
+                'additionalProperties' => ['type' => $openApiProperty->additionalPropertiesType],
+            ];
+            if ($nullable) {
+                $schema['nullable'] = true;
+            }
+        }
 
         $stringSize = $this->firstAttribute($property, $parameter, ValidateStringSize::class);
         if ($stringSize instanceof ValidateStringSize) {
@@ -411,7 +428,6 @@ final readonly class ProjectOpenApiGenerator
             }
         }
 
-        $openApiProperty = $this->firstAttribute($property, $parameter, OpenApiProperty::class);
         if ($openApiProperty instanceof OpenApiProperty) {
             if ($openApiProperty->description !== null) {
                 $schema['description'] = $openApiProperty->description;

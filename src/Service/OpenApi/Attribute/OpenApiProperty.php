@@ -17,6 +17,10 @@ final readonly class OpenApiProperty
     public function __construct(
         public ?string $description = null,
         public ?string $format = null,
+        /** OpenAPI query serialization style, for example `deepObject`. */
+        public ?string $style = null,
+        /** When set, the property is documented as an object with this value type. */
+        public ?string $additionalPropertiesType = null,
     ) {
     }
 }

@@ -12,12 +12,14 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\ProjectTaskEntity;
 use SmolCms\Data\Persistence\TaskEntity;
+use SmolCms\Data\Persistence\TaskFieldValueEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\TaskEntityService;
+use SmolCms\Service\DB\TaskFieldValueEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -38,6 +40,9 @@ class ProjectControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private ProjectTaskEntityService $projectTaskEntityService;
+
+    #[Autowire]
+    private TaskFieldValueEntityService $taskFieldValueEntityService;
 
     public function testEveryProjectEndpointRequiresNoviceAuthentication(): void
     {
@@ -518,8 +523,10 @@ class ProjectControllerTest extends FunctionalTestCase
         $states = $this->stateIds($created['project']['states']);
 
         $sequence = 1;
+        $todoTaskIds = [];
         foreach ([3, 9, 5] as $priority) {
             $task = $this->createTask('Todo ' . $priority, $priority);
+            $todoTaskIds[$priority] = self::requireId($task->getId());
             $this->addTaskToProject($projectId, $task->getId(), $states['TODO'], 'BD-' . $sequence++);
         }
 
@@ -583,6 +590,80 @@ class ProjectControllerTest extends FunctionalTestCase
             '/api/projects/' . $projectId . '/board',
         ));
         self::assertCount(10, $defaultLimit['columns'][4]['tasks']);
+        self::assertSame([], $defaultLimit['project']['fields']);
+
+        $summaryField = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/' . $projectId . '/fields',
+            ['name' => 'Summary', 'fieldType' => 'text'],
+        ));
+        $summaryFieldId = $summaryField['fields'][0]['id'];
+        $severityField = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/' . $projectId . '/fields',
+            ['name' => 'Severity', 'fieldType' => 'select', 'options' => ['High', 'Low']],
+        ));
+        $severityFieldId = $severityField['fields'][1]['id'];
+        $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+            id: null,
+            taskId: $todoTaskIds[9],
+            fieldId: $summaryFieldId,
+            value: 'Login problem',
+        ));
+        $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+            id: null,
+            taskId: $todoTaskIds[9],
+            fieldId: $severityFieldId,
+            value: 'High',
+        ));
+        $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+            id: null,
+            taskId: $todoTaskIds[5],
+            fieldId: $summaryFieldId,
+            value: 'Docs draft',
+        ));
+
+        $filtered = $this->decode($this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/' . $projectId . '/board',
+            null,
+            [
+                'q' => 'todo 9',
+                'fieldValues' => [
+                    $summaryFieldId => 'problem',
+                    $severityFieldId => 'High',
+                ],
+            ],
+        ));
+        self::assertSame(
+            ['Summary', 'Severity'],
+            array_column($filtered['project']['fields'], 'name'),
+        );
+        self::assertSame(1, $filtered['columns'][1]['total']);
+        self::assertSame([$todoTaskIds[9]], array_column($filtered['columns'][1]['tasks'], 'id'));
+
+        $projectIdFiltered = $this->decode($this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/' . $projectId . '/board',
+            null,
+            ['q' => 'bd-2'],
+        ));
+        self::assertSame([$todoTaskIds[9]], array_column($projectIdFiltered['columns'][1]['tasks'], 'id'));
+
+        foreach ([
+            ['fieldValues' => [999_999 => 'anything']],
+            ['fieldValues' => [$severityFieldId => 'Medium']],
+            ['q' => str_repeat('x', 256)],
+            ['fieldValues' => 'not-an-object'],
+        ] as $query) {
+            $invalid = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/' . $projectId . '/board',
+                null,
+                $query,
+            );
+            self::assertSame(HttpStatus::BAD_REQUEST, $invalid->getStatus(), json_encode($query));
+        }
 
         foreach ([
             ['doneLimit' => '0'],
@@ -647,7 +728,7 @@ class ProjectControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::UNAUTHORIZED, $invalidKey->getStatus());
     }
 
-    /** @param array<string, mixed>|null $body @param array<string, string>|null $query @param array<string, string> $headers */
+    /** @param array<string, mixed>|null $body @param array<string, mixed>|null $query @param array<string, string> $headers */
     private function simulateApiRequest(
         HttpMethod $method,
         string $path,

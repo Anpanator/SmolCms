@@ -16,12 +16,18 @@ function parseProjectId(value) {
     return Number.isSafeInteger(projectId) && projectId > 0 ? projectId : null;
 }
 
-function boardUrl(projectId, doneOffset = 0) {
+function boardUrl(projectId, doneOffset = 0, filters = {q: '', fieldValues: {}}) {
     const path = projectApiPath(RoutePath.API_PROJECT_BOARD, {projectId});
     const params = new URLSearchParams({
         doneLimit: String(DONE_PAGE_SIZE),
         doneOffset: String(doneOffset),
     });
+    if (filters.q !== '') {
+        params.set('q', filters.q);
+    }
+    for (const [fieldId, value] of Object.entries(filters.fieldValues)) {
+        params.set(`fieldValues[${fieldId}]`, value);
+    }
     return `${path}?${params}`;
 }
 
@@ -42,11 +48,16 @@ export function createProjectBoardView({
     const sidebar = createProjectsSidebar({activeProjectId: projectId});
     let panel = null;
     let authRedirected = false;
+    let filters = {q: '', fieldValues: {}};
 
     const board = createProjectBoard({
         onOpenTask: (taskId) => openTask(taskId),
         loadDonePage: (offset) => loadDonePage(offset),
         onCreateTask: (stateId) => createEmptyTask(stateId),
+        onFiltersChange: (nextFilters) => {
+            filters = nextFilters;
+            void loadBoard();
+        },
     });
     const layout = el('div', {
         className: 'layout project-board-layout',
@@ -118,7 +129,7 @@ export function createProjectBoardView({
         }
         board.setLoading();
         try {
-            const data = await get(boardUrl(projectId, 0));
+            const data = await get(boardUrl(projectId, 0, filters));
             board.render(data);
         } catch (error) {
             showError(error);
@@ -127,7 +138,7 @@ export function createProjectBoardView({
 
     async function loadDonePage(offset) {
         try {
-            return await get(boardUrl(projectId, offset));
+            return await get(boardUrl(projectId, offset, filters));
         } catch (error) {
             showError(error);
             return null;

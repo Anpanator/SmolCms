@@ -81,6 +81,36 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         }
     }
 
+    public function testBoardFilterQueryParametersAreDocumented(): void
+    {
+        $spec = $this->generator->generate();
+        $parameters = $spec['paths']['/api/projects/{projectId}/board']['get']['parameters'];
+        $byName = array_column($parameters, null, 'name');
+
+        self::assertSame('query', $byName['q']['in']);
+        self::assertSame(
+            [
+                'type' => 'string',
+                'nullable' => true,
+                'maxLength' => 255,
+                'description' => 'Partial, case-insensitive task title or Project ID search.',
+            ],
+            $byName['q']['schema'],
+        );
+        self::assertSame('query', $byName['fieldValues']['in']);
+        self::assertSame('deepObject', $byName['fieldValues']['style']);
+        self::assertTrue($byName['fieldValues']['explode']);
+        self::assertSame(
+            [
+                'type' => 'object',
+                'additionalProperties' => ['type' => 'string'],
+                'nullable' => true,
+                'description' => 'Map of custom field ID to filter value.',
+            ],
+            $byName['fieldValues']['schema'],
+        );
+    }
+
     public function testOperationsUseControllerNamesForIdsTagsAndSummaries(): void
     {
         $spec = $this->generator->generate();

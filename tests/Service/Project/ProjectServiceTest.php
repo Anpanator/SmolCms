@@ -448,6 +448,180 @@ class ProjectServiceTest extends FunctionalTestCase
         }
     }
 
+    public function testBoardFiltersBySearchTextAndCustomFieldValues(): void
+    {
+        $ownerId = $this->createUser('board-filter-owner');
+        $projectId = self::projectId($this->createProject($ownerId, 'board-filter-project'));
+        $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
+
+        $this->projectService->createField(
+            $ownerId,
+            $projectId,
+            'Summary',
+            ProjectFieldType::TEXT,
+            null,
+            false,
+        );
+        $this->projectService->createField(
+            $ownerId,
+            $projectId,
+            'Estimate',
+            ProjectFieldType::NUMBER,
+            null,
+            false,
+        );
+        $this->projectService->createField(
+            $ownerId,
+            $projectId,
+            'Due',
+            ProjectFieldType::DATE,
+            null,
+            false,
+        );
+        $this->projectService->createField(
+            $ownerId,
+            $projectId,
+            'Severity',
+            ProjectFieldType::SELECT,
+            ['High', 'Low'],
+            false,
+        );
+        $fields = $this->projectService->createField(
+            $ownerId,
+            $projectId,
+            'Approved',
+            ProjectFieldType::CHECKBOX,
+            null,
+            false,
+        );
+        $fieldIds = array_column($fields, 'id', 'name');
+
+        $firstTaskId = self::requireId($this->createTask('Fix login bug', 3)->getId());
+        $secondTaskId = self::requireId($this->createTask('Write docs', 4)->getId());
+        $thirdTaskId = self::requireId($this->createTask('Unrelated chore', 5)->getId());
+        $this->addTaskToProject($projectId, $firstTaskId, $states['TODO'], 'BF-1');
+        $this->addTaskToProject($projectId, $secondTaskId, $states['TODO'], 'BF-2');
+        $this->addTaskToProject($projectId, $thirdTaskId, $states['TODO'], 'BF-3');
+
+        foreach (['Summary' => 'Login fails', 'Estimate' => '5', 'Due' => '2026-05-01', 'Severity' => 'High', 'Approved' => '1'] as $name => $value) {
+            $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+                id: null,
+                taskId: $firstTaskId,
+                fieldId: $fieldIds[$name],
+                value: $value,
+            ));
+        }
+        foreach (['Summary' => 'Docs draft', 'Estimate' => '10', 'Due' => '2026-06-01', 'Severity' => 'Low', 'Approved' => '0'] as $name => $value) {
+            $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+                id: null,
+                taskId: $secondTaskId,
+                fieldId: $fieldIds[$name],
+                value: $value,
+            ));
+        }
+
+        $board = $this->projectService->getBoard($ownerId, $projectId);
+        self::assertSame(
+            array_keys($fieldIds),
+            array_column($board['project']['fields'], 'name'),
+        );
+
+        $assertTodoMatches = function (array $board, array $expectedTaskIds): void {
+            $column = $board['columns'][1];
+            self::assertSame(count($expectedTaskIds), $column['total']);
+            self::assertFalse($column['hasMore']);
+            self::assertSame(
+                $expectedTaskIds,
+                array_column($column['tasks'], 'id'),
+            );
+        };
+
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, 'LOGIN'),
+            [$firstTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, 'bf-2'),
+            [$secondTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $fieldIds['Summary'] => 'DOCS',
+            ]),
+            [$secondTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $fieldIds['Estimate'] => '5.0',
+            ]),
+            [$firstTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $fieldIds['Due'] => '2026-06-01',
+            ]),
+            [$secondTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $fieldIds['Severity'] => 'High',
+            ]),
+            [$firstTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $fieldIds['Approved'] => '0',
+            ]),
+            [$secondTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, 'login', [
+                $fieldIds['Severity'] => 'High',
+                $fieldIds['Approved'] => true,
+            ]),
+            [$firstTaskId],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, 'missing'),
+            [],
+        );
+        $assertTodoMatches(
+            $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $fieldIds['Summary'] => '   ',
+            ]),
+            [$thirdTaskId, $secondTaskId, $firstTaskId],
+        );
+
+        $invalidFilters = [
+            [999_999 => 'anything'],
+            [$fieldIds['Summary'] => ['nested']],
+            [$fieldIds['Estimate'] => 'abc'],
+            [$fieldIds['Due'] => '2026-02-30'],
+            [$fieldIds['Severity'] => 'Medium'],
+            [$fieldIds['Approved'] => 'yes'],
+        ];
+        foreach ($invalidFilters as $fieldValues) {
+            try {
+                $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, $fieldValues);
+                self::fail('Expected an invalid field filter to be rejected.');
+            } catch (BadRequestException) {
+                self::assertTrue(true);
+            }
+        }
+        try {
+            $this->projectService->getBoard(
+                $ownerId,
+                $projectId,
+                10,
+                0,
+                str_repeat('x', ProjectService::BOARD_QUERY_MAX_LENGTH + 1),
+            );
+            self::fail('Expected an overlong board search to be rejected.');
+        } catch (BadRequestException) {
+            self::assertTrue(true);
+        }
+    }
+
     private function createUser(string $suffix): int
     {
         $loginName = 'project-service-' . $suffix;

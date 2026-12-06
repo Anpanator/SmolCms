@@ -270,6 +270,8 @@ readonly class ProjectController
                 ? ProjectService::DEFAULT_DONE_LIMIT
                 : (int)$request->doneLimit,
             $request->doneOffset === null ? 0 : (int)$request->doneOffset,
+            $request->q,
+            $request->fieldValues,
         );
         if ($board === null) {
             return new Response(HttpStatus::NOT_FOUND);

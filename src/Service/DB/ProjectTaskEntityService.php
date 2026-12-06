@@ -83,11 +83,28 @@ readonly class ProjectTaskEntityService extends EntityService
         ?int $limit = null,
         int $offset = 0,
     ): array {
-        $criteria = new QueryCriteria();
-        $criteria->select(ProjectTaskEntity::class)
-            ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
-            ->andWhereColumn('state_id', QueryCriteria::OPERATOR_EQUALS, 'state_id')
-            ->withParameters(['project_id' => $projectId, 'state_id' => $stateId])
+        return $this->findForProjectStateFiltered($projectId, $stateId, null, [], $limit, $offset);
+    }
+
+    /**
+     * Board column query with an optional text search (task title or Project ID)
+     * and custom field value filters. Each field filter is matched against the
+     * task's field value using the field type's semantics: text is a partial,
+     * case-insensitive match; numbers compare numerically; every other type
+     * matches exactly.
+     *
+     * @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters
+     * @return list<ProjectTaskEntity>
+     */
+    public function findForProjectStateFiltered(
+        int     $projectId,
+        int     $stateId,
+        ?string $query = null,
+        array   $fieldFilters = [],
+        ?int    $limit = null,
+        int     $offset = 0,
+    ): array {
+        $criteria = $this->buildProjectStateCriteria($projectId, $stateId, $query, $fieldFilters)
             ->orderByRaw('state_changed_at', QueryCriteria::ORDER_DESC)
             ->orderByColumn('id', QueryCriteria::ORDER_DESC);
         if ($limit !== null) {
@@ -98,12 +115,69 @@ readonly class ProjectTaskEntityService extends EntityService
 
     public function countForProjectState(int $projectId, int $stateId): int
     {
+        return $this->countForProjectStateFiltered($projectId, $stateId);
+    }
+
+    /** @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters */
+    public function countForProjectStateFiltered(
+        int     $projectId,
+        int     $stateId,
+        ?string $query = null,
+        array   $fieldFilters = [],
+    ): int {
+        return $this->countResults(
+            $this->buildProjectStateCriteria($projectId, $stateId, $query, $fieldFilters),
+        );
+    }
+
+    /** @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters */
+    private function buildProjectStateCriteria(
+        int     $projectId,
+        int     $stateId,
+        ?string $query,
+        array   $fieldFilters,
+    ): QueryCriteria {
+        $parameters = ['project_id' => $projectId, 'state_id' => $stateId];
         $criteria = new QueryCriteria();
         $criteria->select(ProjectTaskEntity::class)
             ->andWhereColumn('project_id', QueryCriteria::OPERATOR_EQUALS, 'project_id')
-            ->andWhereColumn('state_id', QueryCriteria::OPERATOR_EQUALS, 'state_id')
-            ->withParameters(['project_id' => $projectId, 'state_id' => $stateId]);
-        return $this->countResults($criteria);
+            ->andWhereColumn('state_id', QueryCriteria::OPERATOR_EQUALS, 'state_id');
+
+        if ($query !== null && $query !== '') {
+            $parameters['board_query'] = '%' . self::escapeLikePattern($query) . '%';
+            $criteria->andWhereRaw(
+                '(EXISTS (SELECT 1 FROM task board_task WHERE board_task.id = project_task.task_id'
+                . " AND board_task.title LIKE :board_query ESCAPE '\\')"
+                . " OR project_task.project_id_value LIKE :board_query ESCAPE '\\')"
+            );
+        }
+
+        foreach (array_values($fieldFilters) as $index => $filter) {
+            $alias = 'board_field_' . $index;
+            $idParameter = 'board_field_id_' . $index;
+            $valueParameter = 'board_field_value_' . $index;
+            $parameters[$idParameter] = $filter['fieldId'];
+            $parameters[$valueParameter] = $filter['value'];
+            $condition = 'EXISTS (SELECT 1 FROM task_field_value ' . $alias
+                . ' WHERE ' . $alias . '.task_id = project_task.task_id'
+                . ' AND ' . $alias . '.field_id = :' . $idParameter;
+            if ($filter['fieldType'] === 'text') {
+                $parameters[$valueParameter] = '%' . self::escapeLikePattern($filter['value']) . '%';
+                $condition .= ' AND ' . $alias . ".value LIKE :$valueParameter ESCAPE '\\'";
+            } elseif ($filter['fieldType'] === 'number') {
+                $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
+            } else {
+                $condition .= ' AND ' . $alias . ".value = :$valueParameter";
+            }
+            $criteria->andWhereRaw($condition . ')');
+        }
+
+        return $criteria->withParameters($parameters);
+    }
+
+    private static function escapeLikePattern(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
     }
 
     public function findMaxSequenceForProject(int $projectId): int
