@@ -1,4 +1,4 @@
-import {assertEqual, assertTrue, settle} from './assert.js';
+import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {mockFetch, submitForm, testUser, useFetch} from './mocks.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 
@@ -105,6 +105,16 @@ function projectListCalls(fetchMock) {
     return fetchMock.calls.filter((call) => (
         new URL(call.url, 'http://localhost').pathname === '/api/projects'
     ));
+}
+
+function dragCardToColumn(card, column) {
+    const dataTransfer = new DataTransfer();
+    const options = {bubbles: true, cancelable: true, dataTransfer};
+    card.dispatchEvent(new DragEvent('dragstart', options));
+    column.dispatchEvent(new DragEvent('dragover', options));
+    column.dispatchEvent(new DragEvent('drop', options));
+    card.dispatchEvent(new DragEvent('dragend', options));
+    return dataTransfer;
 }
 
 async function mountBoard(handler, query = {project: '1'}) {
@@ -342,6 +352,131 @@ export async function testRejectedLoadMoreAppendsOnlyThatColumn() {
             10,
             'loading more Rejected tasks must not duplicate Done tasks',
         );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDraggingCardToAnotherColumnUpdatesStateAndDoesNotOpenPanel() {
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {
+                status: 200,
+                body: boardResponse({rejected: [], rejectedHasMore: false}),
+            };
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 200, body: {}};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const rejectedColumn = view.querySelector('[data-state-kind="rejected"]');
+        assertTrue(card.getAttribute('draggable') === 'true', 'cards should be draggable');
+
+        const dataTransfer = new DataTransfer();
+        const options = {bubbles: true, cancelable: true, dataTransfer};
+        card.dispatchEvent(new DragEvent('dragstart', options));
+        assertTrue(card.classList.contains('project-board-card--dragging'));
+        rejectedColumn.dispatchEvent(new DragEvent('dragover', options));
+        assertTrue(rejectedColumn.classList.contains('project-board-column--drag-over'));
+        rejectedColumn.dispatchEvent(new DragEvent('drop', options));
+        card.dispatchEvent(new DragEvent('dragend', options));
+        await settle();
+        await settle();
+
+        const stateCalls = fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/1/tasks/101/state'
+        ));
+        assertEqual(stateCalls.length, 1, 'the drop should move the task once');
+        assertEqual(stateCalls[0].options.method, 'POST');
+        assertEqual(JSON.parse(stateCalls[0].options.body).stateId, 16);
+        assertTrue(boardCalls(fetchMock).length >= 2, 'the board should reload after the move');
+        assertFalse(
+            fetchMock.calls.some((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+            )),
+            'a drag must not open the task panel',
+        );
+        assertFalse(rejectedColumn.classList.contains('project-board-column--drag-over'));
+
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+        assertFalse(
+            fetchMock.calls.some((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+            )),
+            'the click that follows a drag must not open the task panel',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDraggingCardWithinItsOwnColumnIsANoOp() {
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        return {status: 204};
+    });
+    try {
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const refinementColumn = view.querySelector('.project-board-column[data-state-id="11"]');
+        dragCardToColumn(card, refinementColumn);
+        await settle();
+
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/1/tasks/101/state'
+            )).length,
+            0,
+            'dropping a card into its own column should send no request',
+        );
+        assertEqual(boardCalls(fetchMock).length, 1, 'dropping a card into its own column should not reload');
+    } finally {
+        restore();
+    }
+}
+
+export async function testBlockedDropShowsTheDependencyMessage() {
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 409};
+        }
+        return {status: 204};
+    });
+    try {
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const todoColumn = view.querySelector('.project-board-column[data-state-id="12"]');
+        dragCardToColumn(card, todoColumn);
+        await settle();
+        await settle();
+
+        assertEqual(
+            view.querySelector('.project-board-content .form-message').textContent,
+            'This transition is blocked by unfinished dependencies.',
+        );
+        assertEqual(boardCalls(fetchMock).length, 1, 'a blocked move should not reload the board');
     } finally {
         restore();
     }
@@ -632,6 +767,18 @@ export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
     assertTrue(
         findRule(rules, '.project-search-custom-fields[hidden]', 'display:none') !== undefined,
         'custom field filters should disappear when any project is selected',
+    );
+    assertTrue(
+        findRule(rules, '.project-board-card[draggable', 'cursor:grab') !== undefined,
+        'draggable cards should show a grab cursor',
+    );
+    assertTrue(
+        findRule(rules, '.project-board-card--dragging', 'opacity:0.55') !== undefined,
+        'the dragged card should be visually marked',
+    );
+    assertTrue(
+        findRule(rules, '.project-board-column--drag-over') !== undefined,
+        'the drop target column should be highlighted',
     );
 }
 

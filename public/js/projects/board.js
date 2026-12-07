@@ -263,7 +263,11 @@ function createCard(task) {
     const taskId = task.id ?? '';
     const card = el('article', {
         className: 'project-board-card',
-        attributes: {'data-task-id': taskId},
+        attributes: {
+            'data-task-id': taskId,
+            draggable: 'true',
+            title: 'Drag to another column',
+        },
         children: el('button', {
             className: 'project-board-card-button',
             attributes: {type: 'button'},
@@ -357,12 +361,14 @@ function createColumn(column, onCreateTask) {
  *   onOpenTask?: (taskId: *, card: HTMLElement) => void,
  *   loadColumnPage?: (stateId: *, offset: number) => Promise<*>,
  *   onCreateTask?: (stateId: *) => Promise<*>|*,
+ *   onMoveTask?: (taskId: *, stateId: *) => Promise<boolean>|boolean,
  * }} [options]
  */
 export function createProjectBoard({
     onOpenTask = () => {},
     loadColumnPage = async () => null,
     onCreateTask = async () => {},
+    onMoveTask = async () => false,
 } = {}) {
     const title = el('h1', {className: 'page-title project-board-title', children: 'Project board'});
     const projectName = el('p', {
@@ -380,8 +386,14 @@ export function createProjectBoard({
         ],
     });
     let renderedColumns = [];
+    let dragged = null;
+    let moving = false;
+    let suppressClickUntil = 0;
 
     columnsElement.addEventListener('click', (event) => {
+        if (Date.now() < suppressClickUntil) {
+            return;
+        }
         const target = event.target;
         if (!(target instanceof Element)) {
             return;
@@ -392,6 +404,114 @@ export function createProjectBoard({
         }
         onOpenTask(card.getAttribute('data-task-id'), card);
     });
+
+    columnsElement.addEventListener('dragstart', (event) => {
+        const card = targetCard(event.target);
+        const column = card?.closest('.project-board-column');
+        if (card === null || column === null) {
+            return;
+        }
+        dragged = {
+            taskId: card.getAttribute('data-task-id'),
+            fromStateId: column.getAttribute('data-state-id'),
+        };
+        card.classList.add('project-board-card--dragging');
+        if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', dragged.taskId ?? '');
+        }
+    });
+
+    columnsElement.addEventListener('dragend', (event) => {
+        targetCard(event.target)?.classList.remove('project-board-card--dragging');
+        clearDragOver();
+        dragged = null;
+        suppressClickUntil = Date.now() + 250;
+    });
+
+    columnsElement.addEventListener('dragover', (event) => {
+        const column = targetColumn(event.target);
+        if (dragged === null || column === null) {
+            return;
+        }
+        if (column.getAttribute('data-state-id') === dragged.fromStateId) {
+            clearDragOver();
+            return;
+        }
+        event.preventDefault();
+        if (event.dataTransfer) {
+            event.dataTransfer.dropEffect = 'move';
+        }
+        setDragOver(column);
+    });
+
+    columnsElement.addEventListener('dragleave', (event) => {
+        const column = targetColumn(event.target);
+        if (column === null
+            || (event.relatedTarget instanceof Node && column.contains(event.relatedTarget))
+        ) {
+            return;
+        }
+        column.classList.remove('project-board-column--drag-over');
+    });
+
+    columnsElement.addEventListener('drop', (event) => {
+        const column = targetColumn(event.target);
+        if (dragged === null || column === null) {
+            return;
+        }
+        event.preventDefault();
+        const taskId = dragged.taskId;
+        const fromStateId = dragged.fromStateId;
+        const targetStateId = column.getAttribute('data-state-id');
+        clearDragOver();
+        dragged = null;
+        suppressClickUntil = Date.now() + 250;
+        if (moving
+            || taskId === null
+            || taskId === ''
+            || targetStateId === null
+            || targetStateId === ''
+            || targetStateId === fromStateId
+        ) {
+            return;
+        }
+        moving = true;
+        void Promise.resolve(onMoveTask(taskId, targetStateId)).finally(() => {
+            moving = false;
+        });
+    });
+
+    function targetCard(target) {
+        if (!(target instanceof Element)) {
+            return null;
+        }
+        const card = target.closest('.project-board-card');
+        return card !== null && columnsElement.contains(card) ? card : null;
+    }
+
+    function targetColumn(target) {
+        if (!(target instanceof Element)) {
+            return null;
+        }
+        const column = target.closest('.project-board-column');
+        return column !== null && columnsElement.contains(column) ? column : null;
+    }
+
+    function setDragOver(column) {
+        for (const entry of columnsElement.querySelectorAll('.project-board-column--drag-over')) {
+            if (entry !== column) {
+                entry.classList.remove('project-board-column--drag-over');
+            }
+        }
+        column.classList.add('project-board-column--drag-over');
+    }
+
+    function clearDragOver() {
+        for (const entry of columnsElement.querySelectorAll('.project-board-column--drag-over')) {
+            entry.classList.remove('project-board-column--drag-over');
+        }
+    }
 
     function setLoading(text = 'Loading board…') {
         clearMessage(message);

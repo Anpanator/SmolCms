@@ -60,6 +60,7 @@ export function createProjectBoardView({
         onOpenTask: (taskId) => openTask(taskId),
         loadColumnPage: (stateId, offset) => loadColumnPage(offset),
         onCreateTask: (stateId) => createEmptyTask(stateId),
+        onMoveTask: (taskId, stateId) => moveTask(taskId, stateId),
     });
     const layout = el('div', {
         className: 'layout project-board-layout',
@@ -147,6 +148,34 @@ export function createProjectBoardView({
         } catch (error) {
             showError(error);
             return null;
+        }
+    }
+
+    async function moveTask(taskId, stateId) {
+        if (projectId === null) {
+            return false;
+        }
+        try {
+            await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
+                projectId,
+                taskId,
+            }), {stateId: Number(stateId)});
+            await loadBoard();
+            await loadSidebar();
+            if (panel !== null) {
+                await panel.reload();
+            }
+            return true;
+        } catch (error) {
+            if (isAuthError(error)) {
+                navigate('/login');
+                return false;
+            }
+            board.setMessage(messageForStatus(
+                error?.status ?? 0,
+                'This transition is blocked by unfinished dependencies.',
+            ));
+            return false;
         }
     }
 
