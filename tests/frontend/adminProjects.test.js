@@ -59,6 +59,7 @@ export async function testNormalizeProjectDetailHandlesNestedAndFlatPayloads() {
 export async function testProjectHelpersDeriveMandatoryStatesAndFieldOptions() {
     assertTrue(stateIsMandatory({kind: 'todo'}));
     assertTrue(stateIsMandatory({kind: 'done'}));
+    assertTrue(stateIsMandatory({kind: 'rejected'}));
     assertTrue(stateIsMandatory({kind: 'custom', mandatory: true}));
     assertTrue(!stateIsMandatory({kind: 'custom'}));
     assertEqual(fieldTypeOf({type: 'select'}), 'select');

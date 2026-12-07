@@ -17,10 +17,11 @@ A task can belong to one or more projects and has a separate state in each.
 Each membership receives a Project ID of the form `{taskShort}-{sequence}`,
 allocated per project and shown on board cards and in search results.
 
-Project states default to Refinement, TODO, WIP, QA, and Done. TODO, WIP, and
-Done are mandatory; removing a custom state requires a replacement state, and
-affected tasks are reassigned. Moving a task to WIP or a later state is blocked
-until all of its dependencies are Done in that project.
+Project states default to Refinement, TODO, WIP, QA, Done, and Rejected. TODO,
+WIP, Done, and Rejected are mandatory; removing a custom state requires a
+replacement state, and affected tasks are reassigned. Moving a task to WIP or a
+later state is blocked until all of its dependencies are Done in that project;
+a Rejected dependency does not satisfy this gate.
 
 Dynamic project fields support text, number, date, select, and checkbox values.
 A task inherits the fields of all projects it belongs to. Field values survive
@@ -39,15 +40,16 @@ task deletes its comments. The API exposes
 
 The board shows one column per state. Priority is an integer from `1` (highest,
 most important) to `10` (lowest). Active columns show the most important tasks
-first; equal priorities keep the lower task ID first. The Done column is the
-recency exception: it loads the ten most recent tasks and offers "Show more";
-other columns show all tasks. Each column's `+` action creates a blank task in
-that state at the lowest priority and opens it for editing. Clicking a card or a
-search row opens the same closable task panel on the right for editing, state
-changes, dependencies, project memberships, comments, and deletion.
+first; equal priorities keep the lower task ID first. Done and Rejected are the
+recency exception: they load the ten most recently state-changed tasks and
+offer "Load more"; other columns show all tasks. Each column's `+` action
+creates a blank task in that state at the lowest priority and opens it for
+editing. Clicking a card or a search row opens the same closable task panel on
+the right for editing, state changes, dependencies, project memberships,
+comments, and deletion.
 
 The board's task search lives in the Projects sidebar. It applies to every
-column, column counts, and Done pagination; the search box (`q`) matches part of
+column, column counts, and Done/Rejected pagination; the search box (`q`) matches part of
 a task title or Project ID. A board URL with `task=<taskId>` opens that task in
 the panel directly; dependency titles in the panel use this link.
 

@@ -21,7 +21,19 @@ function doneTasks(start, count) {
     });
 }
 
-function boardResponse({done = doneTasks(201, 10), doneHasMore = true} = {}) {
+function rejectedTasks(start, count) {
+    return Array.from({length: count}, (_, index) => {
+        const id = start + index;
+        return card(id, `Rejected task ${id}`, `ALP-${id}`);
+    });
+}
+
+function boardResponse({
+    done = doneTasks(201, 10),
+    doneHasMore = true,
+    rejected = rejectedTasks(301, 10),
+    rejectedHasMore = true,
+} = {}) {
     return {
         project: {id: 1, name: 'Alpha'},
         columns: [
@@ -39,6 +51,11 @@ function boardResponse({done = doneTasks(201, 10), doneHasMore = true} = {}) {
                 state: {id: 15, name: 'Done', kind: 'done', position: 5},
                 tasks: done,
                 hasMore: doneHasMore,
+            },
+            {
+                state: {id: 16, name: 'Rejected', kind: 'rejected', position: 6},
+                tasks: rejected,
+                hasMore: rejectedHasMore,
             },
         ],
     };
@@ -150,7 +167,7 @@ export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
         const columns = [...view.querySelectorAll('.project-board-column')];
         assertEqual(
             columns.map((column) => column.querySelector('.project-board-column-title').textContent).join('|'),
-            'Refinement|TODO|Done',
+            'Refinement|TODO|Done|Rejected',
             'columns should follow API order',
         );
         assertEqual(columns[0].getAttribute('data-state-kind'), 'custom');
@@ -163,6 +180,8 @@ export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
         );
         assertEqual(columns[2].querySelectorAll('.project-board-card').length, 10, 'Done should start with ten tasks');
         assertTrue(columns[2].querySelector('.project-board-show-more') !== null);
+        assertEqual(columns[3].querySelectorAll('.project-board-card').length, 10, 'Rejected should start with ten tasks');
+        assertTrue(columns[3].querySelector('.project-board-show-more') !== null);
         assertEqual(
             view.querySelector('.project-board-project-name').textContent,
             'Alpha',
@@ -254,7 +273,7 @@ export async function testDoneShowMoreAppendsTheNextPageAndHidesAtTheEnd() {
         await settle();
 
         const calls = boardCalls(fetchMock);
-        assertEqual(calls.length, 2, 'Show more should request one more page');
+        assertEqual(calls.length, 2, 'Load more should request one more page');
         assertEqual(calls[1].url, '/api/projects/1/board?doneLimit=10&doneOffset=10');
         assertEqual(
             doneColumn.querySelectorAll('.project-board-card').length,
@@ -268,9 +287,61 @@ export async function testDoneShowMoreAppendsTheNextPageAndHidesAtTheEnd() {
         assertEqual(
             doneColumn.querySelector('.project-board-show-more'),
             null,
-            'Show more should disappear when the API reports no more tasks',
+            'Load more should disappear when the API reports no more tasks',
         );
         assertEqual(doneColumn.querySelector('.project-board-column-count').textContent, '20');
+    } finally {
+        restore();
+    }
+}
+
+export async function testRejectedLoadMoreAppendsOnlyThatColumn() {
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/projects') {
+            return projectListResponse();
+        }
+        if (parsed.pathname === '/api/projects/1/board') {
+            const offset = Number(parsed.searchParams.get('doneOffset'));
+            return {
+                status: 200,
+                body: boardResponse({
+                    rejected: offset === 0 ? rejectedTasks(301, 10) : rejectedTasks(311, 10),
+                    rejectedHasMore: offset === 0,
+                }),
+            };
+        }
+        return {status: 204};
+    });
+    try {
+        const doneColumn = view.querySelector('[data-state-kind="done"]');
+        const rejectedColumn = view.querySelector('[data-state-kind="rejected"]');
+        const loadMore = rejectedColumn.querySelector('.project-board-show-more');
+        assertTrue(loadMore !== null, 'Rejected should offer Load more');
+        assertEqual(loadMore.textContent, 'Load more');
+
+        loadMore.click();
+        await settle();
+
+        const calls = boardCalls(fetchMock);
+        assertEqual(calls.length, 2, 'Rejected should request one more page');
+        assertEqual(calls[1].url, '/api/projects/1/board?doneLimit=10&doneOffset=10');
+        assertEqual(
+            rejectedColumn.querySelectorAll('.project-board-card').length,
+            20,
+            'the next Rejected page should be appended',
+        );
+        assertEqual(
+            rejectedColumn.querySelector('.project-board-card:last-child .project-board-card-id').textContent,
+            'ALP-320',
+        );
+        assertEqual(rejectedColumn.querySelector('.project-board-show-more'), null);
+        assertEqual(rejectedColumn.querySelector('.project-board-column-count').textContent, '20');
+        assertEqual(
+            doneColumn.querySelectorAll('.project-board-card').length,
+            10,
+            'loading more Rejected tasks must not duplicate Done tasks',
+        );
     } finally {
         restore();
     }
@@ -490,7 +561,7 @@ export async function testColumnAddButtonCreatesEmptyTaskInStateAndOpensPanel() 
         assertEqual(view.querySelector('.project-board-create-form'), null, 'the New task form should be removed');
         assertEqual(
             view.querySelectorAll('.project-board-add-task').length,
-            3,
+            4,
             'every column should provide an add button',
         );
 

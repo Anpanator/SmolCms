@@ -1,7 +1,7 @@
 /**
  * Project board rendering and response normalization. The board is a
- * horizontally scrollable set of state columns; the done column is paginated
- * through the `loadDonePage` callback supplied by the page.
+ * horizontally scrollable set of state columns; Done and Rejected are
+ * paginated through the `loadColumnPage` callback supplied by the page.
  * Importing this module has no side effects.
  */
 import {el} from '../dom.js';
@@ -215,7 +215,10 @@ export function normalizeBoardData(payload) {
 
     const rootHasMore = firstValue(root.hasMore, root.has_more, root.doneHasMore, root.done_has_more);
     for (const column of columns) {
-        if (column.state.kind === 'done' && rootHasMore !== undefined && column.hasMore === false) {
+        if (['done', 'rejected'].includes(column.state.kind)
+            && rootHasMore !== undefined
+            && column.hasMore === false
+        ) {
             column.hasMore = asBoolean(rootHasMore);
         }
     }
@@ -227,23 +230,31 @@ export function normalizeBoardData(payload) {
 }
 
 /**
- * Extracts the next done page from a board response. This accepts the same
- * shapes as normalizeBoardData plus a bare `{tasks, hasMore}` page.
+ * Extracts the next page for one paginated column from a board response. This
+ * accepts the same shapes as normalizeBoardData plus a bare `{tasks, hasMore}`
+ * page. A missing state ID falls back to the Done column for legacy payloads.
  *
  * @param {*} payload
+ * @param {*} [stateId]
  * @returns {{tasks: Array<*>, hasMore: boolean}}
  */
-export function normalizeDonePage(payload) {
+export function normalizeColumnPage(payload, stateId) {
     const normalized = normalizeBoardData(payload);
-    const done = normalized.columns.find((column) => column.state.kind === 'done')
-        ?? normalized.columns.find((column) => column.state.name.toLowerCase() === 'done')
+    const hasStateId = stateId !== undefined && stateId !== null && stateId !== '';
+    if (hasStateId) {
+        const matched = normalized.columns.find((entry) => String(entry.state.id) === String(stateId));
+        return {tasks: matched?.tasks ?? [], hasMore: matched?.hasMore ?? false};
+    }
+
+    const column = normalized.columns.find((entry) => entry.state.kind === 'done')
+        ?? normalized.columns.find((entry) => entry.state.name.toLowerCase() === 'done')
         ?? normalized.columns[0];
     const root = boardRoot(payload);
     const donePage = asObject(firstValue(root.done, payload?.done));
     return {
-        tasks: done?.tasks ?? [],
-        hasMore: done !== undefined
-            ? done.hasMore
+        tasks: column?.tasks ?? [],
+        hasMore: column !== undefined
+            ? column.hasMore
             : asBoolean(firstValue(donePage.hasMore, donePage.has_more, root.hasMore, root.doneHasMore)),
     };
 }
@@ -298,11 +309,11 @@ function createColumn(column, onCreateTask) {
             }
         });
     });
-    const showMore = column.state.kind === 'done' && column.hasMore
+    const showMore = column.hasMore
         ? el('button', {
             className: 'button project-board-show-more',
             attributes: {type: 'button'},
-            children: 'Show more',
+            children: 'Load more',
         })
         : null;
     const element = el('section', {
@@ -337,19 +348,20 @@ function createColumn(column, onCreateTask) {
 }
 
 /**
- * Builds the board content area. `loadDonePage(offset)` must return the next
- * board response (or null when the request failed); `onOpenTask(taskId)` is
- * called for card clicks. Filtering lives in the Projects sidebar.
+ * Builds the board content area. `loadColumnPage(stateId, offset)` must return
+ * the next board response (or null when the request failed);
+ * `onOpenTask(taskId)` is called for card clicks. Filtering lives in the
+ * Projects sidebar.
  *
  * @param {{
  *   onOpenTask?: (taskId: *, card: HTMLElement) => void,
- *   loadDonePage?: (offset: number) => Promise<*>,
+ *   loadColumnPage?: (stateId: *, offset: number) => Promise<*>,
  *   onCreateTask?: (stateId: *) => Promise<*>|*,
  * }} [options]
  */
 export function createProjectBoard({
     onOpenTask = () => {},
-    loadDonePage = async () => null,
+    loadColumnPage = async () => null,
     onCreateTask = async () => {},
 } = {}) {
     const title = el('h1', {className: 'page-title project-board-title', children: 'Project board'});
@@ -367,8 +379,7 @@ export function createProjectBoard({
             columnsElement,
         ],
     });
-    let doneColumn = null;
-    let loadingDone = false;
+    let renderedColumns = [];
 
     columnsElement.addEventListener('click', (event) => {
         const target = event.target;
@@ -397,67 +408,78 @@ export function createProjectBoard({
         projectName.textContent = name;
         projectName.hidden = name === '';
         clearMessage(message);
-        doneColumn = null;
+        renderedColumns = [];
         columnsElement.replaceChildren();
         if (data.columns.length === 0) {
             columnsElement.append(el('p', {className: 'project-board-status', children: 'No board columns.'}));
             return;
         }
 
-        for (const [index, column] of data.columns.entries()) {
+        for (const column of data.columns) {
             const rendered = createColumn(column, onCreateTask);
+            renderedColumns.push(rendered);
             columnsElement.append(rendered.element);
-            if (column.state.kind === 'done' || (column.state.kind === '' && index === data.columns.length - 1)) {
-                doneColumn = rendered;
-            }
             if (rendered.showMore !== null) {
                 rendered.showMore.addEventListener('click', () => void loadMore(rendered));
             }
         }
     }
 
-    function appendDonePage(payload) {
-        if (doneColumn === null || payload === null || payload === undefined) {
+    function findRenderedColumn(stateId) {
+        const hasStateId = stateId !== undefined && stateId !== null && stateId !== '';
+        return (hasStateId
+                ? renderedColumns.find((entry) => String(entry.column.state.id) === String(stateId))
+                : undefined)
+            ?? renderedColumns.find((entry) => entry.column.state.kind === 'done')
+            ?? null;
+    }
+
+    function appendColumnPage(payload, stateId) {
+        const rendered = findRenderedColumn(stateId);
+        if (rendered === null || payload === null || payload === undefined) {
             return;
         }
-        const page = normalizeDonePage(payload);
+        const page = normalizeColumnPage(payload, rendered.column.state.id);
         if (page.tasks.length > 0) {
-            doneColumn.tasksElement.querySelector('.project-board-empty')?.remove();
+            rendered.tasksElement.querySelector('.project-board-empty')?.remove();
             for (const task of page.tasks) {
-                doneColumn.tasksElement.append(createCard(task));
+                rendered.tasksElement.append(createCard(task));
             }
         }
-        doneColumn.column.tasks.push(...page.tasks);
-        doneColumn.count.textContent = String(doneColumn.column.tasks.length);
-        doneColumn.count.setAttribute('aria-label', `${doneColumn.column.tasks.length} tasks`);
-        doneColumn.column.hasMore = page.hasMore;
-        if (!page.hasMore && doneColumn.showMore !== null) {
-            doneColumn.showMore.remove();
-            doneColumn.showMore = null;
+        rendered.column.tasks.push(...page.tasks);
+        rendered.count.textContent = String(rendered.column.tasks.length);
+        rendered.count.setAttribute('aria-label', `${rendered.column.tasks.length} tasks`);
+        rendered.column.hasMore = page.hasMore;
+        if (!page.hasMore && rendered.showMore !== null) {
+            rendered.showMore.remove();
+            rendered.showMore = null;
         }
     }
 
     async function loadMore(rendered) {
-        if (loadingDone || rendered.showMore === null) {
+        if (rendered.loading === true || rendered.showMore === null) {
             return;
         }
-        loadingDone = true;
+        rendered.loading = true;
         const button = rendered.showMore;
         button.disabled = true;
         button.textContent = 'Loading…';
         try {
-            const payload = await loadDonePage(rendered.column.tasks.length);
-            appendDonePage(payload);
+            const payload = await loadColumnPage(
+                rendered.column.state.id,
+                rendered.column.tasks.length,
+            );
+            appendColumnPage(payload, rendered.column.state.id);
         } finally {
-            loadingDone = false;
+            rendered.loading = false;
             if (button.isConnected) {
                 button.disabled = false;
-                button.textContent = 'Show more';
+                button.textContent = 'Load more';
             }
         }
     }
 
-    return {element, render, setLoading, setMessage, appendDonePage};
+    return {element, render, setLoading, setMessage, appendColumnPage};
 }
 
 export {DONE_PAGE_SIZE};

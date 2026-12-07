@@ -75,6 +75,101 @@ class SchemaMigrationTest extends SimpleTestCase
         }
     }
 
+    public function testRejectedStateMigrationBackfillsAndPreservesExistingStates(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+        $oldSchema = file_get_contents(
+            ROOT_DIR . '/private/sql/2026-12-06_00-00-00__create_project_management_tables.sql'
+        );
+        self::assertIsString($oldSchema);
+        $pdo->exec($oldSchema);
+
+        $insertProject = $pdo->prepare(
+            'INSERT INTO project (id, name, slug, task_short, owner_id, next_task_number, created) '
+            . 'VALUES (?, ?, ?, ?, 1, 1, ?)'
+        );
+        self::assertNotFalse($insertProject);
+        $insertProject->execute([1, 'Trailing state', 'trailing-state', 'TR', '2026-12-06 10:00:00']);
+        $insertProject->execute([2, 'Custom rejected', 'custom-rejected', 'CR', '2026-12-06 10:00:00']);
+
+        $insertState = $pdo->prepare(
+            'INSERT INTO project_state (id, project_id, name, kind, position) VALUES (?, ?, ?, ?, ?)'
+        );
+        self::assertNotFalse($insertState);
+        $trailingStates = [
+            [1, 'Refinement', 'custom', 1],
+            [2, 'TODO', 'todo', 2],
+            [3, 'WIP', 'wip', 3],
+            [4, 'QA', 'custom', 4],
+            [5, 'Done', 'done', 5],
+            [6, 'Audit', 'custom', 6],
+        ];
+        foreach ($trailingStates as [$id, $name, $kind, $position]) {
+            $insertState->execute([$id, 1, $name, $kind, $position]);
+        }
+        $customRejectedStates = [
+            [7, 'Refinement', 'custom', 1],
+            [8, 'TODO', 'todo', 2],
+            [9, 'WIP', 'wip', 3],
+            [10, 'QA', 'custom', 4],
+            [11, 'Done', 'done', 5],
+            [12, 'Rejected', 'custom', 6],
+        ];
+        foreach ($customRejectedStates as [$id, $name, $kind, $position]) {
+            $insertState->execute([$id, 2, $name, $kind, $position]);
+        }
+
+        $files = glob(MIGRATION_DIR . '/*__add_rejected_project_state.sql');
+        self::assertIsArray($files);
+        self::assertCount(1, $files);
+        $migration = file_get_contents($files[0]);
+        self::assertIsString($migration);
+        $pdo->exec($migration);
+        $pdo->exec($migration);
+
+        $firstProjectStates = $pdo->query(
+            'SELECT id, name, kind, position FROM project_state WHERE project_id = 1 ORDER BY position, id'
+        )->fetchAll(PDO::FETCH_ASSOC);
+        self::assertSame(
+            ['Refinement', 'TODO', 'WIP', 'QA', 'Done', 'Rejected', 'Audit'],
+            array_column($firstProjectStates, 'name'),
+        );
+        self::assertSame(
+            ['custom', 'todo', 'wip', 'custom', 'done', 'rejected', 'custom'],
+            array_column($firstProjectStates, 'kind'),
+        );
+        self::assertSame([1, 2, 3, 4, 5, 6, 7], array_column($firstProjectStates, 'position'));
+        self::assertSame([1, 2, 3, 4, 5], array_slice(array_column($firstProjectStates, 'id'), 0, 5));
+        self::assertGreaterThan(12, $firstProjectStates[5]['id']);
+        self::assertSame(6, $firstProjectStates[6]['id']);
+
+        $secondProjectStates = $pdo->query(
+            'SELECT id, name, kind, position FROM project_state WHERE project_id = 2 ORDER BY position, id'
+        )->fetchAll(PDO::FETCH_ASSOC);
+        self::assertSame(
+            ['Refinement', 'TODO', 'WIP', 'QA', 'Done', 'Rejected'],
+            array_column($secondProjectStates, 'name'),
+        );
+        self::assertSame('rejected', $secondProjectStates[5]['kind']);
+        self::assertSame(12, $secondProjectStates[5]['id']);
+        self::assertSame(6, $secondProjectStates[5]['position']);
+
+        $rejectedCounts = $pdo->query(
+            "SELECT project_id, COUNT(*) AS total FROM project_state WHERE kind = 'rejected' GROUP BY project_id"
+        )->fetchAll(PDO::FETCH_KEY_PAIR);
+        self::assertSame([1 => 1, 2 => 1], $rejectedCounts);
+
+        $insertProject->execute([3, 'Post-migration', 'post-migration', 'PM', '2026-12-06 10:00:00']);
+        $insertState->execute([99, 3, 'Rejected', 'rejected', 1]);
+        self::assertSame(
+            1,
+            (int)$pdo->query("SELECT COUNT(*) FROM project_state WHERE id = 99 AND kind = 'rejected'")
+                ->fetchColumn(),
+        );
+    }
+
     public function testProjectTaskLookupsUseIndexesWithoutTemporarySort(): void
     {
         $pdo = new PDO('sqlite::memory:');

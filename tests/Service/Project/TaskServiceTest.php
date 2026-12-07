@@ -92,7 +92,7 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame('ALP-3', $firstMembership['projectIdValue']);
         self::assertSame($qaStateId, $firstMembership['stateId']);
         self::assertContains($qaStateId, array_column($firstMembership['states'], 'id'));
-        self::assertCount(5, $firstMembership['states']);
+        self::assertCount(6, $firstMembership['states']);
         self::assertSame('QA', $firstMembership['stateName']);
         self::assertSame('custom', $firstMembership['stateKind']);
         self::assertSame(3, $firstMembership['position']);
@@ -272,6 +272,26 @@ class TaskServiceTest extends FunctionalTestCase
             $blocked['id'],
             $second['states']['WIP']->getId(),
         ));
+
+        $rejectedBlocker = $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $blocker['id'],
+            $first['states']['Rejected']->getId(),
+        );
+        self::assertSame('Rejected', $rejectedBlocker['projects'][0]['stateName']);
+        $this->assertThrowsConflict(fn() => $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $blocked['id'],
+            $first['states']['WIP']->getId(),
+        ));
+        $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $blocker['id'],
+            $first['states']['Done']->getId(),
+        );
 
         $inWip = $this->taskService->updateState(
             $owner->getId(),

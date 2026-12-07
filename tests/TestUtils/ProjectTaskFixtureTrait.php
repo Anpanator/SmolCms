@@ -67,6 +67,7 @@ trait ProjectTaskFixtureTrait
             ['WIP', ProjectStateKind::WIP, 2],
             ['QA', ProjectStateKind::CUSTOM, 3],
             ['Done', ProjectStateKind::DONE, 4],
+            ['Rejected', ProjectStateKind::REJECTED, 5],
         ];
         foreach ($definitions as [$stateName, $kind, $position]) {
             $state = new ProjectStateEntity(

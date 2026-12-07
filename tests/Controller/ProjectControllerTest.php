@@ -108,14 +108,14 @@ class ProjectControllerTest extends FunctionalTestCase
         self::assertSame([], $project['members']);
         self::assertSame([], $project['fields']);
         self::assertSame(
-            ['Refinement', 'TODO', 'WIP', 'QA', 'Done'],
+            ['Refinement', 'TODO', 'WIP', 'QA', 'Done', 'Rejected'],
             array_column($project['states'], 'name'),
         );
         self::assertSame(
-            ['custom', 'todo', 'wip', 'custom', 'done'],
+            ['custom', 'todo', 'wip', 'custom', 'done', 'rejected'],
             array_column($project['states'], 'kind'),
         );
-        self::assertSame([1, 2, 3, 4, 5], array_column($project['states'], 'position'));
+        self::assertSame([1, 2, 3, 4, 5, 6], array_column($project['states'], 'position'));
     }
 
     public function testCreateProjectRejectsDuplicatesAndInvalidBodies(): void
@@ -356,17 +356,17 @@ class ProjectControllerTest extends FunctionalTestCase
         $states = $this->stateIds($created['project']['states']);
 
         $list = $this->decode($this->simulateApiRequest(HttpMethod::GET, '/api/projects/' . $projectId . '/states'));
-        self::assertCount(5, $list['states']);
+        self::assertCount(6, $list['states']);
 
         $createdState = $this->decode($this->simulateApiRequest(
             HttpMethod::POST,
             '/api/projects/' . $projectId . '/states',
             ['name' => '  Review  '],
         ));
-        self::assertCount(6, $createdState['states']);
-        self::assertSame('Review', $createdState['states'][5]['name']);
-        self::assertSame('custom', $createdState['states'][5]['kind']);
-        $reviewId = $createdState['states'][5]['id'];
+        self::assertCount(7, $createdState['states']);
+        self::assertSame('Review', $createdState['states'][6]['name']);
+        self::assertSame('custom', $createdState['states'][6]['kind']);
+        $reviewId = $createdState['states'][6]['id'];
 
         $duplicate = $this->simulateApiRequest(
             HttpMethod::POST,
@@ -380,6 +380,12 @@ class ProjectControllerTest extends FunctionalTestCase
             ['name' => 'Second WIP', 'kind' => 'wip'],
         );
         self::assertSame(HttpStatus::CONFLICT, $duplicateKind->getStatus());
+        $duplicateRejected = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/' . $projectId . '/states',
+            ['name' => 'Second rejected', 'kind' => 'rejected'],
+        );
+        self::assertSame(HttpStatus::CONFLICT, $duplicateRejected->getStatus());
         $invalidKind = $this->simulateApiRequest(
             HttpMethod::POST,
             '/api/projects/' . $projectId . '/states',
@@ -387,12 +393,14 @@ class ProjectControllerTest extends FunctionalTestCase
         );
         self::assertSame(HttpStatus::BAD_REQUEST, $invalidKind->getStatus());
 
-        $mandatoryRemoval = $this->simulateApiRequest(
-            HttpMethod::POST,
-            '/api/projects/' . $projectId . '/states/remove',
-            ['stateId' => $states['TODO'], 'replacementStateId' => $states['WIP']],
-        );
-        self::assertSame(HttpStatus::CONFLICT, $mandatoryRemoval->getStatus());
+        foreach (['TODO', 'Rejected'] as $mandatoryState) {
+            $mandatoryRemoval = $this->simulateApiRequest(
+                HttpMethod::POST,
+                '/api/projects/' . $projectId . '/states/remove',
+                ['stateId' => $states[$mandatoryState], 'replacementStateId' => $states['WIP']],
+            );
+            self::assertSame(HttpStatus::CONFLICT, $mandatoryRemoval->getStatus());
+        }
 
         $task = $this->createTask('State reassignment', 6);
         $this->addTaskToProject($projectId, $task->getId(), $reviewId, 'ST-1');
@@ -544,6 +552,20 @@ class ProjectControllerTest extends FunctionalTestCase
             );
         }
 
+        $rejectedBase = new DateTime('2026-02-02 08:00:00');
+        $rejectedTaskIds = [];
+        for ($index = 0; $index < 11; $index++) {
+            $task = $this->createTask('Rejected ' . $index, 4);
+            $rejectedTaskIds[$index] = self::requireId($task->getId());
+            $this->addTaskToProject(
+                $projectId,
+                $task->getId(),
+                $states['Rejected'],
+                'BD-' . $sequence++,
+                $rejectedBase->modify('+' . $index . ' seconds'),
+            );
+        }
+
         $response = $this->simulateApiRequest(
             HttpMethod::GET,
             '/api/projects/' . $projectId . '/board',
@@ -557,7 +579,7 @@ class ProjectControllerTest extends FunctionalTestCase
             array_keys($board),
         );
         self::assertSame($projectId, $board['project']['id']);
-        self::assertCount(5, $board['columns']);
+        self::assertCount(6, $board['columns']);
         self::assertSame(
             ['state', 'tasks', 'total', 'hasMore'],
             array_keys($board['columns'][0]),
@@ -576,6 +598,12 @@ class ProjectControllerTest extends FunctionalTestCase
         self::assertCount(10, $doneColumn['tasks']);
         self::assertSame($doneTaskIds[10], $doneColumn['tasks'][0]['id']);
 
+        $rejectedColumn = $board['columns'][5];
+        self::assertSame(11, $rejectedColumn['total']);
+        self::assertTrue($rejectedColumn['hasMore']);
+        self::assertCount(10, $rejectedColumn['tasks']);
+        self::assertSame($rejectedTaskIds[10], $rejectedColumn['tasks'][0]['id']);
+
         $secondPage = $this->decode($this->simulateApiRequest(
             HttpMethod::GET,
             '/api/projects/' . $projectId . '/board',
@@ -584,6 +612,8 @@ class ProjectControllerTest extends FunctionalTestCase
         ));
         self::assertCount(1, $secondPage['columns'][4]['tasks']);
         self::assertFalse($secondPage['columns'][4]['hasMore']);
+        self::assertCount(1, $secondPage['columns'][5]['tasks']);
+        self::assertFalse($secondPage['columns'][5]['hasMore']);
 
         $defaultLimit = $this->decode($this->simulateApiRequest(
             HttpMethod::GET,

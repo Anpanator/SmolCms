@@ -26,6 +26,7 @@ const STATES = [
     {id: 21, name: 'TODO', kind: 'todo', position: 2},
     {id: 22, name: 'WIP', kind: 'wip', position: 3},
     {id: 23, name: 'Done', kind: 'done', position: 4},
+    {id: 25, name: 'Rejected', kind: 'rejected', position: 5},
 ];
 const FIELDS = [
     {id: 30, name: 'Estimate', type: 'number', options: null, required: true, position: 1},
@@ -116,15 +117,15 @@ export async function testEditLoadsProjectMembersStatesAndFields() {
         assertTrue(view.querySelector('.projects-sidebar-item--active') !== null, 'the sidebar marks the active project');
 
         const stateRows = view.querySelectorAll('.project-state-row');
-        assertEqual(stateRows.length, 4);
-        assertEqual(view.querySelectorAll('.project-state-mandatory').length, 3);
+        assertEqual(stateRows.length, 5);
+        assertEqual(view.querySelectorAll('.project-state-mandatory').length, 4);
         assertEqual(view.querySelector('.project-state-row[data-state-id="20"] .project-state-name').textContent, 'Refinement');
         assertTrue(view.querySelector('.project-state-row[data-state-id="20"] .project-state-remove') !== null);
         assertEqual(view.querySelector('.project-state-row[data-state-id="21"] .project-state-remove'), null);
         assertEqual(
             [...view.querySelectorAll('.project-state-row[data-state-id="20"] .project-state-replacement option')]
                 .map((option) => option.textContent).join('|'),
-            'Choose replacement|TODO|WIP|Done',
+            'Choose replacement|TODO|WIP|Done|Rejected',
         );
 
         const fieldRows = view.querySelectorAll('.project-field-row');

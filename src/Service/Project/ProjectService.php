@@ -477,8 +477,11 @@ readonly class ProjectService extends EntityService
                 $searchQuery,
                 $fieldFilters,
             );
-            $isDone = $state->getKind() === ProjectStateKind::DONE;
-            $memberships = $isDone
+            // Done and Rejected are archives: they select the most recently
+            // state-changed tasks and share the doneLimit/doneOffset paging
+            // parameters. Every other column returns all matching tasks.
+            $isPaginated = $state->getKind()->isBoardPaginated();
+            $memberships = $isPaginated
                 ? $this->projectTaskEntityService->findForProjectStateFiltered(
                     $projectId,
                     $stateId,
@@ -494,7 +497,7 @@ readonly class ProjectService extends EntityService
                     $fieldFilters,
                 );
             $tasks = $this->buildBoardTasks($memberships);
-            if (!$isDone) {
+            if (!$isPaginated) {
                 usort($tasks, static fn(array $left, array $right): int =>
                     ($left['priority'] <=> $right['priority']) ?: ($left['id'] <=> $right['id']));
             }
@@ -503,7 +506,7 @@ readonly class ProjectService extends EntityService
                 'state' => $this->buildState($state),
                 'tasks' => $tasks,
                 'total' => $total,
-                'hasMore' => $isDone && $doneOffset + count($tasks) < $total,
+                'hasMore' => $isPaginated && $doneOffset + count($tasks) < $total,
             ];
         }
 
@@ -686,6 +689,7 @@ readonly class ProjectService extends EntityService
             ['WIP', ProjectStateKind::WIP],
             ['QA', ProjectStateKind::CUSTOM],
             ['Done', ProjectStateKind::DONE],
+            ['Rejected', ProjectStateKind::REJECTED],
         ];
     }
 

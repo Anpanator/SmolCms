@@ -267,6 +267,20 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
     }
 
+    public function testProjectStateKindEnumIncludesRejected(): void
+    {
+        $spec = $this->generator->generate();
+
+        self::assertSame(
+            array_column(ProjectStateKind::cases(), 'value'),
+            $spec['components']['schemas']['ProjectStateCreateRequest']['properties']['kind']['enum'],
+        );
+        self::assertContains(
+            'rejected',
+            $spec['components']['schemas']['ProjectStateCreateRequest']['properties']['kind']['enum'],
+        );
+    }
+
     public function testRequestSchemaInfersTypesAndValidationAttributes(): void
     {
         $schema = $this->generator->schemaForRequestClass(OpenApiFixtureRequest::class);

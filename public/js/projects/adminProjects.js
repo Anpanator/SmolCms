@@ -7,7 +7,7 @@
 import {isAuthError, messageForStatus, showMessage} from '../forms.js';
 import {RoutePath} from '../routes.js';
 
-const MANDATORY_STATE_KINDS = new Set(['todo', 'wip', 'done']);
+const MANDATORY_STATE_KINDS = new Set(['todo', 'wip', 'done', 'rejected']);
 
 function list(value) {
     return Array.isArray(value) ? value : [];

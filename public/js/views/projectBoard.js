@@ -58,7 +58,7 @@ export function createProjectBoardView({
 
     const board = createProjectBoard({
         onOpenTask: (taskId) => openTask(taskId),
-        loadDonePage: (offset) => loadDonePage(offset),
+        loadColumnPage: (stateId, offset) => loadColumnPage(offset),
         onCreateTask: (stateId) => createEmptyTask(stateId),
     });
     const layout = el('div', {
@@ -141,7 +141,7 @@ export function createProjectBoardView({
         }
     }
 
-    async function loadDonePage(offset) {
+    async function loadColumnPage(offset) {
         try {
             return await get(boardUrl(projectId, offset, filters));
         } catch (error) {

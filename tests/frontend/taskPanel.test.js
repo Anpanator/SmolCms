@@ -6,6 +6,7 @@ const STATES = [
     {id: 11, name: 'TODO', kind: 'todo', position: 2},
     {id: 12, name: 'WIP', kind: 'wip', position: 3},
     {id: 15, name: 'Done', kind: 'done', position: 5},
+    {id: 16, name: 'Rejected', kind: 'rejected', position: 6},
 ];
 
 function taskDetail({stateId = 11, stateName = 'TODO', dependencies = null} = {}) {
@@ -155,7 +156,7 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         assertEqual(stateSelect.value, '11');
         assertEqual(
             [...stateSelect.options].map((option) => option.textContent).join('|'),
-            'TODO|WIP|Done',
+            'TODO|WIP|Done|Rejected',
             'the state control should offer the project states',
         );
 

@@ -54,14 +54,14 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertSame([], $project['members']);
         self::assertSame([], $project['fields']);
         self::assertSame(
-            ['Refinement', 'TODO', 'WIP', 'QA', 'Done'],
+            ['Refinement', 'TODO', 'WIP', 'QA', 'Done', 'Rejected'],
             array_column($project['states'], 'name'),
         );
         self::assertSame(
-            ['custom', 'todo', 'wip', 'custom', 'done'],
+            ['custom', 'todo', 'wip', 'custom', 'done', 'rejected'],
             array_column($project['states'], 'kind'),
         );
-        self::assertSame([1, 2, 3, 4, 5], array_column($project['states'], 'position'));
+        self::assertSame([1, 2, 3, 4, 5, 6], array_column($project['states'], 'position'));
         self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $project['created']);
     }
 
@@ -219,10 +219,10 @@ class ProjectServiceTest extends FunctionalTestCase
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $created = $this->projectService->createState($ownerId, $projectId, '  Review  ');
-        self::assertSame('Review', $created[5]['name']);
-        self::assertSame('custom', $created[5]['kind']);
-        self::assertSame(6, $created[5]['position']);
-        $reviewId = $created[5]['id'];
+        self::assertSame('Review', $created[6]['name']);
+        self::assertSame('custom', $created[6]['kind']);
+        self::assertSame(7, $created[6]['position']);
+        $reviewId = $created[6]['id'];
 
         try {
             $this->projectService->createState($ownerId, $projectId, 'review');
@@ -237,10 +237,28 @@ class ProjectServiceTest extends FunctionalTestCase
             self::assertTrue(true);
         }
         try {
-            $this->projectService->removeState($ownerId, $projectId, $states['TODO'], $states['WIP']);
-            self::fail('Expected mandatory state removal to be rejected.');
+            $this->projectService->createState(
+                $ownerId,
+                $projectId,
+                'Second rejected',
+                ProjectStateKind::REJECTED,
+            );
+            self::fail('Expected a duplicate Rejected kind conflict.');
         } catch (ProjectConflictException) {
             self::assertTrue(true);
+        }
+        foreach (['TODO', 'Rejected'] as $mandatoryState) {
+            try {
+                $this->projectService->removeState(
+                    $ownerId,
+                    $projectId,
+                    $states[$mandatoryState],
+                    $states['WIP'],
+                );
+                self::fail('Expected mandatory state removal to be rejected.');
+            } catch (ProjectConflictException) {
+                self::assertTrue(true);
+            }
         }
 
         $task = $this->createTask('Reassign me', 5);
@@ -402,12 +420,26 @@ class ProjectServiceTest extends FunctionalTestCase
             );
         }
 
+        $rejectedBase = new DateTime('2026-01-02 10:00:00');
+        $rejectedTaskIds = [];
+        for ($index = 0; $index < 12; $index++) {
+            $task = $this->createTask('Rejected task ' . $index, 5);
+            $rejectedTaskIds[$index] = $task->getId();
+            $this->addTaskToProject(
+                $projectId,
+                $task->getId(),
+                $states['Rejected'],
+                'BP-' . $sequence++,
+                $rejectedBase->modify('+' . $index . ' seconds'),
+            );
+        }
+
         $board = $this->projectService->getBoard($ownerId, $projectId, 10, 0);
 
         self::assertSame($projectId, $board['project']['id']);
-        self::assertCount(5, $board['columns']);
+        self::assertCount(6, $board['columns']);
         self::assertSame(
-            ['Refinement', 'TODO', 'WIP', 'QA', 'Done'],
+            ['Refinement', 'TODO', 'WIP', 'QA', 'Done', 'Rejected'],
             array_column(array_column($board['columns'], 'state'), 'name'),
         );
 
@@ -424,10 +456,21 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertSame($states['Done'], $doneColumn['tasks'][0]['stateId']);
         self::assertSame('BP-17', $doneColumn['tasks'][0]['projectIdValue']);
 
+        $rejectedColumn = $board['columns'][5];
+        self::assertSame(12, $rejectedColumn['total']);
+        self::assertTrue($rejectedColumn['hasMore']);
+        self::assertCount(10, $rejectedColumn['tasks']);
+        self::assertSame(self::requireId($rejectedTaskIds[11]), $rejectedColumn['tasks'][0]['id']);
+        self::assertSame($states['Rejected'], $rejectedColumn['tasks'][0]['stateId']);
+        self::assertSame('BP-29', $rejectedColumn['tasks'][0]['projectIdValue']);
+
         $secondPage = $this->projectService->getBoard($ownerId, $projectId, 10, 10);
         self::assertCount(2, $secondPage['columns'][4]['tasks']);
         self::assertFalse($secondPage['columns'][4]['hasMore']);
         self::assertSame(self::requireId($doneTaskIds[1]), $secondPage['columns'][4]['tasks'][0]['id']);
+        self::assertCount(2, $secondPage['columns'][5]['tasks']);
+        self::assertFalse($secondPage['columns'][5]['hasMore']);
+        self::assertSame(self::requireId($rejectedTaskIds[1]), $secondPage['columns'][5]['tasks'][0]['id']);
 
         $forbiddenUserId = $this->createUser('board-outsider');
         try {

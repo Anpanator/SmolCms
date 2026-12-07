@@ -198,7 +198,7 @@ CREATE TABLE project_state
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL,
     name       TEXT    NOT NULL COLLATE NOCASE,
-    kind       TEXT    NOT NULL CHECK (kind IN ('todo', 'wip', 'done', 'custom')),
+    kind       TEXT    NOT NULL CHECK (kind IN ('todo', 'wip', 'done', 'rejected', 'custom')),
     position   INTEGER NOT NULL,
     UNIQUE (project_id, name),
     FOREIGN KEY (project_id) REFERENCES project (id) ON DELETE CASCADE
