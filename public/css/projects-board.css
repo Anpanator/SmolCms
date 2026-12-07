@@ -286,6 +286,15 @@
     cursor: grab;
 }
 
+.project-board-card--active {
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.project-board-card--active .project-board-card-button {
+    background: var(--color-surface-alt);
+}
+
 .project-board-card--dragging {
     cursor: grabbing;
     opacity: 0.55;
@@ -473,7 +482,8 @@
 }
 
 .project-task-memberships,
-.project-task-dependencies {
+.project-task-dependencies,
+.project-task-dependents {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -481,7 +491,8 @@
 }
 
 .project-task-membership,
-.project-task-dependency {
+.project-task-dependency,
+.project-task-dependent {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -491,7 +502,8 @@
     border-radius: var(--radius);
 }
 
-.project-task-dependency {
+.project-task-dependency,
+.project-task-dependent {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: baseline;
@@ -542,7 +554,8 @@
     font-size: 0.85rem;
 }
 
-.project-task-dependency-label {
+.project-task-dependency-label,
+.project-task-dependent-label {
     min-width: 0;
     overflow-wrap: anywhere;
 }

@@ -6,7 +6,7 @@
 import {get, postJson} from '../api.js';
 import {el} from '../dom.js';
 import {isAuthError, messageForStatus} from '../forms.js';
-import {projectApiPath, RoutePath} from '../routes.js';
+import {projectApiPath, projectBoardHref, projectTaskHref, RoutePath} from '../routes.js';
 import {createProjectBoard, DONE_PAGE_SIZE} from '../projects/board.js';
 import {createProjectsSidebar} from '../projects/sidebar.js';
 import {createTaskPanel} from '../projects/taskPanel.js';
@@ -44,6 +44,7 @@ export function createProjectBoardView({
     const projectId = parseProjectId(params.get('project'));
     const initialTaskId = parseProjectId(params.get('task'));
     let panel = null;
+    let activeTaskId = null;
     let authRedirected = false;
     let filters = {q: ''};
     const sidebar = createProjectsSidebar({
@@ -57,6 +58,7 @@ export function createProjectBoardView({
     });
 
     const board = createProjectBoard({
+        activeTaskId: initialTaskId,
         onOpenTask: (taskId) => openTask(taskId),
         loadColumnPage: (stateId, offset) => loadColumnPage(offset),
         onCreateTask: (stateId) => createEmptyTask(stateId),
@@ -78,7 +80,7 @@ export function createProjectBoardView({
     } else {
         void loadBoard();
         if (initialTaskId !== null) {
-            openTask(initialTaskId);
+            openTask(initialTaskId, {pushHistory: false});
         }
     }
 
@@ -179,29 +181,75 @@ export function createProjectBoardView({
         }
     }
 
-    function openTask(taskId) {
+    function openTask(taskId, {pushHistory = true} = {}) {
         const parsedTaskId = parseProjectId(taskId);
         if (parsedTaskId === null) {
             return;
         }
-        if (panel !== null) {
-            panel.close();
+        if (panel !== null && String(activeTaskId) === String(parsedTaskId)) {
+            panel.element.focus({preventScroll: true});
+            return;
         }
-        panel = createTaskPanel({
+        if (panel !== null) {
+            const previousPanel = panel;
+            panel = null;
+            previousPanel.close();
+        }
+        const newPanel = createTaskPanel({
             taskId: parsedTaskId,
             projectId,
             navigate,
+            onOpenTask: openRelatedTask,
             onClose: () => {
+                if (panel !== newPanel) {
+                    return;
+                }
                 panel = null;
+                activeTaskId = null;
+                board.setActiveTask(null);
                 layout.classList.remove('project-board-layout--panel-open');
+                updateTaskUrl(projectId === null ? null : projectBoardHref(projectId), true);
             },
             onChanged: () => {
                 void loadBoard();
                 void loadSidebar();
             },
         });
+        panel = newPanel;
+        activeTaskId = parsedTaskId;
+        board.setActiveTask(parsedTaskId);
         layout.append(panel.element);
         layout.classList.add('project-board-layout--panel-open');
+        if (pushHistory) {
+            updateTaskUrl(projectTaskHref(projectId, parsedTaskId), false);
+        }
         panel.element.focus({preventScroll: true});
+    }
+
+    function openRelatedTask(taskReference) {
+        const targetProjectId = parseProjectId(taskReference?.projectId);
+        const targetTaskId = parseProjectId(taskReference?.taskId);
+        const href = projectTaskHref(targetProjectId, targetTaskId);
+        if (href === null) {
+            return;
+        }
+        if (projectId !== null && String(targetProjectId) === String(projectId)) {
+            if (String(activeTaskId) !== String(targetTaskId)) {
+                openTask(targetTaskId);
+            }
+            return;
+        }
+        navigate(href);
+    }
+
+    function updateTaskUrl(href, replace) {
+        if (href === null) {
+            return;
+        }
+        try {
+            history[replace ? 'replaceState' : 'pushState']({}, '', href);
+        } catch {
+            // The History API is unavailable on some origins, such as file://.
+        }
     }
 }

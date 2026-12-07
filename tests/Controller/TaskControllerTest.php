@@ -352,6 +352,14 @@ class TaskControllerTest extends FunctionalTestCase
         );
         self::assertSame(HttpStatus::OK, $added->getStatus());
         self::assertSame($second['id'], $this->decode($added)['dependencies'][0]['id']);
+        self::assertSame([], $this->decode($added)['dependents']);
+        $blocker = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/' . $second['id'],
+        );
+        self::assertSame(HttpStatus::OK, $blocker->getStatus());
+        self::assertSame($first['id'], $this->decode($blocker)['dependents'][0]['id']);
+        self::assertSame('First', $this->decode($blocker)['dependents'][0]['title']);
         $this->simulateApiRequest(
             HttpMethod::POST,
             '/api/projects/tasks/' . $second['id'] . '/dependencies',

@@ -39,6 +39,10 @@ function asText(value, fallback = '') {
     return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
 }
 
+function normalizeActiveTaskId(value) {
+    return value === undefined || value === null || value === '' ? null : String(value);
+}
+
 function normalizeState(source, index) {
     const state = asObject(source);
     return {
@@ -259,14 +263,18 @@ export function normalizeColumnPage(payload, stateId) {
     };
 }
 
-function createCard(task) {
+function createCard(task, activeTaskId = null) {
     const taskId = task.id ?? '';
+    const isActive = activeTaskId !== null && String(taskId) === String(activeTaskId);
     const card = el('article', {
-        className: 'project-board-card',
+        className: isActive
+            ? 'project-board-card project-board-card--active'
+            : 'project-board-card',
         attributes: {
             'data-task-id': taskId,
             draggable: 'true',
             title: 'Drag to another column',
+            ...(isActive ? {'aria-current': 'true'} : {}),
         },
         children: el('button', {
             className: 'project-board-card-button',
@@ -280,11 +288,11 @@ function createCard(task) {
     return card;
 }
 
-function createColumn(column, onCreateTask) {
+function createColumn(column, onCreateTask, activeTaskId) {
     const tasksElement = el('div', {
         className: 'project-board-column-tasks',
         children: column.tasks.length > 0
-            ? column.tasks.map(createCard)
+            ? column.tasks.map((task) => createCard(task, activeTaskId))
             : el('p', {className: 'project-board-empty', children: 'No tasks.'}),
     });
     const count = el('span', {
@@ -362,6 +370,7 @@ function createColumn(column, onCreateTask) {
  *   loadColumnPage?: (stateId: *, offset: number) => Promise<*>,
  *   onCreateTask?: (stateId: *) => Promise<*>|*,
  *   onMoveTask?: (taskId: *, stateId: *) => Promise<boolean>|boolean,
+ *   activeTaskId?: *,
  * }} [options]
  */
 export function createProjectBoard({
@@ -369,6 +378,7 @@ export function createProjectBoard({
     loadColumnPage = async () => null,
     onCreateTask = async () => {},
     onMoveTask = async () => false,
+    activeTaskId = null,
 } = {}) {
     const title = el('h1', {className: 'page-title project-board-title', children: 'Project board'});
     const projectName = el('p', {
@@ -389,6 +399,7 @@ export function createProjectBoard({
     let dragged = null;
     let moving = false;
     let suppressClickUntil = 0;
+    let currentActiveTaskId = normalizeActiveTaskId(activeTaskId);
 
     columnsElement.addEventListener('click', (event) => {
         if (Date.now() < suppressClickUntil) {
@@ -522,6 +533,20 @@ export function createProjectBoard({
         showMessage(message, text, kind);
     }
 
+    function setActiveTask(taskId) {
+        currentActiveTaskId = normalizeActiveTaskId(taskId);
+        for (const card of columnsElement.querySelectorAll('.project-board-card')) {
+            const isActive = currentActiveTaskId !== null
+                && card.getAttribute('data-task-id') === currentActiveTaskId;
+            card.classList.toggle('project-board-card--active', isActive);
+            if (isActive) {
+                card.setAttribute('aria-current', 'true');
+            } else {
+                card.removeAttribute('aria-current');
+            }
+        }
+    }
+
     function render(payload) {
         const data = normalizeBoardData(payload);
         const name = data.project.name;
@@ -536,7 +561,7 @@ export function createProjectBoard({
         }
 
         for (const column of data.columns) {
-            const rendered = createColumn(column, onCreateTask);
+            const rendered = createColumn(column, onCreateTask, currentActiveTaskId);
             renderedColumns.push(rendered);
             columnsElement.append(rendered.element);
             if (rendered.showMore !== null) {
@@ -563,7 +588,7 @@ export function createProjectBoard({
         if (page.tasks.length > 0) {
             rendered.tasksElement.querySelector('.project-board-empty')?.remove();
             for (const task of page.tasks) {
-                rendered.tasksElement.append(createCard(task));
+                rendered.tasksElement.append(createCard(task, currentActiveTaskId));
             }
         }
         rendered.column.tasks.push(...page.tasks);
@@ -599,7 +624,7 @@ export function createProjectBoard({
         }
     }
 
-    return {element, render, setLoading, setMessage, appendColumnPage};
+    return {element, render, setLoading, setMessage, setActiveTask, appendColumnPage};
 }
 
 export {DONE_PAGE_SIZE};

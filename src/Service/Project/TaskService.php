@@ -803,6 +803,7 @@ readonly class TaskService extends EntityService
         }
         unset($project);
         $summary['dependencies'] = $this->buildDependencies($taskId, $visibleProjects);
+        $summary['dependents'] = $this->buildDependents($taskId, $visibleProjects);
         $summary['availableFields'] = $this->buildAvailableFields($taskId, $visibleProjects);
         return $summary;
     }
@@ -813,32 +814,58 @@ readonly class TaskService extends EntityService
      */
     private function buildDependencies(int $taskId, array $visibleProjects): array
     {
-        $dependencies = $this->taskDependencyEntityService->findForTask($taskId);
-        if ($dependencies === []) {
+        return $this->buildRelatedTasks(
+            array_map(
+                static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
+                $this->taskDependencyEntityService->findForTask($taskId),
+            ),
+            $visibleProjects,
+        );
+    }
+
+    /**
+     * @param array<int, ProjectEntity> $visibleProjects
+     * @return list<array<string, mixed>>
+     */
+    private function buildDependents(int $taskId, array $visibleProjects): array
+    {
+        return $this->buildRelatedTasks(
+            array_map(
+                static fn(TaskDependencyEntity $dependency): int => $dependency->getTaskId(),
+                $this->taskDependencyEntityService->findDependentsOf($taskId),
+            ),
+            $visibleProjects,
+        );
+    }
+
+    /**
+     * @param list<int> $relatedTaskIds
+     * @param array<int, ProjectEntity> $visibleProjects
+     * @return list<array<string, mixed>>
+     */
+    private function buildRelatedTasks(array $relatedTaskIds, array $visibleProjects): array
+    {
+        if ($relatedTaskIds === []) {
             return [];
         }
-        $dependencyTaskIds = array_map(
-            static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
-            $dependencies,
-        );
-        $tasks = $this->taskEntityService->findByIds($dependencyTaskIds);
+        $tasks = $this->taskEntityService->findByIds($relatedTaskIds);
         $orderedTasks = [];
-        foreach ($dependencyTaskIds as $dependencyTaskId) {
-            if (isset($tasks[$dependencyTaskId])) {
-                $orderedTasks[] = $tasks[$dependencyTaskId];
+        foreach ($relatedTaskIds as $relatedTaskId) {
+            if (isset($tasks[$relatedTaskId])) {
+                $orderedTasks[] = $tasks[$relatedTaskId];
             }
         }
         $summaries = $this->buildTaskSummaries($orderedTasks, $visibleProjects);
 
         $result = [];
-        foreach ($orderedTasks as $dependencyTask) {
-            $dependencyTaskId = $this->requireTaskId($dependencyTask);
-            $summary = $summaries[$dependencyTaskId] ?? null;
+        foreach ($orderedTasks as $relatedTask) {
+            $relatedTaskId = $this->requireTaskId($relatedTask);
+            $summary = $summaries[$relatedTaskId] ?? null;
             if ($summary === null) {
                 continue;
             }
             $result[] = [
-                'id' => $dependencyTaskId,
+                'id' => $relatedTaskId,
                 'title' => $summary['title'],
                 'projects' => $summary['projects'],
             ];

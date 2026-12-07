@@ -9,7 +9,12 @@ const STATES = [
     {id: 16, name: 'Rejected', kind: 'rejected', position: 6},
 ];
 
-function taskDetail({stateId = 11, stateName = 'TODO', dependencies = null} = {}) {
+function taskDetail({
+    stateId = 11,
+    stateName = 'TODO',
+    dependencies = null,
+    dependents = null,
+} = {}) {
     return {
         task: {
             id: 101,
@@ -53,6 +58,7 @@ function taskDetail({stateId = 11, stateName = 'TODO', dependencies = null} = {}
                 projectIdValue: 'ALP-2',
                 projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'ALP-2'}],
             }],
+            dependents: dependents ?? [],
         },
     };
 }
@@ -100,13 +106,19 @@ function taskComment(overrides = {}) {
     };
 }
 
-async function mountPanel(handler, {onChanged = () => {}, onClose = () => {}, navigate = () => {}} = {}) {
+async function mountPanel(handler, {
+    onChanged = () => {},
+    onClose = () => {},
+    navigate = () => {},
+    onOpenTask = null,
+} = {}) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
     const panel = createTaskPanel({
         taskId: 101,
         projectId: 1,
         navigate,
+        onOpenTask,
         onChanged,
         onClose,
     });
@@ -140,7 +152,11 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
             'Task ID|Created|Priority (1 = highest)|Notes|Estimate|Due|Kind|Blocked',
         );
         const fieldRows = fieldsTable.querySelectorAll('.project-task-field-row');
-        assertEqual(fieldRows[0].querySelector('.project-task-field-value').textContent, '101');
+        assertEqual(
+            fieldRows[0].querySelector('.project-task-field-value').textContent,
+            '101 (ALP-101)',
+            'the field table should show the Project ID next to the numeric task ID',
+        );
         assertEqual(
             fieldRows[1].querySelector('.project-task-field-value').textContent,
             '2026-12-01T10:00:00Z',
@@ -209,6 +225,52 @@ export async function testDependencyLinkPrefersTheActiveProject() {
             label.querySelector('.project-task-dependency-link').getAttribute('href'),
             '/projects/board?project=1&task=104',
         );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependentsRenderAsLinksAndTaskLinksUseTheCallback() {
+    const dependents = [{
+        taskId: 103,
+        title: 'Blocked task',
+        projectIdValue: 'ALP-3',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-3'}],
+    }];
+    const opened = [];
+    const {panel, restore} = await mountPanel((url) => {
+        if (new URL(url, 'http://localhost').pathname === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail({dependents})};
+        }
+        return {status: 204};
+    }, {onOpenTask: (task) => opened.push(task)});
+    try {
+        const section = panel.element.querySelector('.project-task-dependent-section');
+        assertTrue(section !== null, 'the panel should render blocked tasks');
+        assertEqual(section.querySelector('.project-task-section-title').textContent, 'Blocked tasks');
+        const item = section.querySelector('.project-task-dependent[data-task-id="103"]');
+        assertTrue(
+            item.textContent.includes('ALP-3 Blocked task'),
+            'blocked tasks should show the project ID and title',
+        );
+        const link = item.querySelector('.project-task-dependent-link');
+        assertEqual(link.getAttribute('href'), '/projects/board?project=1&task=103');
+
+        let event = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+        link.dispatchEvent(event);
+        assertTrue(event.defaultPrevented, 'a task link should stay inside the task panel');
+        assertEqual(opened.length, 1, 'a blocked-task link should open through the callback');
+        assertEqual(opened[0].taskId, 103);
+        assertEqual(opened[0].projectId, 1);
+
+        const dependencyLink = panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-link',
+        );
+        event = new MouseEvent('click', {bubbles: true, cancelable: true, button: 0});
+        dependencyLink.dispatchEvent(event);
+        assertTrue(event.defaultPrevented, 'a dependency link should stay inside the task panel');
+        assertEqual(opened.length, 2, 'a dependency link should open through the callback');
+        assertEqual(opened[1].taskId, 102);
     } finally {
         restore();
     }

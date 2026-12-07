@@ -52,7 +52,12 @@ state changes, dependencies, project memberships, comments, and deletion.
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done/Rejected pagination; the search box (`q`) matches part of
 a task title or Project ID. A board URL with `task=<taskId>` opens that task in
-the panel directly; dependency titles in the panel use this link.
+the panel directly. The open task's card is highlighted, and opening or linking
+another task records the selection so browser back/forward moves between tasks.
+A dependency or blocked-task link stays on the current board when its project
+matches and only loads the board page again when the project changes. The panel
+lists both the task's dependencies and the tasks it blocks, and its field table
+shows the active project's Project ID next to the numeric task ID.
 
 Task search filters by exact Project ID, partial title (`q`), state, priority
 range, and creation date; results are newest first, and priority only filters

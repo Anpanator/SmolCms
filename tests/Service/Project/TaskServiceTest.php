@@ -79,6 +79,7 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $detail['updated']);
         self::assertSame([], $detail['fieldValues']);
         self::assertSame([], $detail['dependencies']);
+        self::assertSame([], $detail['dependents']);
         self::assertSame([], $detail['availableFields']);
         self::assertCount(2, $detail['projects']);
 
@@ -207,6 +208,12 @@ class TaskServiceTest extends FunctionalTestCase
         $detail = $this->taskService->addDependency($owner->getId(), $first['id'], $second['id']);
         self::assertSame([$second['id']], array_column($detail['dependencies'], 'id'));
         self::assertSame('Second', $detail['dependencies'][0]['title']);
+        self::assertSame([], $detail['dependents']);
+        $blockerDetail = $this->taskService->getTask($owner->getId(), $second['id']);
+        self::assertNotNull($blockerDetail);
+        self::assertSame([$first['id']], array_column($blockerDetail['dependents'], 'id'));
+        self::assertSame('First', $blockerDetail['dependents'][0]['title']);
+        self::assertSame($projectId, $blockerDetail['dependents'][0]['projects'][0]['projectId']);
         $this->taskService->addDependency($owner->getId(), $second['id'], $third['id']);
 
         $this->assertThrowsConflict(
@@ -221,6 +228,7 @@ class TaskServiceTest extends FunctionalTestCase
 
         $removed = $this->taskService->removeDependency($owner->getId(), $first['id'], $second['id']);
         self::assertSame([], $removed['dependencies']);
+        self::assertSame([], $this->taskService->getTask($owner->getId(), $second['id'])['dependents']);
         $this->assertThrowsNotFound(
             fn() => $this->taskService->removeDependency($owner->getId(), $first['id'], $second['id']),
         );

@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {mockFetch, submitForm, testUser, useFetch} from './mocks.js';
+import {mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 
 const OWNED = [
@@ -61,7 +61,7 @@ function boardResponse({
     };
 }
 
-function taskDetail() {
+function taskDetail(overrides = {}) {
     return {
         task: {
             id: 101,
@@ -83,6 +83,8 @@ function taskDetail() {
             availableFields: [],
             fieldValues: [],
             dependencies: [],
+            dependents: [],
+            ...overrides,
         },
     };
 }
@@ -537,6 +539,195 @@ export async function testCardClickOpensThePanelAndCloseRestoresTheBoardWidth() 
     }
 }
 
+export async function testOpenTaskHighlightsTheCardAndUpdatesTheUrl() {
+    await withHistoryStub(async (history) => {
+        const {view, restore} = await mountBoard((url) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            return {status: 204};
+        });
+        try {
+            const card = view.querySelector('.project-board-card[data-task-id="101"]');
+            assertFalse(card.classList.contains('project-board-card--active'));
+
+            card.querySelector('.project-board-card-button').click();
+            await settle();
+
+            assertTrue(
+                card.classList.contains('project-board-card--active'),
+                'the open task should be highlighted on the board',
+            );
+            assertEqual(card.getAttribute('aria-current'), 'true');
+            assertEqual(
+                history.push.at(-1)?.url,
+                '/projects/board?project=1&task=101',
+                'opening a task should add a history entry',
+            );
+
+            view.querySelector('.project-task-close').click();
+            await settle();
+
+            assertFalse(
+                card.classList.contains('project-board-card--active'),
+                'closing the panel should clear the highlight',
+            );
+            assertEqual(
+                history.replace.at(-1)?.url,
+                '/projects/board?project=1',
+                'closing the panel should remove the task from the current history entry',
+            );
+        } finally {
+            restore();
+        }
+    });
+}
+
+export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheBoard() {
+    const dependency = {
+        taskId: 102,
+        title: 'Blocker',
+        projectIdValue: 'ALP-102',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-102'}],
+    };
+    const dependent = {
+        taskId: 103,
+        title: 'Blocked task',
+        projectIdValue: 'ALP-103',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const membership = (id, projectIdValue, stateName) => [{
+        projectId: 1,
+        projectName: 'Alpha',
+        projectIdValue,
+        stateId: 11,
+        stateName,
+        states: [
+            {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+            {id: 12, name: 'TODO', kind: 'todo', position: 2},
+        ],
+    }];
+    await withHistoryStub(async (history) => {
+        const {view, fetchMock, navigateCalls, restore} = await mountBoard((url) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail({dependencies: [dependency], dependents: [dependent]})};
+            }
+            if (path === '/api/projects/tasks/102') {
+                return {
+                    status: 200,
+                    body: taskDetail({
+                        id: 102,
+                        title: 'Blocker',
+                        memberships: membership(1, 'ALP-102', 'TODO'),
+                    }),
+                };
+            }
+            if (path === '/api/projects/tasks/103') {
+                return {
+                    status: 200,
+                    body: taskDetail({
+                        id: 103,
+                        title: 'Blocked task',
+                        memberships: membership(1, 'ALP-103', 'TODO'),
+                        dependencies: [dependency],
+                    }),
+                };
+            }
+            return {status: 204};
+        }, {project: '1', task: '101'});
+        try {
+            assertEqual(boardCalls(fetchMock).length, 1);
+
+            view.querySelector('.project-task-dependent[data-task-id="103"] .project-task-dependent-link').click();
+            await settle();
+
+            assertEqual(
+                fetchMock.calls.filter((call) => call.url === '/api/projects/tasks/103').length,
+                1,
+                'the same-project blocked-task link should load the linked task',
+            );
+            assertEqual(view.querySelector('.project-task-panel-title').textContent, 'Task ALP-103');
+            assertEqual(boardCalls(fetchMock).length, 1, 'a same-project task link must not reload the board');
+            assertEqual(navigateCalls.join('|'), '', 'a same-project task link must not navigate the page');
+            assertEqual(history.push.at(-1)?.url, '/projects/board?project=1&task=103');
+            assertEqual(history.replace.length, 0, 'replacing a panel must not rewrite history');
+
+            view.querySelector('.project-task-dependency[data-task-id="102"] .project-task-dependency-link').click();
+            await settle();
+
+            assertEqual(
+                fetchMock.calls.filter((call) => call.url === '/api/projects/tasks/102').length,
+                1,
+                'the same-project dependency link should load the linked task',
+            );
+            assertEqual(view.querySelector('.project-task-panel-title').textContent, 'Task ALP-102');
+            assertEqual(boardCalls(fetchMock).length, 1, 'a same-project dependency link must not reload the board');
+            assertEqual(navigateCalls.join('|'), '', 'a same-project dependency link must not navigate the page');
+            assertEqual(history.push.at(-1)?.url, '/projects/board?project=1&task=102');
+            assertEqual(history.replace.length, 0);
+        } finally {
+            restore();
+        }
+    });
+}
+
+export async function testCrossProjectTaskLinksNavigateToTheProjectBoard() {
+    const dependency = {
+        taskId: 104,
+        title: 'Other project blocker',
+        projectIdValue: 'BET-104',
+        projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'BET-104'}],
+    };
+    await withHistoryStub(async (history) => {
+        const {view, fetchMock, navigateCalls, restore} = await mountBoard((url) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail({dependencies: [dependency]})};
+            }
+            return {status: 204};
+        }, {project: '1', task: '101'});
+        try {
+            view.querySelector('.project-task-dependency[data-task-id="104"] .project-task-dependency-link').click();
+            await settle();
+
+            assertEqual(
+                navigateCalls.join('|'),
+                '/projects/board?project=2&task=104',
+                'a project change should navigate to the other board',
+            );
+            assertEqual(boardCalls(fetchMock).length, 1, 'a project change must not reload the current board first');
+            assertEqual(
+                fetchMock.calls.filter((call) => call.url === '/api/projects/tasks/104').length,
+                0,
+                'the current panel should not fetch a task from another project',
+            );
+            assertEqual(history.push.length, 0, 'navigation is left to the router');
+        } finally {
+            restore();
+        }
+    });
+}
+
 export async function testTaskQueryOpensTheTaskPanelDirectly() {
     const {view, fetchMock, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -560,6 +751,11 @@ export async function testTaskQueryOpensTheTaskPanelDirectly() {
         const panel = layout.querySelector('.project-task-panel');
         assertTrue(panel !== null, 'a task query should append the task panel');
         assertTrue(panel.textContent.includes('Task ALP-101'), 'the panel should load the linked task');
+        assertTrue(
+            layout.querySelector('.project-board-card[data-task-id="101"]')
+                .classList.contains('project-board-card--active'),
+            'the linked task card should be highlighted on the board',
+        );
         assertTrue(
             fetchMock.calls.some((call) => call.url === '/api/projects/tasks/101'),
             'the panel should fetch the linked task',
@@ -775,6 +971,10 @@ export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
     assertTrue(
         findRule(rules, '.project-board-card--dragging', 'opacity:0.55') !== undefined,
         'the dragged card should be visually marked',
+    );
+    assertTrue(
+        findRule(rules, '.project-board-card--active') !== undefined,
+        'the currently open task card should be highlighted',
     );
     assertTrue(
         findRule(rules, '.project-board-column--drag-over') !== undefined,
