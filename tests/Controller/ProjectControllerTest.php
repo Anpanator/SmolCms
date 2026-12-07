@@ -524,7 +524,7 @@ class ProjectControllerTest extends FunctionalTestCase
 
         $sequence = 1;
         $todoTaskIds = [];
-        foreach ([3, 9, 5] as $priority) {
+        foreach ([3, 9, 5, 1, 10] as $priority) {
             $task = $this->createTask('Todo ' . $priority, $priority);
             $todoTaskIds[$priority] = self::requireId($task->getId());
             $this->addTaskToProject($projectId, $task->getId(), $states['TODO'], 'BD-' . $sequence++);
@@ -566,8 +566,8 @@ class ProjectControllerTest extends FunctionalTestCase
             ['id', 'title', 'priority', 'projectIdValue', 'stateId', 'created'],
             array_keys($board['columns'][1]['tasks'][0]),
         );
-        self::assertSame([9, 5, 3], array_column($board['columns'][1]['tasks'], 'priority'));
-        self::assertSame(3, $board['columns'][1]['total']);
+        self::assertSame([1, 3, 5, 9, 10], array_column($board['columns'][1]['tasks'], 'priority'));
+        self::assertSame(5, $board['columns'][1]['total']);
         self::assertFalse($board['columns'][1]['hasMore']);
 
         $doneColumn = $board['columns'][4];

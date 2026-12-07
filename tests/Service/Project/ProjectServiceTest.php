@@ -383,7 +383,7 @@ class ProjectServiceTest extends FunctionalTestCase
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $sequence = 1;
-        foreach ([3, 9, 5] as $priority) {
+        foreach ([3, 9, 5, 1, 10] as $priority) {
             $task = $this->createTask('Todo priority ' . $priority, $priority);
             $this->addTaskToProject($projectId, $task->getId(), $states['TODO'], 'BP-' . $sequence++);
         }
@@ -412,9 +412,9 @@ class ProjectServiceTest extends FunctionalTestCase
         );
 
         $todoColumn = $board['columns'][1];
-        self::assertSame(3, $todoColumn['total']);
+        self::assertSame(5, $todoColumn['total']);
         self::assertFalse($todoColumn['hasMore']);
-        self::assertSame([9, 5, 3], array_column($todoColumn['tasks'], 'priority'));
+        self::assertSame([1, 3, 5, 9, 10], array_column($todoColumn['tasks'], 'priority'));
 
         $doneColumn = $board['columns'][4];
         self::assertSame(12, $doneColumn['total']);
@@ -422,7 +422,7 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertCount(10, $doneColumn['tasks']);
         self::assertSame(self::requireId($doneTaskIds[11]), $doneColumn['tasks'][0]['id']);
         self::assertSame($states['Done'], $doneColumn['tasks'][0]['stateId']);
-        self::assertSame('BP-15', $doneColumn['tasks'][0]['projectIdValue']);
+        self::assertSame('BP-17', $doneColumn['tasks'][0]['projectIdValue']);
 
         $secondPage = $this->projectService->getBoard($ownerId, $projectId, 10, 10);
         self::assertCount(2, $secondPage['columns'][4]['tasks']);
@@ -446,6 +446,30 @@ class ProjectServiceTest extends FunctionalTestCase
                 self::assertTrue(true);
             }
         }
+    }
+
+    public function testBoardBreaksEqualPriorityTiesByTaskId(): void
+    {
+        $ownerId = $this->createUser('board-tie-owner');
+        $projectId = self::projectId($this->createProject($ownerId, 'board-tie-project'));
+        $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
+
+        $taskIds = [];
+        foreach (['First tie', 'Second tie', 'Third tie'] as $index => $title) {
+            $task = $this->createTask($title, 5);
+            $taskIds[] = self::requireId($task->getId());
+            $this->addTaskToProject(
+                $projectId,
+                $task->getId(),
+                $states['TODO'],
+                'TIE-' . ($index + 1),
+            );
+        }
+
+        $board = $this->projectService->getBoard($ownerId, $projectId);
+
+        self::assertSame([5, 5, 5], array_column($board['columns'][1]['tasks'], 'priority'));
+        self::assertSame($taskIds, array_column($board['columns'][1]['tasks'], 'id'));
     }
 
     public function testBoardFiltersBySearchTextAndCustomFieldValues(): void
@@ -589,7 +613,7 @@ class ProjectServiceTest extends FunctionalTestCase
             $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
                 $fieldIds['Summary'] => '   ',
             ]),
-            [$thirdTaskId, $secondTaskId, $firstTaskId],
+            [$firstTaskId, $secondTaskId, $thirdTaskId],
         );
 
         $invalidFilters = [

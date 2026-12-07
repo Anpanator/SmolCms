@@ -38,12 +38,13 @@ task deletes its comments. The API exposes
 === Board and search
 
 The board shows one column per state. Priority is an integer from `1` (highest,
-most important) to `10` (lowest), and board columns show the most important
-tasks first. The Done column loads the ten most recent tasks and offers
-"Show more"; other columns show all tasks. Each column's `+` action creates a
-blank task in that state and opens it for editing. Clicking a card or a search
-row opens the same closable task panel on the right for editing, state changes,
-dependencies, project memberships, comments, and deletion.
+most important) to `10` (lowest). Active columns show the most important tasks
+first; equal priorities keep the lower task ID first. The Done column is the
+recency exception: it loads the ten most recent tasks and offers "Show more";
+other columns show all tasks. Each column's `+` action creates a blank task in
+that state at the lowest priority and opens it for editing. Clicking a card or a
+search row opens the same closable task panel on the right for editing, state
+changes, dependencies, project memberships, comments, and deletion.
 
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done pagination; the search box (`q`) matches part of
@@ -51,7 +52,8 @@ a task title or Project ID. A board URL with `task=<taskId>` opens that task in
 the panel directly; dependency titles in the panel use this link.
 
 Task search filters by exact Project ID, partial title (`q`), state, priority
-range, and creation date. Selecting a project loads that project's dynamic
+range, and creation date; results are newest first, and priority only filters
+them. Selecting a project loads that project's dynamic
 fields as additional filters; "Any project" removes them. Custom field filters
 use `fieldValues[<fieldId>]=<value>` and match the stored value: text fields
 search partially and case-insensitively, number fields compare numerically, and

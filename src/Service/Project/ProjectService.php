@@ -496,7 +496,7 @@ readonly class ProjectService extends EntityService
             $tasks = $this->buildBoardTasks($memberships);
             if (!$isDone) {
                 usort($tasks, static fn(array $left, array $right): int =>
-                    ($right['priority'] <=> $left['priority']) ?: ($left['id'] <=> $right['id']));
+                    ($left['priority'] <=> $right['priority']) ?: ($left['id'] <=> $right['id']));
             }
 
             $columns[] = [
