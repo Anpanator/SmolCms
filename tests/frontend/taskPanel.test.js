@@ -149,16 +149,21 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         );
         assertEqual(
             [...fieldsTable.querySelectorAll('th')].map((cell) => cell.textContent).join('|'),
-            'Task ID|Created|Priority (1 = highest)|Notes|Estimate|Due|Kind|Blocked',
+            'Task ID|Project ID|Created|Priority (1 = highest)|Notes|Estimate|Due|Kind|Blocked',
         );
         const fieldRows = fieldsTable.querySelectorAll('.project-task-field-row');
         assertEqual(
             fieldRows[0].querySelector('.project-task-field-value').textContent,
-            '101 (ALP-101)',
-            'the field table should show the Project ID next to the numeric task ID',
+            '101',
+            'the Task ID row should keep only the numeric task ID',
         );
         assertEqual(
             fieldRows[1].querySelector('.project-task-field-value').textContent,
+            'ALP-101',
+            'the Project ID should have its own field-table row',
+        );
+        assertEqual(
+            fieldRows[2].querySelector('.project-task-field-value').textContent,
             '2026-12-01T10:00:00Z',
         );
         assertEqual(fieldsTable.querySelector('input[name="priority"]').value, '7');

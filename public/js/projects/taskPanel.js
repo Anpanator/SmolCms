@@ -398,19 +398,13 @@ function createControlFieldRow(label, control, errorElement = null, fieldId = nu
 }
 
 function createFieldsTable(task, priorityControl, priorityError, dynamicEntries, membership) {
-    const taskIdParts = [];
-    if (task.id !== undefined && task.id !== null && task.id !== '') {
-        taskIdParts.push(String(task.id));
-    }
-    if (membership?.projectIdValue) {
-        taskIdParts.push(`(${membership.projectIdValue})`);
-    }
     return el('table', {
         className: 'project-task-fields-table',
         attributes: {'aria-label': 'Task fields'},
         children: el('tbody', {
             children: [
-                createReadonlyFieldRow('Task ID', taskIdParts.join(' ')),
+                createReadonlyFieldRow('Task ID', task.id ?? ''),
+                createReadonlyFieldRow('Project ID', membership?.projectIdValue ?? ''),
                 createReadonlyFieldRow('Created', displayDate(task.created)),
                 createControlFieldRow('Priority (1 = highest)', priorityControl, priorityError),
                 ...dynamicEntries.map((entry) => entry.row),
