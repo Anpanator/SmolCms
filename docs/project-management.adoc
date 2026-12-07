@@ -37,12 +37,13 @@ task deletes its comments. The API exposes
 
 === Board and search
 
-The board shows one column per state. The Done column loads the ten most recent
-tasks and offers "Show more"; other columns show all tasks. Each column's `+`
-action creates a blank task in that state and opens it for editing. Clicking a
-card or a search row opens the same closable task panel on the right for
-editing, state changes, dependencies, project memberships, comments, and
-deletion.
+The board shows one column per state. Priority is an integer from `1` (highest,
+most important) to `10` (lowest), and board columns show the most important
+tasks first. The Done column loads the ten most recent tasks and offers
+"Show more"; other columns show all tasks. Each column's `+` action creates a
+blank task in that state and opens it for editing. Clicking a card or a search
+row opens the same closable task panel on the right for editing, state changes,
+dependencies, project memberships, comments, and deletion.
 
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done pagination; the search box (`q`) matches part of

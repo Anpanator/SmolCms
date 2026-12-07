@@ -464,7 +464,7 @@ export async function testColumnAddButtonCreatesEmptyTaskInStateAndOpensPanel() 
                         id: 150,
                         title: '',
                         description: '',
-                        priority: 1,
+                        priority: 10,
                         created: '2026-12-06T10:00:00Z',
                         memberships: [{
                             projectId: 1,
@@ -508,7 +508,7 @@ export async function testColumnAddButtonCreatesEmptyTaskInStateAndOpensPanel() 
         const body = JSON.parse(call.options.body);
         assertEqual(body.title, '');
         assertEqual(body.description, '');
-        assertEqual(body.priority, 1);
+        assertEqual(body.priority, 10, 'a blank task should start at the lowest priority');
         assertEqual(body.projectIds.join(','), '1');
         assertEqual(JSON.stringify(body.initialStates), JSON.stringify({'1': 12}));
         assertTrue(boardCalls(fetchMock).length >= 2, 'the board should reload after creating the task');

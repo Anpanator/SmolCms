@@ -136,7 +136,7 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         );
         assertEqual(
             [...fieldsTable.querySelectorAll('th')].map((cell) => cell.textContent).join('|'),
-            'Task ID|Created|Priority|Notes|Estimate|Due|Kind|Blocked',
+            'Task ID|Created|Priority (1 = highest)|Notes|Estimate|Due|Kind|Blocked',
         );
         const fieldRows = fieldsTable.querySelectorAll('.project-task-field-row');
         assertEqual(fieldRows[0].querySelector('.project-task-field-value').textContent, '101');

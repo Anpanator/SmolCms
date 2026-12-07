@@ -106,6 +106,14 @@ export async function testSearchPageRendersSidebarFiltersAndEmptyState() {
             'Any project|Alpha|Beta',
         );
         assertEqual(view.querySelector('.project-search-status').textContent, 'Set filters and choose Search.');
+        assertEqual(
+            view.querySelector('input[name="priorityMin"]').title,
+            '1 is the highest priority, 10 the lowest.',
+        );
+        assertEqual(
+            view.querySelector('input[name="priorityMax"]').title,
+            '1 is the highest priority, 10 the lowest.',
+        );
         assertEqual(searchCalls(fetchMock).length, 0, 'no search should run before the form is submitted');
         assertTrue(view.querySelector('.pagination').hidden, 'pagination is hidden before the first search');
         assertTrue(view.querySelector('.projects-search-panel-slot').hidden);

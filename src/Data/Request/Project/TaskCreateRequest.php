@@ -6,6 +6,7 @@ namespace SmolCms\Data\Request\Project;
 
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\ValidatedRequest;
+use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
 use SmolCms\Service\Validation\Attribute\ValidateNotNull;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
@@ -19,6 +20,7 @@ readonly class TaskCreateRequest extends ValidatedRequest
         public ?string $title,
         #[ValidateNotNull]
         #[ValidateRange(min: 1, max: 10)]
+        #[OpenApiProperty(description: 'Priority from 1 (highest, most important) to 10 (lowest).')]
         public ?int $priority,
         #[ValidateNotNull]
         public ?array $projectIds,

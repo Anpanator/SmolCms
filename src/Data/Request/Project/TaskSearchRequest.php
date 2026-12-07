@@ -40,9 +40,11 @@ readonly class TaskSearchRequest extends ValidatedRequest
         public ?string $state = null,
         #[FromQuery]
         #[ValidateIntegerString(min: 1, max: 10)]
+        #[OpenApiProperty(description: 'Minimum priority filter (1 is highest, 10 is lowest).')]
         public ?string $priorityMin = null,
         #[FromQuery]
         #[ValidateIntegerString(min: 1, max: 10)]
+        #[OpenApiProperty(description: 'Maximum priority filter (1 is highest, 10 is lowest).')]
         public ?string $priorityMax = null,
         #[FromQuery]
         #[ValidateRegex('/^\d{4}-\d{2}-\d{2}$/')]

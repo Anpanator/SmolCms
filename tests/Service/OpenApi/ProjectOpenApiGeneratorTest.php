@@ -243,6 +243,30 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
     }
 
+    public function testTaskPriorityDirectionIsDocumented(): void
+    {
+        $spec = $this->generator->generate();
+        $description = 'Priority from 1 (highest, most important) to 10 (lowest).';
+
+        foreach (['TaskCreateRequest', 'TaskUpdateRequest'] as $schemaName) {
+            $priority = $spec['components']['schemas'][$schemaName]['properties']['priority'];
+            self::assertSame($description, $priority['description']);
+            self::assertSame(1.0, $priority['minimum']);
+            self::assertSame(10.0, $priority['maximum']);
+        }
+
+        $parameters = $spec['paths']['/api/projects/tasks/search']['get']['parameters'];
+        $byName = array_column($parameters, null, 'name');
+        self::assertSame(
+            'Minimum priority filter (1 is highest, 10 is lowest).',
+            $byName['priorityMin']['schema']['description'],
+        );
+        self::assertSame(
+            'Maximum priority filter (1 is highest, 10 is lowest).',
+            $byName['priorityMax']['schema']['description'],
+        );
+    }
+
     public function testRequestSchemaInfersTypesAndValidationAttributes(): void
     {
         $schema = $this->generator->schemaForRequestClass(OpenApiFixtureRequest::class);

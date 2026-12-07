@@ -6,6 +6,7 @@ namespace SmolCms\Data\Request\Project;
 
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\ValidatedRequest;
+use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 
@@ -18,6 +19,7 @@ readonly class TaskUpdateRequest extends ValidatedRequest
         #[ValidateStringSize(maxLength: 10000)]
         public ?string $description = null,
         #[ValidateRange(min: 1, max: 10)]
+        #[OpenApiProperty(description: 'Priority from 1 (highest, most important) to 10 (lowest).')]
         public ?int $priority = null,
         public ?array $fieldValues = null,
     )

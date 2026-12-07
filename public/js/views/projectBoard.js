@@ -91,7 +91,7 @@ export function createProjectBoardView({
             const task = await postJson(RoutePath.API_PROJECT_TASKS, {
                 title: '',
                 description: '',
-                priority: 1,
+                priority: 10,
                 projectIds: [projectId],
                 initialStates: {[projectId]: stateId},
             });

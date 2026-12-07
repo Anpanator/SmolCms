@@ -1036,7 +1036,9 @@ readonly class TaskService extends EntityService
     private function validatePriority(int $priority): void
     {
         if ($priority < 1 || $priority > 10) {
-            throw new ProjectTaskValidationException('Priority must be between 1 and 10.');
+            throw new ProjectTaskValidationException(
+                'Priority must be between 1 (highest) and 10 (lowest).'
+            );
         }
     }
 
@@ -1145,7 +1147,9 @@ readonly class TaskService extends EntityService
     {
         $priority = $this->optionalPositiveInt($value, $name);
         if ($priority !== null && ($priority < 1 || $priority > 10)) {
-            throw new ProjectTaskValidationException("$name must be between 1 and 10.");
+            throw new ProjectTaskValidationException(
+                "$name must be between 1 (highest) and 10 (lowest)."
+            );
         }
         return $priority;
     }

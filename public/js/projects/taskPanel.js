@@ -301,7 +301,7 @@ function normalizeTaskDetail(payload, activeProjectId) {
         id: firstValue(task.id, task.taskId, response.taskId),
         title: asText(task.title, ''),
         description: asText(task.description, ''),
-        priority: Number(firstValue(task.priority, 1)),
+        priority: Number(firstValue(task.priority, 10)),
         created: asText(firstValue(task.created, task.createdAt, task.created_at), ''),
         memberships: normalizeMemberships(task, response, activeProjectId),
         fields: normalizeFields(task, response),
@@ -383,7 +383,7 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries)
             children: [
                 createReadonlyFieldRow('Task ID', task.id ?? ''),
                 createReadonlyFieldRow('Created', displayDate(task.created)),
-                createControlFieldRow('Priority', priorityControl, priorityError),
+                createControlFieldRow('Priority (1 = highest)', priorityControl, priorityError),
                 ...dynamicEntries.map((entry) => entry.row),
             ],
         }),
@@ -560,7 +560,7 @@ export function createTaskPanel({
                 title: titleValue === '' ? 'Enter a title.' : null,
                 priority: Number.isInteger(priority) && priority >= 1 && priority <= 10
                     ? null
-                    : 'Priority must be between 1 and 10.',
+                    : 'Priority must be between 1 (highest) and 10 (lowest).',
             };
             setFieldErrors(fields, errors);
             if (Object.values(errors).some(Boolean) || submit.disabled) {

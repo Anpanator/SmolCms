@@ -87,6 +87,7 @@ export function createProjectSearchView({
         priorityField.input.min = '1';
         priorityField.input.max = '10';
         priorityField.input.step = '1';
+        priorityField.input.title = '1 is the highest priority, 10 the lowest.';
     }
     const createdFromField = createField({label: 'Created from', name: 'createdFrom', type: 'date'});
     const createdToField = createField({label: 'Created to', name: 'createdTo', type: 'date'});
