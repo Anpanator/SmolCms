@@ -4,6 +4,8 @@
 /.phpunit.cache/
 /private/db/smolcms.sq3
 /private/db/*.sq3
+/private/db/*.sq3-shm
+/private/db/*.sq3-wal
 /private/img/processing.lock
 /private/*.log
 /private/logs/*.log
