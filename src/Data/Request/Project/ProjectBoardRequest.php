@@ -17,9 +17,11 @@ readonly class ProjectBoardRequest extends ValidatedRequest
         Request $rawRequest,
         #[FromQuery]
         #[ValidateIntegerString(min: 1, max: ProjectService::MAX_DONE_LIMIT)]
+        #[OpenApiProperty(description: 'Number of Done and Rejected tasks to return (default 10, maximum 50).')]
         public ?string $doneLimit,
         #[FromQuery]
         #[ValidateIntegerString(min: 0, max: PHP_INT_MAX)]
+        #[OpenApiProperty(description: 'Number of Done and Rejected tasks to skip.')]
         public ?string $doneOffset,
         #[FromQuery]
         #[ValidateStringSize(maxLength: ProjectService::BOARD_QUERY_MAX_LENGTH, trim: true)]

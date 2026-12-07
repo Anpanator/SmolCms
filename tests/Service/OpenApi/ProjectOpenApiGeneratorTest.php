@@ -98,6 +98,14 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             ],
             $byName['q']['schema'],
         );
+        self::assertSame(
+            'Number of Done and Rejected tasks to return (default 10, maximum 50).',
+            $byName['doneLimit']['schema']['description'],
+        );
+        self::assertSame(
+            'Number of Done and Rejected tasks to skip.',
+            $byName['doneOffset']['schema']['description'],
+        );
         self::assertSame('query', $byName['fieldValues']['in']);
         self::assertSame('deepObject', $byName['fieldValues']['style']);
         self::assertTrue($byName['fieldValues']['explode']);
