@@ -102,6 +102,7 @@ enum RouteEnum
     case API_PROJECT_TASK_COMMENTS_POST;
     case API_PROJECT_TASK_COMMENT_UPDATE;
     case API_PROJECT_TASK_COMMENT_DELETE;
+    case API_PROJECT_TASK_COMMENT_DECISION;
 
     public function path(): string
     {
@@ -196,6 +197,7 @@ enum RouteEnum
             self::API_PROJECT_TASK_COMMENTS_POST => '/api/projects/tasks/{taskId}/comments',
             self::API_PROJECT_TASK_COMMENT_UPDATE,
             self::API_PROJECT_TASK_COMMENT_DELETE => '/api/projects/tasks/{taskId}/comments/{commentId}',
+            self::API_PROJECT_TASK_COMMENT_DECISION => '/api/projects/tasks/{taskId}/comments/{commentId}/decision',
         };
     }
 }

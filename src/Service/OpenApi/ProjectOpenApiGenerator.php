@@ -388,6 +388,9 @@ final readonly class ProjectOpenApiGenerator
     {
         $schema = $this->typeSchema($parameter);
         $openApiProperty = $this->firstAttribute($property, $parameter, OpenApiProperty::class);
+        if ($openApiProperty instanceof OpenApiProperty && $openApiProperty->schema !== null) {
+            $schema = $openApiProperty->schema;
+        }
         if ($openApiProperty instanceof OpenApiProperty && $openApiProperty->additionalPropertiesType !== null) {
             $nullable = $schema['nullable'] ?? false;
             $schema = [

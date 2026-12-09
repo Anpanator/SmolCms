@@ -7,6 +7,7 @@ namespace SmolCms\Service\Validation;
 use LogicException;
 use ReflectionProperty;
 use SmolCms\Data\Constant\TagInputLimits;
+use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
@@ -31,6 +32,10 @@ final readonly class ValidationContract
             'passwordMin' => self::stringSize(LoginRequest::class, 'password')->minLength(),
             'passwordMax' => self::maximum(LoginRequest::class, 'password'),
             'passwordMaxBytes' => self::stringSizeBytes(LoginRequest::class, 'password')->max(),
+            'decisionOptionMax' => TaskCommentDecisionLimits::MAX_OPTIONS,
+            'decisionLabelMax' => TaskCommentDecisionLimits::MAX_LABEL_LENGTH,
+            'decisionTextMax' => TaskCommentDecisionLimits::MAX_TEXT_LENGTH,
+            'decisionCustomTextMax' => TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH,
         ];
     }
 

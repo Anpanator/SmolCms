@@ -7,5 +7,9 @@ export const VALIDATION_CONTRACT = Object.freeze({
         passwordMin: 10,
         passwordMax: 72,
         passwordMaxBytes: 72,
+        decisionOptionMax: 20,
+        decisionLabelMax: 128,
+        decisionTextMax: 128,
+        decisionCustomTextMax: 128,
     },
 });

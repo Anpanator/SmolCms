@@ -85,6 +85,10 @@ export function testPasswordMatchValidation() {
 export function testLimitsComeFromTheGeneratedContract() {
     assertDeepEqual(LIMITS, VALIDATION_CONTRACT.limits);
     assertDeepEqual(Object.keys(LIMITS).sort(), [
+        'decisionCustomTextMax',
+        'decisionLabelMax',
+        'decisionOptionMax',
+        'decisionTextMax',
         'displayNameMax',
         'loginNameMax',
         'passwordMax',

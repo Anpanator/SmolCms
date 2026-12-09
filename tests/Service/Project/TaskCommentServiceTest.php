@@ -6,7 +6,10 @@ namespace SmolCms\Test\Service\Project;
 
 use DateTime;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Exception\ProjectTaskConflictException;
+use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
 use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\UserService;
@@ -207,6 +210,419 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
         self::assertTrue($this->taskService->deleteTask($owner->getId(), $taskId));
         self::assertSame([], $this->taskCommentEntityService->findForTask($taskId));
+    }
+
+    public function testCreateSimpleAndOptionsDecisionsWithListShape(): void
+    {
+        $owner = $this->createUser('decision-shape-owner', 'Decision Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DEC');
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Decision task',
+            '',
+            5,
+            [$fixture['project']->getId()],
+        );
+        $taskId = $task['id'];
+
+        $ordinary = $this->taskCommentService->createComment($owner->getId(), $taskId, 'Ordinary');
+        self::assertNotNull($ordinary);
+        self::assertNull($ordinary['decision']);
+
+        $simple = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            '  Should we ship?  ',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($simple);
+        self::assertSame('Should we ship?', $simple['body']);
+        self::assertSame('simple', $simple['decision']['type']);
+        self::assertSame('undecided', $simple['decision']['status']);
+        self::assertTrue($simple['decision']['canDecide']);
+        self::assertNull($simple['decision']['chosenOptionId']);
+        self::assertNull($simple['decision']['decidedById']);
+        self::assertNull($simple['decision']['decidedByDisplayName']);
+        self::assertNull($simple['decision']['decidedAt']);
+        self::assertSame(
+            [
+                ['label' => TaskCommentDecisionLimits::APPROVE_LABEL, 'text' => null, 'position' => 0],
+                ['label' => TaskCommentDecisionLimits::REJECT_LABEL, 'text' => null, 'position' => 1],
+            ],
+            array_map(
+                static fn(array $option): array => [
+                    'label' => $option['label'],
+                    'text' => $option['text'],
+                    'position' => $option['position'],
+                ],
+                $simple['decision']['options'],
+            ),
+        );
+
+        $options = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Pick a plan',
+            [
+                'type' => 'options',
+                'options' => [
+                    ['label' => '  Alpha  ', 'text' => '  First plan  '],
+                    ['label' => 'Beta', 'text' => 'Second plan'],
+                ],
+            ],
+        );
+        self::assertNotNull($options);
+        self::assertSame('options', $options['decision']['type']);
+        self::assertSame(['Alpha', 'Beta'], array_column($options['decision']['options'], 'label'));
+        self::assertSame(['First plan', 'Second plan'], array_column($options['decision']['options'], 'text'));
+        self::assertSame([0, 1], array_column($options['decision']['options'], 'position'));
+
+        $listed = $this->taskCommentService->listComments($owner->getId(), $taskId);
+        self::assertNotNull($listed);
+        self::assertCount(3, $listed);
+        self::assertNull($listed[0]['decision']);
+        self::assertSame('simple', $listed[1]['decision']['type']);
+        self::assertSame('options', $listed[2]['decision']['type']);
+    }
+
+    public function testDecisionCreationValidationBoundaries(): void
+    {
+        $owner = $this->createUser('decision-validation-owner', 'Decision Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DVL');
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Decision validation task',
+            '',
+            5,
+            [$fixture['project']->getId()],
+        );
+        $taskId = $task['id'];
+
+        $invalidDecisions = [
+            [],
+            ['type' => ''],
+            ['type' => 'unknown'],
+            ['type' => 'simple', 'options' => [['label' => 'A', 'text' => 'B']]],
+            ['type' => 'options'],
+            ['type' => 'options', 'options' => []],
+            ['type' => 'options', 'options' => [['label' => 'Only label']]],
+            ['type' => 'options', 'options' => [['label' => '', 'text' => 'Text']]],
+            ['type' => 'options', 'options' => [['label' => 'Label', 'text' => '   ']]],
+            ['type' => 'options', 'options' => [['label' => str_repeat('x', 129), 'text' => 'Text']]],
+            ['type' => 'options', 'options' => [['label' => 'Label', 'text' => str_repeat('x', 129)]]],
+            ['type' => 'options', 'options' => [
+                ['label' => 'Same', 'text' => 'First'],
+                ['label' => ' same ', 'text' => 'Second'],
+            ]],
+            ['type' => 'options', 'options' => array_map(
+                static fn(int $index): array => ['label' => 'Label ' . $index, 'text' => 'Text ' . $index],
+                range(1, TaskCommentDecisionLimits::MAX_OPTIONS + 1),
+            )],
+        ];
+        foreach ($invalidDecisions as $invalidDecision) {
+            $this->assertThrows(
+                ProjectTaskValidationException::class,
+                fn() => $this->taskCommentService->createComment(
+                    $owner->getId(),
+                    $taskId,
+                    'Invalid decision',
+                    $invalidDecision,
+                ),
+            );
+        }
+
+        $boundaryOptions = [];
+        foreach (range(1, TaskCommentDecisionLimits::MAX_OPTIONS) as $index) {
+            $boundaryOptions[] = [
+                'label' => str_pad('Label ' . $index, TaskCommentDecisionLimits::MAX_LABEL_LENGTH, 'x'),
+                'text' => str_pad('Text ' . $index, TaskCommentDecisionLimits::MAX_TEXT_LENGTH, 'y'),
+            ];
+        }
+        $created = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Boundary decision',
+            ['type' => 'options', 'options' => $boundaryOptions],
+        );
+        self::assertNotNull($created);
+        self::assertCount(TaskCommentDecisionLimits::MAX_OPTIONS, $created['decision']['options']);
+        self::assertSame(
+            TaskCommentDecisionLimits::MAX_LABEL_LENGTH,
+            mb_strlen($created['decision']['options'][0]['label']),
+        );
+        self::assertSame(
+            TaskCommentDecisionLimits::MAX_TEXT_LENGTH,
+            mb_strlen($created['decision']['options'][0]['text']),
+        );
+    }
+
+    public function testAnyVisibleMemberResolvesADecisionOnceWithAnExistingOption(): void
+    {
+        $owner = $this->createUser('decision-resolve-owner', 'Decision Owner');
+        $member = $this->createUser('decision-resolve-member', 'Decision Member');
+        $stranger = $this->createUser('decision-resolve-stranger', 'Decision Stranger');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DRS');
+        $projectId = $fixture['project']->getId();
+        $this->addProjectMemberFixture($projectId, $member->getId());
+        $task = $this->taskService->createTask($owner->getId(), 'Resolve task', '', 5, [$projectId]);
+        $taskId = $task['id'];
+        $comment = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Pick one',
+            [
+                'type' => 'options',
+                'options' => [
+                    ['label' => 'First', 'text' => 'First option'],
+                    ['label' => 'Second', 'text' => 'Second option'],
+                ],
+            ],
+        );
+        self::assertNotNull($comment);
+        $secondOptionId = $comment['decision']['options'][1]['id'];
+
+        self::assertNull($this->taskCommentService->resolveDecision(
+            $stranger->getId(),
+            $taskId,
+            $comment['id'],
+            $secondOptionId,
+            null,
+        ));
+
+        $resolved = $this->taskCommentService->resolveDecision(
+            $member->getId(),
+            $taskId,
+            $comment['id'],
+            $secondOptionId,
+            null,
+        );
+        self::assertNotNull($resolved);
+        self::assertSame('decided', $resolved['decision']['status']);
+        self::assertFalse($resolved['decision']['canDecide']);
+        self::assertSame($secondOptionId, $resolved['decision']['chosenOptionId']);
+        self::assertSame($member->getId(), $resolved['decision']['decidedById']);
+        self::assertSame('Decision Member', $resolved['decision']['decidedByDisplayName']);
+        self::assertMatchesRegularExpression(
+            '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/',
+            $resolved['decision']['decidedAt'],
+        );
+        self::assertCount(2, $resolved['decision']['options']);
+
+        $this->assertThrows(
+            ProjectTaskConflictException::class,
+            fn() => $this->taskCommentService->resolveDecision(
+                $owner->getId(),
+                $taskId,
+                $comment['id'],
+                $comment['decision']['options'][0]['id'],
+                null,
+            ),
+        );
+    }
+
+    public function testCustomResolutionAppendsAndChoosesAnOption(): void
+    {
+        $owner = $this->createUser('decision-custom-owner', 'Decision Owner');
+        $member = $this->createUser('decision-custom-member', 'Decision Member');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DCS');
+        $projectId = $fixture['project']->getId();
+        $this->addProjectMemberFixture($projectId, $member->getId());
+        $task = $this->taskService->createTask($owner->getId(), 'Custom task', '', 5, [$projectId]);
+        $taskId = $task['id'];
+        $comment = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Approve or explain',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($comment);
+
+        $resolved = $this->taskCommentService->resolveDecision(
+            $member->getId(),
+            $taskId,
+            $comment['id'],
+            null,
+            '  We need another round  ',
+        );
+        self::assertNotNull($resolved);
+        self::assertCount(3, $resolved['decision']['options']);
+        $customOption = $resolved['decision']['options'][2];
+        self::assertSame(TaskCommentDecisionLimits::CUSTOM_LABEL, $customOption['label']);
+        self::assertSame('We need another round', $customOption['text']);
+        self::assertSame(2, $customOption['position']);
+        self::assertSame($customOption['id'], $resolved['decision']['chosenOptionId']);
+        self::assertSame('decided', $resolved['decision']['status']);
+    }
+
+    public function testResolutionRejectsInvalidChoicesAndNonDecisionComments(): void
+    {
+        $owner = $this->createUser('decision-invalid-owner', 'Decision Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DIN');
+        $projectId = $fixture['project']->getId();
+        $task = $this->taskService->createTask($owner->getId(), 'Invalid resolution task', '', 5, [$projectId]);
+        $taskId = $task['id'];
+
+        $ordinary = $this->taskCommentService->createComment($owner->getId(), $taskId, 'Not a decision');
+        self::assertNotNull($ordinary);
+        $this->assertThrows(
+            ProjectTaskValidationException::class,
+            fn() => $this->taskCommentService->resolveDecision(
+                $owner->getId(),
+                $taskId,
+                $ordinary['id'],
+                null,
+                'Custom',
+            ),
+        );
+
+        $first = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'First decision',
+            ['type' => 'options', 'options' => [['label' => 'A', 'text' => 'A text']]],
+        );
+        self::assertNotNull($first);
+        $second = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Second decision',
+            ['type' => 'options', 'options' => [['label' => 'B', 'text' => 'B text']]],
+        );
+        self::assertNotNull($second);
+        $firstOptionId = $first['decision']['options'][0]['id'];
+
+        foreach ([
+            [null, null],
+            [$firstOptionId, 'Both'],
+            [0, null],
+            [999999, null],
+            [$second['decision']['options'][0]['id'], null],
+            [null, '   '],
+            [null, str_repeat('x', TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH + 1)],
+        ] as [$optionId, $customText]) {
+            $this->assertThrows(
+                ProjectTaskValidationException::class,
+                fn() => $this->taskCommentService->resolveDecision(
+                    $owner->getId(),
+                    $taskId,
+                    $first['id'],
+                    $optionId,
+                    $customText,
+                ),
+            );
+        }
+
+        self::assertNull($this->taskCommentService->resolveDecision(
+            $owner->getId(),
+            999999,
+            $first['id'],
+            $firstOptionId,
+            null,
+        ));
+        $this->assertThrows(
+            ProjectTaskNotFoundException::class,
+            fn() => $this->taskCommentService->resolveDecision(
+                $owner->getId(),
+                $taskId,
+                999999,
+                $firstOptionId,
+                null,
+            ),
+        );
+    }
+
+    public function testConditionalResolutionStoresOnlyTheFirstChoice(): void
+    {
+        $owner = $this->createUser('decision-race-owner', 'Decision Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DRC');
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Race task',
+            '',
+            5,
+            [$fixture['project']->getId()],
+        );
+        $taskId = $task['id'];
+        $comment = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Race',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($comment);
+        $decision = $this->taskCommentEntityService->findDecisionForComment($comment['id']);
+        self::assertNotNull($decision);
+        $optionId = $comment['decision']['options'][0]['id'];
+        $decidedAt = new DateTime();
+
+        self::assertTrue($this->taskCommentEntityService->resolveIfUndecided(
+            $decision,
+            $optionId,
+            $owner->getId(),
+            $decidedAt,
+        ));
+        self::assertFalse($this->taskCommentEntityService->resolveIfUndecided(
+            $decision,
+            $optionId,
+            $owner->getId(),
+            $decidedAt,
+        ));
+    }
+
+    public function testEditingKeepsDecisionDataAndDeletingCascadesIt(): void
+    {
+        $owner = $this->createUser('decision-lifecycle-owner', 'Decision Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DLF');
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Lifecycle task',
+            '',
+            5,
+            [$fixture['project']->getId()],
+        );
+        $taskId = $task['id'];
+        $comment = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Original body',
+            ['type' => 'options', 'options' => [['label' => 'Keep', 'text' => 'Keep it']]],
+        );
+        self::assertNotNull($comment);
+        $decisionBefore = $comment['decision'];
+        $decisionEntity = $this->taskCommentEntityService->findDecisionForComment($comment['id']);
+        self::assertNotNull($decisionEntity);
+
+        $updated = $this->taskCommentService->updateComment(
+            $owner->getId(),
+            $taskId,
+            $comment['id'],
+            'Updated body',
+        );
+        self::assertNotNull($updated);
+        self::assertSame('Updated body', $updated['body']);
+        self::assertSame($decisionBefore, $updated['decision']);
+
+        self::assertTrue($this->taskCommentService->deleteComment(
+            $owner->getId(),
+            $taskId,
+            $comment['id'],
+        ));
+        self::assertNull($this->taskCommentEntityService->findDecisionForComment($comment['id']));
+        self::assertSame(
+            [],
+            $this->taskCommentEntityService->findOptionsForDecision((int)$decisionEntity->getId()),
+        );
+
+        $taskDecision = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Delete with task',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($taskDecision);
+        self::assertTrue($this->taskService->deleteTask($owner->getId(), $taskId));
+        self::assertSame([], $this->taskCommentEntityService->findForTask($taskId));
+        self::assertNull($this->taskCommentEntityService->findDecisionForComment($taskDecision['id']));
     }
 
     private function createUser(string $loginName, string $displayName): UserEntity

@@ -21,6 +21,8 @@ final readonly class OpenApiProperty
         public ?string $style = null,
         /** When set, the property is documented as an object with this value type. */
         public ?string $additionalPropertiesType = null,
+        /** Complete schema override for structured payloads. */
+        public ?array $schema = null,
     ) {
     }
 }

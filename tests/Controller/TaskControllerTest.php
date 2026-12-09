@@ -46,6 +46,7 @@ class TaskControllerTest extends FunctionalTestCase
             [HttpMethod::POST, '/api/projects/tasks/1/comments'],
             [HttpMethod::PATCH, '/api/projects/tasks/1/comments/1'],
             [HttpMethod::DELETE, '/api/projects/tasks/1/comments/1'],
+            [HttpMethod::POST, '/api/projects/tasks/1/comments/1/decision'],
         ];
 
         foreach ($routes as [$method, $path]) {
@@ -621,6 +622,23 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::OK, $fetched->getStatus());
         self::assertSame('API key task', $this->decode($fetched)['title']);
 
+        $comment = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $task['id'] . '/comments',
+            ['body' => 'API key decision', 'decision' => ['type' => 'simple']],
+            $headers,
+        );
+        self::assertSame(HttpStatus::CREATED, $comment->getStatus());
+        $commentData = $this->decode($comment);
+        $resolved = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $task['id'] . '/comments/' . $commentData['id'] . '/decision',
+            ['optionId' => $commentData['decision']['options'][0]['id']],
+            $headers,
+        );
+        self::assertSame(HttpStatus::OK, $resolved->getStatus());
+        self::assertSame('decided', $this->decode($resolved)['decision']['status']);
+
         $searched = $this->simulateApiRequest(
             HttpMethod::GET,
             '/api/projects/tasks/search',
@@ -755,6 +773,212 @@ class TaskControllerTest extends FunctionalTestCase
                 )->getStatus(),
             );
         }
+    }
+
+    public function testDecisionCommentsSupportCreationResolutionAndConflicts(): void
+    {
+        $ownerId = $this->loginTaskUser('decision-http-owner');
+        $fixture = $this->createProjectFixture($ownerId, 'DCN');
+        $projectId = $fixture['project']->getId();
+        $task = $this->createTaskViaApi('Decision HTTP task', [$projectId]);
+        $taskId = $task['id'];
+        $commentsPath = '/api/projects/tasks/' . $taskId . '/comments';
+
+        $invalidDecisions = [
+            ['decision' => []],
+            ['decision' => ['type' => 'unknown']],
+            ['decision' => ['type' => 'simple', 'options' => [['label' => 'A', 'text' => 'B']]]],
+            ['decision' => ['type' => 'options']],
+            ['decision' => ['type' => 'options', 'options' => []]],
+            ['decision' => ['type' => 'options', 'options' => [['label' => 'A', 'text' => 'B'], ['label' => 'a', 'text' => 'C']]]],
+            ['decision' => ['type' => 'options', 'options' => [['label' => str_repeat('x', 129), 'text' => 'B']]]],
+            ['decision' => ['type' => 'options', 'options' => [['label' => 'A', 'text' => str_repeat('x', 129)]]]],
+            ['decision' => ['type' => 'options', 'options' => array_map(
+                static fn(int $index): array => ['label' => 'Label ' . $index, 'text' => 'Text ' . $index],
+                range(1, 21),
+            )]],
+        ];
+        foreach ($invalidDecisions as $payload) {
+            $response = $this->simulateApiRequest(HttpMethod::POST, $commentsPath, ['body' => 'Invalid'] + $payload);
+            self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
+        }
+
+        $simple = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            ['body' => 'Simple decision', 'decision' => ['type' => 'simple']],
+        ));
+        self::assertSame('simple', $simple['decision']['type']);
+        self::assertSame('undecided', $simple['decision']['status']);
+        self::assertTrue($simple['decision']['canDecide']);
+        self::assertSame(
+            ['Approve', 'Reject'],
+            array_column($simple['decision']['options'], 'label'),
+        );
+        self::assertSame([null, null], array_column($simple['decision']['options'], 'text'));
+
+        $options = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            [
+                'body' => 'Options decision',
+                'decision' => [
+                    'type' => 'options',
+                    'options' => [
+                        ['label' => ' Alpha ', 'text' => ' First '],
+                        ['label' => 'Beta', 'text' => 'Second'],
+                    ],
+                ],
+            ],
+        ));
+        self::assertSame(['Alpha', 'Beta'], array_column($options['decision']['options'], 'label'));
+        self::assertSame(['First', 'Second'], array_column($options['decision']['options'], 'text'));
+
+        $patchWithDecision = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            $commentsPath . '/' . $simple['id'],
+            ['body' => 'Changed', 'decision' => ['type' => 'simple']],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $patchWithDecision->getStatus());
+        $patchWithNullDecision = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            $commentsPath . '/' . $simple['id'],
+            ['body' => 'Changed', 'decision' => null],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $patchWithNullDecision->getStatus());
+
+        $memberId = $this->loginTaskUser('decision-http-member');
+        $this->addProjectMemberFixture($projectId, $memberId);
+        $firstOptionId = $simple['decision']['options'][0]['id'];
+        $resolved = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $simple['id'] . '/decision',
+            ['optionId' => $firstOptionId],
+        );
+        self::assertSame(HttpStatus::OK, $resolved->getStatus());
+        $resolvedComment = $this->decode($resolved);
+        self::assertSame('decided', $resolvedComment['decision']['status']);
+        self::assertSame($firstOptionId, $resolvedComment['decision']['chosenOptionId']);
+        self::assertSame($memberId, $resolvedComment['decision']['decidedById']);
+        self::assertFalse($resolvedComment['decision']['canDecide']);
+
+        $again = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $simple['id'] . '/decision',
+            ['optionId' => $simple['decision']['options'][1]['id']],
+        );
+        self::assertSame(HttpStatus::CONFLICT, $again->getStatus());
+
+        $customComment = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            ['body' => 'Custom decision', 'decision' => ['type' => 'simple']],
+        ));
+        $custom = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $customComment['id'] . '/decision',
+            ['customText' => '  Needs more work  '],
+        ));
+        self::assertCount(3, $custom['decision']['options']);
+        self::assertSame('Custom decision', $custom['decision']['options'][2]['label']);
+        self::assertSame('Needs more work', $custom['decision']['options'][2]['text']);
+        self::assertSame($custom['decision']['options'][2]['id'], $custom['decision']['chosenOptionId']);
+
+        $other = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            [
+                'body' => 'Other decision',
+                'decision' => [
+                    'type' => 'options',
+                    'options' => [['label' => 'Other', 'text' => 'Other text']],
+                ],
+            ],
+        ));
+        $conflictPayload = ['optionId' => $other['decision']['options'][0]['id']];
+        $conflict = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $simple['id'] . '/decision',
+            $conflictPayload,
+        );
+        self::assertSame(HttpStatus::CONFLICT, $conflict->getStatus());
+        foreach ([
+            ['optionId' => $other['decision']['options'][0]['id'], 'customText' => 'Both'],
+            [],
+            ['customText' => '   '],
+            ['customText' => str_repeat('x', 129)],
+        ] as $payload) {
+            $response = $this->simulateApiRequest(
+                HttpMethod::POST,
+                $commentsPath . '/' . $simple['id'] . '/decision',
+                $payload,
+            );
+            self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
+        }
+
+        $ordinary = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            ['body' => 'Ordinary comment'],
+        ));
+        $invalidChoice = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $ordinary['id'] . '/decision',
+            ['customText' => 'Not a decision'],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $invalidChoice->getStatus());
+
+        $unresolved = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            ['body' => 'Unresolved', 'decision' => ['type' => 'simple']],
+        ));
+        $wrongOption = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $unresolved['id'] . '/decision',
+            ['optionId' => $other['decision']['options'][0]['id']],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $wrongOption->getStatus());
+        $bothChoices = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $unresolved['id'] . '/decision',
+            ['optionId' => $unresolved['decision']['options'][0]['id'], 'customText' => 'Both'],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $bothChoices->getStatus());
+        $neitherChoice = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath . '/' . $unresolved['id'] . '/decision',
+            [],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $neitherChoice->getStatus());
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::POST,
+                $commentsPath . '/999999/decision',
+                ['customText' => 'Missing'],
+            )->getStatus(),
+        );
+        foreach (['abc', '0', '-1'] as $malformedId) {
+            self::assertSame(
+                HttpStatus::NOT_FOUND,
+                $this->simulateApiRequest(
+                    HttpMethod::POST,
+                    $commentsPath . '/' . $malformedId . '/decision',
+                    ['customText' => 'Missing'],
+                )->getStatus(),
+            );
+        }
+
+        $this->loginTaskUser('decision-http-stranger');
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::POST,
+                $commentsPath . '/' . $unresolved['id'] . '/decision',
+                ['customText' => 'Hidden'],
+            )->getStatus(),
+        );
     }
 
     private function loginTaskUser(string $prefix): int

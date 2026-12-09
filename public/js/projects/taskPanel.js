@@ -17,8 +17,13 @@ import {
 } from '../forms.js';
 import {createConfirmDialog} from '../modal.js';
 import {projectApiPath, projectTaskHref, RoutePath} from '../routes.js';
+import {VALIDATION_CONTRACT} from '../validationContract.js';
 
 const MAX_COMMENT_BODY_LENGTH = 10000;
+const DECISION_OPTION_MAX = VALIDATION_CONTRACT.limits.decisionOptionMax;
+const DECISION_LABEL_MAX = VALIDATION_CONTRACT.limits.decisionLabelMax;
+const DECISION_TEXT_MAX = VALIDATION_CONTRACT.limits.decisionTextMax;
+const DECISION_CUSTOM_TEXT_MAX = VALIDATION_CONTRACT.limits.decisionCustomTextMax;
 
 function asArray(value) {
     return Array.isArray(value) ? value : [];
@@ -278,6 +283,39 @@ function normalizeDependents(task, response, activeProjectId) {
     )), activeProjectId);
 }
 
+function normalizeDecision(value) {
+    if (value === null || value === undefined || typeof value !== 'object' || Array.isArray(value)) {
+        return null;
+    }
+    const decision = value;
+    const options = asArray(decision.options).map((entry, index) => {
+        const option = asObject(entry);
+        const text = firstValue(option.text, option.optionText, option.option_text);
+        return {
+            id: firstValue(option.id, option.optionId, option.option_id),
+            label: asText(firstValue(option.label, option.name), ''),
+            text: text === null || text === undefined ? null : asText(text),
+            position: Number.isFinite(Number(firstValue(option.position, index)))
+                ? Number(firstValue(option.position, index))
+                : index,
+        };
+    }).sort((left, right) => left.position - right.position);
+    const status = decision.status === 'decided' ? 'decided' : 'undecided';
+    return {
+        type: decision.type === 'options' ? 'options' : 'simple',
+        status,
+        canDecide: decision.canDecide === true && status === 'undecided',
+        options,
+        chosenOptionId: firstValue(decision.chosenOptionId, decision.chosen_option_id) ?? null,
+        decidedById: firstValue(decision.decidedById, decision.decided_by_id) ?? null,
+        decidedByDisplayName: asText(
+            firstValue(decision.decidedByDisplayName, decision.decided_by_display_name),
+            '',
+        ),
+        decidedAt: asText(firstValue(decision.decidedAt, decision.decided_at), ''),
+    };
+}
+
 function normalizeComment(entry) {
     const comment = asObject(entry);
     const author = asObject(comment.author);
@@ -296,6 +334,7 @@ function normalizeComment(entry) {
         edited: comment.edited === true,
         canEdit: comment.canEdit === true,
         canDelete: comment.canDelete === true,
+        decision: normalizeDecision(firstValue(comment.decision)),
     };
 }
 
@@ -984,6 +1023,179 @@ export function createTaskPanel({
             },
         });
         bodyInput.id = 'project-task-comment-body';
+
+        const decisionToggle = el('input', {
+            className: 'project-task-decision-toggle',
+            attributes: {type: 'checkbox', id: 'project-task-comment-decision'},
+        });
+        const simpleType = el('input', {
+            attributes: {
+                type: 'radio',
+                name: 'commentDecisionType',
+                id: 'project-task-comment-decision-simple',
+                value: 'simple',
+            },
+        });
+        const optionsType = el('input', {
+            attributes: {
+                type: 'radio',
+                name: 'commentDecisionType',
+                id: 'project-task-comment-decision-options',
+                value: 'options',
+            },
+        });
+        simpleType.checked = true;
+        const optionsContainer = el('div', {className: 'project-task-decision-option-list'});
+        const addOptionButton = el('button', {
+            className: 'button project-task-decision-option-add',
+            attributes: {type: 'button'},
+            children: 'Add option',
+        });
+        const optionsArea = el('div', {
+            className: 'project-task-decision-options',
+            attributes: {hidden: 'hidden'},
+            children: [optionsContainer, addOptionButton],
+        });
+        const decisionFields = el('div', {
+            className: 'project-task-decision-fields',
+            attributes: {hidden: 'hidden'},
+            children: [
+                el('div', {
+                    className: 'project-task-decision-types',
+                    children: [
+                        el('label', {
+                            className: 'project-task-decision-type',
+                            attributes: {for: simpleType.id},
+                            children: [simpleType, ' Simple (Approve/Reject)'],
+                        }),
+                        el('label', {
+                            className: 'project-task-decision-type',
+                            attributes: {for: optionsType.id},
+                            children: [optionsType, ' Options'],
+                        }),
+                    ],
+                }),
+                optionsArea,
+            ],
+        });
+
+        function addOptionRow(values = {}) {
+            const labelInput = el('input', {
+                className: 'field-input project-task-decision-option-label',
+                attributes: {
+                    type: 'text',
+                    placeholder: 'Option label',
+                    maxlength: String(DECISION_LABEL_MAX),
+                    'aria-label': 'Decision option label',
+                },
+            });
+            const textInput = el('input', {
+                className: 'field-input project-task-decision-option-text',
+                attributes: {
+                    type: 'text',
+                    placeholder: 'Option text',
+                    maxlength: String(DECISION_TEXT_MAX),
+                    'aria-label': 'Decision option text',
+                },
+            });
+            labelInput.value = values.label ?? '';
+            textInput.value = values.text ?? '';
+            const remove = el('button', {
+                className: 'button button--link project-task-decision-option-remove',
+                attributes: {type: 'button'},
+                children: 'Remove',
+            });
+            const row = el('div', {
+                className: 'project-task-decision-option-row',
+                children: [labelInput, textInput, remove],
+            });
+            remove.addEventListener('click', () => {
+                row.remove();
+                refreshOptionControls();
+            });
+            optionsContainer.append(row);
+            refreshOptionControls();
+            return row;
+        }
+
+        function refreshOptionControls() {
+            const rows = optionsContainer.querySelectorAll('.project-task-decision-option-row');
+            rows.forEach((row) => {
+                const remove = row.querySelector('.project-task-decision-option-remove');
+                if (remove !== null) {
+                    remove.disabled = rows.length <= 1;
+                }
+            });
+            addOptionButton.disabled = rows.length >= DECISION_OPTION_MAX;
+        }
+
+        function syncDecisionControls() {
+            decisionFields.hidden = !decisionToggle.checked;
+            optionsArea.hidden = !optionsType.checked;
+        }
+
+        function resetDecisionComposer() {
+            decisionToggle.checked = false;
+            simpleType.checked = true;
+            optionsContainer.replaceChildren();
+            addOptionRow();
+            syncDecisionControls();
+        }
+
+        function readDecisionPayload() {
+            if (!decisionToggle.checked) {
+                return {decision: null, error: null};
+            }
+            if (!optionsType.checked) {
+                return {decision: {type: 'simple'}, error: null};
+            }
+            const rows = [...optionsContainer.querySelectorAll('.project-task-decision-option-row')];
+            if (rows.length < 1) {
+                return {decision: null, error: 'Add at least one decision option.'};
+            }
+            if (rows.length > DECISION_OPTION_MAX) {
+                return {
+                    decision: null,
+                    error: `A decision accepts at most ${DECISION_OPTION_MAX} options.`,
+                };
+            }
+            const options = [];
+            const labels = new Set();
+            for (const row of rows) {
+                const label = row.querySelector('.project-task-decision-option-label').value.trim();
+                const text = row.querySelector('.project-task-decision-option-text').value.trim();
+                if (label.length === 0 || [...label].length > DECISION_LABEL_MAX) {
+                    return {
+                        decision: null,
+                        error: `Every option needs a label of at most ${DECISION_LABEL_MAX} characters.`,
+                    };
+                }
+                if (text.length === 0 || [...text].length > DECISION_TEXT_MAX) {
+                    return {
+                        decision: null,
+                        error: `Every option needs text of at most ${DECISION_TEXT_MAX} characters.`,
+                    };
+                }
+                const normalizedLabel = label.toLowerCase();
+                if (labels.has(normalizedLabel)) {
+                    return {decision: null, error: 'Decision option labels must be unique.'};
+                }
+                labels.add(normalizedLabel);
+                options.push({label, text});
+            }
+            return {decision: {type: 'options', options}, error: null};
+        }
+
+        decisionToggle.addEventListener('change', syncDecisionControls);
+        simpleType.addEventListener('change', syncDecisionControls);
+        optionsType.addEventListener('change', syncDecisionControls);
+        addOptionButton.addEventListener('click', () => {
+            if (optionsContainer.querySelectorAll('.project-task-decision-option-row').length < DECISION_OPTION_MAX) {
+                addOptionRow();
+            }
+        });
+        addOptionRow();
+
         const submit = el('button', {
             className: 'button project-task-comment-submit',
             attributes: {type: 'submit'},
@@ -999,6 +1211,12 @@ export function createTaskPanel({
                     children: 'Add a comment',
                 }),
                 bodyInput,
+                el('label', {
+                    className: 'field-label project-task-decision-toggle-label',
+                    attributes: {for: decisionToggle.id},
+                    children: [decisionToggle, ' Decision'],
+                }),
+                decisionFields,
                 submit,
             ],
         });
@@ -1006,7 +1224,16 @@ export function createTaskPanel({
             event.preventDefault();
             void addComment(bodyInput.value, submit);
         });
-        commentsElements = {status, list, form, bodyInput, submit};
+        commentsElements = {
+            status,
+            list,
+            form,
+            bodyInput,
+            submit,
+            decisionToggle,
+            resetDecisionComposer,
+            readDecisionPayload,
+        };
 
         return el('section', {
             className: 'project-task-section project-task-comment-section',
@@ -1091,8 +1318,17 @@ export function createTaskPanel({
                 className: 'project-task-comment-header',
                 children: [
                     el('span', {
-                        className: 'project-task-comment-author',
-                        children: comment.authorDisplayName,
+                        className: 'project-task-comment-heading',
+                        children: [
+                            el('span', {
+                                className: 'project-task-comment-author',
+                                children: comment.authorDisplayName,
+                            }),
+                            ...(comment.decision === null ? [] : [el('span', {
+                                className: 'project-task-decision-badge',
+                                children: 'Decision',
+                            })]),
+                        ],
                     }),
                     el('span', {
                         className: 'project-task-comment-date',
@@ -1103,12 +1339,183 @@ export function createTaskPanel({
                 ],
             }),
             el('p', {className: 'project-task-comment-body', children: comment.body}),
+            ...(comment.decision === null ? [] : [createDecisionSection(comment, comment.decision)]),
             ...(actions.length === 0 ? [] : [el('div', {
                 className: 'project-task-comment-actions',
                 children: actions,
             })]),
         );
         return item;
+    }
+
+    function createDecisionSection(comment, decision) {
+        const decided = decision.status === 'decided';
+        const table = el('table', {
+            className: 'project-task-fields-table project-task-decision-table',
+            attributes: {'aria-label': 'Decision options'},
+        });
+        const tbody = el('tbody');
+        const chosenOption = decision.options.find(
+            (option) => decided && String(option.id) === String(decision.chosenOptionId),
+        );
+
+        for (const option of decision.options) {
+            const isChosen = chosenOption !== undefined && String(option.id) === String(chosenOption.id);
+            const isLoser = decided && !isChosen;
+            const action = el('td', {className: 'project-task-decision-action'});
+            if (!decided && decision.canDecide) {
+                const choose = el('button', {
+                    className: 'button project-task-decision-choose',
+                    attributes: {type: 'button', 'data-option-id': option.id ?? ''},
+                    children: 'Choose',
+                });
+                choose.addEventListener('click', () => void resolveDecision(comment, {optionId: option.id}, choose, table));
+                action.append(choose);
+            }
+            tbody.append(el('tr', {
+                className: [
+                    'project-task-decision-choice',
+                    isChosen ? 'project-task-decision-choice--chosen' : '',
+                    isLoser ? 'project-task-decision-choice--loser' : '',
+                ].filter(Boolean).join(' '),
+                attributes: {'data-option-id': option.id ?? ''},
+                children: [
+                    el('th', {
+                        className: 'project-task-decision-option-label',
+                        attributes: {scope: 'row'},
+                        children: [
+                            ...(isChosen ? [el('span', {
+                                className: 'project-task-decision-check',
+                                attributes: {'aria-label': 'Chosen option'},
+                                children: '✓',
+                            })] : []),
+                            option.label,
+                        ],
+                    }),
+                    el('td', {
+                        className: 'project-task-decision-option-text',
+                        children: option.text ?? '',
+                    }),
+                    action,
+                ],
+            }));
+        }
+
+        if (!decided && decision.canDecide) {
+            tbody.append(createCustomDecisionRow(comment, table));
+        }
+        table.append(tbody);
+
+        const summary = decided
+            ? el('p', {
+                className: 'project-task-decision-summary',
+                children: `Decided: ${chosenOption?.label ?? 'Unknown'} by `
+                    + `${decision.decidedByDisplayName || 'Unknown'} on ${displayDate(decision.decidedAt)}`,
+            })
+            : null;
+
+        return el('div', {
+            className: 'project-task-decision',
+            children: [table, ...(summary === null ? [] : [summary])],
+        });
+    }
+
+    function createCustomDecisionRow(comment, table) {
+        const input = el('input', {
+            className: 'field-input project-task-decision-custom-input',
+            attributes: {
+                type: 'text',
+                maxlength: String(DECISION_CUSTOM_TEXT_MAX),
+                placeholder: 'Explanation (1-128 characters)',
+                'aria-label': 'Custom decision explanation',
+            },
+        });
+        const reveal = el('button', {
+            className: 'button project-task-decision-custom-choose',
+            attributes: {type: 'button'},
+            children: 'Choose custom',
+        });
+        const confirm = el('button', {
+            className: 'button button--primary project-task-decision-custom-confirm',
+            attributes: {type: 'button', hidden: 'hidden'},
+            children: 'Choose',
+        });
+        const cancel = el('button', {
+            className: 'button project-task-decision-custom-cancel',
+            attributes: {type: 'button', hidden: 'hidden'},
+            children: 'Cancel',
+        });
+        input.hidden = true;
+
+        reveal.addEventListener('click', () => {
+            reveal.hidden = true;
+            input.hidden = false;
+            confirm.hidden = false;
+            cancel.hidden = false;
+            input.focus();
+        });
+        cancel.addEventListener('click', () => {
+            reveal.hidden = false;
+            input.hidden = true;
+            input.value = '';
+            confirm.hidden = true;
+            cancel.hidden = true;
+        });
+        confirm.addEventListener('click', () => {
+            const customText = input.value.trim();
+            if (customText === '' || [...customText].length > DECISION_CUSTOM_TEXT_MAX) {
+                showMessage(
+                    message,
+                    `Enter a custom explanation of at most ${DECISION_CUSTOM_TEXT_MAX} characters.`,
+                );
+                return;
+            }
+            void resolveDecision(comment, {customText}, confirm, table);
+        });
+
+        return el('tr', {
+            className: 'project-task-decision-custom',
+            children: [
+                el('th', {
+                    className: 'project-task-decision-option-label',
+                    attributes: {scope: 'row'},
+                    children: 'Custom decision',
+                }),
+                el('td', {className: 'project-task-decision-option-text', children: input}),
+                el('td', {
+                    className: 'project-task-decision-action',
+                    children: [reveal, confirm, cancel],
+                }),
+            ],
+        });
+    }
+
+    async function resolveDecision(comment, body, button, table) {
+        if (button.disabled) {
+            return;
+        }
+        setDecisionControlsDisabled(table, true);
+        clearMessage(message);
+        try {
+            await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_COMMENT_DECISION, {
+                taskId,
+                commentId: comment.id,
+            }), body);
+            showMessage(message, 'Decision saved.', 'success');
+            await loadComments();
+        } catch (error) {
+            handleError(error, 'This decision has already been resolved.');
+        } finally {
+            if (table.isConnected) {
+                setDecisionControlsDisabled(table, false);
+            }
+        }
+    }
+
+    function setDecisionControlsDisabled(table, disabled) {
+        for (const control of table.querySelectorAll('button, input')) {
+            control.disabled = disabled;
+        }
     }
 
     function startEditingComment(item, comment) {
@@ -1157,6 +1564,12 @@ export function createTaskPanel({
             return;
         }
         const body = value.trim();
+        const {decision, error} = commentsElements?.readDecisionPayload?.()
+            ?? {decision: null, error: null};
+        if (error !== null) {
+            showMessage(message, error);
+            return;
+        }
         if (body === '') {
             showMessage(message, 'Enter a comment.');
             return;
@@ -1164,11 +1577,13 @@ export function createTaskPanel({
         clearMessage(message);
         button.disabled = true;
         try {
-            await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_COMMENTS, {taskId}), {body});
+            const payload = decision === null ? {body} : {body, decision};
+            await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_COMMENTS, {taskId}), payload);
             if (commentsElements?.bodyInput?.isConnected) {
                 commentsElements.bodyInput.value = '';
             }
-            showMessage(message, 'Comment added.', 'success');
+            commentsElements?.resetDecisionComposer?.();
+            showMessage(message, decision === null ? 'Comment added.' : 'Decision comment added.', 'success');
             await loadComments();
         } catch (error) {
             handleError(error);

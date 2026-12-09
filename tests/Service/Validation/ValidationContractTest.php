@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Validation;
 use ReflectionClass;
 use ReflectionProperty;
 use SmolCms\Data\Constant\TagInputLimits;
+use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\ValidatedRequest;
@@ -50,8 +51,23 @@ final class ValidationContractTest extends SimpleTestCase
             (new ReflectionProperty(LoginRequest::class, 'password'))->getAttributes(ValidateStringSizeBytes::class)[0]->newInstance()->max(),
             $limits['passwordMaxBytes'],
         );
+        self::assertSame(TaskCommentDecisionLimits::MAX_OPTIONS, $limits['decisionOptionMax']);
+        self::assertSame(TaskCommentDecisionLimits::MAX_LABEL_LENGTH, $limits['decisionLabelMax']);
+        self::assertSame(TaskCommentDecisionLimits::MAX_TEXT_LENGTH, $limits['decisionTextMax']);
+        self::assertSame(TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH, $limits['decisionCustomTextMax']);
         self::assertSame(
-            ['loginNameMax', 'displayNameMax', 'tagNameMax', 'passwordMin', 'passwordMax', 'passwordMaxBytes'],
+            [
+                'loginNameMax',
+                'displayNameMax',
+                'tagNameMax',
+                'passwordMin',
+                'passwordMax',
+                'passwordMaxBytes',
+                'decisionOptionMax',
+                'decisionLabelMax',
+                'decisionTextMax',
+                'decisionCustomTextMax',
+            ],
             array_keys($limits),
             'The key names are part of the client contract; validation.js reads them.',
         );

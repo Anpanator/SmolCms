@@ -70,6 +70,8 @@ The project management endpoints have a generated OpenAPI 3.0 document at
 endpoints, and is regenerated during the image build by
 `php src/app.php --generate-openapi` (run it locally after changing the project
 controllers or request classes). The generated file is not tracked.
+Task comments may carry a one-time decision; see <<_comments>> for the payload
+and resolution endpoint.
 
 == Security and operations
 

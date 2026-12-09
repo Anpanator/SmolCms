@@ -36,6 +36,18 @@ task deletes its comments. The API exposes
 `GET`/`POST /api/projects/tasks/{taskId}/comments` and
 `PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`.
 
+A comment can also be created as a decision; the flag is creation-only and
+cannot be added or removed by editing. Simple decisions offer Approve/Reject.
+Options decisions accept 1-20 label/text pairs, each 1-128 characters with
+case-insensitively unique labels. Any user who can see the task may resolve a
+decision exactly once by choosing an option or adding a custom explanation.
+The first successful choice is final; later attempts return `409 Conflict`.
+The panel marks the chosen option with a checkmark, strikes through the others,
+and shows who decided and when. Resolve through
+`POST /api/projects/tasks/{taskId}/comments/{commentId}/decision` with exactly
+one of `optionId` or `customText`; every comment response carries its
+`decision` object, or `null` for an ordinary comment.
+
 === Board and search
 
 The board shows one column per state. Priority is an integer from `1` (highest,

@@ -7,7 +7,9 @@ namespace SmolCms\Controller\Project;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
+use SmolCms\Data\Request\Project\TaskCommentDecisionResolveRequest;
 use SmolCms\Data\Request\Project\TaskCommentRequest;
+use SmolCms\Data\Request\Project\TaskCommentUpdateRequest;
 use SmolCms\Data\Request\Project\TaskCreateRequest;
 use SmolCms\Data\Request\Project\TaskDependencyRequest;
 use SmolCms\Data\Request\Project\TaskProjectRequest;
@@ -271,6 +273,7 @@ readonly class TaskController
             $actor->id,
             $taskId,
             (string)$request->body,
+            $request->decision,
         );
         return $comment === null
             ? new Response(HttpStatus::NOT_FOUND)
@@ -278,10 +281,39 @@ readonly class TaskController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function resolveDecisionAction(
+        TaskCommentDecisionResolveRequest $request,
+        string                            $taskId,
+        string                            $commentId,
+    ): Response
+    {
+        $actor = $this->sessionService->getUserData();
+        if ($actor === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $taskId = self::parsePositiveInt($taskId);
+        $commentId = self::parsePositiveInt($commentId);
+        if ($taskId === null || $commentId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $comment = $this->taskCommentService->resolveDecision(
+            $actor->id,
+            $taskId,
+            $commentId,
+            $request->optionId,
+            $request->customText,
+        );
+        return $comment === null
+            ? new Response(HttpStatus::NOT_FOUND)
+            : new JsonResponse($comment);
+    }
+
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function updateCommentAction(
-        TaskCommentRequest $request,
-        string             $taskId,
-        string             $commentId,
+        TaskCommentUpdateRequest $request,
+        string                   $taskId,
+        string                   $commentId,
     ): Response
     {
         $actor = $this->sessionService->getUserData();

@@ -52,11 +52,11 @@ class SchemaMigrationTest extends SimpleTestCase
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
 
-        foreach (['project', 'project_member', 'project_state', 'project_task_field', 'task', 'project_task', 'task_dependency', 'task_field_value', 'task_comment'] as $table) {
+        foreach (['project', 'project_member', 'project_state', 'project_task_field', 'task', 'project_task', 'task_dependency', 'task_field_value', 'task_comment', 'task_comment_decision', 'task_comment_decision_option'] as $table) {
             self::assertContains($table, $tables, "Missing project management table $table");
         }
 
-        foreach (['project_member', 'project_state', 'project_task_field', 'project_task', 'task_dependency', 'task_field_value', 'task_comment'] as $table) {
+        foreach (['project_member', 'project_state', 'project_task_field', 'project_task', 'task_dependency', 'task_field_value', 'task_comment', 'task_comment_decision', 'task_comment_decision_option'] as $table) {
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
@@ -70,8 +70,41 @@ class SchemaMigrationTest extends SimpleTestCase
             'idx_task_dependency_depends_on',
             'idx_task_field_value_field',
             'idx_task_comment_task',
+            'idx_task_comment_decision_option_decision',
         ] as $index) {
             self::assertContains($index, $indexes, "Missing project management index $index");
+        }
+    }
+
+    public function testDecisionMigrationAddsTablesToOlderSchemas(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $pdo->exec((string)file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
+        $pdo->exec('DROP TABLE task_comment_decision_option');
+        $pdo->exec('DROP TABLE task_comment_decision');
+
+        $files = glob(MIGRATION_DIR . '/*__add_task_comment_decisions.sql');
+        self::assertIsArray($files);
+        self::assertCount(1, $files);
+        $migration = file_get_contents($files[0]);
+        self::assertIsString($migration);
+        $pdo->exec($migration);
+
+        $tables = $pdo->query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'task_comment_decision%'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        sort($tables);
+        self::assertSame(['task_comment_decision', 'task_comment_decision_option'], $tables);
+
+        $indexes = $pdo->query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        self::assertContains('idx_task_comment_decision_option_decision', $indexes);
+
+        foreach (['task_comment_decision', 'task_comment_decision_option'] as $table) {
+            $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
+            self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
     }
 
@@ -181,6 +214,8 @@ class SchemaMigrationTest extends SimpleTestCase
             'SELECT id FROM project_member WHERE user_id = 1 ORDER BY project_id',
             'SELECT id FROM project_task WHERE task_id = 1',
             'SELECT id FROM task_comment WHERE task_id = 1 ORDER BY id',
+            'SELECT id FROM task_comment_decision WHERE comment_id = 1',
+            'SELECT id FROM task_comment_decision_option WHERE decision_id = 1 ORDER BY position',
         ];
         foreach ($plans as $sql) {
             $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);

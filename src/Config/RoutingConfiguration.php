@@ -550,6 +550,12 @@ class RoutingConfiguration
                 controller: TaskController::class,
                 handler: 'deleteCommentAction',
             ),
+            RouteEnum::API_PROJECT_TASK_COMMENT_DECISION->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_COMMENT_DECISION->path(),
+                method: HttpMethod::POST,
+                controller: TaskController::class,
+                handler: 'resolveDecisionAction',
+            ),
         ];
     }
 

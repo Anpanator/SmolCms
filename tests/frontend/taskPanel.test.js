@@ -106,6 +106,41 @@ function taskComment(overrides = {}) {
     };
 }
 
+
+function simpleDecision(overrides = {}) {
+    return {
+        type: 'simple',
+        status: 'undecided',
+        canDecide: true,
+        options: [
+            {id: 301, label: 'Approve', text: null, position: 0},
+            {id: 302, label: 'Reject', text: null, position: 1},
+        ],
+        chosenOptionId: null,
+        decidedById: null,
+        decidedByDisplayName: null,
+        decidedAt: null,
+        ...overrides,
+    };
+}
+
+function optionsDecision(overrides = {}) {
+    return {
+        type: 'options',
+        status: 'undecided',
+        canDecide: true,
+        options: [
+            {id: 311, label: 'Alpha', text: 'First plan', position: 0},
+            {id: 312, label: 'Beta', text: 'Second plan', position: 1},
+        ],
+        chosenOptionId: null,
+        decidedById: null,
+        decidedByDisplayName: null,
+        decidedAt: null,
+        ...overrides,
+    };
+}
+
 async function mountPanel(handler, {
     onChanged = () => {},
     onClose = () => {},
@@ -630,6 +665,297 @@ export async function testPanelHidesCommentActionsForOtherAuthors() {
         assertTrue(panel.element.querySelector('.project-task-comment-body') !== null);
         assertEqual(panel.element.querySelector('.project-task-comment-edit'), null);
         assertEqual(panel.element.querySelector('.project-task-comment-delete'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testDecisionComposerRevealsTypesAndSendsSimpleAndOptionsPayloads() {
+    const posts = [];
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            if (options.method === 'POST') {
+                posts.push(JSON.parse(options.body));
+                return {status: 201, body: taskComment({id: 250 + posts.length})};
+            }
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-comment-form');
+        const toggle = form.querySelector('.project-task-decision-toggle');
+        const fields = form.querySelector('.project-task-decision-fields');
+        const optionsArea = form.querySelector('.project-task-decision-options');
+        assertTrue(fields.hidden, 'decision fields should start hidden');
+        assertEqual(toggle.checked, false);
+
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event('change', {bubbles: true}));
+        assertTrue(!fields.hidden, 'checking Decision should reveal the controls');
+        assertTrue(optionsArea.hidden, 'the simple decision type should hide the option rows');
+
+        const optionsRadio = form.querySelector('#project-task-comment-decision-options');
+        optionsRadio.checked = true;
+        optionsRadio.dispatchEvent(new Event('change', {bubbles: true}));
+        assertTrue(!optionsArea.hidden, 'choosing Options should reveal the option rows');
+        const labelInput = form.querySelector('.project-task-decision-option-label');
+        const textInput = form.querySelector('.project-task-decision-option-text');
+        assertEqual(labelInput.getAttribute('maxlength'), '128');
+        assertEqual(textInput.getAttribute('maxlength'), '128');
+
+        form.querySelector('textarea[name="body"]').value = 'Simple question';
+        // Switch back to simple and submit.
+        const simpleRadio = form.querySelector('#project-task-comment-decision-simple');
+        simpleRadio.checked = true;
+        simpleRadio.dispatchEvent(new Event('change', {bubbles: true}));
+        await submitForm(form);
+        assertEqual(posts.length, 1, 'a simple decision comment should POST once');
+        assertEqual(posts[0].body, 'Simple question');
+        assertEqual(JSON.stringify(posts[0].decision), JSON.stringify({type: 'simple'}));
+        assertEqual(toggle.checked, false, 'the composer should reset after a successful add');
+        assertTrue(fields.hidden, 'decision fields should hide again after a successful add');
+
+        // Options decision with validation.
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event('change', {bubbles: true}));
+        optionsRadio.checked = true;
+        optionsRadio.dispatchEvent(new Event('change', {bubbles: true}));
+        form.querySelector('textarea[name="body"]').value = 'Pick an option';
+        let rows = form.querySelectorAll('.project-task-decision-option-row');
+        assertEqual(rows.length, 1, 'options start with one row');
+        rows[0].querySelector('.project-task-decision-option-label').value = 'Same';
+        rows[0].querySelector('.project-task-decision-option-text').value = 'First text';
+        form.querySelector('.project-task-decision-option-add').click();
+        rows = form.querySelectorAll('.project-task-decision-option-row');
+        assertEqual(rows.length, 2, 'Add option should append a row');
+        rows[1].querySelector('.project-task-decision-option-label').value = 'same';
+        rows[1].querySelector('.project-task-decision-option-text').value = 'Second text';
+        await submitForm(form);
+        assertEqual(posts.length, 1, 'duplicate labels should not be posted');
+        assertEqual(
+            panel.element.querySelector('.form-message').textContent,
+            'Decision option labels must be unique.',
+        );
+
+        rows[1].querySelector('.project-task-decision-option-label').value = 'Other';
+        await submitForm(form);
+        assertEqual(posts.length, 2, 'a valid options decision should POST once');
+        assertEqual(posts[1].body, 'Pick an option');
+        assertEqual(posts[1].decision.type, 'options');
+        assertEqual(JSON.stringify(posts[1].decision.options), JSON.stringify([
+            {label: 'Same', text: 'First text'},
+            {label: 'Other', text: 'Second text'},
+        ]));
+
+        form.querySelector('.project-task-decision-option-add').click();
+        rows = form.querySelectorAll('.project-task-decision-option-row');
+        rows[1].querySelector('.project-task-decision-option-remove').click();
+        assertEqual(form.querySelectorAll('.project-task-decision-option-row').length, 1);
+        assertTrue(
+            form.querySelector('.project-task-decision-option-remove').disabled,
+            'the last remaining option row cannot be removed',
+        );
+        for (let index = 1; index < 20; index++) {
+            form.querySelector('.project-task-decision-option-add').click();
+        }
+        assertEqual(form.querySelectorAll('.project-task-decision-option-row').length, 20);
+        assertTrue(
+            form.querySelector('.project-task-decision-option-add').disabled,
+            'the add control should stop at 20 options',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDecisionCommentRendersTableAndChoosesAnOption() {
+    let comment = taskComment({decision: simpleDecision()});
+    let decisionBody = null;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: [comment]}};
+        }
+        if (path === '/api/projects/tasks/101/comments/201/decision') {
+            decisionBody = JSON.parse(options.body);
+            const chosen = comment.decision.options.find((option) => option.id === decisionBody.optionId);
+            comment = taskComment({
+                decision: {
+                    ...comment.decision,
+                    status: 'decided',
+                    canDecide: false,
+                    chosenOptionId: chosen.id,
+                    decidedById: 9,
+                    decidedByDisplayName: 'Bob',
+                    decidedAt: '2026-12-06 12:00:00',
+                },
+            });
+            return {status: 200, body: comment};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const badge = panel.element.querySelector('.project-task-decision-badge');
+        assertTrue(badge !== null, 'decision comments should show a badge');
+        assertEqual(badge.textContent, 'Decision');
+        const table = panel.element.querySelector('.project-task-decision-table');
+        assertTrue(table !== null, 'an undecided decision should render its options');
+        const rows = table.querySelectorAll('.project-task-decision-choice');
+        assertEqual(rows.length, 2, 'simple decisions should show Approve and Reject');
+        assertEqual(rows[0].querySelector('.project-task-decision-option-label').textContent, 'Approve');
+        assertEqual(rows[1].querySelector('.project-task-decision-option-label').textContent, 'Reject');
+        assertEqual(table.querySelectorAll('.project-task-decision-choose').length, 2);
+        assertTrue(table.querySelector('.project-task-decision-custom') !== null, 'the custom row should be present');
+
+        table.querySelector('.project-task-decision-choose[data-option-id="301"]').click();
+        await settle();
+
+        assertEqual(decisionBody.optionId, 301);
+        const decisionCalls = fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/comments/201/decision'
+        ));
+        assertEqual(decisionCalls.length, 1, 'choosing an option should POST once');
+        assertEqual(decisionCalls[0].options.method, 'POST');
+
+        const resolvedTable = panel.element.querySelector('.project-task-decision-table');
+        const chosenRow = resolvedTable.querySelector(
+            '.project-task-decision-choice--chosen[data-option-id="301"]',
+        );
+        const loserRow = resolvedTable.querySelector(
+            '.project-task-decision-choice--loser[data-option-id="302"]',
+        );
+        assertTrue(chosenRow !== null, 'the chosen option should be marked');
+        assertTrue(loserRow !== null, 'losing options should be marked');
+        assertTrue(
+            chosenRow.querySelector('.project-task-decision-check') !== null,
+            'the chosen option should show a checkmark',
+        );
+        assertEqual(resolvedTable.querySelectorAll('.project-task-decision-choose').length, 0);
+        assertTrue(
+            resolvedTable.querySelector('.project-task-decision-custom') === null,
+            'resolved decisions should hide the custom controls',
+        );
+        assertEqual(
+            panel.element.querySelector('.project-task-decision-summary').textContent,
+            'Decided: Approve by Bob on 2026-12-06 12:00:00',
+        );
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Decision saved.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCustomDecisionFlowRendersExplanation() {
+    let comment = taskComment({decision: optionsDecision()});
+    let decisionBody = null;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: [comment]}};
+        }
+        if (path === '/api/projects/tasks/101/comments/201/decision') {
+            decisionBody = JSON.parse(options.body);
+            const customOption = {
+                id: 313,
+                label: 'Custom decision',
+                text: decisionBody.customText,
+                position: 2,
+            };
+            comment = taskComment({
+                decision: {
+                    ...comment.decision,
+                    status: 'decided',
+                    canDecide: false,
+                    options: [...comment.decision.options, customOption],
+                    chosenOptionId: customOption.id,
+                    decidedById: 9,
+                    decidedByDisplayName: 'Bob',
+                    decidedAt: '2026-12-06 12:00:00',
+                },
+            });
+            return {status: 200, body: comment};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        panel.element.querySelector('.project-task-decision-custom-choose').click();
+        const input = panel.element.querySelector('.project-task-decision-custom-input');
+        assertTrue(!input.hidden, 'choosing custom should reveal the explanation input');
+        input.value = '  Our own path  ';
+        panel.element.querySelector('.project-task-decision-custom-confirm').click();
+        await settle();
+
+        assertEqual(decisionBody.customText, 'Our own path');
+        const chosenRow = panel.element.querySelector(
+            '.project-task-decision-choice--chosen[data-option-id="313"]',
+        );
+        assertTrue(chosenRow !== null, 'the custom option should be chosen');
+        assertTrue(
+            chosenRow.querySelector('.project-task-decision-option-label').textContent.includes('Custom decision'),
+            'the custom option label should be shown',
+        );
+        assertEqual(
+            chosenRow.querySelector('.project-task-decision-option-text').textContent,
+            'Our own path',
+            'the custom explanation should render in the option table',
+        );
+        assertEqual(
+            panel.element.querySelector('.project-task-decision-summary').textContent,
+            'Decided: Custom decision by Bob on 2026-12-06 12:00:00',
+        );
+        assertEqual(panel.element.querySelectorAll('.project-task-decision-choose').length, 0);
+    } finally {
+        restore();
+    }
+}
+
+export async function testDecisionConflictKeepsControlsAndShowsMessage() {
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: [taskComment({decision: simpleDecision()})]}};
+        }
+        if (path === '/api/projects/tasks/101/comments/201/decision') {
+            return {status: 409};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const choose = panel.element.querySelector('.project-task-decision-choose');
+        choose.click();
+        await settle();
+
+        assertEqual(
+            panel.element.querySelector('.form-message').textContent,
+            'This decision has already been resolved.',
+        );
+        const chooseAfter = panel.element.querySelector('.project-task-decision-choose');
+        assertEqual(chooseAfter.disabled, false, 'controls should be re-enabled after an error');
+    } finally {
+        restore();
+    }
+}
+
+export async function testDecisionResolutionMapsMissingCommentError() {
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: [taskComment({decision: simpleDecision()})]}};
+        }
+        if (path === '/api/projects/tasks/101/comments/201/decision') {
+            return {status: 404};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        panel.element.querySelector('.project-task-decision-choose').click();
+        await settle();
+        assertEqual(
+            panel.element.querySelector('.form-message').textContent,
+            'This item no longer exists.',
+        );
     } finally {
         restore();
     }

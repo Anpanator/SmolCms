@@ -90,6 +90,7 @@ export const RoutePath = Object.freeze({
     API_PROJECT_TASK_COMMENTS_POST: '/api/projects/tasks/{taskId}/comments',
     API_PROJECT_TASK_COMMENT_UPDATE: '/api/projects/tasks/{taskId}/comments/{commentId}',
     API_PROJECT_TASK_COMMENT_DELETE: '/api/projects/tasks/{taskId}/comments/{commentId}',
+    API_PROJECT_TASK_COMMENT_DECISION: '/api/projects/tasks/{taskId}/comments/{commentId}/decision',
 });
 
 /** Build the public profile URL for a valid positive user ID. */

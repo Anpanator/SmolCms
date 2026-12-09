@@ -154,7 +154,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
 
         $schema = $spec['components']['schemas']['TaskCommentRequest'];
-        self::assertSame(['body'], array_keys($schema['properties']));
+        self::assertSame(['body', 'decision'], array_keys($schema['properties']));
         self::assertSame(['body'], $schema['required']);
         self::assertSame(
             [
@@ -166,6 +166,13 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             ],
             $schema['properties']['body'],
         );
+        $decision = $schema['properties']['decision'];
+        self::assertSame('object', $decision['type']);
+        self::assertTrue($decision['nullable']);
+        self::assertSame(['type', 'options'], array_keys($decision['properties']));
+        self::assertSame(['simple', 'options'], $decision['properties']['type']['enum']);
+        self::assertSame(20, $decision['properties']['options']['maxItems']);
+        self::assertSame(['label', 'text'], array_keys($decision['properties']['options']['items']['properties']));
 
         $item = $spec['paths']['/api/projects/tasks/{taskId}/comments/{commentId}'];
         self::assertSame('taskUpdateCommentAction', $item['patch']['operationId']);
@@ -173,6 +180,18 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         self::assertSame(['description' => 'No content'], $item['delete']['responses']['204']);
         self::assertSame('taskDeleteCommentAction', $item['delete']['operationId']);
         self::assertSame('Delete comment', $item['delete']['summary']);
+
+        $resolve = $spec['paths']['/api/projects/tasks/{taskId}/comments/{commentId}/decision']['post'];
+        self::assertSame('taskResolveDecisionAction', $resolve['operationId']);
+        self::assertSame('Resolve decision', $resolve['summary']);
+        self::assertSame(
+            ['$ref' => '#/components/schemas/TaskCommentDecisionResolveRequest'],
+            $resolve['requestBody']['content']['application/json']['schema'],
+        );
+        self::assertSame(
+            ['optionId', 'customText'],
+            array_keys($spec['components']['schemas']['TaskCommentDecisionResolveRequest']['properties']),
+        );
     }
 
     public function testOperationsUseControllerNamesForIdsTagsAndSummaries(): void
