@@ -18,6 +18,16 @@ class LoggingService
      */
     private const string TIMESTAMP_FORMAT = 'd-M-Y H:i:s T';
 
+    /**
+     * Bounds keep a single malicious message from flooding or corrupting a log
+     * file. Typical stack traces stay well below these limits.
+     */
+    private const int MAX_REQUEST_ID_BYTES = 128;
+    private const int MAX_LINE_BYTES = 8192;
+    private const int MAX_MESSAGE_LINES = 200;
+    private const int MAX_MESSAGE_BYTES = 65536;
+    private const string TRUNCATION_SUFFIX = '... [truncated]';
+
     private ?Closure $errorLogEmitter = null;
 
     public function __construct(
@@ -52,19 +62,75 @@ class LoggingService
     private function formatMessage(LogLevel $level, string $message): string
     {
         $timestamp = date(self::TIMESTAMP_FORMAT);
-        $requestId = $this->getRequestId();
-        $normalizedMessage = str_replace(["\r\n", "\r"], "\n", $message);
+        $requestId = $this->truncateText(
+            $this->sanitizeText($this->getRequestId()),
+            self::MAX_REQUEST_ID_BYTES,
+        );
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $message));
         $formatted = '';
-        foreach (explode("\n", $normalizedMessage) as $line) {
-            $formatted .= sprintf(
-                '[%s] [%s] request_id=%s %s',
+        $writtenLines = 0;
+        foreach ($lines as $line) {
+            if ($writtenLines >= self::MAX_MESSAGE_LINES) {
+                break;
+            }
+            $sanitizedLine = $this->truncateText($this->sanitizeText($line), self::MAX_LINE_BYTES);
+            $record = $this->formatRecord($timestamp, $requestId, $level, $sanitizedLine);
+            if (strlen($formatted) + strlen($record) > self::MAX_MESSAGE_BYTES) {
+                break;
+            }
+            $formatted .= $record;
+            $writtenLines++;
+        }
+
+        if ($writtenLines < count($lines)) {
+            $formatted .= $this->formatRecord(
                 $timestamp,
-                strtoupper($level->value),
                 $requestId,
-                $line,
-            ) . PHP_EOL;
+                $level,
+                sprintf('Log message truncated after %d of %d lines.', $writtenLines, count($lines)),
+            );
         }
         return $formatted;
+    }
+
+    private function formatRecord(
+        string $timestamp,
+        string $requestId,
+        LogLevel $level,
+        string $line,
+    ): string {
+        return sprintf(
+            '[%s] [%s] request_id=%s %s',
+            $timestamp,
+            strtoupper($level->value),
+            $requestId,
+            $line,
+        ) . PHP_EOL;
+    }
+
+    /**
+     * Escapes C0/C1 controls (including ANSI escapes and DEL) as visible \xHH
+     * sequences. Line breaks are handled by formatMessage as record separators.
+     * Invalid UTF-8 is scrubbed so the regex can safely scan code points.
+     */
+    private function sanitizeText(string $text): string
+    {
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            $text = mb_scrub($text, 'UTF-8');
+        }
+        return preg_replace_callback(
+            '/[\x{0000}-\x{001F}\x{007F}-\x{009F}]/u',
+            static fn(array $match): string => sprintf('\\x%02X', mb_ord($match[0], 'UTF-8')),
+            $text,
+        ) ?? $text;
+    }
+
+    private function truncateText(string $text, int $maxBytes): string
+    {
+        if (strlen($text) <= $maxBytes) {
+            return $text;
+        }
+        return mb_strcut($text, 0, $maxBytes, 'UTF-8') . self::TRUNCATION_SUFFIX;
     }
 
     private function getRequestId(): string

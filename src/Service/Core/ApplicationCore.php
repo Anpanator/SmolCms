@@ -73,7 +73,9 @@ readonly class ApplicationCore
         $this->setRequestId();
         $route = $this->router->getRouteByUrlAndMethod($request->url, $request->method);
         if (!$route) {
-            return $this->generateMissingRouteResponse($request);
+            $response = $this->generateMissingRouteResponse($request);
+            $this->exceptionResponseService->logResponse($response, $request);
+            return $response;
         }
         $controller = $this->serviceBuilder->getService($route->controller);
         $handlerArguments = $this->pathParamMappingService->getPathParamsByUrlPathAndRoutePattern(
@@ -81,13 +83,18 @@ readonly class ApplicationCore
             routePattern: $route->path
         );
         $handler = $route->getHandlerOrDefault();
+        $exceptionLogged = false;
         try {
             $response = $this->preControllerActionFacade->process($request, $controller, $handler, $handlerArguments);
         } catch (Throwable $e) {
             $response = $this->exceptionResponseService->createResponseFromException($e);
+            $exceptionLogged = true;
         }
         if (!$response) {
             $response = $this->generateDefaultResponse();
+        }
+        if (!$exceptionLogged) {
+            $this->exceptionResponseService->logResponse($response, $request);
         }
         if ($this->corsService->isCorsEnabled($controller, $handler)) {
             $this->corsService->addResponseHeaders($request, $response);

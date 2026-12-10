@@ -81,6 +81,83 @@ class LoggingServiceTest extends SimpleTestCase
             '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=request-abc-123 second line$/m',
             $infoLog,
         );
+        self::assertCount(2, $this->readLogLines($infoLog));
+    }
+
+    public function testLog_EscapesControlCharactersWithoutCreatingUnprefixedRecords(): void
+    {
+        $this->loggingService->log(
+            LogLevel::INFO,
+            "first\0line\x1B[31m red\x7F\xC2\x80\r\n[01-Jan-1999 00:00:00 UTC] [ERROR] request_id=- forged",
+        );
+
+        $infoLog = file_get_contents($this->infoLogFilePath);
+        self::assertIsString($infoLog);
+        self::assertStringContainsString('\x00', $infoLog);
+        self::assertStringContainsString('\x1B', $infoLog);
+        self::assertStringContainsString('\x7F', $infoLog);
+        self::assertStringContainsString('\x80', $infoLog);
+        self::assertStringNotContainsString("\0", $infoLog);
+        self::assertStringNotContainsString("\x1B", $infoLog);
+        self::assertStringNotContainsString("\r", $infoLog);
+        self::assertStringNotContainsString("\x7F", $infoLog);
+        self::assertStringNotContainsString("\xC2\x80", $infoLog);
+
+        $lines = $this->readLogLines($infoLog);
+        self::assertCount(2, $lines);
+        foreach ($lines as $line) {
+            self::assertMatchesRegularExpression(
+                '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=- /',
+                $line,
+            );
+        }
+        self::assertDoesNotMatchRegularExpression('/^\[01-Jan-1999/m', $infoLog);
+    }
+
+    public function testLog_KeepsValidUtf8TextReadable(): void
+    {
+        $this->loggingService->log(LogLevel::INFO, 'Grüße 日本語');
+
+        $infoLog = file_get_contents($this->infoLogFilePath);
+        self::assertIsString($infoLog);
+        self::assertStringContainsString('Grüße 日本語', $infoLog);
+    }
+
+    public function testLog_SanitizesControlCharactersInTheRequestId(): void
+    {
+        $this->contextService->setContext(ContextKey::REQUEST_ID, "abc\ndef\x1B[31m");
+
+        $this->loggingService->log(LogLevel::INFO, 'Request id message');
+
+        $infoLog = file_get_contents($this->infoLogFilePath);
+        self::assertIsString($infoLog);
+        self::assertStringContainsString('request_id=abc\x0Adef\x1B[31m', $infoLog);
+        self::assertCount(1, $this->readLogLines($infoLog));
+    }
+
+    public function testLog_TruncatesOverlongLinesAndMessageLineCounts(): void
+    {
+        $this->loggingService->log(LogLevel::INFO, str_repeat('a', 10000));
+        $longLineLog = file_get_contents($this->infoLogFilePath);
+        self::assertIsString($longLineLog);
+        self::assertStringContainsString('... [truncated]', $longLineLog);
+        self::assertCount(1, $this->readLogLines($longLineLog));
+        self::assertLessThan(9000, strlen(trim($longLineLog)));
+
+        file_put_contents($this->infoLogFilePath, '');
+        $this->loggingService->log(LogLevel::INFO, implode("\n", array_fill(0, 250, 'line')));
+
+        $manyLinesLog = file_get_contents($this->infoLogFilePath);
+        self::assertIsString($manyLinesLog);
+        $lines = $this->readLogLines($manyLinesLog);
+        self::assertCount(201, $lines);
+        self::assertStringContainsString('Log message truncated after 200 of 250 lines.', $manyLinesLog);
+        foreach ($lines as $line) {
+            self::assertMatchesRegularExpression(
+                '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=- /',
+                $line,
+            );
+        }
     }
 
     public function testLog_UsesTheSelectedPhpErrorLogMode(): void
@@ -128,5 +205,12 @@ class LoggingServiceTest extends SimpleTestCase
             $emitted['message'],
         );
         self::assertStringEndsWith(PHP_EOL, $emitted['message']);
+    }
+
+    /** @return list<string> */
+    private function readLogLines(string $log): array
+    {
+        self::assertStringEndsWith(PHP_EOL, $log);
+        return explode(PHP_EOL, substr($log, 0, -strlen(PHP_EOL)));
     }
 }

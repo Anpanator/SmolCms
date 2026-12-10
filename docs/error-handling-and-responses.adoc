@@ -12,11 +12,23 @@ returns `405` with an `Allow` header.
 
 Framework error responses (`400`, `401`, `403`, `404`, `405`, `409`, `413`,
 `415`, `429`, `500`, `503`) have empty bodies. Stack traces are never written
-to the response; the log entry contains the exception class, message, and
-trace. Client errors (4xx) are logged at informational or warning level and
-server failures at error level. `APP_DEBUG` (default `false`) only controls
-PHP's low-level `display_errors` setting; it does not add debug data to
-responses.
+to the response. Every handled error response is logged once per request:
+client errors (4xx) produce one line at informational level, or warning level
+for `404`/`405`, without a stack trace; server failures (`5xx`) are logged at
+error level, and exception-backed failures also include the full trace.
+Responses without an exception are logged with their HTTP method and path.
+
+Validation failures are rendered as a count plus semicolon-separated
+`field: message` entries instead of a `print_r()` dump, so one failed request
+stays on one line. `LoggingService` escapes non-line-break C0/C1 control
+characters (including NUL, DEL, and ANSI escapes) as visible `\xHH` sequences;
+CR/LF are normalized to the line break that separates formatted records, so
+request data cannot start a forged log record. A single log call is capped at
+200 lines and 8 KiB per line, with an overall message budget of about 64 KiB;
+exceeding a limit adds a truncation marker or record, which prevents oversized
+messages from flooding the log.
+`APP_DEBUG` (default `false`) only controls PHP's low-level `display_errors`
+setting; it does not add debug data to responses.
 
 The SPA uses status codes for user-facing errors. Validation details and other
 diagnostics stay in the log. Every log line carries a per-request
