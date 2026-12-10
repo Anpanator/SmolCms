@@ -5,25 +5,44 @@ declare(strict_types=1);
 namespace SmolCms\Service\Tag;
 
 use InvalidArgumentException;
+use PDO;
 use RuntimeException;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Persistence\ImageTagEntity;
 use SmolCms\Data\Persistence\TagCategoryEntity;
 use SmolCms\Data\Persistence\TagEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
+use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\EntityService;
+use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\QueryCriteria;
 use Throwable;
 
 /**
  * Tag and tag-category persistence, including the maintained image usage counter.
+ * Auditable changes record their audit entry inside the same transaction; the
+ * actor id is supplied by the caller.
  */
 readonly class TagService extends EntityService
 {
     private const string DEFAULT_CATEGORY = 'General';
     public const int BROWSE_PER_PAGE = 25;
     private const int SUGGEST_LIMIT = 15;
+
+    public function __construct(
+        PDO $pdo,
+        CaseConverter $caseConverter,
+        QueryBuilder $queryBuilder,
+        EntityAttributeProcessor $entityAttributeProcessor,
+        private AuditLogService $auditLogService,
+    )
+    {
+        parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
+    }
 
     /** Normalizes and validates a tag name using Unicode lowercase folding. */
     public static function normalizeName(string $name): string
@@ -216,9 +235,9 @@ readonly class TagService extends EntityService
      * @param list<string> $tagNames
      * @return array{applied: list<string>, unknown: list<string>}
      */
-    public function addTagsToImage(int $imageId, array $tagNames): array
+    public function addTagsToImage(int $imageId, array $tagNames, ?int $actorId = null): array
     {
-        $result = $this->addTagsToImageWithChanges($imageId, $tagNames);
+        $result = $this->addTagsToImageWithChanges($imageId, $tagNames, $actorId);
         return [
             'applied' => $result['applied'],
             'unknown' => $result['unknown'],
@@ -232,9 +251,9 @@ readonly class TagService extends EntityService
      * @param list<string> $tagNames
      * @return array{applied: list<string>, unknown: list<string>, newlyAttached: list<string>}
      */
-    public function addTagsToImageWithChanges(int $imageId, array $tagNames): array
+    public function addTagsToImageWithChanges(int $imageId, array $tagNames, ?int $actorId = null): array
     {
-        return $this->withinTransaction(function () use ($imageId, $tagNames): array {
+        return $this->withinTransaction(function () use ($imageId, $tagNames, $actorId): array {
             $applied = [];
             $unknown = [];
             $newlyAttached = [];
@@ -263,6 +282,7 @@ readonly class TagService extends EntityService
                 $applied[] = $normalizedName;
                 if ($this->attachTagToImage($imageId, $normalizedName)) {
                     $newlyAttached[] = $normalizedName;
+                    $this->recordImageTagAudit($actorId, AuditActionType::TAG_ADDED, $imageId, $normalizedName);
                 }
             }
 
@@ -279,14 +299,14 @@ readonly class TagService extends EntityService
      *
      * @throws TagmeRemovalBlockedException When the tagme minimum-tag rule is not met.
      */
-    public function removeTagFromImage(int $imageId, string $tagName): bool
+    public function removeTagFromImage(int $imageId, string $tagName, ?int $actorId = null): bool
     {
         if ($imageId < 1) {
             return false;
         }
         $normalizedName = self::normalizeName($tagName);
 
-        return $this->withinTransaction(function () use ($imageId, $normalizedName): bool {
+        return $this->withinTransaction(function () use ($imageId, $normalizedName, $actorId): bool {
             $tag = $this->findTag($normalizedName);
             if ($tag === null) {
                 return false;
@@ -310,7 +330,11 @@ readonly class TagService extends EntityService
                 );
             }
 
-            return $this->detachTagFromImage($imageId, $normalizedName);
+            $removed = $this->detachTagFromImage($imageId, $normalizedName);
+            if ($removed) {
+                $this->recordImageTagAudit($actorId, AuditActionType::TAG_REMOVED, $imageId, $normalizedName);
+            }
+            return $removed;
         });
     }
 
@@ -344,25 +368,34 @@ readonly class TagService extends EntityService
     /**
      * Deleting tagme is prohibited whether addressed by name or ID.
      */
-    public function deleteTag(string $name): bool
+    public function deleteTag(string $name, ?int $actorId = null): bool
     {
         $normalizedName = self::normalizeName($name);
-        return $this->withinTransaction(function () use ($normalizedName): bool {
+        return $this->withinTransaction(function () use ($normalizedName, $actorId): bool {
             $tag = $this->findTag($normalizedName);
-            return $tag !== null && $this->deleteTagEntityWithinTransaction($tag);
+            if ($tag === null || !$this->deleteTagEntityWithinTransaction($tag)) {
+                return false;
+            }
+            $this->recordTagDeletedAudit($actorId, $normalizedName);
+            return true;
         });
     }
 
-    public function deleteTagByName(string $name): bool
+    public function deleteTagByName(string $name, ?int $actorId = null): bool
     {
-        return $this->deleteTag($name);
+        return $this->deleteTag($name, $actorId);
     }
 
-    public function deleteTagById(int $tagId): bool
+    public function deleteTagById(int $tagId, ?int $actorId = null): bool
     {
-        return $this->withinTransaction(
-            fn(): bool => $tagId > 0 && $this->deleteTagByIdWithinTransaction($tagId)
-        );
+        return $this->withinTransaction(function () use ($tagId, $actorId): bool {
+            $tag = $tagId > 0 ? $this->findTagById($tagId) : null;
+            if ($tag === null || !$this->deleteTagEntityWithinTransaction($tag)) {
+                return false;
+            }
+            $this->recordTagDeletedAudit($actorId, $tag->getName());
+            return true;
+        });
     }
 
     /**
@@ -749,10 +782,19 @@ readonly class TagService extends EntityService
         return $result;
     }
 
-    private function deleteTagByIdWithinTransaction(int $tagId): bool
+    private function recordImageTagAudit(
+        ?int $actorId,
+        AuditActionType $actionType,
+        int $imageId,
+        string $tagName,
+    ): void
     {
-        $tag = $this->findTagById($tagId);
-        return $tag !== null && $this->deleteTagEntityWithinTransaction($tag);
+        $this->auditLogService->record($actorId, $actionType, "image_id=$imageId;tag=$tagName");
+    }
+
+    private function recordTagDeletedAudit(?int $actorId, string $tagName): void
+    {
+        $this->auditLogService->record($actorId, AuditActionType::TAG_DELETED, "tag=$tagName");
     }
 
     private function deleteTagEntityWithinTransaction(TagEntity $tag): bool

@@ -42,7 +42,14 @@ safeguard, multiple active records for the same checksum are treated as
 duplicates: the oldest record is kept and newer active duplicates are deleted
 before processing; queued records are left untouched so they can still be
 restored. Partial records are fully regenerated, overwriting their
-content-addressed variants. If every matching record is already complete, the
+content-addressed variants. Encoding and temporary writes happen outside the
+database write lock; the generated files are then moved into place and their
+filenames committed in one immediate transaction. The worker re-reads every row
+inside that transaction, so an image deleted or queued during encoding stays
+deleted or queued. After that commit, a separate immediate transaction rechecks
+references and removes the original; cleanup failures leave it for a later pass.
+An abrupt termination can leave temporary or already-moved variant files, but a
+retry overwrites the same content-addressed paths. If every matching record is already complete, the
 worker warns and deletes the redundant original without reprocessing it. When no
 records are pending, one bounded pass warns about and deletes completed leftovers
 and originals with no matching database record.
@@ -94,14 +101,19 @@ database-stored file name. Moderators use `GET /api/review/queue`,
 pending-review image to accepted. Rejection deletes its row and attempts to
 delete unreferenced files instead of assigning a rejected status; a
 content-addressed file is retained while another image record references it.
+The row lookup, file collection, and row deletion share one immediate
+transaction, so a worker save cannot add a variant between collection and
+deletion.
 The review and delete queues return at most 200 entries per request.
 
 Moderators can also move an image to the delete queue with
 `POST /api/image/delete`. The image view does this immediately (no confirmation
 dialog) and then opens the previous visible neighbor, or the home page when none
-exists, replacing the image in history. Queued images keep their row and files
-but are excluded from the home page, profile uploads, tagme, neighbor
-navigation, and regular detail/sample/download access. `GET /api/delete-queue`
+exists, replacing the image in history. Queued images keep their row and
+generated variants so they can be restored, although the processing worker may
+already have removed the original bytes. They are excluded from the home page,
+profile uploads, tagme, neighbor navigation, and regular detail/sample/download
+access. `GET /api/delete-queue`
 lists them for `MOD` and higher; `POST /api/delete-queue/restore` makes an image
 visible again according to its review status, while
 `POST /api/delete-queue/delete` permanently deletes the row and unreferenced

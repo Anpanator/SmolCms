@@ -192,6 +192,24 @@ abstract readonly class EntityService
         return (int)$stmt->fetchColumn();
     }
 
+    /** Whether this service's connection currently has an open transaction. */
+    public function isInTransaction(): bool
+    {
+        return $this->pdo->inTransaction();
+    }
+
+    /**
+     * Runs the operation inside a transaction. Joins an already open transaction instead
+     * of nesting; only the caller that opened the transaction commits or rolls back.
+     *
+     * @param callable(): mixed $operation
+     * @return mixed
+     */
+    public function runInTransaction(callable $operation): mixed
+    {
+        return $this->withinTransaction($operation);
+    }
+
     /**
      * Runs the operation inside a transaction. Joins an already open transaction instead
      * of nesting; only the caller that opened the transaction commits or rolls back.

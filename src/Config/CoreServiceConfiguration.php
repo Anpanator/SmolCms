@@ -41,10 +41,12 @@ use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\QueryBuilder;
+use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -109,6 +111,8 @@ class CoreServiceConfiguration
                 identifier: SessionService::class,
                 parameters: [
                     'cookieSecure' => SESSION_COOKIE_SECURE,
+                    'auditLogService' => AuditLogService::class,
+                    'sessionEntityService' => SessionEntityService::class,
                 ]
             ),
             new Service(
@@ -269,6 +273,7 @@ class CoreServiceConfiguration
                     UserService::class,
                     LoggingService::class,
                     FileSystemAccessService::class,
+                    AuditLogService::class,
                 ]
             ),
             // --- Image processing pipeline (added at the end to ease parallel merges) ---
@@ -335,6 +340,15 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: AuditLogService::class,
+                parameters: [
+                    PDO::class,
+                    CaseConverter::class,
+                    QueryBuilder::class,
+                    EntityAttributeProcessor::class,
+                ]
+            ),
+            new Service(
+                identifier: AuditLogQueryService::class,
                 parameters: [
                     PDO::class,
                     CaseConverter::class,

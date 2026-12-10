@@ -7,14 +7,12 @@ namespace SmolCms\Test\Controller;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Controller\AuthController;
 use SmolCms\Data\Business\Url;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
@@ -34,9 +32,6 @@ class AuthControllerLoginTest extends SimpleTestCase
     #[Mock(UserService::class)]
     private UserService|MockObject $userService;
 
-    #[Mock(AuditLogService::class)]
-    private AuditLogService|MockObject $auditLogService;
-
     #[Stub(RateLimitService::class)]
     private RateLimitService|\PHPUnit\Framework\MockObject\Stub $rateLimitService;
 
@@ -47,7 +42,6 @@ class AuthControllerLoginTest extends SimpleTestCase
             $this->authenticationService,
             $this->sessionService,
             $this->userService,
-            $this->auditLogService,
             $this->rateLimitService,
         );
     }
@@ -82,14 +76,6 @@ class AuthControllerLoginTest extends SimpleTestCase
         $this->sessionService->expects(self::never())->method('startSession');
         $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService->expects(self::never())->method('setUserData');
-        $this->auditLogService
-            ->expects(self::once())
-            ->method('record')
-            ->with(
-                0,
-                AuditActionType::LOGIN_FAILED,
-                self::stringContains('login_name=' . $loginName),
-            );
 
         $response = $this->controller->postAction($request);
 

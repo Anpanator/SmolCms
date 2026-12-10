@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\ImageTagRemoveRequest;
 use SmolCms\Data\Request\ImageTagsRequest;
@@ -14,7 +13,6 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
@@ -24,7 +22,6 @@ readonly class ImageTagController
     public function __construct(
         private TagService $tagService,
         private ImageAccessPolicy $imageAccessPolicy,
-        private AuditLogService $auditLogService,
         private SessionService $sessionService,
         private UserTagUsageService $userTagUsageService,
     )
@@ -48,14 +45,9 @@ readonly class ImageTagController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $result = $this->tagService->addTagsToImageWithChanges($imageId, $tagNames);
+        $result = $this->tagService->addTagsToImageWithChanges($imageId, $tagNames, $user->id);
         foreach ($result['newlyAttached'] as $tagName) {
             $this->userTagUsageService->recordTagAdded($user->id, $tagName);
-            $this->auditLogService->record(
-                $user->id,
-                AuditActionType::TAG_ADDED,
-                "image_id=$imageId;tag=$tagName",
-            );
         }
 
         return new JsonResponse([
@@ -83,7 +75,7 @@ readonly class ImageTagController
 
         $normalizedTagName = TagService::normalizeName($tagName);
         try {
-            $removed = $this->tagService->removeTagFromImage($imageId, $normalizedTagName);
+            $removed = $this->tagService->removeTagFromImage($imageId, $normalizedTagName, $user->id);
         } catch (TagmeRemovalBlockedException) {
             return new Response(HttpStatus::CONFLICT);
         }
@@ -91,11 +83,6 @@ readonly class ImageTagController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        $this->auditLogService->record(
-            $user->id,
-            AuditActionType::TAG_REMOVED,
-            "image_id=$imageId;tag=$normalizedTagName",
-        );
         $this->userTagUsageService->recordTagRemoved($user->id, $normalizedTagName);
 
         return new JsonResponse(status: HttpStatus::NO_CONTENT);

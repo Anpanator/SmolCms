@@ -44,6 +44,21 @@ readonly class ImageEntityService extends EntityService
         return $this->findOneByColumn('download_filename', $downloadFilename);
     }
 
+    public function hasThumbFilenameReference(string $thumbFilename): bool
+    {
+        return $this->hasFilenameReference('thumb_filename', $thumbFilename);
+    }
+
+    public function hasSampleFilenameReference(string $sampleFilename): bool
+    {
+        return $this->hasFilenameReference('sample_filename', $sampleFilename);
+    }
+
+    public function hasDownloadFilenameReference(string $downloadFilename): bool
+    {
+        return $this->hasFilenameReference('download_filename', $downloadFilename);
+    }
+
     /**
      * Finds an image record by the SHA-256 checksum of its original bytes.
      * The checksum alone identifies the content, regardless of its extension.
@@ -548,6 +563,11 @@ readonly class ImageEntityService extends EntityService
         $qc->select(ImageEntity::class);
         self::applyPendingFilter($qc, $tagNames, $viewerId);
         return $this->countResults($qc);
+    }
+
+    private function hasFilenameReference(string $column, string $filename): bool
+    {
+        return $this->findOneByColumn($column, $filename) !== null;
     }
 
     private function findOneByColumn(string $column, string $value): ?ImageEntity

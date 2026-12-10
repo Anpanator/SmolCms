@@ -13,7 +13,7 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
-use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -31,7 +31,7 @@ class UserManagementControllerTest extends FunctionalTestCase
     private SessionService $sessionService;
 
     #[Autowire]
-    private AuditLogService $auditLogService;
+    private AuditLogQueryService $auditLogService;
 
     public function testUserSearchRequiresModFiltersAndPaginatesThirtyPerPage(): void
     {

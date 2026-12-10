@@ -4,8 +4,11 @@ declare(strict_types=1);
 namespace SmolCms\Service\Core\Session;
 
 use Closure;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Exception\InvalidStateException;
+use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\SessionEntityService;
 
 class SessionService
 {
@@ -37,6 +40,8 @@ class SessionService
      */
     public function __construct(
         private ?bool $cookieSecure = null,
+        private ?AuditLogService $auditLogService = null,
+        private ?SessionEntityService $sessionEntityService = null,
     )
     {
     }
@@ -206,6 +211,54 @@ class SessionService
             $this->emitCookie(self::SESSION_NAME, '', $this->buildCookieOptions(time() - 3600));
         }
         session_destroy();
+    }
+
+    /**
+     * Removes the server-side session row and records the LOGOUT audit entry in
+     * one database transaction, then clears the cookie and PHP session state.
+     * A failed audit write therefore leaves the session usable and records no
+     * logout. Direct constructions without the database services fall back to
+     * the old best-effort process-local logout.
+     */
+    public function logout(?int $userId, ?string $clientAddress): void
+    {
+        if ($userId === null) {
+            $this->destroySession();
+            return;
+        }
+        if ($this->auditLogService === null) {
+            $this->destroySession();
+            return;
+        }
+        if ($this->sessionEntityService === null) {
+            // No database session store is wired; record first so a failed audit
+            // write leaves the session usable instead of silently losing LOGOUT.
+            $this->auditLogService->record(
+                $userId,
+                AuditActionType::LOGOUT,
+                'client=' . ($clientAddress ?? 'unknown'),
+            );
+            $this->destroySession();
+            return;
+        }
+
+        $sessionId = $this->isSessionActive() ? session_id() : '';
+        $this->sessionEntityService->runInTransaction(function () use (
+            $sessionId,
+            $userId,
+            $clientAddress,
+        ): void {
+            if ($sessionId !== '') {
+                $this->sessionEntityService->deleteBySessionId($sessionId);
+            }
+            $this->auditLogService->record(
+                $userId,
+                AuditActionType::LOGOUT,
+                'client=' . ($clientAddress ?? 'unknown'),
+            );
+        });
+
+        $this->destroySession();
     }
 
     private function isSessionActive(): bool

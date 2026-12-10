@@ -6,8 +6,11 @@ namespace SmolCms\Test\Service\DB;
 use DateTime;
 use PDO;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\UserUpdateForbiddenException;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -19,6 +22,9 @@ class UserServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private PDO $pdo;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     public function testFindOneByLoginNameAndId_returnsSavedUser(): void
     {
@@ -158,6 +164,87 @@ class UserServiceTest extends FunctionalTestCase
         self::assertSame('disabled', $this->userService->findOneById($target->getId())->getState());
     }
 
+    public function testUpdateUserRecordsStateChangeAuditForDirectServiceCall(): void
+    {
+        $actor = $this->createUserWithAccessLevel(
+            'user-audit-actor-' . bin2hex(random_bytes(4)),
+            'Audit Actor',
+            AccessLevel::MOD,
+        );
+        $target = $this->createUser('user-audit-target-' . bin2hex(random_bytes(4)), 'Audit Target');
+
+        $updated = $this->userService->updateUser(
+            $target->getId(),
+            $target->getDisplayName(),
+            AccessLevel::NOVICE,
+            $actor->getId(),
+            null,
+            'disabled',
+        );
+
+        self::assertNotNull($updated);
+        $entries = $this->auditEntriesFor($actor->getId(), AuditActionType::USER_STATE_CHANGED);
+        self::assertCount(1, $entries);
+        self::assertSame(
+            sprintf('target_user_id=%d;state=active->disabled', $target->getId()),
+            $entries[0]['context'],
+        );
+    }
+
+    public function testUpdateUserDoesNotRecordAuditWhenStateIsUnchanged(): void
+    {
+        $actor = $this->createUserWithAccessLevel(
+            'user-audit-noop-actor-' . bin2hex(random_bytes(4)),
+            'Noop Actor',
+            AccessLevel::MOD,
+        );
+        $target = $this->createUser('user-audit-noop-target-' . bin2hex(random_bytes(4)), 'Noop Target');
+
+        $this->userService->updateUser(
+            $target->getId(),
+            $target->getDisplayName(),
+            AccessLevel::NOVICE,
+            $actor->getId(),
+            null,
+            'active',
+        );
+
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::USER_STATE_CHANGED));
+    }
+
+    public function testUpdateUserRollsBackWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUserWithAccessLevel(
+            'user-audit-rollback-actor-' . bin2hex(random_bytes(4)),
+            'Rollback Actor',
+            AccessLevel::MOD,
+        );
+        $target = $this->createUser('user-audit-rollback-target-' . bin2hex(random_bytes(4)), 'Rollback Target');
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
+
+        try {
+            $this->userService->updateUser(
+                $target->getId(),
+                $target->getDisplayName(),
+                AccessLevel::NOVICE,
+                $actor->getId(),
+                null,
+                'disabled',
+            );
+            self::fail('Updating the state must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the update transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertSame('active', $this->userService->findOneById($target->getId())?->getState());
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::USER_STATE_CHANGED));
+    }
+
     public function testRecordSuccessfulLoginUpdatesLastLoginDate(): void
     {
         $user = new UserEntity(
@@ -246,7 +333,25 @@ class UserServiceTest extends FunctionalTestCase
         self::assertCount(min(30, $expectedTotal), $result['users']);
     }
 
+    /** @return list<array{id: int, actionType: int, context: string, time: string}> */
+    private function auditEntriesFor(int $userId, AuditActionType $actionType): array
+    {
+        return array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
+            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
+        ));
+    }
+
     private function createUser(string $loginName, string $displayName): UserEntity
+    {
+        return $this->createUserWithAccessLevel($loginName, $displayName, AccessLevel::NOVICE);
+    }
+
+    private function createUserWithAccessLevel(
+        string $loginName,
+        string $displayName,
+        AccessLevel $accessLevel,
+    ): UserEntity
     {
         $user = new UserEntity(
             id: null,
@@ -256,7 +361,7 @@ class UserServiceTest extends FunctionalTestCase
             state: 'active',
             registerDate: new DateTime('2026-10-20 12:00:00'),
             lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
+            accessLevel: $accessLevel,
         );
         $this->userService->saveAsNew($user);
         return $user;

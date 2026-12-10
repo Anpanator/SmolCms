@@ -3,15 +3,18 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Image;
 
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
+use Throwable;
 
 /**
  * Image moderation: review queue listing, approval and rejection, plus the
@@ -41,6 +44,7 @@ readonly class ImageReviewService
         private UserService             $userService,
         private LoggingService          $loggingService,
         private FileSystemAccessService $fileSystemAccessService,
+        private AuditLogService         $auditLogService,
     )
     {
     }
@@ -74,18 +78,20 @@ readonly class ImageReviewService
      * Returns false only for an unknown id; queueing an already queued image is
      * an idempotent no-op success.
      */
-    public function queueForDeletion(int $id): bool
+    public function queueForDeletion(int $id, ?int $actorId = null): bool
     {
-        $entity = $this->imageEntityService->findOneById($id);
-        if ($entity === null) {
-            return false;
-        }
-        if ($entity->isDeleted()) {
+        return $this->imageEntityService->runInTransaction(function () use ($id, $actorId): bool {
+            $entity = $this->imageEntityService->findOneById($id);
+            if ($entity === null) {
+                return false;
+            }
+            if (!$entity->isDeleted()) {
+                $entity->queueForDeletion();
+                $this->imageEntityService->update($entity);
+            }
+            $this->recordImageAudit($actorId, AuditActionType::IMAGE_QUEUED_FOR_DELETION, $id);
             return true;
-        }
-        $entity->queueForDeletion();
-        $this->imageEntityService->update($entity);
-        return true;
+        });
     }
 
     /**
@@ -93,18 +99,20 @@ readonly class ImageReviewService
      * according to its lifecycle status. Returns false only for an unknown id;
      * restoring an image that is not queued is an idempotent no-op success.
      */
-    public function restore(int $id): bool
+    public function restore(int $id, ?int $actorId = null): bool
     {
-        $entity = $this->imageEntityService->findOneById($id);
-        if ($entity === null) {
-            return false;
-        }
-        if (!$entity->isDeleted()) {
+        return $this->imageEntityService->runInTransaction(function () use ($id, $actorId): bool {
+            $entity = $this->imageEntityService->findOneById($id);
+            if ($entity === null) {
+                return false;
+            }
+            if ($entity->isDeleted()) {
+                $entity->restoreFromDeletionQueue();
+                $this->imageEntityService->update($entity);
+            }
+            $this->recordImageAudit($actorId, AuditActionType::IMAGE_RESTORED, $id);
             return true;
-        }
-        $entity->restoreFromDeletionQueue();
-        $this->imageEntityService->update($entity);
-        return true;
+        });
     }
 
     /**
@@ -128,6 +136,8 @@ readonly class ImageReviewService
     /**
      * Rejects an image: deletes the database row and all related image files
      * (original, thumb, sample, download). Returns false only for an unknown id.
+     * File collection and row deletion share one transaction, so a worker save
+     * cannot add a variant to the row between them.
      */
     public function reject(int $id): bool
     {
@@ -140,14 +150,21 @@ readonly class ImageReviewService
      * download). Returns false for an unknown id and for an image that is not
      * queued for deletion.
      */
-    public function deleteQueued(int $id): bool
+    public function deleteQueued(int $id, ?int $actorId = null): bool
     {
-        $entity = $this->imageEntityService->findOneById($id);
-        if ($entity === null || !$entity->isDeleted()) {
+        $files = $this->imageEntityService->runInTransaction(function () use ($id, $actorId): ?array {
+            $entity = $this->imageEntityService->findOneById($id);
+            if ($entity === null || !$entity->isDeleted()) {
+                return null;
+            }
+            $this->imageEntityService->deleteById($id);
+            $this->recordImageAudit($actorId, AuditActionType::IMAGE_DELETED, $id);
+            return $this->collectImageFilesForDeletion($entity);
+        });
+        if ($files === null) {
             return false;
         }
-        $this->deleteImageFiles($entity);
-        $this->imageEntityService->deleteById($id);
+        $this->deleteImageFilesAfterCommit($files);
         return true;
     }
 
@@ -158,31 +175,59 @@ readonly class ImageReviewService
      *
      * @return list<int> IDs of images deleted from the queue
      */
-    public function deleteAllQueued(): array
+    public function deleteAllQueued(?int $actorId = null): array
     {
-        $deletedIds = [];
-        foreach ($this->imageEntityService->findDeletionQueue(self::QUEUE_LIMIT) as $entity) {
-            $id = $entity->getId();
-            if ($id !== null && $this->deleteQueued($id)) {
+        $result = $this->imageEntityService->runInTransaction(function () use ($actorId): array {
+            $deletedIds = [];
+            $deletedEntities = [];
+            foreach ($this->imageEntityService->findDeletionQueue(self::QUEUE_LIMIT) as $entity) {
+                $id = $entity->getId();
+                if ($id === null || !$entity->isDeleted()) {
+                    continue;
+                }
+                $this->imageEntityService->deleteById($id);
                 $deletedIds[] = $id;
+                $deletedEntities[] = $entity;
             }
-        }
-        return $deletedIds;
+            if ($deletedIds !== []) {
+                $this->auditLogService->recordMany(
+                    $actorId,
+                    AuditActionType::IMAGE_DELETED,
+                    array_map(self::imageAuditContext(...), $deletedIds),
+                );
+            }
+
+            $files = [];
+            foreach ($deletedEntities as $entity) {
+                array_push($files, ...$this->collectImageFilesForDeletion($entity));
+            }
+            return ['ids' => $deletedIds, 'files' => $files];
+        });
+
+        $this->deleteImageFilesAfterCommit($result['files']);
+        return $result['ids'];
     }
 
     /**
      * Deletes an image of any status: deletes the database row and all related
      * image files (original, thumb, sample, download). Returns false only for
-     * an unknown id.
+     * an unknown id. File collection and row deletion share one transaction.
      */
     public function delete(int $id): bool
     {
-        $entity = $this->imageEntityService->findOneById($id);
-        if ($entity === null) {
+        $files = $this->imageEntityService->runInTransaction(function () use ($id): ?array {
+            $entity = $this->imageEntityService->findOneById($id);
+            if ($entity === null) {
+                return null;
+            }
+            $files = $this->collectImageFilesForDeletion($entity);
+            $this->imageEntityService->deleteById($id);
+            return $files;
+        });
+        if ($files === null) {
             return false;
         }
-        $this->deleteImageFiles($entity);
-        $this->imageEntityService->deleteById($id);
+        $this->deleteImageFilesAfterCommit($files);
         return true;
     }
 
@@ -214,7 +259,24 @@ readonly class ImageReviewService
         );
     }
 
-    private function deleteImageFiles(ImageEntity $entity): void
+    private function recordImageAudit(?int $actorId, AuditActionType $actionType, int $imageId): void
+    {
+        $this->auditLogService->record($actorId, $actionType, self::imageAuditContext($imageId));
+    }
+
+    private static function imageAuditContext(int $imageId): string
+    {
+        return "image_id=$imageId";
+    }
+
+    /**
+     * Collects every candidate file of the deleted row. The post-commit cleanup
+     * makes the actual reference decision under the write lock, so this method
+     * deliberately performs no database reads.
+     *
+     * @return list<array{path: string, image: ImageEntity, variant: ImageFileVariant}>
+     */
+    private function collectImageFilesForDeletion(ImageEntity $entity): array
     {
         $files = [
             [
@@ -239,21 +301,78 @@ readonly class ImageReviewService
             }
         }
 
+        $paths = [];
         foreach ($files as ['path' => $path, 'variant' => $variant]) {
-            if ($this->imageEntityService->hasOtherImageReference($entity, $variant)) {
-                continue;
-            }
-            try {
-                if (!$this->fileSystemAccessService->fileExists($path)) {
-                    continue;
+            $paths[] = ['path' => $path, 'image' => $entity, 'variant' => $variant];
+        }
+        return $paths;
+    }
+
+    /**
+     * Deletes files after the row deletion and its audit entry have committed.
+     *
+     * The fresh reference check and the unlink run inside one BEGIN IMMEDIATE
+     * transaction. Uploads and worker variant saves use the same write lock, so
+     * the operations serialize:
+     * - an upload or worker commit that happened first is visible to the recheck,
+     *   so its original or variant filename protects the file;
+     * - if this cleanup acquires the lock first, it unlinks the old path and the
+     *   waiting writer then writes the row/file again.
+     * A recheck outside the transaction leaves a check-to-unlink race.
+     *
+     * The original is protected by checksum, while each variant is protected
+     * only by its recorded filename. A same-original upload can regenerate the
+     * variants, so keeping unreferenced variant files would leak orphans.
+     *
+     * Cleanup is best-effort after the committed delete: lock or file failures
+     * are logged and never turn the successful delete into an error response.
+     * An already open outer transaction means the delete itself is not committed
+     * yet, so unlinking now could make an outer rollback restore the row without
+     * its files; that case is skipped and logged.
+     *
+     * @param list<array{path: string, image: ImageEntity, variant: ImageFileVariant}> $files
+     */
+    protected function deleteImageFilesAfterCommit(array $files): void
+    {
+        if ($files === []) {
+            return;
+        }
+        if ($this->imageEntityService->isInTransaction()) {
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                'Skipped post-commit image file cleanup because an outer transaction is open.',
+            );
+            return;
+        }
+
+        try {
+            $this->imageEntityService->runInTransaction(function () use ($files): void {
+                foreach ($files as ['path' => $path, 'image' => $image, 'variant' => $variant]) {
+                    if ($this->imageEntityService->hasOtherImageReference($image, $variant)) {
+                        continue;
+                    }
+                    try {
+                        if (!$this->fileSystemAccessService->fileExists($path)) {
+                            continue;
+                        }
+                        $this->fileSystemAccessService->deleteFile($path);
+                    } catch (FileAccessException) {
+                        $this->loggingService->log(
+                            LogLevel::WARNING,
+                            sprintf(
+                                'Could not delete image file "%s" of image %d.',
+                                $path,
+                                $image->getId() ?? 0,
+                            )
+                        );
+                    }
                 }
-                $this->fileSystemAccessService->deleteFile($path);
-            } catch (FileAccessException) {
-                $this->loggingService->log(
-                    LogLevel::WARNING,
-                    sprintf('Could not delete image file "%s" of image %d.', $path, $entity->getId())
-                );
-            }
+            });
+        } catch (Throwable $throwable) {
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                'Could not complete post-commit image file cleanup: ' . $throwable->getMessage(),
+            );
         }
     }
 }

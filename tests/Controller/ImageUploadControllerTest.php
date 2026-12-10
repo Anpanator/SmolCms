@@ -20,7 +20,7 @@ use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\DB\ApiKeyService;
-use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
@@ -54,7 +54,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
     private ApiKeyService $apiKeyService;
 
     #[Autowire]
-    private AuditLogService $auditLogService;
+    private AuditLogQueryService $auditLogService;
 
     #[Autowire]
     private SessionService $sessionService;

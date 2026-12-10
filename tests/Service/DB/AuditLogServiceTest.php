@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\AuditLogEntity;
 use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -21,6 +22,9 @@ class AuditLogServiceTest extends FunctionalTestCase
 {
     #[Autowire]
     private AuditLogService $auditLogService;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private UserService $userService;
@@ -34,7 +38,7 @@ class AuditLogServiceTest extends FunctionalTestCase
         $context = 'image_id=17;tag=recorded';
 
         $this->auditLogService->record($user->getId(), AuditActionType::TAG_ADDED, $context);
-        $result = $this->auditLogService->getEntries(1, $user->getLoginName());
+        $result = $this->auditLogQueryService->getEntries(1, $user->getLoginName());
 
         self::assertSame(1, $result['total']);
         self::assertSame(1, $result['page']);
@@ -75,7 +79,7 @@ class AuditLogServiceTest extends FunctionalTestCase
             ));
         }
 
-        $entries = $this->auditLogService->getRecentEntriesForUser($user->getId(), 3);
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser($user->getId(), 3);
 
         self::assertSame(['recent-0', 'recent-1', 'recent-2'], array_column($entries, 'context'));
         self::assertSame([
@@ -97,7 +101,7 @@ class AuditLogServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('audit-recent-empty-' . bin2hex(random_bytes(4)), 'Audit Empty User');
 
-        self::assertSame([], $this->auditLogService->getRecentEntriesForUser($user->getId(), 15));
+        self::assertSame([], $this->auditLogQueryService->getRecentEntriesForUser($user->getId(), 15));
     }
 
     public static function invalidRecentEntryLimitProvider(): array
@@ -113,7 +117,7 @@ class AuditLogServiceTest extends FunctionalTestCase
     {
         $this->expectException(InvalidArgumentException::class);
 
-        $this->auditLogService->getRecentEntriesForUser(1, $limit);
+        $this->auditLogQueryService->getRecentEntriesForUser(1, $limit);
     }
 
     public function testSearchEscapesLikeMetacharactersInLoginAndDisplayNames(): void
@@ -135,7 +139,7 @@ class AuditLogServiceTest extends FunctionalTestCase
                 $decoyUsers[$wildcardDecoy] = true;
             }
 
-            $result = $this->auditLogService->getEntries(1, $literalQuery);
+            $result = $this->auditLogQueryService->getEntries(1, $literalQuery);
 
             self::assertSame(1, $result['total'], "The $label search metacharacter must be literal.");
             self::assertSame([$matchingUser->getId()], self::entryUserIds($result['entries']));
@@ -150,27 +154,27 @@ class AuditLogServiceTest extends FunctionalTestCase
         $this->auditLogService->record($loginMatch->getId(), AuditActionType::TAG_ADDED, 'login match');
         $this->auditLogService->record($displayMatch->getId(), AuditActionType::TAG_REMOVED, 'display match');
 
-        $nameResults = $this->auditLogService->getEntries(1, $numericName);
+        $nameResults = $this->auditLogQueryService->getEntries(1, $numericName);
         self::assertSame(2, $nameResults['total']);
         self::assertEqualsCanonicalizing(
             [$loginMatch->getId(), $displayMatch->getId()],
             self::entryUserIds($nameResults['entries']),
         );
 
-        $idResults = $this->auditLogService->getEntries(1, (string)$loginMatch->getId());
+        $idResults = $this->auditLogQueryService->getEntries(1, (string)$loginMatch->getId());
         self::assertContains($loginMatch->getId(), self::entryUserIds($idResults['entries']));
-        $leadingZeroResults = $this->auditLogService->getEntries(1, '000000' . $loginMatch->getId());
+        $leadingZeroResults = $this->auditLogQueryService->getEntries(1, '000000' . $loginMatch->getId());
         self::assertSame([$loginMatch->getId()], self::entryUserIds($leadingZeroResults['entries']));
 
         $zeroName = $this->createUser('audit-zero-000', 'Zero Numeric Search');
         $this->auditLogService->record($zeroName->getId(), AuditActionType::TAG_ADDED, 'zero name');
-        $zeroResults = $this->auditLogService->getEntries(1, '000');
+        $zeroResults = $this->auditLogQueryService->getEntries(1, '000');
         self::assertContains($zeroName->getId(), self::entryUserIds($zeroResults['entries']));
 
         $overflow = str_repeat('9', strlen((string)PHP_INT_MAX) + 5);
         $overflowUser = $this->createUser('audit-overflow-' . $overflow, 'Overflow Numeric Search');
         $this->auditLogService->record($overflowUser->getId(), AuditActionType::TAG_ADDED, 'overflow name');
-        $overflowResults = $this->auditLogService->getEntries(1, $overflow);
+        $overflowResults = $this->auditLogQueryService->getEntries(1, $overflow);
         self::assertSame([$overflowUser->getId()], self::entryUserIds($overflowResults['entries']));
     }
 
@@ -186,8 +190,8 @@ class AuditLogServiceTest extends FunctionalTestCase
             );
         }
 
-        $firstPage = $this->auditLogService->getEntries(1, $suffix);
-        $secondPage = $this->auditLogService->getEntries(2, $suffix);
+        $firstPage = $this->auditLogQueryService->getEntries(1, $suffix);
+        $secondPage = $this->auditLogQueryService->getEntries(2, $suffix);
 
         self::assertSame(35, $firstPage['total']);
         self::assertSame(30, $firstPage['perPage']);
@@ -202,7 +206,7 @@ class AuditLogServiceTest extends FunctionalTestCase
         $expectedTotal = (int)$this->pdo->query(
             'SELECT COUNT(*) FROM audit_log l INNER JOIN user u ON u.id = l.user_id'
         )->fetchColumn();
-        $unfiltered = $this->auditLogService->getEntries(1, '');
+        $unfiltered = $this->auditLogQueryService->getEntries(1, '');
         self::assertSame($expectedTotal, $unfiltered['total']);
     }
 

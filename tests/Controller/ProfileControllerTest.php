@@ -19,6 +19,7 @@ use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\RateLimitService;
@@ -48,6 +49,9 @@ class ProfileControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private AuditLogService $auditLogService;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private ApiKeyService $apiKeyService;
@@ -162,7 +166,7 @@ class ProfileControllerTest extends FunctionalTestCase
         self::assertGreaterThan(0, (int)$retryAfter);
         self::assertLessThanOrEqual(RATE_LIMIT_API_KEY_COOLDOWN_SECONDS, (int)$retryAfter);
 
-        $entries = $this->auditLogService->getRecentEntriesForUser($userId, 5);
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser($userId, 5);
         $rateLimited = array_values(array_filter(
             $entries,
             static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,

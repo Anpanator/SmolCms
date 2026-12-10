@@ -6,7 +6,10 @@ namespace SmolCms\Service\DB;
 
 use DateTime;
 use InvalidArgumentException;
+use PDO;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\RateLimitEntity;
+use SmolCms\Service\Core\CaseConverter;
 
 /**
  * Database-backed rate limiting shared by every PHP worker and container.
@@ -14,11 +17,23 @@ use SmolCms\Data\Persistence\RateLimitEntity;
  * Counters live in the rate_limit table so a limit survives process restarts
  * and is not multiplied by the number of php-fpm workers. All operations run in
  * a transaction and the counter update is a single SQLite upsert, so concurrent
- * requests cannot lose an increment.
+ * requests cannot lose an increment. When callers request it, the related audit
+ * entry is written in that same transaction.
  */
 readonly class RateLimitService extends EntityService
 {
     private const string DATE_FORMAT = 'Y-m-d H:i:s';
+
+    public function __construct(
+        PDO $pdo,
+        CaseConverter $caseConverter,
+        QueryBuilder $queryBuilder,
+        EntityAttributeProcessor $entityAttributeProcessor,
+        private AuditLogService $auditLogService,
+    )
+    {
+        parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
+    }
 
     /**
      * Returns the number of seconds until the key may be used again, or null
@@ -62,21 +77,95 @@ readonly class RateLimitService extends EntityService
             $baseCooldownSeconds,
             $maxCooldownSeconds,
         ): void {
-            $now = new DateTime();
-            $windowCutoff = (clone $now)->modify("-{$windowSeconds} seconds");
-            $this->incrementFailureCounter($rateKey, $now, $windowCutoff);
-
-            $entity = $this->findOneByKey($rateKey);
-            if ($entity === null || $entity->getCounter() < $maxFailures) {
-                return;
-            }
-
-            $escalation = min($entity->getCounter() - $maxFailures, 30);
-            $cooldown = min($baseCooldownSeconds * (2 ** $escalation), $maxCooldownSeconds);
-            $blockedUntil = (clone $now)->modify("+{$cooldown} seconds");
-            $this->updateBlockedUntil($rateKey, $blockedUntil);
-            $this->deleteStaleEntries($rateKey, $now, $windowSeconds);
+            $this->recordFailureWithinTransaction(
+                $rateKey,
+                $maxFailures,
+                $windowSeconds,
+                $baseCooldownSeconds,
+                $maxCooldownSeconds,
+            );
         });
+    }
+
+    /**
+     * Records the same failed attempt under every login rate-limit key and writes
+     * the LOGIN_FAILED audit entry in the same transaction.
+     *
+     * @param list<string> $rateKeys
+     */
+    public function recordLoginFailures(
+        array $rateKeys,
+        int $maxFailures,
+        int $windowSeconds,
+        int $baseCooldownSeconds,
+        int $maxCooldownSeconds,
+        ?int $auditUserId,
+        string $loginName,
+        ?string $clientAddress,
+    ): void
+    {
+        self::assertPositive('maxFailures', $maxFailures);
+        self::assertPositive('windowSeconds', $windowSeconds);
+        self::assertPositive('baseCooldownSeconds', $baseCooldownSeconds);
+        self::assertPositive('maxCooldownSeconds', $maxCooldownSeconds);
+
+        $this->withinTransaction(function () use (
+            $rateKeys,
+            $maxFailures,
+            $windowSeconds,
+            $baseCooldownSeconds,
+            $maxCooldownSeconds,
+            $auditUserId,
+            $loginName,
+            $clientAddress,
+        ): void {
+            foreach ($rateKeys as $rateKey) {
+                $this->recordFailureWithinTransaction(
+                    $rateKey,
+                    $maxFailures,
+                    $windowSeconds,
+                    $baseCooldownSeconds,
+                    $maxCooldownSeconds,
+                );
+            }
+            $this->auditLogService->record(
+                $auditUserId,
+                AuditActionType::LOGIN_FAILED,
+                self::loginAuditContext($loginName, $clientAddress),
+            );
+        });
+    }
+
+    /**
+     * Returns the longest active login block and records the RATE_LIMITED audit
+     * entry when the attempt is rejected. The name reflects the write side effect.
+     */
+    public function recordLoginRateLimitIfBlocked(
+        array $rateKeys,
+        string $loginName,
+        ?string $clientAddress,
+    ): ?int {
+        $retryAfter = null;
+        foreach ($rateKeys as $rateKey) {
+            $keyRetryAfter = $this->getRetryAfterSeconds($rateKey);
+            if ($keyRetryAfter !== null) {
+                $retryAfter = max($retryAfter ?? 0, $keyRetryAfter);
+            }
+        }
+        if ($retryAfter === null) {
+            return null;
+        }
+
+        $this->withinTransaction(function () use ($retryAfter, $loginName, $clientAddress): void {
+            $this->auditLogService->record(
+                null,
+                AuditActionType::RATE_LIMITED,
+                self::loginAuditContext($loginName, $clientAddress)
+                    . ';limit=login;retry_after=' . $retryAfter,
+            );
+        });
+
+        return $retryAfter;
     }
 
     /**
@@ -90,6 +179,9 @@ readonly class RateLimitService extends EntityService
         int    $maxAttempts,
         int    $windowSeconds,
         int    $cooldownSeconds,
+        ?int    $auditUserId = null,
+        ?string $auditEndpoint = null,
+        ?string $auditClientAddress = null,
     ): ?int
     {
         self::assertPositive('maxAttempts', $maxAttempts);
@@ -101,6 +193,9 @@ readonly class RateLimitService extends EntityService
             $maxAttempts,
             $windowSeconds,
             $cooldownSeconds,
+            $auditUserId,
+            $auditEndpoint,
+            $auditClientAddress,
         ): ?int {
             $now = new DateTime();
             $windowCutoff = (clone $now)->modify("-{$windowSeconds} seconds");
@@ -113,13 +208,21 @@ readonly class RateLimitService extends EntityService
 
             $blockedUntil = $entity->getBlockedUntil();
             if ($blockedUntil !== null && $blockedUntil > $now) {
-                return max(1, $blockedUntil->getTimestamp() - time());
+                $retryAfter = max(1, $blockedUntil->getTimestamp() - time());
+                $this->recordEndpointRateLimited($auditUserId, $auditEndpoint, $auditClientAddress, $retryAfter);
+                return $retryAfter;
             }
 
             if ($entity->getCounter() > $maxAttempts) {
                 $blockedUntil = (clone $now)->modify("+{$cooldownSeconds} seconds");
                 $this->updateBlockedUntil($rateKey, $blockedUntil);
                 $this->deleteStaleEntries($rateKey, $now, $windowSeconds);
+                $this->recordEndpointRateLimited(
+                    $auditUserId,
+                    $auditEndpoint,
+                    $auditClientAddress,
+                    $cooldownSeconds,
+                );
                 return $cooldownSeconds;
             }
 
@@ -140,6 +243,51 @@ readonly class RateLimitService extends EntityService
             $statement = $this->pdo->prepare('DELETE FROM rate_limit WHERE rate_key = :rate_key');
             $statement->execute(['rate_key' => $rateKey]);
         });
+    }
+
+    private function recordFailureWithinTransaction(
+        string $rateKey,
+        int $maxFailures,
+        int $windowSeconds,
+        int $baseCooldownSeconds,
+        int $maxCooldownSeconds,
+    ): void {
+        $now = new DateTime();
+        $windowCutoff = (clone $now)->modify("-{$windowSeconds} seconds");
+        $this->incrementFailureCounter($rateKey, $now, $windowCutoff);
+
+        $entity = $this->findOneByKey($rateKey);
+        if ($entity === null || $entity->getCounter() < $maxFailures) {
+            return;
+        }
+
+        $escalation = min($entity->getCounter() - $maxFailures, 30);
+        $cooldown = min($baseCooldownSeconds * (2 ** $escalation), $maxCooldownSeconds);
+        $blockedUntil = (clone $now)->modify("+{$cooldown} seconds");
+        $this->updateBlockedUntil($rateKey, $blockedUntil);
+        $this->deleteStaleEntries($rateKey, $now, $windowSeconds);
+    }
+
+    private function recordEndpointRateLimited(
+        ?int $actorId,
+        ?string $endpoint,
+        ?string $clientAddress,
+        int $retryAfter,
+    ): void {
+        if ($endpoint === null) {
+            return;
+        }
+        $context = 'endpoint=' . $endpoint;
+        if ($clientAddress !== null) {
+            $context .= ';client=' . $clientAddress;
+        }
+        $context .= ';retry_after=' . $retryAfter;
+        $this->auditLogService->record($actorId, AuditActionType::RATE_LIMITED, $context);
+    }
+
+    private static function loginAuditContext(string $loginName, ?string $clientAddress): string
+    {
+        return 'login_name=' . $loginName . ';client=' . ($clientAddress ?? 'unknown');
     }
 
     private function findOneByKey(string $rateKey): ?RateLimitEntity

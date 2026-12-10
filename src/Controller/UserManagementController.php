@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\UserListRequest;
 use SmolCms\Data\Request\UserManagementUpdateRequest;
@@ -14,7 +13,6 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\User\UserManagementPolicy;
 
@@ -25,7 +23,6 @@ readonly class UserManagementController
     public function __construct(
         private UserService         $userService,
         private SessionService      $sessionService,
-        private AuditLogService     $auditLogService,
         ?UserManagementPolicy       $userManagementPolicy = null,
     )
     {
@@ -84,7 +81,6 @@ readonly class UserManagementController
             }
         }
 
-        $previousState = $target->getState();
         try {
             $updated = $this->userService->updateUser(
                 $id,
@@ -99,13 +95,6 @@ readonly class UserManagementController
         }
         if ($updated === null) {
             return new Response(HttpStatus::NOT_FOUND);
-        }
-        if ($request->state !== null && $request->state !== $previousState) {
-            $this->auditLogService->record(
-                $actor->id,
-                AuditActionType::USER_STATE_CHANGED,
-                sprintf('target_user_id=%d;state=%s->%s', $id, $previousState, $request->state),
-            );
         }
         return new JsonResponse([
             'user' => [

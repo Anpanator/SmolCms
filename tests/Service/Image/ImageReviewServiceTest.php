@@ -5,9 +5,15 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Image;
 
 use DateTime;
+use PDO;
+use PDOException;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Exception\PersistenceException;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImagePathLayout;
@@ -30,6 +36,12 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
+
+    #[Autowire]
+    private PDO $pdo;
 
     protected function setUp(): void
     {
@@ -282,6 +294,234 @@ class ImageReviewServiceTest extends FunctionalTestCase
                 self::assertTrue(rmdir(dirname($originalPath)));
             }
         }
+    }
+
+    public function testRejectKeepsFilesWhenDatabaseDeleteFails(): void
+    {
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::PENDING_REVIEW,
+            thumbFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            sampleFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            downloadFilename: bin2hex(random_bytes(16)) . '.jpeg',
+        );
+        $files = $this->writeImageFiles($image);
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_image_delete BEFORE DELETE ON image
+             BEGIN SELECT RAISE(ABORT, 'image delete failure'); END"
+        );
+
+        try {
+            $this->imageReviewService->reject($image->getId());
+            self::fail('Rejection must fail when the image row cannot be deleted.');
+        } catch (PDOException) {
+            // Expected: the failed row deletion aborts the transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_image_delete');
+        }
+
+        self::assertNotNull($this->imageEntityService->findOneById($image->getId()));
+        foreach ($files as $file) {
+            self::assertFileExists($file, 'A failed rejection must not remove image files.');
+        }
+    }
+
+    public function testQueueForDeletionRecordsAuditForDirectServiceCall(): void
+    {
+        $actor = $this->createUser('image-review-audit-' . bin2hex(random_bytes(4)), 'Audit Moderator');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+        );
+
+        self::assertTrue($this->imageReviewService->queueForDeletion($image->getId(), $actor->getId()));
+
+        $entries = $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_QUEUED_FOR_DELETION);
+        self::assertCount(1, $entries);
+        self::assertSame('image_id=' . $image->getId(), $entries[0]['context']);
+    }
+
+    public function testQueueForDeletionRollsBackWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUser('image-review-rollback-' . bin2hex(random_bytes(4)), 'Rollback Moderator');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+        );
+        $this->failAuditWrites();
+
+        try {
+            $this->imageReviewService->queueForDeletion($image->getId(), $actor->getId());
+            self::fail('Queueing must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the queue transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        $stored = $this->imageEntityService->findOneById($image->getId());
+        self::assertNotNull($stored);
+        self::assertFalse($stored->isDeleted());
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_QUEUED_FOR_DELETION));
+    }
+
+    public function testDeleteQueuedRecordsAuditForDirectServiceCall(): void
+    {
+        $actor = $this->createUser('image-delete-audit-' . bin2hex(random_bytes(4)), 'Delete Moderator');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+            deletedAt: new DateTime('2026-10-20 09:00:00'),
+        );
+
+        self::assertTrue($this->imageReviewService->deleteQueued($image->getId(), $actor->getId()));
+        self::assertNull($this->imageEntityService->findOneById($image->getId()));
+
+        $entries = $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_DELETED);
+        self::assertCount(1, $entries);
+        self::assertSame('image_id=' . $image->getId(), $entries[0]['context']);
+    }
+
+    public function testDeleteQueuedRollsBackRowAndFilesWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUser('image-delete-rollback-' . bin2hex(random_bytes(4)), 'Delete Rollback Mod');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+            thumbFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            sampleFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            downloadFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            deletedAt: new DateTime('2026-10-20 09:00:00'),
+        );
+        $files = $this->writeImageFiles($image);
+        $this->failAuditWrites();
+
+        try {
+            $this->imageReviewService->deleteQueued($image->getId(), $actor->getId());
+            self::fail('Deletion must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the delete transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertNotNull($this->imageEntityService->findOneById($image->getId()));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_DELETED));
+        foreach ($files as $file) {
+            self::assertFileExists($file, 'A failed delete must not remove image files.');
+        }
+    }
+
+    public function testDeleteAllQueuedRollsBackRowsAndFilesWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUser('image-delete-all-rollback-' . bin2hex(random_bytes(4)), 'Delete All Rollback');
+        $first = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+            thumbFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            deletedAt: new DateTime('2026-10-20 09:00:00'),
+        );
+        $second = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+            deletedAt: new DateTime('2026-10-21 09:00:00'),
+        );
+        $files = [...$this->writeImageFiles($first), ...$this->writeImageFiles($second)];
+        $this->failAuditWrites();
+
+        try {
+            $this->imageReviewService->deleteAllQueued($actor->getId());
+            self::fail('Batch deletion must fail when the audit entries cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the whole batch transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertNotNull($this->imageEntityService->findOneById($first->getId()));
+        self::assertNotNull($this->imageEntityService->findOneById($second->getId()));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_DELETED));
+        foreach ($files as $file) {
+            self::assertFileExists($file, 'A failed batch delete must not remove image files.');
+        }
+    }
+
+    public function testDeleteAllQueuedRecordsOneAuditEntryPerDeletedImage(): void
+    {
+        $actor = $this->createUser('image-delete-all-audit-' . bin2hex(random_bytes(4)), 'Delete All Moderator');
+        $first = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+            deletedAt: new DateTime('2026-10-20 09:00:00'),
+        );
+        $second = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+            deletedAt: new DateTime('2026-10-21 09:00:00'),
+        );
+        $files = [...$this->writeImageFiles($first), ...$this->writeImageFiles($second)];
+
+        self::assertEqualsCanonicalizing(
+            [$first->getId(), $second->getId()],
+            $this->imageReviewService->deleteAllQueued($actor->getId()),
+        );
+
+        $contexts = array_column(
+            $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_DELETED),
+            'context',
+        );
+        self::assertCount(2, $contexts);
+        self::assertContains('image_id=' . $first->getId(), $contexts);
+        self::assertContains('image_id=' . $second->getId(), $contexts);
+        foreach ($files as $file) {
+            self::assertFileDoesNotExist($file, 'A committed batch delete removes the unreferenced files.');
+        }
+    }
+
+    /** @return list<string> */
+    private function writeImageFiles(ImageEntity $image): array
+    {
+        $files = [
+            IMAGE_STORAGE_DIR => $image->getChecksum() . '.jpeg',
+            IMAGE_THUMB_DIR => $image->getThumbFilename(),
+            IMAGE_SAMPLE_DIR => $image->getSampleFilename(),
+            IMAGE_DOWNLOAD_DIR => $image->getDownloadFilename(),
+        ];
+        $paths = [];
+        foreach ($files as $baseDir => $fileName) {
+            if ($fileName === null) {
+                continue;
+            }
+            ImageTestUtils::writeImageFile($baseDir, $fileName);
+            $paths[] = ImageTestUtils::imageFilePath($baseDir, $fileName);
+        }
+        return $paths;
+    }
+
+    /** @return list<array{id: int, actionType: int, context: string, time: string}> */
+    private function auditEntriesFor(int $userId, AuditActionType $actionType): array
+    {
+        return array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
+            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
+        ));
+    }
+
+    private function failAuditWrites(): void
+    {
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
     }
 
     private function createUser(string $loginName, string $displayName): UserEntity

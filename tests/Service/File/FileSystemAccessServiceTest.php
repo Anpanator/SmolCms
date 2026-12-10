@@ -101,6 +101,91 @@ class FileSystemAccessServiceTest extends SimpleTestCase
         $this->testee->fileExists('/nonexistent-parent-dir-12345/file.txt');
     }
 
+    public function testMoveFile_success(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/move-source.txt';
+        $destination = ROOT_DIR . self::TEST_DIR . '/move-destination.txt';
+        file_put_contents($source, 'move me');
+
+        $this->testee->moveFile($source, $destination);
+
+        self::assertFileDoesNotExist($source);
+        self::assertStringEqualsFile($destination, 'move me');
+    }
+
+    public function testMoveFile_replacesExistingDestination(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/replace-source.txt';
+        $destination = ROOT_DIR . self::TEST_DIR . '/replace-destination.txt';
+        file_put_contents($source, 'new content');
+        file_put_contents($destination, 'old content');
+
+        $this->testee->moveFile($source, $destination);
+
+        self::assertFileDoesNotExist($source);
+        self::assertStringEqualsFile($destination, 'new content');
+    }
+
+    public function testMoveFile_throwsWhenSourceDoesNotExist(): void
+    {
+        $this->expectException(FileAccessException::class);
+
+        $this->testee->moveFile(
+            ROOT_DIR . self::TEST_DIR . '/missing-source.txt',
+            ROOT_DIR . self::TEST_DIR . '/move-destination.txt',
+        );
+    }
+
+    public function testMoveFile_throwsWhenDestinationIsNotAllowed(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/move-source-allowed.txt';
+        file_put_contents($source, 'move me');
+
+        try {
+            $this->testee->moveFile($source, '/etc/smolcms-move-destination.txt');
+            self::fail('Moving to a directory outside the allowlist must fail.');
+        } catch (FileAccessException) {
+            self::assertFileExists($source);
+        }
+    }
+
+    public function testMoveFile_rejectsSymlinkDestination(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/symlink-source.txt';
+        $symlinkPath = ROOT_DIR . self::TEST_DIR . '/symlink-destination.link';
+        file_put_contents($source, 'source content');
+        self::assertTrue(symlink(self::FORBIDDEN_FILE_THAT_EXISTS, $symlinkPath));
+
+        try {
+            $this->testee->moveFile($source, $symlinkPath);
+            self::fail('Moving over a symlink must fail.');
+        } catch (FileAccessException) {
+            self::assertFileExists($source);
+            self::assertStringEqualsFile(self::FORBIDDEN_FILE_THAT_EXISTS, 'I exist');
+        } finally {
+            if (is_link($symlinkPath)) {
+                self::assertTrue(unlink($symlinkPath));
+            }
+        }
+    }
+
+    public function testMoveFile_rejectsSymlinkSource(): void
+    {
+        $target = ROOT_DIR . self::TEST_DIR . '/symlink-source-target.txt';
+        $symlinkPath = ROOT_DIR . self::TEST_DIR . '/symlink-source.link';
+        $destination = ROOT_DIR . self::TEST_DIR . '/symlink-source-destination.txt';
+        file_put_contents($target, 'target content');
+        self::assertTrue(symlink($target, $symlinkPath));
+
+        try {
+            $this->testee->moveFile($symlinkPath, $destination);
+            self::fail('Moving a symlink must fail.');
+        } catch (FileAccessException) {
+            self::assertFileExists($symlinkPath);
+            self::assertFileExists($target);
+        }
+    }
+
     public function testDeleteFile_success(): void
     {
         $file = ROOT_DIR . self::TEST_DIR . '/to-delete.txt';

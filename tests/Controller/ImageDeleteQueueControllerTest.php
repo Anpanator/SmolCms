@@ -16,7 +16,7 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -34,7 +34,7 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
     private SessionService $sessionService;
 
     #[Autowire]
-    private AuditLogService $auditLogService;
+    private AuditLogQueryService $auditLogService;
 
     protected function setUp(): void
     {

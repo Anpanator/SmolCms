@@ -14,7 +14,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use PDO;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
@@ -34,7 +34,7 @@ class ImageTagControllerTest extends FunctionalTestCase
     private TagService $tagService;
 
     #[Autowire]
-    private AuditLogService $auditLogService;
+    private AuditLogQueryService $auditLogService;
 
     #[Autowire]
     private SessionService $sessionService;

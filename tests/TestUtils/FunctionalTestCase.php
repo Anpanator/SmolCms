@@ -100,14 +100,26 @@ class FunctionalTestCase extends SimpleTestCase
     protected static function resetDatabaseSchema(): void
     {
         $pdo = self::$serviceBuilder->getService(PDO::class);
-        $tableNames = $pdo->query(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        )->fetchAll(PDO::FETCH_COLUMN);
-        foreach ($tableNames as $tableName) {
-            $quoted = '"' . str_replace('"', '""', $tableName) . '"';
-            $pdo->exec("DROP TABLE IF EXISTS $quoted");
+        // File-backed test connections enable SQLite foreign keys, which would
+        // reject dropping a referenced table during the per-test reset.
+        $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = OFF');
         }
-        $pdo->exec(file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
+        try {
+            $tableNames = $pdo->query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($tableNames as $tableName) {
+                $quoted = '"' . str_replace('"', '""', $tableName) . '"';
+                $pdo->exec("DROP TABLE IF EXISTS $quoted");
+            }
+            $pdo->exec(file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
+        } finally {
+            if ($foreignKeysEnabled) {
+                $pdo->exec('PRAGMA foreign_keys = ON');
+            }
+        }
     }
 
     protected function initAutowires(): void

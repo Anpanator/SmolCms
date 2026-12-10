@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\UserState;
@@ -17,7 +16,6 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 
@@ -29,7 +27,6 @@ readonly class AuthController
         private AuthenticationService $authenticationService,
         private SessionService        $sessionService,
         private UserService           $userService,
-        private AuditLogService       $auditLogService,
         private RateLimitService      $rateLimitService,
     )
     {
@@ -39,16 +36,14 @@ readonly class AuthController
     {
         $loginName = $request->loginName;
         $clientAddress = $request->rawRequest->clientAddress;
-        $auditContext = $this->buildLoginAuditContext($loginName, $clientAddress);
         $rateLimitKeys = $this->loginRateLimitKeys($loginName, $clientAddress);
 
-        $retryAfter = $this->getRetryAfterSeconds($rateLimitKeys);
+        $retryAfter = $this->rateLimitService->recordLoginRateLimitIfBlocked(
+            $rateLimitKeys,
+            $loginName,
+            $clientAddress,
+        );
         if ($retryAfter !== null) {
-            $this->auditLogService->record(
-                null,
-                AuditActionType::RATE_LIMITED,
-                $auditContext . ';limit=login;retry_after=' . $retryAfter,
-            );
             return $this->tooManyRequests($retryAfter);
         }
 
@@ -56,18 +51,17 @@ readonly class AuthController
         if ($user === null) {
             // Keep the unknown-user path as expensive as a real failed password check.
             $this->authenticationService->authenticateUnknownUser($request->password);
-            $this->recordLoginFailure($rateLimitKeys);
-            $this->auditLogService->record(null, AuditActionType::LOGIN_FAILED, $auditContext);
+            $this->recordLoginFailure($rateLimitKeys, null, $loginName, $clientAddress);
             return new Response(HttpStatus::UNAUTHORIZED);
         }
 
         $authenticated = $this->authenticationService->authenticate($request->password, $user);
         if ($authenticated === false || $user->getState() !== self::ACTIVE_USER_STATE) {
-            $this->recordLoginFailure($rateLimitKeys);
-            $this->auditLogService->record(
+            $this->recordLoginFailure(
+                $rateLimitKeys,
                 (int)$user->getId(),
-                AuditActionType::LOGIN_FAILED,
-                $auditContext,
+                $loginName,
+                $clientAddress,
             );
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -79,18 +73,13 @@ readonly class AuthController
         $this->sessionService->startSession();
         $this->sessionService->regenerateId();
         $this->sessionService->setQuickTagsEnabled(false);
-        $user = $this->userService->recordSuccessfulLogin((int)$user->getId()) ?? $user;
+        $user = $this->userService->recordSuccessfulLogin((int)$user->getId(), $clientAddress) ?? $user;
         $sessionUserData = new SessionUserData(
             $user->getId(),
             $user->getDisplayName(),
             $user->getAccessLevel(),
         );
         $this->sessionService->setUserData($sessionUserData);
-        $this->auditLogService->record(
-            (int)$user->getId(),
-            AuditActionType::LOGIN_SUCCEEDED,
-            $auditContext,
-        );
 
         return new JsonResponse(['user' => $this->serializeUser($sessionUserData)]);
     }
@@ -120,20 +109,8 @@ readonly class AuthController
     public function logoutAction(EmptyRequest $request): Response
     {
         $userData = $this->sessionService->getUserData();
-        $this->sessionService->destroySession();
-        if ($userData !== null) {
-            $this->auditLogService->record(
-                $userData->id,
-                AuditActionType::LOGOUT,
-                'client=' . ($request->rawRequest->clientAddress ?? 'unknown'),
-            );
-        }
+        $this->sessionService->logout($userData?->id, $request->rawRequest->clientAddress);
         return new JsonResponse(status: HttpStatus::NO_CONTENT);
-    }
-
-    private function buildLoginAuditContext(string $loginName, ?string $clientAddress): string
-    {
-        return 'login_name=' . $loginName . ';client=' . ($clientAddress ?? 'unknown');
     }
 
     /** @return list<string> */
@@ -146,30 +123,22 @@ readonly class AuthController
     }
 
     /** @param list<string> $rateLimitKeys */
-    private function getRetryAfterSeconds(array $rateLimitKeys): ?int
-    {
-        $retryAfter = null;
-        foreach ($rateLimitKeys as $rateLimitKey) {
-            $keyRetryAfter = $this->rateLimitService->getRetryAfterSeconds($rateLimitKey);
-            if ($keyRetryAfter !== null) {
-                $retryAfter = max($retryAfter ?? 0, $keyRetryAfter);
-            }
-        }
-        return $retryAfter;
-    }
-
-    /** @param list<string> $rateLimitKeys */
-    private function recordLoginFailure(array $rateLimitKeys): void
-    {
-        foreach ($rateLimitKeys as $rateLimitKey) {
-            $this->rateLimitService->recordFailure(
-                $rateLimitKey,
-                RATE_LIMIT_LOGIN_MAX_FAILURES,
-                RATE_LIMIT_WINDOW_SECONDS,
-                RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
-                RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
-            );
-        }
+    private function recordLoginFailure(
+        array $rateLimitKeys,
+        ?int $userId,
+        string $loginName,
+        ?string $clientAddress,
+    ): void {
+        $this->rateLimitService->recordLoginFailures(
+            $rateLimitKeys,
+            RATE_LIMIT_LOGIN_MAX_FAILURES,
+            RATE_LIMIT_WINDOW_SECONDS,
+            RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
+            RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+            $userId,
+            $loginName,
+            $clientAddress,
+        );
     }
 
     private function tooManyRequests(int $retryAfterSeconds): Response

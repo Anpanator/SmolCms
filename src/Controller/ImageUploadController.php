@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
@@ -14,7 +13,6 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
@@ -28,7 +26,6 @@ readonly class ImageUploadController
         private ImageUploadService       $imageUploadService,
         private SessionService           $sessionService,
         private RateLimitService         $rateLimitService,
-        private AuditLogService          $auditLogService,
     )
     {
     }
@@ -55,13 +52,10 @@ readonly class ImageUploadController
             RATE_LIMIT_UPLOAD_MAX_ATTEMPTS,
             RATE_LIMIT_WINDOW_SECONDS,
             RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS,
+            $user->id,
+            'upload',
         );
         if ($retryAfter !== null) {
-            $this->auditLogService->record(
-                $user->id,
-                AuditActionType::RATE_LIMITED,
-                'endpoint=upload;retry_after=' . $retryAfter,
-            );
             return new Response(
                 HttpStatus::TOO_MANY_REQUESTS,
                 headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
@@ -113,7 +107,7 @@ readonly class ImageUploadController
         }
 
         foreach ($uploads as $upload) {
-            $this->imageUploadService->upload($upload['content'], $upload['imageType']);
+            $this->imageUploadService->upload($upload['content'], $upload['imageType'], $user->id);
         }
 
         return new JsonResponse(

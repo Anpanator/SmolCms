@@ -7,6 +7,7 @@ use DateTime;
 use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\CaseConverter;
@@ -24,6 +25,7 @@ readonly class UserService extends EntityService
         CaseConverter $caseConverter,
         QueryBuilder $queryBuilder,
         EntityAttributeProcessor $entityAttributeProcessor,
+        private AuditLogService $auditLogService,
         ?UserManagementPolicy $userManagementPolicy = null,
     )
     {
@@ -111,6 +113,7 @@ readonly class UserService extends EntityService
                 throw new UserUpdateForbiddenException('The user is not allowed to update this account or access level.');
             }
 
+            $previousState = $user->getState();
             if ($loginName !== null) {
                 $user->setLoginName($loginName);
             }
@@ -120,19 +123,31 @@ readonly class UserService extends EntityService
                 $user->setState($state);
             }
             $this->update($user);
+            if ($state !== null && $state !== $previousState) {
+                $this->auditLogService->record(
+                    $actorId,
+                    AuditActionType::USER_STATE_CHANGED,
+                    sprintf('target_user_id=%d;state=%s->%s', $id, $previousState, $state),
+                );
+            }
             return $user;
         });
     }
 
-    public function recordSuccessfulLogin(int $id): ?UserEntity
+    public function recordSuccessfulLogin(int $id, ?string $clientAddress = null): ?UserEntity
     {
-        return $this->withinTransaction(function () use ($id): ?UserEntity {
+        return $this->withinTransaction(function () use ($id, $clientAddress): ?UserEntity {
             $user = $this->findOneById($id);
             if ($user === null) {
                 return null;
             }
             $user->setLastLoginDate(new DateTime());
             $this->update($user);
+            $this->auditLogService->record(
+                $id,
+                AuditActionType::LOGIN_SUCCEEDED,
+                'login_name=' . $user->getLoginName() . ';client=' . ($clientAddress ?? 'unknown'),
+            );
             return $user;
         });
     }

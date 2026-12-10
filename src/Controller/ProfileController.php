@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
@@ -15,7 +14,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
-use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
@@ -31,7 +30,7 @@ readonly class ProfileController
         private TagApprovalService $tagApprovalService,
         private ImageQueryService $imageQueryService,
         private UserService $userService,
-        private AuditLogService $auditLogService,
+        private AuditLogQueryService $auditLogQueryService,
         private ApiKeyService $apiKeyService,
         private RateLimitService $rateLimitService,
     )
@@ -64,13 +63,10 @@ readonly class ProfileController
             RATE_LIMIT_API_KEY_MAX_ATTEMPTS,
             RATE_LIMIT_WINDOW_SECONDS,
             RATE_LIMIT_API_KEY_COOLDOWN_SECONDS,
+            $user->id,
+            'api-key',
         );
         if ($retryAfter !== null) {
-            $this->auditLogService->record(
-                $user->id,
-                AuditActionType::RATE_LIMITED,
-                'endpoint=api-key;retry_after=' . $retryAfter,
-            );
             return new Response(
                 HttpStatus::TOO_MANY_REQUESTS,
                 headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
@@ -125,7 +121,7 @@ readonly class ProfileController
                 $viewerIsTarget,
             ),
             'modActions' => $canSeeModActions
-                ? $this->auditLogService->getRecentEntriesForUser($targetId, self::RECENT_UPLOADS_LIMIT)
+                ? $this->auditLogQueryService->getRecentEntriesForUser($targetId, self::RECENT_UPLOADS_LIMIT)
                 : [],
         ]);
     }

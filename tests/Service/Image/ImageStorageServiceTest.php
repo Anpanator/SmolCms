@@ -7,6 +7,7 @@ use RuntimeException;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\StoredImage;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -184,6 +185,33 @@ class ImageStorageServiceTest extends SimpleTestCase
             self::assertSame('original target content', file_get_contents($targetPath));
             self::assertTrue(is_link($symlinkPath));
         }
+    }
+
+    public function testTemporaryBytesAreMovedToTheirFinalContentAddressedPath(): void
+    {
+        $content = 'temporary variant bytes';
+        $checksum = hash('sha256', $content);
+        $relativePath = ImagePathLayout::relativePath($checksum, 'webp');
+        $temporaryPath = $this->testee->storeTemporaryBytes($content, $relativePath, 'testtoken');
+
+        self::assertFileExists($temporaryPath);
+        self::assertStringEndsWith('.tmp-testtoken', $temporaryPath);
+        self::assertStringEqualsFile($temporaryPath, $content);
+
+        $finalPath = $this->testee->moveTemporaryFile($temporaryPath, $relativePath);
+
+        self::assertFileDoesNotExist($temporaryPath);
+        self::assertFileExists($finalPath);
+        self::assertSame(ROOT_DIR . self::TEST_STORAGE_DIR . '/' . $relativePath, $finalPath);
+        self::assertStringEqualsFile($finalPath, $content);
+    }
+
+    public function testStoreTemporaryBytesRejectsInvalidToken(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageIsOrContains('Temporary file token contains invalid characters.');
+
+        $this->testee->storeTemporaryBytes('content', 'ab/file.webp', '../escape');
     }
 
     public function testGetStoragePath_returnsCorrectPath(): void

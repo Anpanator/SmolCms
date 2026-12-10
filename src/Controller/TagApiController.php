@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\TagCategoryCreateRequest;
@@ -17,7 +16,6 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 
@@ -25,7 +23,6 @@ readonly class TagApiController
 {
     public function __construct(
         private TagService $tagService,
-        private AuditLogService $auditLogService,
         private SessionService  $sessionService,
         private UserTagUsageService $userTagUsageService,
     )
@@ -91,17 +88,8 @@ readonly class TagApiController
         if ($this->tagService->getUsageCount($tagName) === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        if (!$this->tagService->deleteTag($tagName)) {
+        if (!$this->tagService->deleteTag($tagName, $this->sessionService->getUserData()?->id)) {
             return new Response(HttpStatus::CONFLICT);
-        }
-
-        $user = $this->sessionService->getUserData();
-        if ($user !== null) {
-            $this->auditLogService->record(
-                $user->id,
-                AuditActionType::TAG_DELETED,
-                "tag=$tagName",
-            );
         }
 
         return new JsonResponse(status: HttpStatus::NO_CONTENT);

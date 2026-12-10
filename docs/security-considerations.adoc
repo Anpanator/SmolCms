@@ -94,10 +94,24 @@ these limitations before deploying it:
 * Duplicate registration returns `409`, which can reveal whether a login name
   exists. The audit log records tag additions, removals, and deletions, image
   uploads and deletions, login successes and failures, logouts, blocked
-  rate-limited requests, and administrative user-state changes. Login failures
-  record the login name and client address, never the password. The
-  unknown-login-name path still performs a dummy bcrypt verification, so it
-  does not short-circuit on timing.
+  rate-limited requests, and administrative user-state changes. The domain
+  service that performs the row change writes the entry in the same database
+  transaction, so a failed or rolled-back row change leaves no audit row.
+  Filesystem cleanup is not transactional: failed-upload cleanup rechecks
+  references and unlinks inside an immediate write transaction, and permanent
+  image deletion removes files only after the row deletion and audit entry
+  commit. Review reject/delete looks up the row, collects its current files,
+  and deletes the row in one immediate transaction, so the collected list
+  cannot miss a worker save. The worker encodes variants outside the lock,
+  re-reads rows while moving them into place and saving their filenames under
+  it, then rechecks and removes originals in a separate immediate transaction.
+  Post-commit deletion cleanup uses the same immediate transaction for its
+  reference recheck and unlink, so it serializes with uploads and the worker;
+  it skips when an outer transaction is still open. Logout deletes the session
+  row and writes its `LOGOUT` entry in one transaction. Login failures record
+  the login name and client address, never the password. The unknown-login-name
+  path still performs a dummy bcrypt verification, so it does not short-circuit
+  on timing.
 * Deployment-specific security settings belong in the optional, git-ignored
   `config.local.php` (loaded before the tracked defaults): for example
   `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`, rate limits,

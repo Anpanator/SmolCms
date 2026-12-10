@@ -16,7 +16,6 @@ use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
@@ -42,9 +41,6 @@ class ImageUploadControllerBudgetTest extends SimpleTestCase
     #[StubAttribute(RateLimitService::class)]
     private RateLimitService|Stub $rateLimitService;
 
-    #[StubAttribute(AuditLogService::class)]
-    private AuditLogService|Stub $auditLogService;
-
     private ImageUploadController $controller;
 
     protected function setUp(): void
@@ -59,7 +55,6 @@ class ImageUploadControllerBudgetTest extends SimpleTestCase
             $this->imageUploadService,
             $this->sessionService,
             $this->rateLimitService,
-            $this->auditLogService,
         );
     }
 

@@ -16,7 +16,7 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
-use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -35,7 +35,7 @@ class TagApiControllerTest extends FunctionalTestCase
     private ImageEntityService $imageEntityService;
 
     #[Autowire]
-    private AuditLogService $auditLogService;
+    private AuditLogQueryService $auditLogService;
 
     #[Autowire]
     private PDO $pdo;

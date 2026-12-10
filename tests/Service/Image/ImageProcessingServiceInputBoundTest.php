@@ -118,6 +118,9 @@ class ImageProcessingServiceInputBoundTest extends SimpleTestCase
             ->method('findProcessableImages')
             ->with(2)
             ->willReturn([]);
+        $this->imageEntityService->expects(self::exactly(2))
+            ->method('runInTransaction')
+            ->willReturnCallback(static fn(callable $operation): mixed => $operation());
         $this->fileSystemAccessService->expects(self::once())
             ->method('listFiles')
             ->with(self::STORAGE_PATH)

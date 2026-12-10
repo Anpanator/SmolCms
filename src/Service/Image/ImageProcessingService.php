@@ -9,6 +9,7 @@ use GdImage;
 use InvalidArgumentException;
 use RuntimeException;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Image\ImageType;
@@ -28,6 +29,24 @@ use Throwable;
  * matching row is complete, the leftover original is warned about and deleted
  * without re-encoding it. Variant files are content-addressed, so a retry overwrites
  * the same paths safely.
+ *
+ * Encoding and temporary-file writes happen outside the database write lock. The
+ * generated variants are moved into their content-addressed paths and the row
+ * filenames committed in one BEGIN IMMEDIATE transaction, the same lock used by
+ * uploads and delete cleanup. Rows are re-read inside that transaction, so a
+ * delete-queue action or delete that happened during encoding is preserved and
+ * the stale worker copy never overwrites it. Original cleanup then runs in a
+ * separate BEGIN IMMEDIATE transaction that rechecks references; if cleanup
+ * fails, the original remains for a later worker pass. The executor's process
+ * lock is always taken before any database write, so the lock order is process
+ * lock -> DB write lock.
+ *
+ * A later move failure triggers best-effort removal of already-moved,
+ * unreferenced variant files. Abrupt termination can still leave temporary or
+ * content-addressed variant files; a retry overwrites the same paths. Cleanup of
+ * moved files and originals is skipped when an outer transaction is open, because
+ * an outer rollback could restore a row without its files; a later non-nested
+ * pass retries the cleanup.
  *
  * When no processable rows remain, one bounded pass cleans up completed and orphaned
  * originals. A failure on one original is logged and left in the upload directory for
@@ -166,36 +185,62 @@ class ImageProcessingService
                 continue;
             }
             $examinedFiles++;
+            $this->cleanupOriginal($fileName, $parsed['checksum'], $parsed['extension']);
+        }
+    }
 
-            $entities = $this->imageEntityService->findByOriginalChecksum(
-                $parsed['checksum'],
-                $parsed['extension'],
-            );
-            if ($entities === []) {
-                $this->loggingService->log(
-                    LogLevel::WARNING,
-                    "Original $fileName has no matching database image; deleting the orphaned original."
-                );
-                $this->deleteOriginalFile($fileName);
-                continue;
-            }
-
-            foreach ($entities as $entity) {
-                if (!$entity->isDeleted() && !$this->isFullyProcessed($entity)) {
-                    // A row created after the scheduler query; the next run processes it.
-                    continue 2;
-                }
-            }
-            if (!$this->areAllFullyProcessed($entities)) {
-                // Queued, unprocessed rows keep their original in case they are restored.
-                continue;
-            }
-
+    /**
+     * Rechecks references and unlinks one original inside the same immediate
+     * transaction used by uploads and delete cleanup. A row that appeared after
+     * the directory scan therefore either commits before the reference check
+     * (and keeps its original) or writes the original again after cleanup.
+     */
+    private function cleanupOriginal(string $fileName, string $checksum, string $extension): void
+    {
+        if ($this->imageEntityService->isInTransaction()) {
+            // An outer transaction has not committed the row changes yet; a later
+            // worker pass retries after it commits, and a rollback stays consistent.
             $this->loggingService->log(
                 LogLevel::WARNING,
-                "Original $fileName is already fully processed; skipping processing and deleting it."
+                "Skipped original cleanup of $fileName because an outer transaction is open."
             );
-            $this->deleteOriginalFile($fileName);
+            return;
+        }
+
+        try {
+            $this->imageEntityService->runInTransaction(function () use ($fileName, $checksum, $extension): void {
+                $entities = $this->imageEntityService->findByOriginalChecksum($checksum, $extension);
+                if ($entities === []) {
+                    $this->loggingService->log(
+                        LogLevel::WARNING,
+                        "Original $fileName has no matching database image; deleting the orphaned original."
+                    );
+                    $this->deleteOriginalFile($fileName);
+                    return;
+                }
+
+                foreach ($entities as $entity) {
+                    if (!$entity->isDeleted() && !$this->isFullyProcessed($entity)) {
+                        // A row created after the scheduler query; the next run processes it.
+                        return;
+                    }
+                }
+                if (!$this->areAllFullyProcessed($entities)) {
+                    // Queued, unprocessed rows keep their original in case they are restored.
+                    return;
+                }
+
+                $this->loggingService->log(
+                    LogLevel::WARNING,
+                    "Original $fileName is already fully processed; skipping processing and deleting it."
+                );
+                $this->deleteOriginalFile($fileName);
+            });
+        } catch (Throwable $throwable) {
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                "Could not clean original $fileName: {$throwable->getMessage()}"
+            );
         }
     }
 
@@ -236,11 +281,7 @@ class ImageProcessingService
     private function processOriginal(array $candidate, int $remainingBatchSize): int
     {
         if ($candidate['entities'] === []) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Original {$candidate['fileName']} has no matching database image; deleting the orphaned original."
-            );
-            $this->deleteOriginalFile($candidate['fileName']);
+            $this->cleanupOriginal($candidate['fileName'], $candidate['checksum'], $candidate['extension']);
             return 0;
         }
 
@@ -252,11 +293,7 @@ class ImageProcessingService
         ));
 
         if ($partialEntities === []) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Original {$candidate['fileName']} is already fully processed; skipping processing and deleting it."
-            );
-            $this->deleteOriginalFile($candidate['fileName']);
+            $this->cleanupOriginal($candidate['fileName'], $candidate['checksum'], $candidate['extension']);
             return 0;
         }
 
@@ -282,43 +319,241 @@ class ImageProcessingService
 
         $originalPath = $this->originalStoragePath . '/' . $candidate['fileName'];
         $originalContent = $this->fileSystemAccessService->readFile($originalPath);
-        $variants = $this->createVariants($originalContent, $entitiesToProcess[0]);
+        $variants = $this->generateVariants($originalContent, $entitiesToProcess[0]);
+        try {
+            return $this->persistVariants(
+                $entitiesToProcess,
+                $variants,
+                $candidate['fileName'],
+                $candidate['checksum'],
+                $candidate['extension'],
+            );
+        } finally {
+            $this->deleteTemporaryPaths([
+                $variants['thumbTemporaryPath'],
+                $variants['sampleTemporaryPath'],
+                $variants['downloadTemporaryPath'],
+            ]);
+        }
+    }
+
+    /**
+     * Moves generated variants into place and records their filenames in one
+     * immediate transaction. The row/variant changes commit before the original is
+     * touched. Rows are re-read inside the transaction so a concurrent delete or
+     * delete-queue action made during encoding is not overwritten by stale data.
+     *
+     * @param list<ImageEntity> $entities
+     * @param array{
+     *     thumbFilename: string,
+     *     sampleFilename: string,
+     *     downloadFilename: string,
+     *     thumbRelativePath: string,
+     *     sampleRelativePath: string,
+     *     downloadRelativePath: string,
+     *     thumbTemporaryPath: string,
+     *     sampleTemporaryPath: string,
+     *     downloadTemporaryPath: string,
+     *     width: int,
+     *     height: int,
+     *     format: string,
+     *     fileSize: int
+     * } $variants
+     */
+    private function persistVariants(
+        array $entities,
+        array $variants,
+        string $fileName,
+        string $checksum,
+        string $extension,
+    ): int {
         $processed = 0;
-        $saveFailed = false;
-        foreach ($entitiesToProcess as $entity) {
-            try {
-                $entity->setThumbFilename($variants['thumbFilename']);
-                $entity->setSampleFilename($variants['sampleFilename']);
-                $entity->setDownloadFilename($variants['downloadFilename']);
-                $entity->setWidth($variants['width']);
-                $entity->setHeight($variants['height']);
-                $entity->setFormat($variants['format']);
-                $entity->setFileSize($variants['fileSize']);
-                if ($entity->getStatus() === ImageStatus::PENDING) {
-                    $entity->setStatus($this->resolvePostProcessingStatus($entity));
+        /** @var list<array{variant: ImageFileVariant, filename: string, path: string}> $movedVariants */
+        $movedVariants = [];
+
+        try {
+            $this->imageEntityService->runInTransaction(function () use (
+                $entities,
+                $variants,
+                &$processed,
+                &$movedVariants,
+            ): void {
+                $entitiesToSave = [];
+                foreach ($entities as $staleEntity) {
+                    $entityId = $staleEntity->getId();
+                    if ($entityId === null) {
+                        continue;
+                    }
+                    $currentEntity = $this->imageEntityService->findOneById($entityId);
+                    if ($currentEntity === null || $currentEntity->isDeleted()) {
+                        // Deleted or queued for deletion while the variants were encoded.
+                        continue;
+                    }
+                    $entitiesToSave[] = $currentEntity;
                 }
-                $this->imageEntityService->saveOrUpdate($entity);
-                $processed++;
-            } catch (Throwable $t) {
-                $saveFailed = true;
-                $this->loggingService->log(
-                    LogLevel::ERROR,
-                    "Failed to process image {$entity->getId()}: {$t->getMessage()}"
-                );
-            }
-        }
-        if ($saveFailed) {
-            return $processed;
+                if ($entitiesToSave === []) {
+                    return;
+                }
+
+                $movedVariants[] = [
+                    'variant' => ImageFileVariant::THUMB,
+                    'filename' => $variants['thumbFilename'],
+                    'path' => $this->thumbStorage->moveTemporaryFile(
+                        $variants['thumbTemporaryPath'],
+                        $variants['thumbRelativePath'],
+                    ),
+                ];
+                $movedVariants[] = [
+                    'variant' => ImageFileVariant::SAMPLE,
+                    'filename' => $variants['sampleFilename'],
+                    'path' => $this->sampleStorage->moveTemporaryFile(
+                        $variants['sampleTemporaryPath'],
+                        $variants['sampleRelativePath'],
+                    ),
+                ];
+                $movedVariants[] = [
+                    'variant' => ImageFileVariant::DOWNLOAD,
+                    'filename' => $variants['downloadFilename'],
+                    'path' => $this->downloadStorage->moveTemporaryFile(
+                        $variants['downloadTemporaryPath'],
+                        $variants['downloadRelativePath'],
+                    ),
+                ];
+
+                foreach ($entitiesToSave as $entity) {
+                    $this->applyVariantMetadata($entity, $variants);
+                    $this->imageEntityService->saveOrUpdate($entity);
+                    $processed++;
+                }
+            });
+        } catch (Throwable $throwable) {
+            $this->deleteUnreferencedMovedVariants($movedVariants);
+            throw $throwable;
         }
 
-        foreach ($entities as $entity) {
-            if (!$this->isFullyProcessed($entity)) {
-                return $processed;
-            }
-        }
-
-        $this->deleteOriginalFile($candidate['fileName']);
+        $this->cleanupProcessedOriginal($fileName, $checksum, $extension);
         return $processed;
+    }
+
+    /**
+     * @param array{
+     *     thumbFilename: string,
+     *     sampleFilename: string,
+     *     downloadFilename: string,
+     *     width: int,
+     *     height: int,
+     *     format: string,
+     *     fileSize: int
+     * } $variants
+     */
+    private function applyVariantMetadata(ImageEntity $entity, array $variants): void
+    {
+        $entity->setThumbFilename($variants['thumbFilename']);
+        $entity->setSampleFilename($variants['sampleFilename']);
+        $entity->setDownloadFilename($variants['downloadFilename']);
+        $entity->setWidth($variants['width']);
+        $entity->setHeight($variants['height']);
+        $entity->setFormat($variants['format']);
+        $entity->setFileSize($variants['fileSize']);
+        if ($entity->getStatus() === ImageStatus::PENDING) {
+            $entity->setStatus($this->resolvePostProcessingStatus($entity));
+        }
+    }
+
+    /**
+     * Deletes the original after the variant rows have committed. The reference
+     * recheck and unlink run in a separate BEGIN IMMEDIATE transaction, so a row
+     * that appeared after the worker transaction keeps its original. Unlink
+     * failures are logged by deleteOriginalFile(); transaction failures are logged
+     * here and leave the original for the next worker pass.
+     */
+    private function cleanupProcessedOriginal(string $fileName, string $checksum, string $extension): void
+    {
+        if ($this->imageEntityService->isInTransaction()) {
+            // The row/variant changes are not yet committed in the outer transaction;
+            // a later pass cleans the original after that transaction commits.
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                "Skipped post-processing original cleanup of $fileName because an outer transaction is open."
+            );
+            return;
+        }
+
+        try {
+            $this->imageEntityService->runInTransaction(function () use ($fileName, $checksum, $extension): void {
+                $currentEntities = $this->imageEntityService->findByOriginalChecksum($checksum, $extension);
+                if ($currentEntities !== [] && !$this->areAllFullyProcessed($currentEntities)) {
+                    // A queued, unprocessed row can still be restored; keep the original.
+                    return;
+                }
+                $this->deleteOriginalFile($fileName);
+            });
+        } catch (Throwable $throwable) {
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                "Could not clean original $fileName after processing: {$throwable->getMessage()}"
+            );
+        }
+    }
+
+    /**
+     * Best-effort removal of final variant files moved before a later move, row
+     * save, or commit failed. Content-addressed files may already be referenced by
+     * another row, so each candidate is rechecked under the write lock.
+     *
+     * @param list<array{variant: ImageFileVariant, filename: string, path: string}> $movedVariants
+     */
+    private function deleteUnreferencedMovedVariants(array $movedVariants): void
+    {
+        if ($movedVariants === []) {
+            return;
+        }
+        if ($this->imageEntityService->isInTransaction()) {
+            // An outer transaction may still roll back a row that references these files.
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                'Skipped cleanup of moved image variants because an outer transaction is open.'
+            );
+            return;
+        }
+
+        try {
+            $this->imageEntityService->runInTransaction(function () use ($movedVariants): void {
+                foreach ($movedVariants as $moved) {
+                    if ($this->hasVariantFilenameReference($moved['variant'], $moved['filename'])) {
+                        continue;
+                    }
+                    try {
+                        if (!$this->fileSystemAccessService->fileExists($moved['path'])) {
+                            continue;
+                        }
+                        $this->fileSystemAccessService->deleteFile($moved['path']);
+                    } catch (Throwable $throwable) {
+                        $this->loggingService->log(
+                            LogLevel::WARNING,
+                            "Could not delete moved image variant {$moved['path']}: {$throwable->getMessage()}"
+                        );
+                    }
+                }
+            });
+        } catch (Throwable $throwable) {
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                'Could not clean up moved image variants: ' . $throwable->getMessage()
+            );
+        }
+    }
+
+    private function hasVariantFilenameReference(ImageFileVariant $variant, string $filename): bool
+    {
+        return match ($variant) {
+            ImageFileVariant::THUMB => $this->imageEntityService->hasThumbFilenameReference($filename),
+            ImageFileVariant::SAMPLE => $this->imageEntityService->hasSampleFilenameReference($filename),
+            ImageFileVariant::DOWNLOAD => $this->imageEntityService->hasDownloadFilenameReference($filename),
+            ImageFileVariant::ORIGINAL => throw new InvalidArgumentException(
+                'Original files are referenced by checksum, not by variant filename.'
+            ),
+        };
     }
 
     /**
@@ -383,20 +618,26 @@ class ImageProcessingService
     }
 
     /**
-     * Rebuilds and stores every variant from source pixels. Existing content-addressed
-     * files are overwritten, which makes recovery from a partial row deterministic.
+     * Encodes every variant and writes temporary files. This is the expensive
+     * part and deliberately runs outside the database write lock.
      *
      * @return array{
      *     thumbFilename: string,
      *     sampleFilename: string,
      *     downloadFilename: string,
+     *     thumbRelativePath: string,
+     *     sampleRelativePath: string,
+     *     downloadRelativePath: string,
+     *     thumbTemporaryPath: string,
+     *     sampleTemporaryPath: string,
+     *     downloadTemporaryPath: string,
      *     width: int,
      *     height: int,
      *     format: string,
      *     fileSize: int
      * }
      */
-    private function createVariants(string $originalContent, ImageEntity $entity): array
+    private function generateVariants(string $originalContent, ImageEntity $entity): array
     {
         $image = $this->decodeOriginal($originalContent, $entity);
         $originalType = ImageType::from($entity->getOriginalExtension());
@@ -415,18 +656,80 @@ class ImageProcessingService
         $downloadChecksum = hash('sha256', $downloadContent);
         $downloadExtension = $downloadType->getFileExtension();
 
-        $thumbFilename = $this->storeVariant($this->thumbStorage, $thumbContent, ImageType::AVIF);
-        $sampleFilename = $this->storeVariant($this->sampleStorage, $sampleContent, ImageType::WEBP);
-        $this->downloadStorage->storeBytes($downloadContent, ImagePathLayout::relativePath($downloadChecksum, $downloadExtension));
+        $thumbFilename = ImagePathLayout::fileName(
+            hash('sha256', $thumbContent),
+            ImageType::AVIF->getFileExtension(),
+        );
+        $sampleFilename = ImagePathLayout::fileName(
+            hash('sha256', $sampleContent),
+            ImageType::WEBP->getFileExtension(),
+        );
+        $downloadFilename = ImagePathLayout::fileName($downloadChecksum, $downloadExtension);
+
+        $thumbRelativePath = ImagePathLayout::relativePathForFileName($thumbFilename);
+        $sampleRelativePath = ImagePathLayout::relativePathForFileName($sampleFilename);
+        $downloadRelativePath = ImagePathLayout::relativePathForFileName($downloadFilename);
+        $token = bin2hex(random_bytes(8));
+        $temporaryPaths = [];
+
+        try {
+            $thumbTemporaryPath = $this->thumbStorage->storeTemporaryBytes(
+                $thumbContent,
+                $thumbRelativePath,
+                $token,
+            );
+            $temporaryPaths[] = $thumbTemporaryPath;
+
+            $sampleTemporaryPath = $this->sampleStorage->storeTemporaryBytes(
+                $sampleContent,
+                $sampleRelativePath,
+                $token,
+            );
+            $temporaryPaths[] = $sampleTemporaryPath;
+
+            $downloadTemporaryPath = $this->downloadStorage->storeTemporaryBytes(
+                $downloadContent,
+                $downloadRelativePath,
+                $token,
+            );
+            $temporaryPaths[] = $downloadTemporaryPath;
+        } catch (Throwable $throwable) {
+            $this->deleteTemporaryPaths($temporaryPaths);
+            throw $throwable;
+        }
+
         return [
             'thumbFilename' => $thumbFilename,
             'sampleFilename' => $sampleFilename,
-            'downloadFilename' => ImagePathLayout::fileName($downloadChecksum, $downloadExtension),
+            'downloadFilename' => $downloadFilename,
+            'thumbRelativePath' => $thumbRelativePath,
+            'sampleRelativePath' => $sampleRelativePath,
+            'downloadRelativePath' => $downloadRelativePath,
+            'thumbTemporaryPath' => $thumbTemporaryPath,
+            'sampleTemporaryPath' => $sampleTemporaryPath,
+            'downloadTemporaryPath' => $downloadTemporaryPath,
             'width' => imagesx($downloadImage),
             'height' => imagesy($downloadImage),
             'format' => $downloadExtension,
             'fileSize' => strlen($downloadContent),
         ];
+    }
+
+    /** @param list<string> $paths */
+    private function deleteTemporaryPaths(array $paths): void
+    {
+        foreach ($paths as $path) {
+            try {
+                if ($this->fileSystemAccessService->fileExists($path)) {
+                    $this->fileSystemAccessService->deleteFile($path);
+                }
+            } catch (Throwable $throwable) {
+                $this->loggingService->log(
+                    LogLevel::WARNING,
+                    "Could not delete temporary image file $path: {$throwable->getMessage()}"
+                );
+            }
+        }
     }
 
     private function decodeOriginal(string $content, ImageEntity $entity): GdImage
@@ -501,18 +804,6 @@ class ImageProcessingService
         return $uploader->getAccessLevel()->value >= AccessLevel::WIZARD->value
             ? ImageStatus::ACCEPTED
             : ImageStatus::PENDING_REVIEW;
-    }
-
-    /**
-     * Writes pre-encoded variant bytes below the storage's base directory, named after
-     * the SHA-256 checksum of the content itself (see ImagePathLayout), and returns the
-     * stored file name.
-     */
-    private function storeVariant(ImageStorageService $storage, string $content, ImageType $imageType): string
-    {
-        $checksum = hash('sha256', $content);
-        $storage->storeBytes($content, ImagePathLayout::relativePath($checksum, $imageType->getFileExtension()));
-        return ImagePathLayout::fileName($checksum, $imageType->getFileExtension());
     }
 
     private function encode(GdImage $image, ImageType $imageType, int $quality): string

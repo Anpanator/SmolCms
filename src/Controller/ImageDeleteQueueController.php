@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\IdRequest;
@@ -12,7 +11,6 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\Image\ImageReviewService;
 
 /**
@@ -23,7 +21,6 @@ readonly class ImageDeleteQueueController
 {
     public function __construct(
         private ImageReviewService $imageReviewService,
-        private AuditLogService    $auditLogService,
         private SessionService     $sessionService,
     )
     {
@@ -40,8 +37,10 @@ readonly class ImageDeleteQueueController
     {
         return $this->processAction(
             (int)$request->id,
-            $this->imageReviewService->restore(...),
-            AuditActionType::IMAGE_RESTORED,
+            fn(int $id): bool => $this->imageReviewService->restore(
+                $id,
+                $this->sessionService->getUserData()?->id,
+            ),
         );
     }
 
@@ -50,36 +49,27 @@ readonly class ImageDeleteQueueController
     {
         return $this->processAction(
             (int)$request->id,
-            $this->imageReviewService->deleteQueued(...),
-            AuditActionType::IMAGE_DELETED,
+            fn(int $id): bool => $this->imageReviewService->deleteQueued(
+                $id,
+                $this->sessionService->getUserData()?->id,
+            ),
         );
     }
 
     #[Authenticated(AccessLevel::MOD)]
     public function deleteAllAction(EmptyRequest $request): Response
     {
-        $deletedIds = $this->imageReviewService->deleteAllQueued();
-        $user = $this->sessionService->getUserData();
-        if ($user !== null && $deletedIds !== []) {
-            $this->auditLogService->recordMany(
-                $user->id,
-                AuditActionType::IMAGE_DELETED,
-                array_map(static fn(int $id): string => "image_id=$id", $deletedIds),
-            );
-        }
+        $deletedIds = $this->imageReviewService->deleteAllQueued(
+            $this->sessionService->getUserData()?->id,
+        );
 
         return new JsonResponse(['deletedCount' => count($deletedIds)]);
     }
 
-    private function processAction(int $id, callable $action, AuditActionType $auditActionType): Response
+    private function processAction(int $id, callable $action): Response
     {
         if (!$action($id)) {
             return new Response(HttpStatus::NOT_FOUND);
-        }
-
-        $user = $this->sessionService->getUserData();
-        if ($user !== null) {
-            $this->auditLogService->record($user->id, $auditActionType, "image_id=$id");
         }
 
         return new JsonResponse(status: HttpStatus::NO_CONTENT);

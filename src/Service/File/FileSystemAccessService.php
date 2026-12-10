@@ -126,6 +126,39 @@ readonly class FileSystemAccessService
         }
     }
 
+    /**
+     * Moves a regular file between allowed paths, replacing an existing regular
+     * destination file. Both paths are checked against the same directory
+     * allowlist, and symbolic links are rejected on either side.
+     */
+    public function moveFile(string $source, string $destination): void
+    {
+        $resolvedSource = realpath($source);
+        if ($resolvedSource === false || !is_file($resolvedSource)) {
+            throw new FileAccessException("File at path '$source' does not exist.");
+        }
+        if (is_link($source)) {
+            throw new FileAccessException("Refusing to move through symlink at path '$source'.");
+        }
+        $this->isPathAllowed($resolvedSource) ?: $this->throwNotAllowed($source);
+
+        $resolvedDir = realpath(dirname($destination));
+        if ($resolvedDir === false) {
+            throw new FileAccessException("Could not resolve directory for path '$destination'.");
+        }
+        $this->isPathAllowed($resolvedDir) ?: $this->throwNotAllowed($destination);
+        if (is_link($destination)) {
+            throw new FileAccessException("Refusing to replace symlink at path '$destination'.");
+        }
+        $filename = basename($destination);
+        if ($filename === '' || $filename === '.' || $filename === '..') {
+            throw new FileAccessException("Invalid destination path '$destination'.");
+        }
+        if (!rename($resolvedSource, $resolvedDir . DIRECTORY_SEPARATOR . $filename)) {
+            throw new FileAccessException("Could not move file from '$source' to '$destination'.");
+        }
+    }
+
     public function deleteFile(string $path): void
     {
         $resolvedPath = realpath($path);

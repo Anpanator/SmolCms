@@ -5,7 +5,6 @@ namespace SmolCms\Controller;
 
 use DateTime;
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\UserState;
@@ -14,7 +13,6 @@ use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\PasswordService;
-use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 
@@ -24,7 +22,6 @@ readonly class RegisterController
         private UserService      $userService,
         private PasswordService  $passwordService,
         private RateLimitService $rateLimitService,
-        private AuditLogService  $auditLogService,
     )
     {
     }
@@ -37,13 +34,11 @@ readonly class RegisterController
             RATE_LIMIT_REGISTER_MAX_ATTEMPTS,
             RATE_LIMIT_REGISTER_WINDOW_SECONDS,
             RATE_LIMIT_REGISTER_COOLDOWN_SECONDS,
+            null,
+            'register',
+            $clientAddress,
         );
         if ($retryAfter !== null) {
-            $this->auditLogService->record(
-                null,
-                AuditActionType::RATE_LIMITED,
-                'endpoint=register;client=' . $clientAddress . ';retry_after=' . $retryAfter,
-            );
             return new Response(
                 HttpStatus::TOO_MANY_REQUESTS,
                 headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],

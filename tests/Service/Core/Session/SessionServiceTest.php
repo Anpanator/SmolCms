@@ -4,13 +4,20 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Session;
 
+use PHPUnit\Framework\MockObject\Stub;
 use ReflectionClass;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\AuditLogService;
+use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class SessionServiceTest extends SimpleTestCase
 {
+    #[StubAttribute(AuditLogService::class)]
+    private AuditLogService|Stub $auditLogService;
+
     private SessionService $sessionService;
 
     /** @var array<string, mixed> */
@@ -233,6 +240,29 @@ class SessionServiceTest extends SimpleTestCase
         $this->sessionService->destroySession();
 
         self::assertArrayNotHasKey($this->getCsrfTokenKey(), $_SESSION);
+    }
+
+    public function testLogoutRecordsAuditForDirectServiceCall(): void
+    {
+        $recorded = [];
+        $this->auditLogService
+            ->method('record')
+            ->willReturnCallback(static function (
+                ?int $userId,
+                AuditActionType $actionType,
+                string $context,
+            ) use (&$recorded): void {
+                $recorded[] = [$userId, $actionType, $context];
+            });
+        $this->sessionService = new SessionService(auditLogService: $this->auditLogService);
+        $this->sessionService->startSession();
+        $this->sessionService->setUserData(new SessionUserData(42, 'Logout User'));
+
+        $this->sessionService->logout(42, '203.0.113.9');
+
+        self::assertSame([[42, AuditActionType::LOGOUT, 'client=203.0.113.9']], $recorded);
+        self::assertSame(PHP_SESSION_NONE, session_status());
+        self::assertNull($this->sessionService->getUserData());
     }
 
     public function testRegenerateId_StartsSessionWhenNoneIsActive(): void

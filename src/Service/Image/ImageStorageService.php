@@ -77,9 +77,46 @@ readonly class ImageStorageService
         return $fullPath;
     }
 
+    /**
+     * Writes a temporary variant next to its content-addressed destination.
+     * The caller moves it into place only inside the database write
+     * transaction that records the filename.
+     */
+    public function storeTemporaryBytes(string $content, string $relativePath, string $token): string
+    {
+        if (preg_match('/\A[a-zA-Z0-9]{1,32}\z/', $token) !== 1) {
+            throw new RuntimeException('Temporary file token contains invalid characters.');
+        }
+        $fullPath = $this->storagePath . '/' . $relativePath . '.tmp-' . $token;
+        $this->fileSystemAccessService->ensureDirectory(dirname($fullPath));
+        $this->fileSystemAccessService->writeFile($fullPath, $content);
+        return $fullPath;
+    }
+
+    /** Moves a previously written temporary variant to its final relative path. */
+    public function moveTemporaryFile(string $temporaryPath, string $relativePath): string
+    {
+        $fullPath = $this->storagePath . '/' . $relativePath;
+        $this->fileSystemAccessService->ensureDirectory(dirname($fullPath));
+        $this->fileSystemAccessService->moveFile($temporaryPath, $fullPath);
+        return $fullPath;
+    }
+
     public function getStoragePath(): string
     {
         return $this->storagePath;
+    }
+
+    /** Removes a stored original after a failed upload transaction. */
+    public function deleteOriginal(string $checksum, ImageType $imageType): void
+    {
+        $path = $this->storagePath . '/' . ImagePathLayout::originalRelativePath(
+            $checksum,
+            $imageType->getFileExtension(),
+        );
+        if ($this->fileSystemAccessService->fileExists($path)) {
+            $this->fileSystemAccessService->deleteFile($path);
+        }
     }
 
     private function encode(GdImage $image, ImageType $imageType): string

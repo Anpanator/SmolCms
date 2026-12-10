@@ -8,13 +8,37 @@ tags/categories and image-tag links, per-user quick-tag usage
 authentication updates and a nullable `expires_at` reserved for a future expiry
 policy (SMC-16); key generation does not set an expiry yet, so keys currently do
 not expire, though authentication already rejects an expired key. Images carry
-a nullable `deleted_at` marker while they are waiting in the delete queue; the
-row and its
-files stay intact until a moderator deletes the image permanently. The audit log
-records tag additions, removals, and deletions, image uploads, deletions,
-delete-queue entries, and restores from the delete queue, plus login successes
-and failures, logouts, blocked rate-limited requests, and administrative
-user-state changes.
+a nullable `deleted_at` marker while they are waiting in the delete queue. A
+queued image keeps its row and generated variant files so it can be restored;
+the processing worker may already have removed the original bytes. Permanent
+deletion commits the row deletion and audit entry first, then rechecks
+references and removes unreferenced files in a separate immediate transaction.
+Review reject/delete looks up the row, collects its current files, and deletes
+the row in one immediate transaction, so a worker cannot add a file between
+collection and deletion.
+That cleanup takes the same SQLite write lock as uploads and the image worker,
+so a concurrent writer either commits before the recheck and keeps the file, or
+writes it again after cleanup; file deletion itself remains best-effort.
+Cleanup skips with a warning when an outer transaction is still open, because
+unlinking before that transaction commits would make a rollback restore rows
+without their files. The audit log records tag additions, removals, and
+deletions, image uploads, deletions, delete-queue entries, and restores from the
+delete queue, plus login successes and failures, logouts, blocked rate-limited
+requests, and administrative user-state changes. Domain services write these
+entries in the same database transaction as the audited row change, using the
+actor id supplied by the caller, so a rolled-back row change never leaves an
+audit entry behind. Filesystem effects are not part of the SQLite transaction:
+failed-upload cleanup rechecks references and unlinks inside an immediate
+transaction. The worker encodes variants outside the lock, re-reads rows while
+moving the variants into place and recording their filenames in one immediate
+transaction, then removes originals in a separate immediate transaction after
+that commit; a row deleted or queued during encoding is preserved instead of
+being overwritten by the stale worker copy. An abrupt worker termination can
+leave temporary or already-moved variant files, which a retry overwrites.
+Image files are unlinked only after the deleting transaction has
+committed. Logout removes the session
+row and writes `LOGOUT` in one transaction before clearing the client cookie and
+PHP session state.
 `user_tag_usage` increments counts and updates recency for newly attached tags;
 removals decrement counts to a zero floor without changing the last-use time.
 "Your recent" quick tags are the user's most recently applied tags that are

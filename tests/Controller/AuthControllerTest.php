@@ -15,8 +15,9 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
+use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -30,13 +31,16 @@ class AuthControllerTest extends FunctionalTestCase
     private SessionService $sessionService;
 
     #[Autowire]
-    private AuditLogService $auditLogService;
+    private AuditLogQueryService $auditLogService;
 
     #[Autowire]
     private RateLimitService $rateLimitService;
 
     #[Autowire]
     private PDO $pdo;
+
+    #[Autowire]
+    private SessionEntityService $sessionEntityService;
 
     protected function setUp(): void
     {
@@ -634,6 +638,42 @@ class AuthControllerTest extends FunctionalTestCase
             ));
             self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
         }
+    }
+
+    public function testLogoutAction_RollsBackSessionDeleteAndAuditWhenAuditWriteFails(): void
+    {
+        $loginName = 'audit-logout-rollback-' . bin2hex(random_bytes(4));
+        $this->loginUser($loginName, 'Logout Rollback User');
+        $userId = $this->sessionService->getUserData()?->id;
+        $sessionId = session_id();
+        self::assertNotNull($userId);
+        self::assertNotSame('', $sessionId);
+        $this->sessionEntityService->upsert($sessionId, 'logout-rollback-session', new DateTime());
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
+
+        try {
+            $response = $this->simulateRequest(new Request(
+                url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+                method: HttpMethod::POST,
+                clientAddress: '203.0.113.41',
+            ));
+            self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertNotNull(
+            $this->sessionEntityService->findOneBySessionId($sessionId),
+            'A failed logout must leave the server-side session row intact.',
+        );
+        self::assertSame($userId, $this->sessionService->getUserData()?->id);
+        self::assertSame([], array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser($userId, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGOUT->value,
+        )));
     }
 
     public function testLogoutAction_ReturnsNoContentAndDestroysSession(): void

@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -38,6 +39,9 @@ class ImageReviewServiceBatchTest extends SimpleTestCase
     #[StubAttribute(FileSystemAccessService::class)]
     private FileSystemAccessService|Stub $fileSystemAccessService;
 
+    #[StubAttribute(AuditLogService::class)]
+    private AuditLogService|Stub $auditLogService;
+
     private ImageReviewService $imageReviewService;
 
     protected function setUp(): void
@@ -49,6 +53,7 @@ class ImageReviewServiceBatchTest extends SimpleTestCase
             $this->userService,
             $this->loggingService,
             $this->fileSystemAccessService,
+            $this->auditLogService,
         );
     }
 

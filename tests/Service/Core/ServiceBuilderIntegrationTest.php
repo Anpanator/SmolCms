@@ -11,6 +11,8 @@ use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\AuditLogService;
+use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -62,6 +64,13 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
 
         $sessionService = $serviceConfiguration->getServiceByIdentifier(SessionService::class);
         self::assertNotNull($sessionService);
-        self::assertSame(['cookieSecure' => SESSION_COOKIE_SECURE], $sessionService->getParameters());
+        self::assertSame(
+            [
+                'cookieSecure' => SESSION_COOKIE_SECURE,
+                'auditLogService' => AuditLogService::class,
+                'sessionEntityService' => SessionEntityService::class,
+            ],
+            $sessionService->getParameters(),
+        );
     }
 }

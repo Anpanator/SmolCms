@@ -7,9 +7,15 @@ namespace SmolCms\Test\Service\Tag;
 use DateTime;
 use InvalidArgumentException;
 use PDO;
+use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -25,6 +31,12 @@ class TagServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private PDO $pdo;
+
+    #[Autowire]
+    private UserService $userService;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     public function testAddTagsToImageDoesNotCreateUnknownTagsAndReportsNewAssociations(): void
     {
@@ -93,6 +105,79 @@ class TagServiceTest extends FunctionalTestCase
         self::assertSame(10, $this->tagService->countTagsForImage($image->getId()));
         self::assertNotContains('tagme', $this->tagService->getTagsForImage($image->getId()));
         self::assertFalse($this->tagService->removeTagFromImage($image->getId(), 'tagme'));
+    }
+
+    public function testTagChangesRecordAuditForDirectServiceCalls(): void
+    {
+        $actor = $this->createUser('tag-audit-actor-' . bin2hex(random_bytes(4)), 'Tag Audit Actor');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+        );
+        $tagName = 'tag-audit-' . bin2hex(random_bytes(4));
+        $this->tagService->createTag($tagName);
+
+        $this->tagService->addTagsToImageWithChanges($image->getId(), [$tagName], $actor->getId());
+        $added = $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_ADDED);
+        self::assertCount(1, $added);
+        self::assertSame("image_id={$image->getId()};tag=$tagName", $added[0]['context']);
+
+        self::assertTrue($this->tagService->removeTagFromImage($image->getId(), $tagName, $actor->getId()));
+        $removed = $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_REMOVED);
+        self::assertCount(1, $removed);
+        self::assertSame("image_id={$image->getId()};tag=$tagName", $removed[0]['context']);
+
+        self::assertTrue($this->tagService->deleteTag($tagName, $actor->getId()));
+        $deleted = $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_DELETED);
+        self::assertCount(1, $deleted);
+        self::assertSame("tag=$tagName", $deleted[0]['context']);
+    }
+
+    public function testAddTagsRollsBackWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUser('tag-add-rollback-' . bin2hex(random_bytes(4)), 'Tag Add Rollback');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+        );
+        $tagName = 'tag-add-rollback-' . bin2hex(random_bytes(4));
+        $this->tagService->createTag($tagName);
+        $this->failAuditWrites();
+
+        try {
+            $this->tagService->addTagsToImageWithChanges($image->getId(), [$tagName], $actor->getId());
+            self::fail('Tagging must fail when the audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the tagging transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertSame([], $this->tagService->getTagsForImage($image->getId()));
+        self::assertSame(0, $this->tagService->getUsageCount($tagName));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_ADDED));
+    }
+
+    public function testDeleteTagRollsBackWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUser('tag-delete-rollback-' . bin2hex(random_bytes(4)), 'Tag Delete Rollback');
+        $tagName = 'tag-delete-rollback-' . bin2hex(random_bytes(4));
+        $this->tagService->createTag($tagName);
+        $this->failAuditWrites();
+
+        try {
+            $this->tagService->deleteTag($tagName, $actor->getId());
+            self::fail('Deleting a tag must fail when the audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the delete transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertNotNull($this->tagService->getUsageCount($tagName));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_DELETED));
     }
 
     public function testNormalizeName_collapsesWhitespaceAndRejectsInvalidNames(): void
@@ -421,5 +506,38 @@ class TagServiceTest extends FunctionalTestCase
         self::assertCount(25, $firstPage['tags']);
         self::assertSame(2, $secondPage['page']);
         self::assertCount(1, $secondPage['tags']);
+    }
+
+    /** @return list<array{id: int, actionType: int, context: string, time: string}> */
+    private function auditEntriesFor(int $userId, AuditActionType $actionType): array
+    {
+        return array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
+            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
+        ));
+    }
+
+    private function failAuditWrites(): void
+    {
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
+    }
+
+    private function createUser(string $loginName, string $displayName): UserEntity
+    {
+        $user = new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: 'hashed-password',
+            displayName: $displayName,
+            state: 'active',
+            registerDate: new DateTime('2026-10-20 12:00:00'),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($user);
+        return $user;
     }
 }
