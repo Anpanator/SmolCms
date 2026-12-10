@@ -119,7 +119,7 @@ function dragCardToColumn(card, column) {
     return dataTransfer;
 }
 
-async function mountBoard(handler, query = {project: '1'}) {
+async function mountBoard(handler, query = {project: '1'}, options = {}) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
     const navigateCalls = [];
@@ -127,6 +127,7 @@ async function mountBoard(handler, query = {project: '1'}) {
         session: {getUser: () => testUser()},
         navigate: (path) => navigateCalls.push(path),
         query: new URLSearchParams(query),
+        ...options,
     });
     document.getElementById('test-fixture').append(view);
     await settle();
@@ -139,6 +140,37 @@ async function mountBoard(handler, query = {project: '1'}) {
             restore();
         },
     };
+}
+
+function manualIntervals() {
+    const entries = new Map();
+    let nextId = 1;
+    return {
+        entries,
+        setIntervalFn(callback, delay) {
+            const id = nextId++;
+            entries.set(id, {callback, delay});
+            return id;
+        },
+        clearIntervalFn(id) {
+            entries.delete(id);
+        },
+        tick() {
+            for (const {callback} of [...entries.values()]) {
+                callback();
+            }
+        },
+    };
+}
+
+function toggleAutoRefresh(view, enabled) {
+    const toggle = view.querySelector('.projects-sidebar-auto-refresh-toggle');
+    if (toggle === null) {
+        throw new Error('auto-refresh toggle not found');
+    }
+    toggle.checked = enabled;
+    toggle.dispatchEvent(new Event('change', {bubbles: true}));
+    return toggle;
 }
 
 export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
@@ -203,6 +235,188 @@ export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
             view.querySelector('.project-board-project-name'),
             null,
             'the board content should not render the project name',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testAutoRefreshReloadsTheBoardEveryTenSeconds() {
+    const intervals = manualIntervals();
+    let boardLoads = 0;
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            boardLoads++;
+            const body = boardResponse();
+            body.columns[0].tasks[0].title = boardLoads === 1
+                ? 'Refine the board'
+                : 'Refine the board (updated)';
+            return {status: 200, body};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        setIntervalFn: intervals.setIntervalFn,
+        clearIntervalFn: intervals.clearIntervalFn,
+    });
+    try {
+        const toggle = view.querySelector('.projects-sidebar-auto-refresh-toggle');
+        assertTrue(toggle !== null, 'the board sidebar should render the auto-refresh toggle');
+        assertEqual(toggle.checked, false, 'auto-refresh should start disabled');
+        assertEqual(intervals.entries.size, 0, 'no timer should run before the toggle is enabled');
+
+        toggleAutoRefresh(view, true);
+        assertEqual(intervals.entries.size, 1, 'enabling auto-refresh should start one timer');
+        assertEqual(
+            [...intervals.entries.values()][0].delay,
+            10_000,
+            'the board should refresh every 10 seconds',
+        );
+
+        intervals.tick();
+        await settle();
+
+        assertEqual(boardCalls(fetchMock).length, 2, 'one timer tick should reload the board once');
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Refine the board (updated)',
+            'the refreshed board should show changed task content',
+        );
+
+        toggleAutoRefresh(view, false);
+        assertEqual(intervals.entries.size, 0, 'disabling auto-refresh should clear the timer');
+        intervals.tick();
+        await settle();
+        assertEqual(boardCalls(fetchMock).length, 2, 'a disabled auto-refresh should not reload the board');
+    } finally {
+        restore();
+    }
+}
+
+export async function testAutoRefreshDoesNotReloadTheOpenTaskPanel() {
+    const intervals = manualIntervals();
+    let boardTitle = 'Refine the board';
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            const body = boardResponse();
+            body.columns[0].tasks[0].title = boardTitle;
+            return {status: 200, body};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        setIntervalFn: intervals.setIntervalFn,
+        clearIntervalFn: intervals.clearIntervalFn,
+    });
+    try {
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+
+        const panel = view.querySelector('.project-task-panel');
+        const titleInput = panel.querySelector('input[name="title"]');
+        assertEqual(titleInput.value, 'Refine the board');
+        titleInput.value = 'Unsaved draft';
+
+        toggleAutoRefresh(view, true);
+        boardTitle = 'Changed elsewhere';
+        intervals.tick();
+        await settle();
+
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Changed elsewhere',
+            'auto-refresh should still update the board behind the panel',
+        );
+        assertEqual(view.querySelector('.project-task-panel'), panel, 'the open panel should not be replaced');
+        assertEqual(
+            panel.querySelector('input[name="title"]').value,
+            'Unsaved draft',
+            'auto-refresh must not overwrite an in-progress edit',
+        );
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+            )).length,
+            1,
+            'auto-refresh must not reload the open task detail',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testAutoRefreshStopsWhenTheViewIsRemoved() {
+    const intervals = manualIntervals();
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        setIntervalFn: intervals.setIntervalFn,
+        clearIntervalFn: intervals.clearIntervalFn,
+    });
+    try {
+        toggleAutoRefresh(view, true);
+        assertEqual(intervals.entries.size, 1);
+
+        view.remove();
+        intervals.tick();
+        await settle();
+
+        assertEqual(intervals.entries.size, 0, 'removing the board should clear its auto-refresh timer');
+        assertEqual(boardCalls(fetchMock).length, 1, 'a removed board should not reload again');
+    } finally {
+        restore();
+    }
+}
+
+export async function testOpeningTaskShowsTheLatestApiDetailNotTheBoardCard() {
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            const body = boardResponse();
+            body.columns[0].tasks[0].title = 'Stale board title';
+            return {status: 200, body};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail({title: 'Latest task title'})};
+        }
+        return {status: 204};
+    });
+    try {
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Stale board title',
+        );
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+
+        assertEqual(
+            view.querySelector('.project-task-edit-form input[name="title"]').value,
+            'Latest task title',
+            'opening a task should render its fresh API detail rather than stale board data',
+        );
+        assertEqual(
+            fetchMock.calls.filter((call) => call.url === '/api/projects/tasks/101').length,
+            1,
+            'opening a task should fetch its current detail',
         );
     } finally {
         restore();
@@ -952,6 +1166,10 @@ export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
     assertTrue(
         findRule(rules, '.projects-sidebar-search') !== undefined,
         'the board task search should be laid out in the sidebar',
+    );
+    assertTrue(
+        findRule(rules, '.projects-sidebar-auto-refresh') !== undefined,
+        'the auto-refresh toggle should be laid out in the sidebar',
     );
     assertTrue(
         findRule(rules, '.project-task-fields-table') !== undefined,

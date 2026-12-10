@@ -11,6 +11,8 @@ import {createProjectBoard, DONE_PAGE_SIZE} from '../projects/board.js';
 import {createProjectsSidebar} from '../projects/sidebar.js';
 import {createTaskPanel} from '../projects/taskPanel.js';
 
+export const AUTO_REFRESH_INTERVAL_MS = 10_000;
+
 function parseProjectId(value) {
     const projectId = Number(value);
     return Number.isSafeInteger(projectId) && projectId > 0 ? projectId : null;
@@ -33,12 +35,18 @@ function boardUrl(projectId, doneOffset = 0, filters = {q: ''}) {
  *   session?: *,
  *   navigate?: (path: string) => void,
  *   query?: URLSearchParams|string,
+ *   autoRefreshIntervalMs?: number,
+ *   setIntervalFn?: (callback: () => void, delay: number) => *,
+ *   clearIntervalFn?: (timerId: *) => void,
  * }} [context]
  * @returns {HTMLElement}
  */
 export function createProjectBoardView({
     navigate = () => {},
     query = new URLSearchParams(window.location.search),
+    autoRefreshIntervalMs = AUTO_REFRESH_INTERVAL_MS,
+    setIntervalFn = (callback, delay) => window.setInterval(callback, delay),
+    clearIntervalFn = (timerId) => window.clearInterval(timerId),
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const projectId = parseProjectId(params.get('project'));
@@ -47,6 +55,10 @@ export function createProjectBoardView({
     let activeTaskId = null;
     let authRedirected = false;
     let filters = {q: ''};
+    let autoRefreshEnabled = false;
+    let autoRefreshTimer = null;
+    let boardLoading = 0;
+    let boardRequestId = 0;
     const sidebar = createProjectsSidebar({
         activeProjectId: projectId,
         search: projectId === null ? null : {
@@ -54,6 +66,9 @@ export function createProjectBoardView({
                 filters = {q: query};
                 void loadBoard();
             },
+        },
+        autoRefresh: projectId === null ? null : {
+            onChange: (enabled) => setAutoRefresh(enabled),
         },
     });
 
@@ -131,16 +146,68 @@ export function createProjectBoardView({
         }
     }
 
-    async function loadBoard() {
+    function setAutoRefresh(enabled) {
+        autoRefreshEnabled = enabled === true;
+        if (autoRefreshEnabled) {
+            startAutoRefreshTimer();
+        } else {
+            stopAutoRefreshTimer();
+        }
+    }
+
+    function startAutoRefreshTimer() {
+        if (autoRefreshTimer !== null || !autoRefreshEnabled || projectId === null) {
+            return;
+        }
+        autoRefreshTimer = setIntervalFn(() => void autoRefreshTick(), autoRefreshIntervalMs);
+    }
+
+    function stopAutoRefreshTimer() {
+        if (autoRefreshTimer === null) {
+            return;
+        }
+        clearIntervalFn(autoRefreshTimer);
+        autoRefreshTimer = null;
+    }
+
+    async function autoRefreshTick() {
+        if (!autoRefreshEnabled) {
+            stopAutoRefreshTimer();
+            return;
+        }
+        if (!page.isConnected) {
+            autoRefreshEnabled = false;
+            stopAutoRefreshTimer();
+            return;
+        }
+        if (boardLoading > 0 || board.isBusy()) {
+            return;
+        }
+        await loadBoard({silent: true});
+    }
+
+    async function loadBoard({silent = false} = {}) {
         if (projectId === null) {
             return;
         }
-        board.setLoading();
+        const currentRequest = ++boardRequestId;
+        boardLoading++;
         try {
+            if (!silent) {
+                board.setLoading();
+            }
             const data = await get(boardUrl(projectId, 0, filters));
+            if (currentRequest !== boardRequestId || (silent && board.isBusy())) {
+                return;
+            }
             board.render(data);
         } catch (error) {
+            if (currentRequest !== boardRequestId) {
+                return;
+            }
             showError(error);
+        } finally {
+            boardLoading--;
         }
     }
 

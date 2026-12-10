@@ -63,7 +63,11 @@ state changes, dependencies, project memberships, comments, and deletion.
 
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done/Rejected pagination; the search box (`q`) matches part of
-a task title or Project ID. A board URL with `task=<taskId>` opens that task in
+a task title or Project ID. The sidebar's Auto-refresh board toggle reloads the
+board every 10 seconds while enabled, so status and content changes from other
+users appear without a manual reload. The open task panel is deliberately left
+untouched to avoid interrupting edits; opening a task always loads its current
+detail from the API. A board URL with `task=<taskId>` opens that task in
 the panel directly. The open task's card is highlighted, and opening or linking
 another task records the selection so browser back/forward moves between tasks.
 A dependency or blocked-task link stays on the current board when its project

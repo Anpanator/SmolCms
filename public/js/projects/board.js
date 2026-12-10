@@ -389,6 +389,7 @@ export function createProjectBoard({
     let renderedColumns = [];
     let dragged = null;
     let moving = false;
+    let loadingPages = 0;
     let suppressClickUntil = 0;
     let currentActiveTaskId = normalizeActiveTaskId(activeTaskId);
 
@@ -540,6 +541,7 @@ export function createProjectBoard({
 
     function render(payload) {
         const data = normalizeBoardData(payload);
+        const scrollLeft = columnsElement.scrollLeft;
         clearMessage(message);
         renderedColumns = [];
         columnsElement.replaceChildren();
@@ -556,6 +558,7 @@ export function createProjectBoard({
                 rendered.showMore.addEventListener('click', () => void loadMore(rendered));
             }
         }
+        columnsElement.scrollLeft = scrollLeft;
     }
 
     function findRenderedColumn(stateId) {
@@ -594,6 +597,7 @@ export function createProjectBoard({
             return;
         }
         rendered.loading = true;
+        loadingPages++;
         const button = rendered.showMore;
         button.disabled = true;
         button.textContent = 'Loading…';
@@ -605,6 +609,7 @@ export function createProjectBoard({
             appendColumnPage(payload, rendered.column.state.id);
         } finally {
             rendered.loading = false;
+            loadingPages--;
             if (button.isConnected) {
                 button.disabled = false;
                 button.textContent = 'Load more';
@@ -612,7 +617,11 @@ export function createProjectBoard({
         }
     }
 
-    return {element, render, setLoading, setMessage, setActiveTask, appendColumnPage};
+    function isBusy() {
+        return dragged !== null || moving || loadingPages > 0;
+    }
+
+    return {element, render, setLoading, setMessage, setActiveTask, appendColumnPage, isBusy};
 }
 
 export {DONE_PAGE_SIZE};

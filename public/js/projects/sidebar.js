@@ -69,6 +69,12 @@ function projectSection(title, projects, activeProjectId, className) {
  *     value?: string,
  *     onSubmit?: (query: string) => void,
  *   },
+ *   autoRefresh?: null|{
+ *     enabled?: boolean,
+ *     label?: string,
+ *     hint?: string,
+ *     onChange?: (enabled: boolean) => void,
+ *   },
  * }} options
  * @returns {{
  *   element: HTMLElement,
@@ -81,12 +87,14 @@ export function createProjectsSidebar({
     assigned = [],
     activeProjectId = null,
     search = null,
+    autoRefresh = null,
 } = {}) {
     let ownedProjects = Array.isArray(owned) ? owned : [];
     let assignedProjects = Array.isArray(assigned) ? assigned : [];
     let active = activeProjectId;
 
     const searchForm = search === null ? null : createSearchForm(search);
+    const autoRefreshToggle = autoRefresh === null ? null : createAutoRefreshToggle(autoRefresh);
     const ownedSection = el('div', {className: 'projects-sidebar-owned'});
     const assignedSection = el('div', {className: 'projects-sidebar-assigned'});
     const element = el('aside', {
@@ -110,10 +118,41 @@ export function createProjectsSidebar({
                 ],
             }),
             ...(searchForm === null ? [] : [searchForm]),
+            ...(autoRefreshToggle === null ? [] : [autoRefreshToggle]),
             ownedSection,
             assignedSection,
         ],
     });
+
+    function createAutoRefreshToggle({
+        enabled = false,
+        label = 'Auto-refresh board',
+        hint = 'Every 10 seconds',
+        onChange = () => {},
+    } = {}) {
+        const input = el('input', {
+            className: 'projects-sidebar-auto-refresh-toggle',
+            attributes: {type: 'checkbox'},
+        });
+        input.checked = enabled === true;
+        const hintId = 'projects-sidebar-auto-refresh-hint';
+        input.setAttribute('aria-describedby', hintId);
+        input.addEventListener('change', () => onChange(input.checked));
+        return el('div', {
+            className: 'projects-sidebar-auto-refresh',
+            children: [
+                el('label', {
+                    className: 'projects-sidebar-auto-refresh-label',
+                    children: [input, label],
+                }),
+                el('p', {
+                    className: 'projects-sidebar-auto-refresh-hint',
+                    attributes: {id: hintId},
+                    children: hint,
+                }),
+            ],
+        });
+    }
 
     function createSearchForm({label = 'Search board', placeholder = 'Title or Project ID', value = '', onSubmit = () => {}} = {}) {
         const input = el('input', {

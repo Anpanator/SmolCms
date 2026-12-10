@@ -145,3 +145,42 @@ export function testSidebarOmitsTaskSearchByDefault() {
         'pages without board search should not render a dead search form',
     );
 }
+
+export function testSidebarRendersAutoRefreshToggleAndReportsChanges() {
+    const changes = [];
+    const sidebar = createProjectsSidebar({
+        owned: OWNED,
+        assigned: ASSIGNED,
+        autoRefresh: {
+            enabled: true,
+            onChange: (enabled) => changes.push(enabled),
+        },
+    });
+    const toggle = sidebar.element.querySelector('.projects-sidebar-auto-refresh-toggle');
+    assertTrue(toggle !== null, 'the board sidebar should render the auto-refresh toggle');
+    assertEqual(toggle.checked, true, 'the toggle should reflect the initial state');
+    assertEqual(
+        sidebar.element.querySelector('.projects-sidebar-auto-refresh-label').textContent,
+        'Auto-refresh board',
+    );
+    assertEqual(
+        sidebar.element.querySelector('.projects-sidebar-auto-refresh-hint').textContent,
+        'Every 10 seconds',
+    );
+    assertEqual(
+        toggle.getAttribute('aria-describedby'),
+        'projects-sidebar-auto-refresh-hint',
+        'the toggle should point at its refresh hint',
+    );
+
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change', {bubbles: true}));
+    assertEqual(changes.join(','), 'false', 'changing the toggle should report the new state');
+
+    const plain = createProjectsSidebar({owned: OWNED, assigned: ASSIGNED});
+    assertEqual(
+        plain.element.querySelector('.projects-sidebar-auto-refresh'),
+        null,
+        'project areas without board auto-refresh should not render the toggle',
+    );
+}
