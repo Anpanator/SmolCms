@@ -7,130 +7,316 @@
 </head>
 <body>
     <div id="test-fixture"></div>
-    <script id="test-results" type="application/json" data-complete="false">{"total":0,"passed":0,"failed":0,"failures":[]}</script>
-    <script type="module">
-        // Every test module is imported statically: the whole module graph is
-        // loaded before this script evaluates. (Dynamically awaited imports
-        // starve under --virtual-time-budget on file:// and race the budget.)
-        import * as apiTests from './api.test.js';
-        import * as auditLogTests from './auditLog.test.js';
+    <script id="test-results" type="application/json" data-complete="false">{"total":0,"passed":0,"failed":0,"failures":[],"modules":{}}</script>
+    <script>
+        // Every test module is imported by its own module script so a syntax
+        // error or top-level throw in one module cannot stop the others from
+        // being registered. The driver script below runs last and reports the
+        // modules that never registered as import failures.
+        window.__frontendTestModules = [];
+        window.__frontendTestImportErrors = {};
+        window.addEventListener('error', (event) => {
+            const filename = typeof event.filename === 'string' ? event.filename : '';
+            const match = /\/([^/]+)\.test\.js(?:\?|#|$)/.exec(filename);
+            if (match !== null && !(match[1] in window.__frontendTestImportErrors)) {
+                window.__frontendTestImportErrors[match[1]] = event.message || 'module failed to load';
+            }
+        });
+    </script>
+    <script type="module" data-test-module="accessLevel">
         import * as accessLevelTests from './accessLevel.test.js';
+        window.__frontendTestModules.push(['accessLevel', accessLevelTests]);
+    </script>
+    <script type="module" data-test-module="adminProjects">
         import * as adminProjectsTests from './adminProjects.test.js';
+        window.__frontendTestModules.push(['adminProjects', adminProjectsTests]);
+    </script>
+    <script type="module" data-test-module="api">
+        import * as apiTests from './api.test.js';
+        window.__frontendTestModules.push(['api', apiTests]);
+    </script>
+    <script type="module" data-test-module="auditLog">
+        import * as auditLogTests from './auditLog.test.js';
+        window.__frontendTestModules.push(['auditLog', auditLogTests]);
+    </script>
+    <script type="module" data-test-module="css">
         import * as cssTests from './css.test.js';
+        window.__frontendTestModules.push(['css', cssTests]);
+    </script>
+    <script type="module" data-test-module="deleteQueue">
         import * as deleteQueueTests from './deleteQueue.test.js';
+        window.__frontendTestModules.push(['deleteQueue', deleteQueueTests]);
+    </script>
+    <script type="module" data-test-module="dom">
         import * as domTests from './dom.test.js';
+        window.__frontendTestModules.push(['dom', domTests]);
+    </script>
+    <script type="module" data-test-module="forms">
         import * as formsTests from './forms.test.js';
-        import * as hotkeysTests from './hotkeys.test.js';
+        window.__frontendTestModules.push(['forms', formsTests]);
+    </script>
+    <script type="module" data-test-module="home">
         import * as homeTests from './home.test.js';
+        window.__frontendTestModules.push(['home', homeTests]);
+    </script>
+    <script type="module" data-test-module="hotkeys">
+        import * as hotkeysTests from './hotkeys.test.js';
+        window.__frontendTestModules.push(['hotkeys', hotkeysTests]);
+    </script>
+    <script type="module" data-test-module="httpConstants">
         import * as httpConstantsTests from './httpConstants.test.js';
+        window.__frontendTestModules.push(['httpConstants', httpConstantsTests]);
+    </script>
+    <script type="module" data-test-module="image">
         import * as imageTests from './image.test.js';
+        window.__frontendTestModules.push(['image', imageTests]);
+    </script>
+    <script type="module" data-test-module="imageDetails">
         import * as imageDetailsTests from './imageDetails.test.js';
+        window.__frontendTestModules.push(['imageDetails', imageDetailsTests]);
+    </script>
+    <script type="module" data-test-module="imageMetadata">
         import * as imageMetadataTests from './imageMetadata.test.js';
+        window.__frontendTestModules.push(['imageMetadata', imageMetadataTests]);
+    </script>
+    <script type="module" data-test-module="imageViewer">
         import * as imageViewerTests from './imageViewer.test.js';
+        window.__frontendTestModules.push(['imageViewer', imageViewerTests]);
+    </script>
+    <script type="module" data-test-module="login">
         import * as loginTests from './login.test.js';
+        window.__frontendTestModules.push(['login', loginTests]);
+    </script>
+    <script type="module" data-test-module="main">
         import * as mainTests from './main.test.js';
+        window.__frontendTestModules.push(['main', mainTests]);
+    </script>
+    <script type="module" data-test-module="modal">
         import * as modalTests from './modal.test.js';
+        window.__frontendTestModules.push(['modal', modalTests]);
+    </script>
+    <script type="module" data-test-module="moderationQueue">
         import * as moderationQueueTests from './moderationQueue.test.js';
+        window.__frontendTestModules.push(['moderationQueue', moderationQueueTests]);
+    </script>
+    <script type="module" data-test-module="nav">
         import * as navTests from './nav.test.js';
+        window.__frontendTestModules.push(['nav', navTests]);
+    </script>
+    <script type="module" data-test-module="notFound">
         import * as notFoundTests from './notFound.test.js';
-        import * as paginationTests from './pagination.test.js';
+        window.__frontendTestModules.push(['notFound', notFoundTests]);
+    </script>
+    <script type="module" data-test-module="paginatedTable">
         import * as paginatedTableTests from './paginatedTable.test.js';
-        import * as registerTests from './register.test.js';
-        import * as reviewTests from './review.test.js';
-        import * as routesTests from './routes.test.js';
-        import * as routerTests from './router.test.js';
-        import * as searchFormTests from './searchForm.test.js';
-        import * as searchTests from './search.test.js';
-        import * as searchBoxTests from './searchBox.test.js';
-        import * as sessionTests from './session.test.js';
+        window.__frontendTestModules.push(['paginatedTable', paginatedTableTests]);
+    </script>
+    <script type="module" data-test-module="pagination">
+        import * as paginationTests from './pagination.test.js';
+        window.__frontendTestModules.push(['pagination', paginationTests]);
+    </script>
+    <script type="module" data-test-module="profile">
         import * as profileTests from './profile.test.js';
+        window.__frontendTestModules.push(['profile', profileTests]);
+    </script>
+    <script type="module" data-test-module="projectBoard">
         import * as projectBoardTests from './projectBoard.test.js';
+        window.__frontendTestModules.push(['projectBoard', projectBoardTests]);
+    </script>
+    <script type="module" data-test-module="projectEdit">
         import * as projectEditTests from './projectEdit.test.js';
+        window.__frontendTestModules.push(['projectEdit', projectEditTests]);
+    </script>
+    <script type="module" data-test-module="projects">
         import * as projectsTests from './projects.test.js';
+        window.__frontendTestModules.push(['projects', projectsTests]);
+    </script>
+    <script type="module" data-test-module="projectSearch">
         import * as projectSearchTests from './projectSearch.test.js';
+        window.__frontendTestModules.push(['projectSearch', projectSearchTests]);
+    </script>
+    <script type="module" data-test-module="projectSidebar">
         import * as projectSidebarTests from './projectSidebar.test.js';
+        window.__frontendTestModules.push(['projectSidebar', projectSidebarTests]);
+    </script>
+    <script type="module" data-test-module="quickTags">
         import * as quickTagsTests from './quickTags.test.js';
-        import * as taskPanelTests from './taskPanel.test.js';
-        import * as tagQueueTests from './tagQueue.test.js';
-        import * as tagsTests from './tags.test.js';
-        import * as userProfileTests from './userProfile.test.js';
-        import * as tagListTests from './tagList.test.js';
+        window.__frontendTestModules.push(['quickTags', quickTagsTests]);
+    </script>
+    <script type="module" data-test-module="register">
+        import * as registerTests from './register.test.js';
+        window.__frontendTestModules.push(['register', registerTests]);
+    </script>
+    <script type="module" data-test-module="review">
+        import * as reviewTests from './review.test.js';
+        window.__frontendTestModules.push(['review', reviewTests]);
+    </script>
+    <script type="module" data-test-module="router">
+        import * as routerTests from './router.test.js';
+        window.__frontendTestModules.push(['router', routerTests]);
+    </script>
+    <script type="module" data-test-module="routes">
+        import * as routesTests from './routes.test.js';
+        window.__frontendTestModules.push(['routes', routesTests]);
+    </script>
+    <script type="module" data-test-module="search">
+        import * as searchTests from './search.test.js';
+        window.__frontendTestModules.push(['search', searchTests]);
+    </script>
+    <script type="module" data-test-module="searchBox">
+        import * as searchBoxTests from './searchBox.test.js';
+        window.__frontendTestModules.push(['searchBox', searchBoxTests]);
+    </script>
+    <script type="module" data-test-module="searchForm">
+        import * as searchFormTests from './searchForm.test.js';
+        window.__frontendTestModules.push(['searchForm', searchFormTests]);
+    </script>
+    <script type="module" data-test-module="session">
+        import * as sessionTests from './session.test.js';
+        window.__frontendTestModules.push(['session', sessionTests]);
+    </script>
+    <script type="module" data-test-module="tagLinks">
         import * as tagLinksTests from './tagLinks.test.js';
+        window.__frontendTestModules.push(['tagLinks', tagLinksTests]);
+    </script>
+    <script type="module" data-test-module="tagList">
+        import * as tagListTests from './tagList.test.js';
+        window.__frontendTestModules.push(['tagList', tagListTests]);
+    </script>
+    <script type="module" data-test-module="tagme">
         import * as tagmeTests from './tagme.test.js';
+        window.__frontendTestModules.push(['tagme', tagmeTests]);
+    </script>
+    <script type="module" data-test-module="tagQueue">
+        import * as tagQueueTests from './tagQueue.test.js';
+        window.__frontendTestModules.push(['tagQueue', tagQueueTests]);
+    </script>
+    <script type="module" data-test-module="tags">
+        import * as tagsTests from './tags.test.js';
+        window.__frontendTestModules.push(['tags', tagsTests]);
+    </script>
+    <script type="module" data-test-module="taskPanel">
+        import * as taskPanelTests from './taskPanel.test.js';
+        window.__frontendTestModules.push(['taskPanel', taskPanelTests]);
+    </script>
+    <script type="module" data-test-module="upload">
         import * as uploadTests from './upload.test.js';
+        window.__frontendTestModules.push(['upload', uploadTests]);
+    </script>
+    <script type="module" data-test-module="userProfile">
+        import * as userProfileTests from './userProfile.test.js';
+        window.__frontendTestModules.push(['userProfile', userProfileTests]);
+    </script>
+    <script type="module" data-test-module="users">
         import * as usersTests from './users.test.js';
+        window.__frontendTestModules.push(['users', usersTests]);
+    </script>
+    <script type="module" data-test-module="validation">
         import * as validationTests from './validation.test.js';
+        window.__frontendTestModules.push(['validation', validationTests]);
+    </script>
+    <script type="module">
+        import {closeAllModals} from '../../public/js/modal.js';
 
-        const TEST_MODULES = [
-            ['api', apiTests],
-            ['auditLog', auditLogTests],
-            ['accessLevel', accessLevelTests],
-            ['adminProjects', adminProjectsTests],
-            ['css', cssTests],
-            ['deleteQueue', deleteQueueTests],
-            ['dom', domTests],
-            ['forms', formsTests],
-            ['hotkeys', hotkeysTests],
-            ['home', homeTests],
-            ['httpConstants', httpConstantsTests],
-            ['image', imageTests],
-            ['imageDetails', imageDetailsTests],
-            ['imageMetadata', imageMetadataTests],
-            ['imageViewer', imageViewerTests],
-            ['login', loginTests],
-            ['main', mainTests],
-            ['modal', modalTests],
-            ['moderationQueue', moderationQueueTests],
-            ['nav', navTests],
-            ['notFound', notFoundTests],
-            ['pagination', paginationTests],
-            ['paginatedTable', paginatedTableTests],
-            ['register', registerTests],
-            ['review', reviewTests],
-            ['routes', routesTests],
-            ['router', routerTests],
-            ['searchForm', searchFormTests],
-            ['search', searchTests],
-            ['searchBox', searchBoxTests],
-            ['session', sessionTests],
-            ['profile', profileTests],
-            ['projectBoard', projectBoardTests],
-            ['projectEdit', projectEditTests],
-            ['projects', projectsTests],
-            ['projectSearch', projectSearchTests],
-            ['projectSidebar', projectSidebarTests],
-            ['quickTags', quickTagsTests],
-            ['tagQueue', tagQueueTests],
-            ['tags', tagsTests],
-            ['tagList', tagListTests],
-            ['tagLinks', tagLinksTests],
-            ['tagme', tagmeTests],
-            ['taskPanel', taskPanelTests],
-            ['upload', uploadTests],
-            ['users', usersTests],
-            ['userProfile', userProfileTests],
-            ['validation', validationTests],
-        ];
-
-        const results = { total: 0, passed: 0, failed: 0, failures: [] };
+        const results = {total: 0, passed: 0, failed: 0, failures: [], modules: {}};
         const resultsScript = document.getElementById('test-results');
         const fixture = document.getElementById('test-fixture');
+        const initialTitle = document.title;
+        const initialRootAttributes = snapshotAttributes(document.documentElement);
+        const initialBodyAttributes = snapshotAttributes(document.body);
+        const declaredModules = [...document.querySelectorAll('script[data-test-module]')]
+            .map((script) => script.dataset.testModule);
+        const registeredModules = new Map(window.__frontendTestModules);
+        const request = new URLSearchParams(window.location.search).get('module');
+        const requestedModules = request === null
+            ? []
+            : [...new Set(request.split(',').map((name) => name.trim()).filter((name) => name !== ''))];
+        const selectedModules = requestedModules.length === 0 ? declaredModules : requestedModules;
+        let currentModule = 'runner';
 
-        function writeResults() {
-            resultsScript.textContent = JSON.stringify(results);
-            resultsScript.setAttribute('data-complete', 'true');
+        function moduleResult(moduleName) {
+            results.modules[moduleName] ??= {total: 0, passed: 0, failed: 0, failures: []};
+            return results.modules[moduleName];
         }
 
-        function recordFailure(label, message) {
+        function writeResults() {
+            // Escape "<" so a failure message containing a closing script tag
+            // cannot truncate the serialized results script.
+            resultsScript.textContent = JSON.stringify(results).replace(/</g, '\\u003C');
+        }
+
+        function recordFailure(moduleName, testName, message) {
+            const failure = {
+                module: moduleName,
+                name: testName,
+                message: String(message).slice(0, 2000),
+            };
             results.failed++;
-            results.failures.push({ name: label, message: String(message).slice(0, 2000) });
+            results.failures.push(failure);
+            const module = moduleResult(moduleName);
+            module.failed++;
+            module.failures.push(failure);
             if (results.total > 0) {
                 writeResults();
             }
         }
 
-        window.addEventListener('error', (event) => recordFailure('window.onerror', event.message));
-        window.addEventListener('unhandledrejection', (event) => recordFailure('unhandledrejection', String(event.reason)));
+        function snapshotAttributes(element) {
+            return new Map([...element.attributes].map((attribute) => [attribute.name, attribute.value]));
+        }
+
+        function restoreAttributes(element, snapshot) {
+            for (const name of element.getAttributeNames()) {
+                if (!snapshot.has(name)) {
+                    element.removeAttribute(name);
+                }
+            }
+            for (const [name, value] of snapshot) {
+                if (element.getAttribute(name) !== value) {
+                    element.setAttribute(name, value);
+                }
+            }
+        }
+
+        function teardown(moduleName) {
+            let closeError = null;
+            try {
+                closeAllModals();
+            } catch (error) {
+                closeError = error;
+            }
+            const leakedModals = [...document.querySelectorAll('.modal-backdrop')];
+            if (leakedModals.length > 0) {
+                recordFailure(moduleName, '<teardown>', `${leakedModals.length} modal(s) remained open after teardown`);
+                for (const modal of leakedModals) {
+                    modal.remove();
+                }
+            }
+            for (const node of [...document.body.childNodes]) {
+                if (node === fixture || node === resultsScript || node.nodeName === 'SCRIPT') {
+                    continue;
+                }
+                node.remove();
+            }
+            fixture.replaceChildren();
+            restoreAttributes(document.documentElement, initialRootAttributes);
+            restoreAttributes(document.body, initialBodyAttributes);
+            document.title = initialTitle;
+            if (closeError !== null) {
+                recordFailure(moduleName, '<teardown>', closeError?.message ?? String(closeError));
+            }
+        }
+
+        window.addEventListener('error', (event) => recordFailure(
+            currentModule,
+            'window.onerror',
+            event.message,
+        ));
+        window.addEventListener('unhandledrejection', (event) => recordFailure(
+            currentModule,
+            'unhandledrejection',
+            String(event.reason),
+        ));
 
         // Guard against accidental page navigations (e.g. a click on a link
         // whose default action proceeds): they would silently destroy the
@@ -144,37 +330,55 @@
                 }
                 event.preventDefault();
                 if (!window.__navigationMuted) {
-                    recordFailure('navigation-guard', `test triggered a page navigation to ${event.destination.url}`);
+                    recordFailure(currentModule, 'navigation-guard', `test triggered a page navigation to ${event.destination.url}`);
                 }
             });
         } catch (guardError) {
-            recordFailure('navigation-guard <setup>', `failed to install: ${guardError?.message ?? guardError}`);
+            recordFailure('runner', 'navigation-guard <setup>', `failed to install: ${guardError?.message ?? guardError}`);
         }
 
-        for (const [moduleName, testModule] of TEST_MODULES) {
+        for (const moduleName of selectedModules) {
+            moduleResult(moduleName);
+            if (!declaredModules.includes(moduleName)) {
+                recordFailure(moduleName, '<module>', 'module is not declared in runner.html');
+                continue;
+            }
+            const testModule = registeredModules.get(moduleName);
+            if (testModule === undefined) {
+                const importError = window.__frontendTestImportErrors[moduleName];
+                recordFailure(moduleName, '<import>', importError ?? 'module failed to load');
+                continue;
+            }
             const tests = Object.entries(testModule)
                 .filter(([name, value]) => typeof value === 'function' && name.startsWith('test'));
             if (tests.length === 0) {
-                recordFailure(`${moduleName} <module>`, 'module exports no test functions');
+                recordFailure(moduleName, '<module>', 'module exports no test functions');
                 continue;
             }
 
+            currentModule = moduleName;
             for (const [testName, testFunction] of tests) {
                 results.total++;
+                const module = moduleResult(moduleName);
+                module.total++;
                 const label = `${moduleName}::${testName}`;
                 window.__currentTest = label;
                 fixture.replaceChildren();
                 try {
                     await testFunction(fixture);
                     results.passed++;
+                    module.passed++;
                 } catch (error) {
-                    recordFailure(label, error?.message ?? String(error));
+                    recordFailure(moduleName, testName, error?.message ?? String(error));
+                } finally {
+                    teardown(moduleName);
                 }
             }
         }
-
-        fixture.replaceChildren();
+        currentModule = 'runner';
+        teardown('runner');
         writeResults();
+        resultsScript.setAttribute('data-complete', 'true');
     </script>
 </body>
 </html>

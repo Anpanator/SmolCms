@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
+import {assertNoMarkup, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createAuditLogView} from '../../public/js/views/auditLog.js';
 
@@ -145,6 +145,36 @@ export async function testAuditLogTableShowsUsersAndMapsActionNames() {
             'Tag deleted',
         );
         assertEqual(auditLogCalls(fetchMock).length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileAuditLogValuesRenderAsText() {
+    const displayName = '<img src=x onerror="window.__hostileAudit = 1">';
+    const loginName = '"<script>window.__hostileAudit = 1</script>"';
+    const context = '<script>window.__hostileAudit = 1</script> & "quoted" <b>bold</b>';
+    const time = '"2026-01-01" <script>window.__hostileAudit = 1</script>';
+    const entry = {
+        id: 900,
+        user: {id: 3, loginName, displayName},
+        actionType: 1,
+        context,
+        time,
+    };
+    const {view, restore} = await createLoadedView((url) => (
+        url.startsWith('/api/audit-log')
+            ? {status: 200, body: {entries: [entry], page: 1, perPage: 30, total: 1}}
+            : undefined
+    ));
+    try {
+        const row = view.querySelector('.audit-log-table-row[data-audit-log-id="900"]');
+        assertTrue(row !== null, 'the hostile entry should render');
+        assertEqual(row.querySelector('.audit-log-user-cell').textContent, `#3 — ${loginName} (${displayName})`);
+        assertEqual(row.querySelector('.audit-log-context-cell').textContent, context);
+        assertEqual(row.querySelector('.audit-log-time-cell').textContent, time);
+        assertNoMarkup(view);
+        assertEqual(window.__hostileAudit, undefined, 'hostile audit values must not execute scripts or handlers');
     } finally {
         restore();
     }

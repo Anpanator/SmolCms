@@ -6,6 +6,24 @@ import {el} from './dom.js';
 
 let nextConfirmDialogId = 1;
 const activeModals = [];
+const modalClosers = new WeakMap();
+
+/**
+ * Closes every open modal, newest first, running the same cleanup as close().
+ * Intended for page teardown and tests.
+ */
+export function closeAllModals() {
+    while (activeModals.length > 0) {
+        const element = activeModals[activeModals.length - 1];
+        const close = modalClosers.get(element);
+        if (typeof close === 'function') {
+            close();
+            continue;
+        }
+        activeModals.pop();
+        element.remove();
+    }
+}
 
 /**
  * @param {{content?: Node|string|number|Array<*>|null, labelledBy?: string}} [options]
@@ -42,6 +60,7 @@ export function createModal({content = null, labelledBy} = {}) {
         if (index >= 0) {
             activeModals.splice(index, 1);
         }
+        modalClosers.delete(element);
         element.dispatchEvent(new Event('modalclose'));
         element.remove();
         if (previouslyFocused?.isConnected) {
@@ -65,6 +84,7 @@ export function createModal({content = null, labelledBy} = {}) {
     element.addEventListener('click', handleBackdropClick);
     document.addEventListener('keydown', handleKeyDown);
     activeModals.push(element);
+    modalClosers.set(element, close);
     document.body.append(element);
     element.focus();
 

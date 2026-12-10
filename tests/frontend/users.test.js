@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
+import {assertNoMarkup, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createUsersView} from '../../public/js/views/users.js';
 
@@ -121,6 +121,35 @@ export async function testUserTableRendersAccessNamesAndProtectsHigherLevelRows(
         assertEqual(adminRow.querySelector('.users-access-level-cell').textContent, 'Admin');
         assertEqual(adminRow.querySelector('.users-edit-button'), null, 'a MOD must not be able to edit ADMIN rows');
         assertEqual(userListCalls(fetchMock).length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileUserNamesRenderAsText() {
+    const loginName = '"<script>window.__hostileUser = 1</script>"';
+    const displayName = '<img src=x onerror="window.__hostileUser = 1">';
+    const registerDate = '"2026-01-01" <script>window.__hostileUser = 1</script>';
+    const hostileUser = {
+        id: 9,
+        loginName,
+        displayName,
+        accessLevel: 300,
+        registerDate,
+    };
+    const {view, restore} = await createLoadedView((url) => (
+        url.startsWith('/api/users')
+            ? {status: 200, body: {users: [hostileUser], page: 1, perPage: 30, total: 1}}
+            : undefined
+    ));
+    try {
+        const row = view.querySelector('.users-table-row[data-user-id="9"]');
+        assertTrue(row !== null, 'the hostile user row should render');
+        assertEqual(row.querySelector('.users-login-cell').textContent, loginName);
+        assertEqual(row.querySelector('.users-display-name-cell').textContent, displayName);
+        assertEqual(row.querySelector('.users-register-date-cell').textContent, registerDate);
+        assertNoMarkup(view);
+        assertEqual(window.__hostileUser, undefined, 'hostile user values must not execute scripts or handlers');
     } finally {
         restore();
     }

@@ -2,7 +2,7 @@
  * Shared test helpers: request mocks, history stubbing and navigation guard.
  * Importing this module has no side effects.
  */
-import {settle} from './assert.js';
+import {assertEqual, settle} from './assert.js';
 import {createHotkeyHandler} from '../../public/js/hotkeys.js';
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
@@ -191,6 +191,22 @@ export function sessionResponse(user, quickTagsEnabled = false, csrfToken = null
 
 export function testUser(overrides = {}) {
     return { id: 1, displayName: 'Test User', accessLevel: 100, ...overrides };
+}
+
+/**
+ * Asserts that a rendered tree contains none of the elements a hostile string
+ * would create if it were parsed as markup.
+ *
+ * @param {Element} root
+ * @param {string} message
+ */
+export function assertNoMarkup(root, message = 'hostile markup must render as text') {
+    const injected = root.querySelector('script, img, iframe, object, embed, b');
+    assertEqual(
+        injected,
+        null,
+        `${message}${injected === null ? '' : ` (created <${injected.tagName.toLowerCase()}>)`}`,
+    );
 }
 
 /**

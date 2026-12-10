@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, submitForm, useFetch} from './mocks.js';
+import {assertNoMarkup, mockFetch, submitForm, useFetch} from './mocks.js';
 import {createTaskPanel} from '../../public/js/projects/taskPanel.js';
 
 const STATES = [
@@ -239,6 +239,39 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         assertEqual(dependencyLink.textContent, 'Blocker');
         assertEqual(dependencyLink.getAttribute('href'), '/projects/board?project=2&task=102');
         assertEqual(taskCalls(fetchMock).length, 1, 'the panel should fetch the task detail exactly once');
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileTaskAndCommentValuesRenderAsText() {
+    const hostileTitle = '<script>window.__hostileTask = 1</script> "title"';
+    const hostileDescription = '<img src=x onerror="window.__hostileTask = 1"> description';
+    const hostileAuthor = '<img src=x onerror="window.__hostileTask = 1"> Alice';
+    const hostileBody = '<script>window.__hostileTask = 1</script> & "quoted" <b>bold</b>';
+    const hostileDependency = '<script>window.__hostileTask = 1</script> dependency';
+    const detail = taskDetail();
+    detail.task.title = hostileTitle;
+    detail.task.description = hostileDescription;
+    detail.task.dependencies[0].title = hostileDependency;
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {
+                status: 200,
+                body: {comments: [taskComment({authorDisplayName: hostileAuthor, body: hostileBody})]},
+            };
+        }
+        return {status: 200, body: detail};
+    });
+    try {
+        assertEqual(panel.element.querySelector('input[name="title"]').value, hostileTitle);
+        assertEqual(panel.element.querySelector('textarea[name="description"]').value, hostileDescription);
+        assertEqual(panel.element.querySelector('.project-task-dependency-link').textContent, hostileDependency);
+        assertEqual(panel.element.querySelector('.project-task-comment-author').textContent, hostileAuthor);
+        assertEqual(panel.element.querySelector('.project-task-comment-body').textContent, hostileBody);
+        assertNoMarkup(panel.element);
+        assertEqual(window.__hostileTask, undefined, 'hostile task values must not execute scripts or handlers');
     } finally {
         restore();
     }

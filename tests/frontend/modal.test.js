@@ -1,5 +1,5 @@
 import {assertFalse, assertEqual, assertTrue} from './assert.js';
-import {createConfirmDialog, createModal} from '../../public/js/modal.js';
+import {closeAllModals, createConfirmDialog, createModal} from '../../public/js/modal.js';
 
 export function testModalHasDialogSemanticsAndClosesFromBackdrop(fixture) {
     const opener = document.createElement('button');
@@ -117,4 +117,25 @@ export async function testConfirmDialogTreatsCancelEscapeAndBackdropAsCancellati
     const backdrop = createConfirmDialog({message: 'Backdrop?'});
     backdrop.element.click();
     assertFalse(await backdrop.result);
+}
+
+export async function testCloseAllModalsClosesEveryOpenDialog() {
+    const modal = createModal({content: 'Plain modal'});
+    const firstDialog = createConfirmDialog({message: 'First?'});
+    const secondDialog = createConfirmDialog({message: 'Second?'});
+    assertTrue(document.body.contains(modal.element));
+    assertTrue(document.body.contains(firstDialog.element));
+    assertTrue(document.body.contains(secondDialog.element));
+
+    closeAllModals();
+
+    assertFalse(document.body.contains(modal.element));
+    assertFalse(document.body.contains(firstDialog.element));
+    assertFalse(document.body.contains(secondDialog.element));
+    assertFalse(await firstDialog.result, 'closing all modals should cancel open confirmations');
+    assertFalse(await secondDialog.result, 'closing all modals should cancel open confirmations');
+    assertEqual(document.querySelector('.modal-backdrop'), null);
+
+    closeAllModals();
+    assertEqual(document.querySelector('.modal-backdrop'), null, 'closing with no open modals should be a no-op');
 }

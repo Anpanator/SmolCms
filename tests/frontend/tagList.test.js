@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, testUser, useFetch} from './mocks.js';
+import {assertNoMarkup, mockFetch, testUser, useFetch} from './mocks.js';
 import {createTagList} from '../../public/js/tagList.js';
 
 function dispatchKey(input, key) {
@@ -51,6 +51,33 @@ export function testTagListExposesLocalTagUpdatesForQuickTagControls() {
     assertEqual(list.element.querySelectorAll('.tags-item').length, 2);
     assertEqual(changes.at(-1).imageId, 7);
     assertEqual(changes.at(-1).tags.join('|'), 'clouds|sky');
+}
+
+export function testHostileTagNamesRenderAsText(fixture) {
+    const hostileTags = [
+        '<script>window.__hostileTag = 1</script>',
+        '<img src=x onerror="window.__hostileTag = 1">',
+        '"><b>quoted</b> & \'single\'',
+    ];
+    const list = createTagList({session: {getUser: () => null}});
+    fixture.append(list.element);
+    list.update({id: 7, tags: hostileTags});
+
+    const links = [...list.element.querySelectorAll('.tags-link')];
+    assertEqual(links.length, hostileTags.length);
+    assertEqual(
+        links.map((link) => link.textContent).sort().join('\u0000'),
+        [...hostileTags].sort().join('\u0000'),
+        'hostile tag names should be rendered as their exact text',
+    );
+    for (const link of links) {
+        const name = link.textContent;
+        assertEqual(link.getAttribute('data-tag-name'), name);
+        assertEqual(link.getAttribute('href'), `/?${new URLSearchParams({tags: name})}`);
+        assertTrue(!link.getAttribute('href').includes('<'), 'tag hrefs should encode hostile characters');
+    }
+    assertNoMarkup(list.element);
+    assertEqual(window.__hostileTag, undefined, 'hostile tag names must not execute scripts or handlers');
 }
 
 export async function testRemovingTagUsesTheSharedConfirmationDialog(fixture) {
