@@ -2,7 +2,7 @@
 
 `constants.php` defines `ROOT_DIR`, the database path, the migration baseline
 path, and `PHP_TEMP_DIR` (PHP's current system temporary directory) unless they
-are already set. `config.php` groups the filesystem allowlists, the
+are already set. `config.php` groups the web and CLI filesystem allowlists, the
 session-cookie `Secure` policy (`SESSION_COOKIE_SECURE`; `null` derives it from
 the request scheme), the application timezone (`APP_TIMEZONE`, UTC by default;
 persisted and API date-times use it), the Host allowlist (`ALLOWED_HOSTS`;

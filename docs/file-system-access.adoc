@@ -4,10 +4,18 @@
 `open_basedir`. It canonicalizes configured roots and existing paths before
 checking that operations stay inside an allowed root; this catches ordinary
 path traversal and symlink escapes, but does not replace OS permissions or
-protect against filesystem races.
+protect against filesystem races. Reads, hashes, writes, renames/deletes,
+no-replace hard links, and advisory locks go through it so failures surface as
+`FileAccessException` instead of PHP warnings or `false` return values.
+No-replace backup publishing therefore needs a filesystem that supports hard
+links; use local storage rather than FAT/exFAT for backup targets.
 
-Every configured root must exist when the service is constructed. For example,
-thumbnail writes under `public/img/thumb` are allowed because they remain
-inside the configured `public/img` root. Add or move a storage root only after
-it exists and is also covered by PHP's directory restriction. See
+Web requests use the `FS_APP_LEVEL_WHITELIST` instance. Privileged CLI commands
+that need the database/backup directory or the image processing lock use a
+separate instance configured by `FS_CLI_LEVEL_WHITELIST`; the web instance
+deliberately excludes `private/db`. Every configured root must exist when the
+service is constructed.
+For example, thumbnail writes under `public/img/thumb` are allowed because they
+remain inside the configured `public/img` root. Add or move a storage root only
+after it exists and is also covered by PHP's directory restriction. See
 <<_directory_access_restrictions>> for that separate boundary.

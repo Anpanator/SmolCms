@@ -96,13 +96,15 @@ readonly class JavaScriptIntegrityService
             throw new RuntimeException("Invalid local JavaScript source URL: $source");
         }
 
+        // Resolve both paths only to enforce containment below the fixed asset
+        // directory; readFile() still applies the application allowlist.
         $javascriptDirectory = realpath($this->javascriptDirectory);
         $assetPath = realpath($this->javascriptDirectory . '/' . $relativePath);
         if (
             $javascriptDirectory === false
             || $assetPath === false
             || !str_starts_with($assetPath, $javascriptDirectory . DIRECTORY_SEPARATOR)
-            || !is_file($assetPath)
+            || !$this->fileSystemAccessService->fileExists($assetPath)
         ) {
             throw new RuntimeException("JavaScript source must resolve to a file under /public/js: $source");
         }

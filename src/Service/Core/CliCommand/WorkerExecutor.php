@@ -8,6 +8,7 @@ use Closure;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageProcessingService;
 use Throwable;
 
@@ -29,6 +30,7 @@ final class WorkerExecutor implements CliCommandExecutor
         private readonly ImageProcessingService $imageProcessingService,
         private readonly string $lockFilePath,
         private readonly LoggingService $loggingService,
+        private readonly FileSystemAccessService $fileSystemAccessService,
     ) {
         $this->sleeper = static function (int $seconds): void {
             sleep($seconds);
@@ -66,22 +68,16 @@ final class WorkerExecutor implements CliCommandExecutor
             return;
         }
 
-        $lock = false;
+        $lock = null;
         for ($attempt = 0; $attempt < $this->maximumIterations; $attempt++) {
-            $lock = fopen($this->lockFilePath, 'c');
-            if ($lock === false) {
-                echo "Could not open image processing lock file: {$this->lockFilePath}\n";
-                return;
-            }
-            if (flock($lock, LOCK_EX | LOCK_NB)) {
+            $lock = $this->fileSystemAccessService->acquireLock($this->lockFilePath);
+            if ($lock !== null) {
                 break;
             }
-            fclose($lock);
-            $lock = false;
             ($this->sleeper)(self::IDLE_SLEEP_SECONDS);
         }
 
-        if ($lock === false) {
+        if ($lock === null) {
             // A bounded test run gives up while another worker still holds the
             // lock. The production worker (PHP_INT_MAX attempts) keeps polling.
             return;
@@ -108,8 +104,7 @@ final class WorkerExecutor implements CliCommandExecutor
                 }
             }
         } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            $lock->release();
         }
     }
 

@@ -42,6 +42,19 @@ ConfigLoader::defineIfUndefined('FS_APP_LEVEL_WHITELIST', [
     ROOT_DIR . '/public/js',
     ROOT_DIR . '/public/img',
     ROOT_DIR . '/public/openapi',
+    // Upload handlers read PHP's temporary file through FileSystemAccessService. The
+    // fallback system temp directory is only present when upload_tmp_dir is unusable.
+    ...PHP_TEMP_DIR_WHITELIST_ENTRIES,
+]);
+
+// Privileged CLI operations (database backup/restore and the image worker lock)
+// need roots the web process must never reach, most importantly private/db. Add
+// external backup media or a relocated lock file here in config.local.php; every
+// root must also be covered by FS_DIRECTORY_WHITELIST so PHP's open_basedir
+// stays effective.
+ConfigLoader::defineIfUndefined('FS_CLI_LEVEL_WHITELIST', [
+    ROOT_DIR . '/private/db',
+    ROOT_DIR . '/private/img',
 ]);
 
 // Session cookie Secure flag. true forces it, false disables it, and null derives it from

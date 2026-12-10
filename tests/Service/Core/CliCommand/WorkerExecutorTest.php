@@ -8,8 +8,10 @@ use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Data\Constant\LogLevel;
+use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\Core\CliCommand\WorkerExecutor;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
@@ -20,6 +22,8 @@ class WorkerExecutorTest extends SimpleTestCase
     private const string LOCK_DIR = '/private/upload/test-worker';
 
     private string $lockFilePath;
+
+    private FileSystemAccessService $fileSystemAccessService;
 
     #[Mock(ImageProcessingService::class)]
     private ImageProcessingService|MockObject $imageProcessingService;
@@ -34,6 +38,7 @@ class WorkerExecutorTest extends SimpleTestCase
         if (!is_dir(ROOT_DIR . self::LOCK_DIR) && !mkdir(ROOT_DIR . self::LOCK_DIR, 0777, true)) {
             throw new RuntimeException('Could not create lock directory for tests.');
         }
+        $this->fileSystemAccessService = new FileSystemAccessService(ROOT_DIR . '/private');
     }
 
     protected function tearDown(): void
@@ -65,9 +70,14 @@ class WorkerExecutorTest extends SimpleTestCase
         rmdir($path);
     }
 
-    private function createTestee(): WorkerExecutor
+    private function createTestee(?FileSystemAccessService $fileSystemAccessService = null): WorkerExecutor
     {
-        return new WorkerExecutor($this->imageProcessingService, $this->lockFilePath, $this->loggingService);
+        return new WorkerExecutor(
+            $this->imageProcessingService,
+            $this->lockFilePath,
+            $this->loggingService,
+            $fileSystemAccessService ?? $this->fileSystemAccessService,
+        );
     }
 
     public function testHandles_returnsWorker(): void
@@ -129,9 +139,8 @@ class WorkerExecutorTest extends SimpleTestCase
 
     public function testExecute_heldLock_isCleanNoOp(): void
     {
-        $lock = fopen($this->lockFilePath, 'c');
-        self::assertNotFalse($lock);
-        self::assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+        $lock = $this->fileSystemAccessService->acquireLock($this->lockFilePath);
+        self::assertNotNull($lock);
         try {
             $this->imageProcessingService
                 ->expects($this->never())
@@ -145,16 +154,14 @@ class WorkerExecutorTest extends SimpleTestCase
             $this->expectOutputString('');
             $testee->execute([], true);
         } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            $lock->release();
         }
     }
 
     public function testExecute_retriesTheLockWhenAnotherWorkerReleasesIt(): void
     {
-        $lock = fopen($this->lockFilePath, 'c');
-        self::assertNotFalse($lock);
-        self::assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+        $lock = $this->fileSystemAccessService->acquireLock($this->lockFilePath);
+        self::assertNotNull($lock);
 
         $this->imageProcessingService
             ->expects($this->exactly(2))
@@ -169,12 +176,32 @@ class WorkerExecutorTest extends SimpleTestCase
         $testee->setSleeper(static function (int $seconds) use ($lock, &$released): void {
             if (!$released) {
                 $released = true;
-                flock($lock, LOCK_UN);
-                fclose($lock);
+                $lock->release();
             }
         });
         $testee->execute(['5'], true);
         self::assertTrue($released);
+    }
+
+    public function testExecute_rejectsLockOutsideWhitelist(): void
+    {
+        $restrictedService = new FileSystemAccessService(ROOT_DIR . self::LOCK_DIR);
+        $outsideLockPath = ROOT_DIR . '/private/img/worker-' . bin2hex(random_bytes(8)) . '.lock';
+        $testee = new WorkerExecutor(
+            $this->imageProcessingService,
+            $outsideLockPath,
+            $this->loggingService,
+            $restrictedService,
+        );
+        $testee->setMaximumIterations(1);
+
+        $this->imageProcessingService
+            ->expects($this->never())
+            ->method('processBatch')
+            ->seal();
+
+        $this->expectException(FileAccessException::class);
+        $testee->execute([], true);
     }
 
     public function testExecute_nonNumericBatchSize_printsUsageWithoutProcessing(): void

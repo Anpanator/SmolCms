@@ -12,11 +12,14 @@ composer install
 This section covers a direct host install. For the container workflow, see
 link:docker/README.md[Docker images].
 
-The roots in `FS_APP_LEVEL_WHITELIST` (`config.php`) must exist before the
-application starts. Tracked files and placeholders provide them in a checkout;
-in particular, `private/upload/.gitkeep` creates `private/upload`, not
-`private/upload/img`. The SQLite database and application logs also need their
-directories, `private/db` and `private/logs`.
+The roots in `FS_APP_LEVEL_WHITELIST` and `FS_CLI_LEVEL_WHITELIST`
+(`config.php`) must exist before the application starts. Tracked files and
+placeholders provide them in a checkout; in particular, `private/upload/.gitkeep`
+creates `private/upload`, not `private/upload/img`. The SQLite database and
+application logs also need their directories, `private/db` and `private/logs`.
+The CLI allowlist covers the database directory for backup and restore plus the
+image processing lock directory; add any external backup location or relocated
+lock file there and to `FS_DIRECTORY_WHITELIST` in `config.local.php`.
 
 `ImageStorageService` creates missing image-storage directories on the first
 write, including `private/upload/img` and the thumbnail, sample, download, and
@@ -32,7 +35,10 @@ needs write access to image stores when it runs `--worker` or
 readable by the application, and included in `FS_DIRECTORY_WHITELIST`.
 `config.php` adds the system temp directory only when `upload_tmp_dir` is unset
 or unusable; Docker pins `upload_tmp_dir` inside the already-allowed private
-tree. Add a custom `upload_tmp_dir` to the allowlist if it is elsewhere. See
+tree. When the fallback is active, PHP stores uploads directly in the system
+temp directory, so the whole directory is whitelisted until a dedicated
+`upload_tmp_dir` is configured. Add a custom `upload_tmp_dir` to both
+`FS_DIRECTORY_WHITELIST` and `FS_APP_LEVEL_WHITELIST` if it is elsewhere. See
 <<_directory_access_restrictions>> for the separate PHP restriction.
 
 Initialize a new default SQLite database with `php src/app.php --init-db`.

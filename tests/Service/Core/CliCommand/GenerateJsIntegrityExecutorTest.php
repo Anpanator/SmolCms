@@ -30,6 +30,7 @@ class GenerateJsIntegrityExecutorTest extends SimpleTestCase
             $this->fileSystemAccessService,
             new JavaScriptIntegrityService($this->fileSystemAccessService, self::TEST_FILES_DIRECTORY),
         );
+        $this->fileSystemAccessService->method('fileExists')->willReturn(true);
     }
 
     public function testExecute_updatesHtmlAssetWithFreshIntegrityAttributes(): void

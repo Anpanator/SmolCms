@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\File;
 
+use InvalidArgumentException;
 use RuntimeException;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -56,7 +57,9 @@ class FileSystemAccessServiceTest extends SimpleTestCase
                 continue;
             }
             $itemPath = $path . '/' . $item;
-            if (is_dir($itemPath)) {
+            if (is_link($itemPath)) {
+                unlink($itemPath);
+            } elseif (is_dir($itemPath)) {
                 self::rmDirRecursive($itemPath);
             } else {
                 unlink($itemPath);
@@ -83,6 +86,116 @@ class FileSystemAccessServiceTest extends SimpleTestCase
         $this->testee->readFile(self::FORBIDDEN_PATH);
     }
 
+    public function testReadFile_returnsEmptyStringForEmptyFile(): void
+    {
+        $file = ROOT_DIR . self::TEST_DIR . '/empty.txt';
+        file_put_contents($file, '');
+
+        self::assertSame('', $this->testee->readFile($file));
+    }
+
+    public function testReadFile_throwsWhenPathIsDirectory(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->readFile(ROOT_DIR . self::EMPTY_DIR);
+    }
+
+    public function testReadFile_throwsWhenContentsCannotBeRead(): void
+    {
+        $testee = new FailingReadFileContentsFileSystemAccessService(ROOT_DIR . '/private');
+
+        $this->expectException(FileAccessException::class);
+        $this->expectExceptionMessage('Could not read file');
+        $testee->readFile(ROOT_DIR . self::TEST_FILE);
+    }
+
+    public function testHashFile_returnsHashForAllowedFile(): void
+    {
+        self::assertSame(
+            hash('sha256', 'hello world'),
+            $this->testee->hashFile(ROOT_DIR . self::TEST_FILE),
+        );
+    }
+
+    public function testHashFile_throwsWhenFileDoesNotExist(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->hashFile(ROOT_DIR . self::TEST_DIR . '/nonexistent.txt');
+    }
+
+    public function testHashFile_throwsWhenPathNotAllowed(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->hashFile(self::FORBIDDEN_PATH);
+    }
+
+    public function testHashFile_rejectsUnknownAlgorithm(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->testee->hashFile(ROOT_DIR . self::TEST_FILE, 'not-a-hash');
+    }
+
+    public function testIsReadableFile_returnsTrueForReadableFile(): void
+    {
+        self::assertTrue($this->testee->isReadableFile(ROOT_DIR . self::TEST_FILE));
+    }
+
+    public function testIsReadableFile_returnsFalseForMissingFile(): void
+    {
+        self::assertFalse($this->testee->isReadableFile(ROOT_DIR . self::TEST_DIR . '/missing.txt'));
+    }
+
+    public function testIsReadableFile_throwsWhenPathNotAllowed(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->isReadableFile(self::FORBIDDEN_PATH);
+    }
+
+    public function testDirectoryExists_returnsTrueForExistingDirectory(): void
+    {
+        self::assertTrue($this->testee->directoryExists(ROOT_DIR . self::EMPTY_DIR));
+    }
+
+    public function testDirectoryExists_returnsFalseForMissingDirectory(): void
+    {
+        self::assertFalse($this->testee->directoryExists(ROOT_DIR . self::TEST_DIR . '/missing-dir'));
+    }
+
+    public function testDirectoryExists_throwsWhenPathNotAllowed(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->directoryExists('/etc');
+    }
+
+    public function testIsSameFile_comparesResolvedPaths(): void
+    {
+        self::assertTrue($this->testee->isSameFile(ROOT_DIR . self::TEST_FILE, ROOT_DIR . self::TEST_FILE));
+        self::assertFalse($this->testee->isSameFile(
+            ROOT_DIR . self::TEST_FILE,
+            ROOT_DIR . self::TEST_DIR . '/nonexistent.txt',
+        ));
+    }
+
+    public function testIsSameFile_detectsHardLinks(): void
+    {
+        $hardLink = ROOT_DIR . self::TEST_DIR . '/hardlink.txt';
+        self::assertTrue(link(ROOT_DIR . self::TEST_FILE, $hardLink));
+
+        self::assertTrue($this->testee->isSameFile(ROOT_DIR . self::TEST_FILE, $hardLink));
+    }
+
+    public function testIsSamePath_comparesCanonicalLocations(): void
+    {
+        self::assertTrue($this->testee->isSamePath(
+            ROOT_DIR . self::TEST_DIR . '/not-created.txt',
+            ROOT_DIR . self::TEST_DIR . '/./not-created.txt',
+        ));
+        self::assertFalse($this->testee->isSamePath(
+            ROOT_DIR . self::TEST_DIR . '/first.txt',
+            ROOT_DIR . self::TEST_DIR . '/second.txt',
+        ));
+    }
+
     public function testFileExists_returnsTrueForExistingFile(): void
     {
         $result = $this->testee->fileExists(ROOT_DIR . self::TEST_FILE);
@@ -99,6 +212,109 @@ class FileSystemAccessServiceTest extends SimpleTestCase
     {
         $this->expectException(FileAccessException::class);
         $this->testee->fileExists('/nonexistent-parent-dir-12345/file.txt');
+    }
+
+    public function testFileExists_rejectsTrailingSeparator(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->fileExists(ROOT_DIR . self::TEST_FILE . '/');
+    }
+
+    public function testPathExists_detectsFilesDirectoriesAndSymlinks(): void
+    {
+        $file = ROOT_DIR . self::TEST_DIR . '/entry-file.txt';
+        $directory = ROOT_DIR . self::TEST_DIR . '/entry-dir';
+        $symlink = ROOT_DIR . self::TEST_DIR . '/entry.link';
+        $danglingSymlink = ROOT_DIR . self::TEST_DIR . '/dangling-entry.link';
+        file_put_contents($file, 'entry');
+        self::ensureDirectory($directory);
+        self::assertTrue(symlink($file, $symlink));
+        self::assertTrue(symlink('/nonexistent-entry-target-12345', $danglingSymlink));
+
+        self::assertTrue($this->testee->pathExists($file));
+        self::assertTrue($this->testee->pathExists($directory));
+        self::assertTrue($this->testee->pathExists($symlink));
+        self::assertTrue($this->testee->pathExists($danglingSymlink));
+        self::assertFalse($this->testee->pathExists(ROOT_DIR . self::TEST_DIR . '/missing-entry.txt'));
+    }
+
+    public function testPathExists_rejectsTrailingSeparator(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->pathExists(ROOT_DIR . self::TEST_FILE . '/');
+    }
+
+    public function testIsDirectoryEntry_detectsRealDirectoriesWithoutFollowingSymlinks(): void
+    {
+        $directorySymlink = ROOT_DIR . self::TEST_DIR . '/directory-entry.link';
+        self::assertTrue(symlink(ROOT_DIR . self::EMPTY_DIR, $directorySymlink));
+
+        self::assertTrue($this->testee->isDirectoryEntry(ROOT_DIR . self::EMPTY_DIR));
+        self::assertFalse($this->testee->isDirectoryEntry(ROOT_DIR . self::TEST_FILE));
+        self::assertFalse($this->testee->isDirectoryEntry($directorySymlink));
+        self::assertFalse($this->testee->isDirectoryEntry(
+            ROOT_DIR . self::TEST_DIR . '/missing-directory-entry',
+        ));
+    }
+
+    public function testLinkFile_createsANewEntryWithoutCopying(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/link-source.txt';
+        $destination = ROOT_DIR . self::TEST_DIR . '/link-destination.txt';
+        file_put_contents($source, 'linked content');
+
+        $this->testee->linkFile($source, $destination);
+
+        self::assertStringEqualsFile($destination, 'linked content');
+        self::assertTrue($this->testee->isSameFile($source, $destination));
+    }
+
+    public function testLinkFile_rejectsExistingRegularFileWithoutReplacingIt(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/link-replace-source.txt';
+        $destination = ROOT_DIR . self::TEST_DIR . '/link-replace-destination.txt';
+        file_put_contents($source, 'new content');
+        file_put_contents($destination, 'existing content');
+
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->linkFile($source, $destination);
+        } finally {
+            self::assertStringEqualsFile($destination, 'existing content');
+        }
+    }
+
+    public function testLinkFile_rejectsExistingDirectory(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/link-directory-source.txt';
+        $destination = ROOT_DIR . self::TEST_DIR . '/link-directory-destination';
+        file_put_contents($source, 'new content');
+        self::ensureDirectory($destination);
+
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->linkFile($source, $destination);
+        } finally {
+            self::assertDirectoryExists($destination);
+        }
+    }
+
+    public function testLinkFile_rejectsSymlinkWithoutReplacingIt(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/link-symlink-source.txt';
+        $symlinkTarget = ROOT_DIR . self::TEST_DIR . '/link-symlink-target.txt';
+        $destination = ROOT_DIR . self::TEST_DIR . '/link-symlink-destination.link';
+        file_put_contents($source, 'new content');
+        file_put_contents($symlinkTarget, 'target content');
+        self::assertTrue(symlink($symlinkTarget, $destination));
+
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->linkFile($source, $destination);
+        } finally {
+            self::assertTrue(is_link($destination));
+            self::assertStringEqualsFile($symlinkTarget, 'target content');
+        }
     }
 
     public function testMoveFile_success(): void
@@ -134,6 +350,102 @@ class FileSystemAccessServiceTest extends SimpleTestCase
             ROOT_DIR . self::TEST_DIR . '/missing-source.txt',
             ROOT_DIR . self::TEST_DIR . '/move-destination.txt',
         );
+    }
+
+    public function testMoveFile_throwsWhenRenameFailsAndKeepsSource(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/rename-failure-source.txt';
+        $destinationDirectory = ROOT_DIR . self::TEST_DIR . '/rename-failure-destination';
+        file_put_contents($source, 'move me');
+        self::ensureDirectory($destinationDirectory);
+
+        try {
+            $this->testee->moveFile($source, $destinationDirectory);
+            self::fail('Moving a file over a directory must fail.');
+        } catch (FileAccessException) {
+            self::assertFileExists($source);
+            self::assertDirectoryExists($destinationDirectory);
+        }
+    }
+
+    public function testMoveFile_rejectsTrailingSeparatorDestination(): void
+    {
+        $source = ROOT_DIR . self::TEST_DIR . '/move-trailing-source.txt';
+        $destination = ROOT_DIR . self::TEST_DIR . '/move-trailing-destination.txt';
+        file_put_contents($source, 'move me');
+
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->moveFile($source, $destination . '/');
+        } finally {
+            self::assertFileExists($source);
+            self::assertFileDoesNotExist($destination);
+        }
+    }
+
+    public function testAcquireLock_createsAndReleasesTheLockFile(): void
+    {
+        $lockPath = ROOT_DIR . self::TEST_DIR . '/service.lock';
+
+        $lock = $this->testee->acquireLock($lockPath);
+        self::assertNotNull($lock);
+        self::assertTrue($lock->isHeld());
+        self::assertFileExists($lockPath);
+        $lock->release();
+        self::assertFalse($lock->isHeld());
+
+        $reacquired = $this->testee->acquireLock($lockPath);
+        self::assertNotNull($reacquired);
+        $reacquired->release();
+    }
+
+    public function testAcquireLock_returnsNullWhileAnotherHandleHoldsIt(): void
+    {
+        $lockPath = ROOT_DIR . self::TEST_DIR . '/contended.lock';
+
+        $firstLock = $this->testee->acquireLock($lockPath);
+        self::assertNotNull($firstLock);
+        try {
+            self::assertNull($this->testee->acquireLock($lockPath));
+        } finally {
+            $firstLock->release();
+        }
+
+        $availableLock = $this->testee->acquireLock($lockPath);
+        self::assertNotNull($availableLock);
+        $availableLock->release();
+    }
+
+    public function testAcquireLock_throwsWhenPathNotAllowed(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->acquireLock('/etc/smolcms-test.lock');
+    }
+
+    public function testAcquireLock_rejectsTrailingSeparator(): void
+    {
+        $lockPath = ROOT_DIR . self::TEST_DIR . '/trailing.lock';
+
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->acquireLock($lockPath . '/');
+        } finally {
+            self::assertFileDoesNotExist($lockPath);
+        }
+    }
+
+    public function testAcquireLock_rejectsSymlinkWithTrailingSeparator(): void
+    {
+        $outsideTarget = ROOT_DIR . self::SIBLING_DIR . '/escaped.lock';
+        $symlinkPath = ROOT_DIR . self::TEST_DIR . '/escaping-lock.link';
+        self::assertTrue(symlink($outsideTarget, $symlinkPath));
+
+        try {
+            $this->testee->acquireLock($symlinkPath . '/');
+            self::fail('Opening a lock through a symlink with a trailing separator must fail.');
+        } catch (FileAccessException) {
+            self::assertFileDoesNotExist($outsideTarget);
+        }
     }
 
     public function testMoveFile_throwsWhenDestinationIsNotAllowed(): void
@@ -206,6 +518,126 @@ class FileSystemAccessServiceTest extends SimpleTestCase
     {
         $this->expectException(FileAccessException::class);
         $this->testee->deleteFile(self::FORBIDDEN_FILE_THAT_EXISTS);
+    }
+
+    public function testDeleteFile_throwsWhenThePathIsADirectory(): void
+    {
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->deleteFile(ROOT_DIR . self::EMPTY_DIR);
+        } finally {
+            self::assertDirectoryExists(ROOT_DIR . self::EMPTY_DIR);
+        }
+    }
+
+    public function testDeleteFile_rejectsSymlinkWithoutDeletingItsTarget(): void
+    {
+        $target = ROOT_DIR . self::TEST_DIR . '/delete-symlink-target.txt';
+        $symlinkPath = ROOT_DIR . self::TEST_DIR . '/delete-symlink.link';
+        file_put_contents($target, 'keep me');
+        self::assertTrue(symlink($target, $symlinkPath));
+
+        try {
+            $this->testee->deleteFile($symlinkPath);
+            self::fail('Deleting through a symlink must fail.');
+        } catch (FileAccessException) {
+            self::assertFileExists($symlinkPath);
+            self::assertStringEqualsFile($target, 'keep me');
+        }
+    }
+
+    public function testDeleteFileEntryIfExists_deletesRegularFileAndSymlinkEntry(): void
+    {
+        $file = ROOT_DIR . self::TEST_DIR . '/delete-entry.txt';
+        $symlinkTarget = ROOT_DIR . self::TEST_DIR . '/delete-entry-target.txt';
+        $symlinkPath = ROOT_DIR . self::TEST_DIR . '/delete-entry.link';
+        file_put_contents($file, 'delete me');
+        file_put_contents($symlinkTarget, 'keep me');
+        self::assertTrue(symlink($symlinkTarget, $symlinkPath));
+
+        self::assertTrue($this->testee->deleteFileEntryIfExists($file));
+        self::assertFileDoesNotExist($file);
+        self::assertTrue($this->testee->deleteFileEntryIfExists($symlinkPath));
+        self::assertFalse(is_link($symlinkPath));
+        self::assertStringEqualsFile($symlinkTarget, 'keep me');
+    }
+
+    public function testDeleteFileEntryIfExists_returnsFalseForMissingFile(): void
+    {
+        self::assertFalse($this->testee->deleteFileEntryIfExists(
+            ROOT_DIR . self::TEST_DIR . '/missing-delete-entry.txt',
+        ));
+    }
+
+    public function testDeleteFileEntryIfExists_refusesDirectory(): void
+    {
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->deleteFileEntryIfExists(ROOT_DIR . self::EMPTY_DIR);
+        } finally {
+            self::assertDirectoryExists(ROOT_DIR . self::EMPTY_DIR);
+        }
+    }
+
+    public function testDeleteFileEntryIfExists_throwsWhenPathNotAllowed(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->deleteFileEntryIfExists(self::FORBIDDEN_FILE_THAT_EXISTS);
+    }
+
+    public function testDeleteFileEntryIfExists_rejectsTrailingSeparator(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->deleteFileEntryIfExists(ROOT_DIR . self::TEST_FILE . '/');
+    }
+
+    public function testDeleteFileIfExists_deletesAnExistingFile(): void
+    {
+        $file = ROOT_DIR . self::TEST_DIR . '/delete-if-exists.txt';
+        file_put_contents($file, 'delete me');
+
+        self::assertTrue($this->testee->deleteFileIfExists($file));
+        self::assertFileDoesNotExist($file);
+    }
+
+    public function testDeleteFileIfExists_returnsFalseForMissingFile(): void
+    {
+        self::assertFalse($this->testee->deleteFileIfExists(
+            ROOT_DIR . self::TEST_DIR . '/missing-delete-if-exists.txt',
+        ));
+    }
+
+    public function testDeleteFileIfExists_throwsWhenPathNotAllowed(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->deleteFileIfExists(self::FORBIDDEN_FILE_THAT_EXISTS);
+    }
+
+    public function testDeleteFileIfExists_returnsFalseForSymlinkWithoutDeletingItsTarget(): void
+    {
+        $target = ROOT_DIR . self::TEST_DIR . '/delete-if-exists-symlink-target.txt';
+        $symlinkPath = ROOT_DIR . self::TEST_DIR . '/delete-if-exists-symlink.link';
+        file_put_contents($target, 'keep me');
+        self::assertTrue(symlink($target, $symlinkPath));
+
+        self::assertFalse($this->testee->deleteFileIfExists($symlinkPath));
+        self::assertTrue(is_link($symlinkPath));
+        self::assertStringEqualsFile($target, 'keep me');
+    }
+
+    public function testDeleteFileIfExists_rejectsTrailingSeparator(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->deleteFileIfExists(ROOT_DIR . self::TEST_FILE . '/');
+    }
+
+    public function testDeleteFileIfExists_throwsForSymlinkPathOutsideAllowlist(): void
+    {
+        $symlinkPath = ROOT_DIR . self::SIBLING_DIR . '/outside-delete.link';
+        self::assertTrue(symlink(ROOT_DIR . self::TEST_FILE, $symlinkPath));
+
+        $this->expectException(FileAccessException::class);
+        $this->testee->deleteFileIfExists($symlinkPath);
     }
 
     public function testListFiles_returnsEmptyArrayForEmptyDirectory(): void
@@ -360,6 +792,31 @@ class FileSystemAccessServiceTest extends SimpleTestCase
         self::assertStringEqualsFile($file, 'updated');
     }
 
+    public function testWriteFile_rejectsTrailingSeparator(): void
+    {
+        $file = ROOT_DIR . self::TEST_DIR . '/trailing-write.txt';
+
+        $this->expectException(FileAccessException::class);
+        try {
+            $this->testee->writeFile($file . '/', 'content');
+        } finally {
+            self::assertFileDoesNotExist($file);
+        }
+    }
+
+    public function testWriteFile_rejectsSymlinkWithTrailingSeparator(): void
+    {
+        $symlinkPath = ROOT_DIR . self::TEST_DIR . '/trailing-write.link';
+        self::assertTrue(symlink(self::FORBIDDEN_FILE_THAT_EXISTS, $symlinkPath));
+
+        try {
+            $this->testee->writeFile($symlinkPath . '/', 'overwritten');
+            self::fail('Writing through a symlink with a trailing separator must fail.');
+        } catch (FileAccessException) {
+            self::assertStringEqualsFile(self::FORBIDDEN_FILE_THAT_EXISTS, 'I exist');
+        }
+    }
+
     public function testEnsureDirectory_createsDirectoryUnderAllowedPath(): void
     {
         $directory = ROOT_DIR . self::TEST_DIR . '/created/nested';
@@ -405,5 +862,13 @@ class FileSystemAccessServiceTest extends SimpleTestCase
     public function testIsPathAllowed_acceptsExactAllowedDirectory(): void
     {
         self::assertTrue($this->testee->isPathAllowed(ROOT_DIR . '/private'));
+    }
+}
+
+readonly class FailingReadFileContentsFileSystemAccessService extends FileSystemAccessService
+{
+    protected function readFileContents(string $resolvedPath): string|false
+    {
+        return false;
     }
 }

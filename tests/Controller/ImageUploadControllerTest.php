@@ -25,6 +25,7 @@ use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\SessionEntityService;
+use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -83,7 +84,16 @@ class ImageUploadControllerTest extends FunctionalTestCase
             new Service(
                 identifier: ImageUploadValidator::class,
                 class: TestImageUploadValidator::class,
-            )
+            ),
+            // Upload fixtures live outside the production allowlist; the controller
+            // still reads them through the real file service.
+            new Service(
+                identifier: FileSystemAccessService::class,
+                parameters: [
+                    ...FS_APP_LEVEL_WHITELIST,
+                    ROOT_DIR . '/tests/TestUtils/TestFiles',
+                ],
+            ),
         );
     }
 

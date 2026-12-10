@@ -7,6 +7,7 @@ namespace SmolCms\Service\Core\CliCommand;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageProcessingService;
 use Throwable;
 
@@ -18,6 +19,7 @@ final readonly class ProcessImagesExecutor implements CliCommandExecutor
         private ImageProcessingService $imageProcessingService,
         private string $lockFilePath,
         private LoggingService $loggingService,
+        private FileSystemAccessService $fileSystemAccessService,
     ) {
     }
 
@@ -40,15 +42,9 @@ final readonly class ProcessImagesExecutor implements CliCommandExecutor
             return;
         }
 
-        $lock = fopen($this->lockFilePath, 'c');
-        if ($lock === false) {
-            echo "Could not open image processing lock file: {$this->lockFilePath}\n";
-            return;
-        }
-
         // Non-blocking exclusive lock so that only one worker processes images at a time.
-        if (!flock($lock, LOCK_EX | LOCK_NB)) {
-            fclose($lock);
+        $lock = $this->fileSystemAccessService->acquireLock($this->lockFilePath);
+        if ($lock === null) {
             return;
         }
 
@@ -65,8 +61,7 @@ final readonly class ProcessImagesExecutor implements CliCommandExecutor
             // The lock file is a mutex, not state. Unlinking it while another
             // process may already hold an open descriptor breaks mutual
             // exclusion, so only release the advisory lock.
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            $lock->release();
         }
     }
 

@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core;
 
+use Closure;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Service\Core\CliCommand\CliCommandExecutor;
+use Throwable;
 
 final class CliCommandHandler
 {
@@ -17,12 +19,24 @@ final class CliCommandHandler
 
     private ContextService $contextService;
 
+    /** @var Closure(string): void */
+    private Closure $errorWriter;
+
     public function __construct(ContextService $contextService, CliCommandExecutor ...$executors)
     {
         $this->contextService = $contextService;
+        $this->errorWriter = static function (string $message): void {
+            fwrite(STDERR, $message);
+        };
         foreach ($executors as $executor) {
             $this->executors[$executor->handles()->name] = $executor;
         }
+    }
+
+    /** Injects the operator-facing error sink for tests. */
+    public function setErrorWriter(Closure $errorWriter): void
+    {
+        $this->errorWriter = $errorWriter;
     }
 
     public function runCommand(): bool
@@ -42,7 +56,19 @@ final class CliCommandHandler
                 if ($flag === CliCommandFlag::INIT_DB->name && $reset) {
                     $arguments[] = '--reset';
                 }
-                $this->executors[$flag]->execute($arguments, $noconfirm);
+                try {
+                    $this->executors[$flag]->execute($arguments, $noconfirm);
+                } catch (Throwable $exception) {
+                    // display_errors is disabled in normal CLI operation, so print
+                    // the failure for the operator before rethrowing to keep the
+                    // non-zero exit status.
+                    ($this->errorWriter)(sprintf(
+                        "--%s failed: %s\n",
+                        $this->executors[$flag]->handles()->value,
+                        $exception->getMessage(),
+                    ));
+                    throw $exception;
+                }
                 $executed = true;
             }
         }

@@ -128,6 +128,15 @@ class CoreServiceConfiguration
                     ...FS_APP_LEVEL_WHITELIST
                 ]
             ),
+            // Privileged CLI operations use a broader allowlist that includes
+            // private/db for the backup/restore commands.
+            new Service(
+                class: FileSystemAccessService::class,
+                name: 'cli',
+                parameters: [
+                    ...FS_CLI_LEVEL_WHITELIST
+                ]
+            ),
             new Service(
                 identifier: JavaScriptIntegrityService::class,
                 parameters: [
@@ -176,12 +185,14 @@ class CoreServiceConfiguration
                 parameters: [
                     PDO::class,
                     DATABASE_FILE,
+                    Service::identifierFor(FileSystemAccessService::class, 'cli'),
                 ]
             ),
             new Service(
                 identifier: RestoreDatabaseExecutor::class,
                 parameters: [
                     DATABASE_FILE,
+                    Service::identifierFor(FileSystemAccessService::class, 'cli'),
                 ]
             ),
             new Service(
@@ -328,6 +339,7 @@ class CoreServiceConfiguration
                     ImageProcessingService::class,
                     IMAGE_PROCESSING_LOCK_FILE,
                     LoggingService::class,
+                    Service::identifierFor(FileSystemAccessService::class, 'cli'),
                 ]
             ),
             new Service(
@@ -336,6 +348,7 @@ class CoreServiceConfiguration
                     ImageProcessingService::class,
                     IMAGE_PROCESSING_LOCK_FILE,
                     LoggingService::class,
+                    Service::identifierFor(FileSystemAccessService::class, 'cli'),
                 ]
             ),
             new Service(

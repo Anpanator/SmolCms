@@ -8,6 +8,8 @@ use PDO;
 use PDOException;
 use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
+use SmolCms\Exception\FileAccessException;
+use SmolCms\Service\File\FileSystemAccessService;
 
 /**
  * Replaces the live SQLite file with a validated backup. Restoration is an
@@ -18,7 +20,8 @@ use SmolCms\Data\Constant\CliCommandFlag;
 final readonly class RestoreDatabaseExecutor implements CliCommandExecutor
 {
     public function __construct(
-        private string $databaseFile,
+        private string                  $databaseFile,
+        private FileSystemAccessService $fileSystemAccessService,
     ) {
     }
 
@@ -39,33 +42,29 @@ final readonly class RestoreDatabaseExecutor implements CliCommandExecutor
             echo "Usage: --restore <file>\n";
             return;
         }
-        if (!is_file($sourcePath) || !is_readable($sourcePath)) {
+        if (!$this->fileSystemAccessService->isReadableFile($sourcePath)) {
             throw new RuntimeException("Backup file is not readable: $sourcePath");
         }
-        if (realpath($sourcePath) === realpath($this->databaseFile)) {
+        if ($this->fileSystemAccessService->isSameFile($sourcePath, $this->databaseFile)) {
             throw new RuntimeException('The backup file and the live database are the same file.');
         }
 
         $directory = dirname($this->databaseFile);
-        if (!is_dir($directory)) {
+        if (!$this->fileSystemAccessService->directoryExists($directory)) {
             throw new RuntimeException("Database directory does not exist: $directory");
         }
 
         $temporaryPath = $directory . '/.smolcms-restore-' . bin2hex(random_bytes(8)) . '.sq3';
-        if (file_exists($temporaryPath)) {
+        if ($this->fileSystemAccessService->fileExists($temporaryPath)) {
             throw new RuntimeException("Temporary restore path already exists: $temporaryPath");
         }
 
         try {
             $this->exportValidatedSnapshot($sourcePath, $temporaryPath);
             $this->checkpointAndRemoveSidecars($this->databaseFile);
-            if (!rename($temporaryPath, $this->databaseFile)) {
-                throw new RuntimeException("Could not replace database with restored snapshot: {$this->databaseFile}");
-            }
+            $this->fileSystemAccessService->moveFile($temporaryPath, $this->databaseFile);
         } finally {
-            if (file_exists($temporaryPath)) {
-                unlink($temporaryPath);
-            }
+            $this->fileSystemAccessService->deleteFileIfExists($temporaryPath);
         }
 
         echo "Restored database from: $sourcePath\n";
@@ -84,7 +83,8 @@ final readonly class RestoreDatabaseExecutor implements CliCommandExecutor
             if ($integrity !== 'ok') {
                 throw new RuntimeException("Backup failed SQLite integrity check: $sourcePath");
             }
-            // VACUUM INTO also checkpoints a WAL-mode source into one file.
+            // VACUUM INTO also checkpoints a WAL-mode source into one file. SQLite
+            // writes the snapshot; the temporary path was checked by the file service.
             $result = $source->exec('VACUUM INTO ' . $source->quote($temporaryPath));
             if ($result === false) {
                 $errorInfo = $source->errorInfo();
@@ -94,14 +94,24 @@ final readonly class RestoreDatabaseExecutor implements CliCommandExecutor
             throw new RuntimeException("Backup is not a valid SQLite database: $sourcePath", 0, $exception);
         }
 
-        if (!is_file($temporaryPath)) {
+        if (!$this->fileSystemAccessService->fileExists($temporaryPath)) {
             throw new RuntimeException('Restore snapshot was not created.');
         }
     }
 
     private function checkpointAndRemoveSidecars(string $databaseFile): void
     {
-        if (is_file($databaseFile)) {
+        $sidecars = [$databaseFile . '-wal', $databaseFile . '-shm'];
+
+        // Inspect both sidecars before either is removed. A directory at -shm
+        // must not let us delete a valid -wal that still holds committed data.
+        foreach ($sidecars as $sidecar) {
+            if ($this->fileSystemAccessService->isDirectoryEntry($sidecar)) {
+                throw new FileAccessException("Refusing to delete directory at path '$sidecar'.");
+            }
+        }
+
+        if ($this->fileSystemAccessService->fileExists($databaseFile)) {
             $target = null;
             try {
                 $target = new PDO('sqlite:' . $databaseFile);
@@ -113,10 +123,10 @@ final readonly class RestoreDatabaseExecutor implements CliCommandExecutor
             }
         }
 
-        foreach ([$databaseFile . '-wal', $databaseFile . '-shm'] as $sidecar) {
-            if (is_file($sidecar)) {
-                unlink($sidecar);
-            }
+        foreach ($sidecars as $sidecar) {
+            // Remove the directory entry itself so symlinks and special files
+            // cannot leave stale SQLite sidecars behind.
+            $this->fileSystemAccessService->deleteFileEntryIfExists($sidecar);
         }
     }
 }

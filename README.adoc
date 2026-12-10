@@ -87,8 +87,9 @@ API-key generation are rate-limited in the database; clients receive `429` with
 described in <<_security_considerations>>.
 
 Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
-`ALLOWED_ORIGINS` (only for clients without Fetch Metadata), upload limits,
-rate limits, and `APP_TIMEZONE` belong in the optional, git-ignored
+`ALLOWED_ORIGINS` (only for clients without Fetch Metadata), the
+`FS_APP_LEVEL_WHITELIST`/`FS_CLI_LEVEL_WHITELIST` filesystem allowlists, upload
+limits, rate limits, and `APP_TIMEZONE` belong in the optional, git-ignored
 `config.local.php`; do not edit tracked configuration for one deployment.
 Date-times are stored and returned in UTC by default. A TLS-terminating proxy
 should forward `X-Forwarded-Proto`.

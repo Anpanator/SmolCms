@@ -30,6 +30,7 @@ class JavaScriptIntegrityServiceTest extends SimpleTestCase
             $this->fileSystemAccessService,
             self::TEST_JAVASCRIPT_DIRECTORY,
         );
+        $this->fileSystemAccessService->method('fileExists')->willReturn(true);
     }
 
     public function testAddIntegrityAttributes_addsSha384AndAnonymousCrossorigin(): void

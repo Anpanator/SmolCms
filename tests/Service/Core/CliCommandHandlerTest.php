@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core;
 
 use PHPUnit\Framework\MockObject\MockObject;
+use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Service\Core\CliCommand\CliCommandExecutor;
 use SmolCms\Service\Core\CliCommandHandler;
@@ -133,6 +134,38 @@ class CliCommandHandlerTest extends SimpleTestCase
             ->seal();
 
         $this->handler->runCommand();
+    }
+
+    public function testRunCommand_executorFailureWritesOperatorMessageAndRethrows(): void
+    {
+        $GLOBALS['argv'] = ['script.php', '--migrations'];
+        $failure = new RuntimeException('migration failed');
+        $this->migrationsExecutor
+            ->expects($this->once())
+            ->method('execute')
+            ->willThrowException($failure)
+            ->seal();
+        $this->resetDbExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $this->generateMigrationExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $messages = [];
+        $this->handler->setErrorWriter(static function (string $message) use (&$messages): void {
+            $messages[] = $message;
+        });
+
+        try {
+            $this->handler->runCommand();
+            self::fail('The executor failure must be rethrown.');
+        } catch (RuntimeException $thrown) {
+            self::assertSame($failure, $thrown);
+        }
+
+        self::assertSame(["--migrations failed: migration failed\n"], $messages);
     }
 
     public function testRunCommand_noconfirmFlag_outputsDefaultMessage(): void

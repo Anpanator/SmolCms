@@ -18,6 +18,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\DB\RateLimitService;
+use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -41,18 +42,28 @@ class ImageUploadControllerBudgetTest extends SimpleTestCase
 
     private ImageUploadController $controller;
 
+    private RequestIdentityService $requestIdentityService;
+
     protected function setUp(): void
     {
         parent::setUp();
-        $requestIdentityService = new RequestIdentityService(new ContextService());
-        $requestIdentityService->setSessionUser(new SessionUserData(1, 'Upload Test User'));
+        $this->requestIdentityService = new RequestIdentityService(new ContextService());
+        $this->requestIdentityService->setSessionUser(new SessionUserData(1, 'Upload Test User'));
         $this->rateLimitService->method('consume')->willReturn(null);
-        $this->controller = new ImageUploadController(
+        $this->controller = $this->createController(
+            new FileSystemAccessService(ROOT_DIR . '/tests/TestUtils/TestFiles'),
+        );
+    }
+
+    private function createController(FileSystemAccessService $fileSystemAccessService): ImageUploadController
+    {
+        return new ImageUploadController(
             $this->imageUploadValidator,
             $this->imageTypeDetectionFacade,
             $this->imageUploadService,
-            $requestIdentityService,
+            $this->requestIdentityService,
             $this->rateLimitService,
+            $fileSystemAccessService,
         );
     }
 
@@ -128,6 +139,36 @@ class ImageUploadControllerBudgetTest extends SimpleTestCase
         $response = $this->controller->postAction(
             new ImageUploadRequest($rawRequest, $rawRequest->files)
         );
+
+        self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
+    }
+
+    public function testPostActionReturnsServerErrorWhenTheFileIsOutsideTheWhitelist(): void
+    {
+        $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
+        self::assertFileExists($tmpPath);
+        $file = [
+            'name' => 'test.jpg',
+            'tmp_name' => $tmpPath,
+            'size' => 1,
+            'type' => 'image/jpeg',
+            'error' => UPLOAD_ERR_OK,
+        ];
+        $rawRequest = new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/upload-image'),
+            method: HttpMethod::POST,
+            files: ['image' => $file],
+        );
+
+        $this->imageUploadValidator->method('getStatus')->willReturn(HttpStatus::OK);
+        $this->imageUploadValidator->method('getFiles')->willReturn([$file]);
+        $this->imageUploadValidator->method('getMaxTotalBytes')->willReturn(IMAGE_UPLOAD_MAX_TOTAL_BYTES);
+        $this->imageUploadService->expects(self::never())->method('hasDuplicateChecksum');
+        $this->imageTypeDetectionFacade->expects(self::never())->method('getImageType');
+
+        $response = $this->createController(
+            new FileSystemAccessService(ROOT_DIR . '/private/upload'),
+        )->postAction(new ImageUploadRequest($rawRequest, $rawRequest->files));
 
         self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
     }

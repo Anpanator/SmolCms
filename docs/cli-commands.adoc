@@ -48,11 +48,16 @@ image does so during its build, and the file is served statically.
 
 | `--backup [<file>]`
 | Writes a consistent SQLite snapshot with `VACUUM INTO`. The default path is
-next to the database with a timestamp.
+next to the database with a timestamp. An explicit target must be inside
+`FS_CLI_LEVEL_WHITELIST`; an existing target, the live database, or one of its
+sidecars is refused and never replaced. The target filesystem must support hard
+links, because the completed snapshot is hard-linked into place without an
+overwrite.
 
 | `--restore <file>`
 | Validates a backup and atomically replaces the live database file. Stop the
-application and worker before restoring.
+application and worker before restoring. The backup file must be inside
+`FS_CLI_LEVEL_WHITELIST`.
 
 | `--worker [batch-size]`
 | Runs the image worker until terminated, reusing one process and one database
@@ -83,6 +88,9 @@ Restore procedure:
 php src/app.php --restore /path/to/backup.sq3
 php src/app.php --migrations --noconfirm
 ----
+
+Add external backup locations to `FS_CLI_LEVEL_WHITELIST` in
+`config.local.php` (and keep them covered by `FS_DIRECTORY_WHITELIST`).
 
 In CLI mode, the application exits with status 0 after a command handler
 returns normally, including when it prints the command list. An executor

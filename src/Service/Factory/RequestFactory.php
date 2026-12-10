@@ -37,6 +37,8 @@ class RequestFactory
     )
     {
         $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
+        // php://input is a request stream, not a filesystem path, so the file
+        // access whitelist does not apply here.
         $this->bodyReader = static fn(string $stream, int $length): string|false =>
             file_get_contents($stream, length: $length);
         $configuredHosts = defined('ALLOWED_HOSTS') ? constant('ALLOWED_HOSTS') : [];

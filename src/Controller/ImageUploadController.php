@@ -10,10 +10,12 @@ use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
+use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\RateLimitService;
+use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -26,6 +28,7 @@ readonly class ImageUploadController
         private ImageUploadService       $imageUploadService,
         private RequestIdentityService   $requestIdentityService,
         private RateLimitService         $rateLimitService,
+        private FileSystemAccessService  $fileSystemAccessService,
     )
     {
     }
@@ -76,21 +79,15 @@ readonly class ImageUploadController
         $maxTotalBytes = $this->imageUploadValidator->getMaxTotalBytes();
         foreach ($this->imageUploadValidator->getFiles($request) as $file) {
             $tmpPath = $file['tmp_name'];
-            if (!is_file($tmpPath) || !is_readable($tmpPath)) {
-                return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
-            }
-            $checksum = hash_file('sha256', $tmpPath);
-            if ($checksum === false) {
-                return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
-            }
+            try {
+                $checksum = $this->fileSystemAccessService->hashFile($tmpPath);
+                if (isset($checksums[$checksum]) || $this->imageUploadService->hasDuplicateChecksum($checksum)) {
+                    return new Response(HttpStatus::CONFLICT);
+                }
+                $checksums[$checksum] = true;
 
-            if (isset($checksums[$checksum]) || $this->imageUploadService->hasDuplicateChecksum($checksum)) {
-                return new Response(HttpStatus::CONFLICT);
-            }
-            $checksums[$checksum] = true;
-
-            $fileContent = file_get_contents($tmpPath);
-            if ($fileContent === false) {
+                $fileContent = $this->fileSystemAccessService->readFile($tmpPath);
+            } catch (FileAccessException) {
                 return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
             }
             $totalBytes += strlen($fileContent);

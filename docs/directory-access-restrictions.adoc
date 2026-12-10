@@ -7,7 +7,9 @@ system temp directory (`PHP_TEMP_DIR`) is included only when `upload_tmp_dir`
 is unset or not usable, because otherwise PHP's upload temporary directory
 already lives inside the project tree. Docker pins `upload_tmp_dir` into the
 already-allowed private tree and therefore does not expose `/tmp`. If
-`upload_tmp_dir` is overridden elsewhere, add that location to the restriction.
+`upload_tmp_dir` is overridden elsewhere, add that location to the restriction
+and to `FS_APP_LEVEL_WHITELIST`, because multipart reads now use
+`FileSystemAccessService`.
 
 This is defense in depth, not process-start isolation: constants, configuration,
 Composer, and the initial service graph are loaded before the startup action
@@ -15,7 +17,8 @@ applies it. A host-level `open_basedir` can only be narrowed at runtime, and
 this setting neither creates directories nor grants operating-system
 permissions.
 
-The application-level allowlist (`FS_APP_LEVEL_WHITELIST`) is separate and
-cannot safely extend beyond PHP's restriction. Its roots must exist when
-`FileSystemAccessService` is constructed; see <<_file_system_access>> and
-<<_installation_and_setup>>.
+The application-level allowlists (`FS_APP_LEVEL_WHITELIST` for web requests and
+`FS_CLI_LEVEL_WHITELIST` for privileged CLI commands) are separate and cannot
+safely extend beyond PHP's restriction. Their roots must exist when the
+corresponding `FileSystemAccessService` is constructed; see
+<<_file_system_access>> and <<_installation_and_setup>>.

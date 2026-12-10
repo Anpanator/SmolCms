@@ -63,6 +63,9 @@ readonly class ImageUploadValidator
             if (!$this->isUploadedFile($file['tmp_name'])) {
                 return HttpStatus::BAD_REQUEST;
             }
+            // Header-only probe of the SAPI-provided upload temp file. The
+            // controller later hashes and reads the same path through
+            // FileSystemAccessService, which enforces the allowlist.
             if (ImageDimensions::fromFile($file['tmp_name']) === null) {
                 return HttpStatus::BAD_REQUEST;
             }
@@ -142,6 +145,8 @@ readonly class ImageUploadValidator
 
     protected function isUploadedFile(string $path): bool
     {
+        // SAPI-only check on a multipart temporary upload; the content is read
+        // later through FileSystemAccessService.
         return is_uploaded_file($path);
     }
 }
