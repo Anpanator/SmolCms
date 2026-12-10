@@ -209,6 +209,41 @@ readonly class TaskCommentEntityService extends EntityService
     }
 
     /**
+     * Returns the IDs of tasks that have at least one decision comment that has
+     * not been resolved yet. The lookup is batched for board projections.
+     *
+     * @param list<int> $taskIds
+     * @return list<int>
+     */
+    public function findTaskIdsWithUnresolvedDecisions(array $taskIds): array
+    {
+        $result = [];
+        foreach ($this->chunkIds($taskIds) as $chunk) {
+            $placeholders = [];
+            $parameters = [];
+            foreach ($chunk as $index => $taskId) {
+                $parameterName = 'task_id_' . $index;
+                $placeholders[] = ':' . $parameterName;
+                $parameters[$parameterName] = $taskId;
+            }
+            $criteria = new QueryCriteria();
+            $criteria->select(TaskCommentEntity::class)
+                ->andWhereRaw('task_id IN (' . implode(', ', $placeholders) . ')')
+                ->andWhereRaw(
+                    'EXISTS (SELECT 1 FROM task_comment_decision unresolved_decision'
+                    . ' WHERE unresolved_decision.comment_id = task_comment.id'
+                    . ' AND unresolved_decision.chosen_option_id IS NULL)'
+                )
+                ->withParameters($parameters);
+            foreach ($this->execute($criteria) ?? [] as $comment) {
+                $result[$comment->getTaskId()] = true;
+            }
+        }
+        ksort($result);
+        return array_keys($result);
+    }
+
+    /**
      * @param list<int> $ids
      * @return list<list<int>>
      */

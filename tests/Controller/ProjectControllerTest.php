@@ -20,6 +20,7 @@ use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
@@ -49,6 +50,9 @@ class ProjectControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private TaskFieldValueEntityService $taskFieldValueEntityService;
+
+    #[Autowire]
+    private TaskCommentService $taskCommentService;
 
     public function testEveryProjectEndpointRequiresNoviceAuthentication(): void
     {
@@ -532,6 +536,9 @@ class ProjectControllerTest extends FunctionalTestCase
     public function testBoardReturnsOrderedColumnsAndPaginatesDoneTasks(): void
     {
         $this->loginUser('project-controller-board-owner', 'Board Owner');
+        $ownerId = IdTestUtils::requireId(
+            $this->userService->findOneByLoginName('project-controller-board-owner')?->getId(),
+        );
         $created = $this->createProject('board-endpoint-project', 'BD');
         $projectId = $created['project']['id'];
         $states = $this->stateIds($created['project']['states']);
@@ -572,6 +579,19 @@ class ProjectControllerTest extends FunctionalTestCase
             );
         }
 
+        self::assertNotNull($this->taskCommentService->createComment(
+            $ownerId,
+            $todoTaskIds[9],
+            'Todo decision',
+            ['type' => 'simple'],
+        ));
+        self::assertNotNull($this->taskCommentService->createComment(
+            $ownerId,
+            $doneTaskIds[10],
+            'Done decision',
+            ['type' => 'simple'],
+        ));
+
         $response = $this->simulateApiRequest(
             HttpMethod::GET,
             '/api/projects/' . $projectId . '/board',
@@ -591,18 +611,23 @@ class ProjectControllerTest extends FunctionalTestCase
             array_keys($board['columns'][0]),
         );
         self::assertSame(
-            ['id', 'title', 'priority', 'projectIdValue', 'stateId', 'created'],
+            ['id', 'title', 'priority', 'projectIdValue', 'stateId', 'created', 'hasUnresolvedDecision'],
             array_keys($board['columns'][1]['tasks'][0]),
         );
         self::assertSame([1, 3, 5, 9, 10], array_column($board['columns'][1]['tasks'], 'priority'));
         self::assertSame(5, $board['columns'][1]['total']);
         self::assertFalse($board['columns'][1]['hasMore']);
+        $todoTasksById = array_column($board['columns'][1]['tasks'], null, 'id');
+        self::assertTrue($todoTasksById[$todoTaskIds[9]]['hasUnresolvedDecision']);
+        self::assertFalse($todoTasksById[$todoTaskIds[5]]['hasUnresolvedDecision']);
 
         $doneColumn = $board['columns'][4];
         self::assertSame(11, $doneColumn['total']);
         self::assertTrue($doneColumn['hasMore']);
         self::assertCount(10, $doneColumn['tasks']);
         self::assertSame($doneTaskIds[10], $doneColumn['tasks'][0]['id']);
+        self::assertTrue($doneColumn['tasks'][0]['hasUnresolvedDecision']);
+        self::assertFalse($doneColumn['tasks'][1]['hasUnresolvedDecision']);
 
         $rejectedColumn = $board['columns'][5];
         self::assertSame(11, $rejectedColumn['total']);
@@ -618,8 +643,10 @@ class ProjectControllerTest extends FunctionalTestCase
         ));
         self::assertCount(1, $secondPage['columns'][4]['tasks']);
         self::assertFalse($secondPage['columns'][4]['hasMore']);
+        self::assertFalse($secondPage['columns'][4]['tasks'][0]['hasUnresolvedDecision']);
         self::assertCount(1, $secondPage['columns'][5]['tasks']);
         self::assertFalse($secondPage['columns'][5]['hasMore']);
+        self::assertFalse($secondPage['columns'][5]['tasks'][0]['hasUnresolvedDecision']);
 
         $defaultLimit = $this->decode($this->simulateApiRequest(
             HttpMethod::GET,

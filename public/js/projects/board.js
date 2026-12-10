@@ -80,6 +80,14 @@ function normalizeTask(item, columnState) {
             task.stateId,
             columnState?.id,
         ),
+        hasUnresolvedDecision: asBoolean(firstValue(
+            wrapper.hasUnresolvedDecision,
+            wrapper.has_unresolved_decision,
+            task.hasUnresolvedDecision,
+            task.has_unresolved_decision,
+            membership.hasUnresolvedDecision,
+            membership.has_unresolved_decision,
+        )),
     };
 }
 
@@ -266,6 +274,19 @@ export function normalizeColumnPage(payload, stateId) {
 function createCard(task, activeTaskId = null) {
     const taskId = task.id ?? '';
     const isActive = activeTaskId !== null && String(taskId) === String(activeTaskId);
+    const metaChildren = [
+        el('span', {className: 'project-board-card-id', children: task.projectIdValue}),
+    ];
+    if (task.hasUnresolvedDecision) {
+        metaChildren.push(el('span', {
+            className: 'project-board-card-decision',
+            attributes: {
+                title: 'This task has an unresolved decision',
+                'aria-label': 'Unresolved decision',
+            },
+            children: 'Decision needed',
+        }));
+    }
     const card = el('article', {
         className: isActive
             ? 'project-board-card project-board-card--active'
@@ -281,7 +302,7 @@ function createCard(task, activeTaskId = null) {
             attributes: {type: 'button'},
             children: [
                 el('span', {className: 'project-board-card-title', children: task.title || `Task #${taskId}`}),
-                el('span', {className: 'project-board-card-id', children: task.projectIdValue}),
+                el('span', {className: 'project-board-card-meta', children: metaChildren}),
             ],
         }),
     });

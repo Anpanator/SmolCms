@@ -25,6 +25,7 @@ use SmolCms\Service\DB\ProjectStateEntityService;
 use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
 use SmolCms\Service\DB\QueryBuilder;
+use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
 use SmolCms\Service\Project\Exception\ProjectConflictException;
@@ -65,6 +66,7 @@ readonly class ProjectService extends EntityService
         private ProjectTaskEntityService      $projectTaskEntityService,
         private TaskEntityService             $taskEntityService,
         private TaskFieldValueEntityService   $taskFieldValueEntityService,
+        private TaskCommentEntityService      $taskCommentEntityService,
         private ProjectAccessService          $projectAccessService,
         private ProjectTaskFieldFilterService $projectTaskFieldFilterService,
     )
@@ -440,7 +442,7 @@ readonly class ProjectService extends EntityService
      *     states: list<array{id: int, name: string, kind: string, position: int}>,
      *     columns: list<array{
      *         state: array{id: int, name: string, kind: string, position: int},
-     *         tasks: list<array{id: int, title: string, priority: int, projectIdValue: string, stateId: int, created: string}>,
+     *         tasks: list<array{id: int, title: string, priority: int, projectIdValue: string, stateId: int, created: string, hasUnresolvedDecision: bool}>,
      *         total: int,
      *         hasMore: bool
      *     }>
@@ -509,6 +511,23 @@ readonly class ProjectService extends EntityService
                 'total' => $total,
                 'hasMore' => $isPaginated && $doneOffset + count($tasks) < $total,
             ];
+        }
+
+        $returnedTaskIds = [];
+        foreach ($columns as $column) {
+            foreach ($column['tasks'] as $task) {
+                $returnedTaskIds[] = $task['id'];
+            }
+        }
+        $unresolvedTaskIds = array_fill_keys(
+            $this->taskCommentEntityService->findTaskIdsWithUnresolvedDecisions($returnedTaskIds),
+            true,
+        );
+        foreach ($columns as $columnIndex => $column) {
+            foreach ($column['tasks'] as $taskIndex => $task) {
+                $columns[$columnIndex]['tasks'][$taskIndex]['hasUnresolvedDecision'] =
+                    isset($unresolvedTaskIds[$task['id']]);
+            }
         }
 
         $summary = $this->buildSummary($project, $actorId);

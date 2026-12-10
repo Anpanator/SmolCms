@@ -254,6 +254,62 @@ export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
     }
 }
 
+export async function testBoardMarksCardsWithUnresolvedDecisions() {
+    const {view, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            const body = boardResponse();
+            body.columns[0].tasks[0].hasUnresolvedDecision = true;
+            body.columns[1].tasks[0].has_unresolved_decision = true;
+            body.columns[2].tasks[0].hasUnresolvedDecision = true;
+            body.columns[2].tasks[1].hasUnresolvedDecision = false;
+            return {status: 200, body};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const marked = view.querySelector('.project-board-card[data-task-id="101"]');
+        const badge = marked.querySelector('.project-board-card-decision');
+        assertTrue(badge !== null, 'a task with an unresolved decision should show a marker');
+        assertEqual(badge.textContent, 'Decision needed');
+        assertEqual(badge.getAttribute('aria-label'), 'Unresolved decision');
+        assertEqual(badge.getAttribute('title'), 'This task has an unresolved decision');
+        assertTrue(
+            marked.querySelector('.project-board-card-button').contains(badge),
+            'the marker should stay inside the card button so clicks still open the task',
+        );
+        assertEqual(marked.getAttribute('draggable'), 'true', 'marked cards should remain draggable');
+
+        const snakeCaseMarked = view.querySelector('.project-board-card[data-task-id="102"]');
+        assertTrue(
+            snakeCaseMarked.querySelector('.project-board-card-decision') !== null,
+            'the snake_case response field should also mark the card',
+        );
+
+        assertTrue(
+            view.querySelector('.project-board-card[data-task-id="201"] .project-board-card-decision') !== null,
+            'done cards should show the marker on paginated pages',
+        );
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="202"] .project-board-card-decision'),
+            null,
+            'cards without an unresolved decision should not show the marker',
+        );
+
+        marked.querySelector('.project-board-card-button').click();
+        await settle();
+        assertTrue(view.querySelector('.project-task-panel') !== null, 'marked cards should still open the task panel');
+    } finally {
+        restore();
+    }
+}
+
 export async function testAutoRefreshReloadsTheBoardEveryTenSeconds() {
     const intervals = manualIntervals();
     let boardLoads = 0;
@@ -758,10 +814,12 @@ export async function testDoneShowMoreAppendsTheNextPageAndHidesAtTheEnd() {
         }
         if (parsed.pathname === '/api/projects/1/board') {
             const offset = Number(parsed.searchParams.get('doneOffset'));
+            const nextPage = doneTasks(211, 10);
+            nextPage[0].hasUnresolvedDecision = true;
             return {
                 status: 200,
                 body: boardResponse({
-                    done: offset === 0 ? doneTasks(201, 10) : doneTasks(211, 10),
+                    done: offset === 0 ? doneTasks(201, 10) : nextPage,
                     doneHasMore: offset === 0,
                 }),
             };
@@ -787,6 +845,10 @@ export async function testDoneShowMoreAppendsTheNextPageAndHidesAtTheEnd() {
         assertEqual(
             doneColumn.querySelector('.project-board-card:last-child .project-board-card-id').textContent,
             'ALP-220',
+        );
+        assertTrue(
+            doneColumn.querySelector('.project-board-card[data-task-id="211"] .project-board-card-decision') !== null,
+            'the marker should survive a Load more page append',
         );
         assertEqual(
             doneColumn.querySelector('.project-board-show-more'),
@@ -1471,6 +1533,10 @@ export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
     assertTrue(
         findRule(rules, '.project-board-card--active') !== undefined,
         'the currently open task card should be highlighted',
+    );
+    assertTrue(
+        findRule(rules, '.project-board-card-decision') !== undefined,
+        'cards with unresolved decisions should show a badge style',
     );
     assertTrue(
         findRule(rules, '.project-board-column--drag-over') !== undefined,

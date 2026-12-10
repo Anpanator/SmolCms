@@ -60,6 +60,9 @@ editing. Cards can be dragged between columns; dropping one moves the task to
 the target state under the same dependency rules as the panel. Clicking a card
 or a search row opens the same closable task panel on the right for editing,
 state changes, dependencies, project memberships, comments, and deletion.
+Cards for tasks with at least one unresolved decision show a "Decision needed"
+badge, driven by the board response's `hasUnresolvedDecision` flag; the badge
+clears on the next board render after the decision is resolved.
 
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done/Rejected pagination; the search box (`q`) matches part of

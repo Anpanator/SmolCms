@@ -339,10 +339,30 @@
     font-weight: 600;
 }
 
+.project-board-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
 .project-board-card-id {
     color: var(--color-muted);
     font-size: 0.8rem;
     letter-spacing: 0.02em;
+}
+
+.project-board-card-decision {
+    flex: 0 0 auto;
+    padding: 0 var(--space-1);
+    border: 1px solid var(--color-warning);
+    border-radius: var(--radius);
+    color: var(--color-warning);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    white-space: nowrap;
 }
 
 .project-board-empty,

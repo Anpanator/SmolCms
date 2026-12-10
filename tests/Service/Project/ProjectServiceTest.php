@@ -15,6 +15,7 @@ use SmolCms\Service\Project\Exception\ProjectConflictException;
 use SmolCms\Service\Project\Exception\ProjectForbiddenException;
 use SmolCms\Service\Project\Exception\ProjectNotFoundException;
 use SmolCms\Service\Project\ProjectService;
+use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
@@ -35,6 +36,9 @@ class ProjectServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private TaskFieldValueEntityService $taskFieldValueEntityService;
+
+    #[Autowire]
+    private TaskCommentService $taskCommentService;
 
     public function testCreateProjectCreatesDefaultStatesAndOwnerDetail(): void
     {
@@ -488,6 +492,97 @@ class ProjectServiceTest extends FunctionalTestCase
         }
     }
 
+    public function testBoardMarksTasksWithUnresolvedDecisionComments(): void
+    {
+        $ownerId = $this->loginUserWithSuffix('board-decision-owner');
+        $projectId = self::projectId($this->createProject($ownerId, 'board-decision-project'));
+        $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
+
+        $unresolvedTodoId = IdTestUtils::requireId($this->createTaskFixture('Unresolved todo', 3)->getId());
+        $ordinaryTodoId = IdTestUtils::requireId($this->createTaskFixture('Ordinary todo', 4)->getId());
+        $resolvedTodoId = IdTestUtils::requireId($this->createTaskFixture('Resolved todo', 5)->getId());
+        $plainTodoId = IdTestUtils::requireId($this->createTaskFixture('Plain todo', 6)->getId());
+        foreach ([
+            [$unresolvedTodoId, 'BD-1'],
+            [$ordinaryTodoId, 'BD-2'],
+            [$resolvedTodoId, 'BD-3'],
+            [$plainTodoId, 'BD-4'],
+        ] as [$taskId, $projectIdValue]) {
+            $this->addTaskToProjectFixture($projectId, $taskId, $states['TODO'], $projectIdValue);
+        }
+
+        self::assertNotNull($this->taskCommentService->createComment(
+            $ownerId,
+            $unresolvedTodoId,
+            'Needs a decision',
+            ['type' => 'simple'],
+        ));
+        self::assertNotNull($this->taskCommentService->createComment($ownerId, $ordinaryTodoId, 'Just a note'));
+        $resolvedComment = $this->taskCommentService->createComment(
+            $ownerId,
+            $resolvedTodoId,
+            'Already decided',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($resolvedComment);
+        self::assertNotNull($this->taskCommentService->resolveDecision(
+            $ownerId,
+            $resolvedTodoId,
+            $resolvedComment['id'],
+            $resolvedComment['decision']['options'][0]['id'],
+            null,
+        ));
+
+        $doneTaskIds = [];
+        $doneBase = new DateTime('2026-03-01 10:00:00');
+        for ($index = 0; $index < 11; $index++) {
+            $task = $this->createTaskFixture('Decision done ' . $index, 4);
+            $doneTaskIds[$index] = IdTestUtils::requireId($task->getId());
+            $this->addTaskToProjectFixture(
+                $projectId,
+                $doneTaskIds[$index],
+                $states['Done'],
+                'BD-' . (5 + $index),
+                $doneBase->modify('+' . $index . ' seconds'),
+            );
+        }
+        self::assertNotNull($this->taskCommentService->createComment(
+            $ownerId,
+            $doneTaskIds[10],
+            'First page decision',
+            ['type' => 'simple'],
+        ));
+        self::assertNotNull($this->taskCommentService->createComment(
+            $ownerId,
+            $doneTaskIds[0],
+            'Second page decision',
+            ['type' => 'simple'],
+        ));
+
+        $rejectedTaskId = IdTestUtils::requireId($this->createTaskFixture('Decision rejected', 4)->getId());
+        $this->addTaskToProjectFixture($projectId, $rejectedTaskId, $states['Rejected'], 'BD-16');
+        self::assertNotNull($this->taskCommentService->createComment(
+            $ownerId,
+            $rejectedTaskId,
+            'Rejected decision',
+            ['type' => 'simple'],
+        ));
+
+        $board = $this->projectService->getBoard($ownerId, $projectId);
+        $flags = $this->boardDecisionFlags($board);
+        self::assertTrue($flags[$unresolvedTodoId]);
+        self::assertFalse($flags[$ordinaryTodoId]);
+        self::assertFalse($flags[$resolvedTodoId]);
+        self::assertFalse($flags[$plainTodoId]);
+        self::assertTrue($flags[$doneTaskIds[10]]);
+        self::assertFalse($flags[$doneTaskIds[5]]);
+        self::assertTrue($flags[$rejectedTaskId]);
+
+        $secondPage = $this->projectService->getBoard($ownerId, $projectId, 10, 10);
+        $secondPageFlags = $this->boardDecisionFlags($secondPage);
+        self::assertTrue($secondPageFlags[$doneTaskIds[0]]);
+    }
+
     public function testBoardBreaksEqualPriorityTiesByTaskId(): void
     {
         $ownerId = $this->loginUserWithSuffix('board-tie-owner');
@@ -684,6 +779,19 @@ class ProjectServiceTest extends FunctionalTestCase
         } catch (BadRequestException) {
             self::assertTrue(true);
         }
+    }
+
+    /** @return array<int, bool> */
+    private function boardDecisionFlags(array $board): array
+    {
+        $flags = [];
+        foreach ($board['columns'] as $column) {
+            foreach ($column['tasks'] as $task) {
+                $flags[(int)$task['id']] = $task['hasUnresolvedDecision'];
+            }
+        }
+
+        return $flags;
     }
 
     private function loginUserWithSuffix(string $suffix): int

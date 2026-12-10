@@ -17,6 +17,7 @@ use SmolCms\Service\Project\TaskService;
 use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 use SmolCms\TestUtils\UserFixtureTrait;
 
@@ -285,6 +286,47 @@ class TaskCommentServiceTest extends FunctionalTestCase
         self::assertNull($listed[0]['decision']);
         self::assertSame('simple', $listed[1]['decision']['type']);
         self::assertSame('options', $listed[2]['decision']['type']);
+    }
+
+    public function testFindTaskIdsWithUnresolvedDecisionsBatchesTasks(): void
+    {
+        $owner = $this->createUserFixture('decision-batch-owner', 'Decision Batch Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DBT');
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+
+        $taskIds = [];
+        foreach (['Unresolved', 'Ordinary', 'Resolved'] as $title) {
+            $task = $this->taskService->createTask($owner->getId(), $title, '', 5, [$projectId]);
+            $taskIds[] = $task['id'];
+        }
+
+        self::assertNotNull($this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskIds[0],
+            'Needs a decision',
+            ['type' => 'simple'],
+        ));
+        self::assertNotNull($this->taskCommentService->createComment($owner->getId(), $taskIds[1], 'Just a note'));
+        $resolved = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskIds[2],
+            'Already decided',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($resolved);
+        self::assertNotNull($this->taskCommentService->resolveDecision(
+            $owner->getId(),
+            $taskIds[2],
+            $resolved['id'],
+            $resolved['decision']['options'][0]['id'],
+            null,
+        ));
+
+        self::assertSame(
+            [$taskIds[0]],
+            $this->taskCommentEntityService->findTaskIdsWithUnresolvedDecisions($taskIds),
+        );
+        self::assertSame([], $this->taskCommentEntityService->findTaskIdsWithUnresolvedDecisions([]));
     }
 
     public function testDecisionCreationValidationBoundaries(): void
