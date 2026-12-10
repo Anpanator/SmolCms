@@ -4,22 +4,26 @@
 
 This document is a standalone reference for the SmolCms HTTP API endpoints that
 accept an API key. It describes the credential itself, the request conventions
-shared by those endpoints, and every API-key-enabled endpoint in detail,
-including exhaustive request-field and error tables. Architecture notes live in
-the other `docs/*.adoc` files; this file is not included by `README.adoc` and is
-meant to be read on its own.
+shared by those endpoints, and the upload endpoint in detail, including
+request-field and error tables. Project and task endpoints also accept API keys;
+their generated OpenAPI reference is served at `/public/openapi/projects.json`.
+Architecture notes live in the other `docs/*.adoc` files; this file is not
+included by `README.adoc` and is meant to be read on its own.
 
 toc::[]
 
 == Scope of this reference
 
-The endpoint catalog contains exactly those handlers whose `#[Authenticated]`
-attribute sets `apiEnabled: true`. The flag defaults to `false`; enabling it is
-what allows a handler to be called with `Authorization: Bearer <key>` when no
-session user is present. At the time of writing exactly one handler opts in:
+The API-key-enabled handlers are those whose `#[Authenticated]` attribute sets
+`apiEnabled: true`. The flag defaults to `false`; enabling it is what allows a
+handler to be called with `Authorization: Bearer <key>` when no session user is
+present. Currently these are:
 
 * `POST /upload-image`
-  (`ImageUploadController::postAction`, route `RouteEnum::UPLOAD_IMAGE`).
+  (`ImageUploadController::postAction`, route `RouteEnum::UPLOAD_IMAGE`),
+  documented in detail below.
+* The project and task endpoints under `/api/projects`, documented by the
+  generated OpenAPI reference at `/public/openapi/projects.json`.
 
 The public `OPTIONS /upload-image` route is the CORS preflight counterpart. It
 does not authenticate and does not process an API key.
@@ -64,14 +68,17 @@ discards it before authorization and still does not start a session.
   bytes with `bin2hex(random_bytes(32))`.
 | Header | `Authorization: Bearer <key>`.
 | Stored form | Unsalted SHA-256 hex hash in `api_key.key_hash`.
-| Expiry | None.
+| Expiry | Not set by generation yet. The nullable `expires_at` column and
+  rejection of expired keys exist, but the expiry policy is planned (SMC-16), so
+  keys currently remain valid until replaced or deleted.
 | Scopes | None; a key can call every `apiEnabled` endpoint its owner may call.
-| Last used | Not recorded.
+| Last used | `last_used_at`, updated on each successful API-key authentication.
 |===
 
 The `api_key` table has columns `id`, `user_id` (`UNIQUE`, so a user has at most
-one key), `key_hash` (`UNIQUE`), and `created`. Generating a key replaces the
-previous row, so regeneration invalidates the old key immediately.
+one key), `key_hash` (`UNIQUE`), `created`, `last_used_at`, and `expires_at`.
+Generating a key replaces the previous row, so regeneration invalidates the old
+key immediately.
 
 === Header parsing
 
@@ -105,17 +112,19 @@ treated as unknown. Always copy the key exactly as issued.
   same as malformed ones.
 | Key found, but the owner row was deleted | `403` | Orphaned key. The session,
   if any, is not destroyed.
+| Owner's stored state is not `active` | `401` | `disabled` or `banned` owners
+  stop authenticating.
 | Owner's current access level is below the endpoint minimum | `403` | The
   level is read from the database on every request.
-| A session identity exists but its user row was deleted | `403` | This is the
-  session path; the session is destroyed.
+| A session identity exists but its user was deleted or is not active | `401` |
+  This is the session path; the session is destroyed and the request continues
+  as anonymous, so protected handlers return `401`.
 |===
 
-Authorization does not inspect the owner's `state` column, and the application
-does not enforce `disabled` or `banned` states anywhere: a key owned by such a
-user still authenticates and still passes the access-level check. An
-access-level change applies to API clients on their next request, with no
-caching or token refresh step.
+Authorization reloads the owner's current access level and state on every
+request. A deleted owner produces the orphaned-key `403`; an inactive owner
+stops authenticating. Access-level changes apply to API clients on their next
+request, with no caching or token refresh step.
 
 === Key lifecycle
 
@@ -162,15 +171,17 @@ before authentication:
 
 * If `Sec-Fetch-Site` is present and does not equal `same-origin`
   (case-insensitive after trimming), the request is cross-origin.
-* If `Origin` is present, its scheme, host, and port must match the request URL.
-  A malformed `Origin` value is cross-origin too. When `Origin` is absent, a
-  same-origin `Referer` is consulted as a fallback.
+* Without `Sec-Fetch-Site`, an `Origin` (or `Referer` fallback) is compared
+  against the configured `ALLOWED_ORIGINS`; the client-supplied `Host` is never
+  used. With no configured origins, such a value is unverifiable and
+  cross-origin.
 * A cross-origin request is allowed only on a CORS-enabled, API-key-enabled
   handler when it carries a Bearer `Authorization` header and no session
   cookie. Every other cross-origin request is rejected with `403` before
   authentication.
-* Same-origin API-key requests are exempt from the CSRF-token requirement.
-  A session-authenticated unsafe request without `Origin`/`Sec-Fetch-Site` must
+* API-key requests without a session cookie are exempt from the CSRF-token
+  requirement because a Bearer token is not ambient browser authority. A
+  session-authenticated unsafe request without trusted same-origin metadata must
   present the session's `X-CSRF-Token` from `GET /api/session`; a presented token
   must always match.
 
@@ -471,9 +482,10 @@ curl --silent --show-error --output /dev/null \
 
 == Maintenance note
 
-This reference enumerates exactly the handlers whose `#[Authenticated]`
-attribute (`SmolCms\Service\Core\Attribute\Authenticated`) sets
-`apiEnabled: true`; currently that is only `POST /upload-image`. When a handler
-starts opting in, add a matching endpoint section here with its request fields,
-constraints, response, side effects, and error matrix in the same change. Do not
-list session-only handlers in the endpoint catalog.
+This reference documents API-key authentication and `POST /upload-image` in
+detail. The project and task handlers whose `#[Authenticated]` attribute
+(`SmolCms\Service\Core\Attribute\Authenticated`) sets `apiEnabled: true` are
+documented by the generated OpenAPI reference instead. When another non-project
+handler starts opting in, add a matching endpoint section here with its request
+fields, constraints, response, side effects, and error matrix in the same
+change. Do not list session-only handlers in the endpoint catalog.

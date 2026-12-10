@@ -11,9 +11,9 @@ these limitations before deploying it:
   valid session refreshes the user's role from the database. User management
   forbids self-updates, changes to users at or above the actor's level, and
   grants of roles at or above that level. Stored `disabled` or `banned` states
-  end the session with `403`; API keys of non-active users stop authenticating.
-  Moderators can change a user's state through `POST /api/users/update`, and
-  the change is written to the audit log.
+  destroy the session, so protected requests then receive `401`; API keys of
+  non-active users stop authenticating. Moderators can change a user's state
+  through `POST /api/users/update`, and the change is written to the audit log.
 * Object-level checks can be declared with
   `#[AuthorizedResource(resourceIdParam: 'id', policy: ...)]`. The policy is
   resolved from the container and receives the refreshed session user or `null`
@@ -22,13 +22,16 @@ these limitations before deploying it:
   access policy.
 * Users at `WIZARD` level or higher can generate an API key from their profile
   via `POST /api/profile/api-key` (201); the plaintext is shown once, only its
-  SHA-256 hash is stored, and regeneration replaces the previous key. Keys have
-  an optional `expires_at`; authentication updates `last_used_at` and rejects
-  expired keys.
+  SHA-256 hash is stored, and regeneration replaces the previous key.
+  Authentication updates `last_used_at`. Key expiry is planned but not yet
+  enforced (SMC-16): the nullable `expires_at` column and rejection of expired
+  keys exist, but no code path sets an expiry, so keys remain valid until they
+  are replaced or deleted.
   `#[Authenticated(..., apiEnabled: true)]` opts a handler into
-  `Authorization: Bearer <key>` authentication; it is off by default, and only
-  `POST /upload-image` currently opts in. API-key-authenticated uploads use the usual access
-  check and add `via=api` to the `IMAGE_UPLOADED` audit context.
+  `Authorization: Bearer <key>` authentication; it is off by default, and the
+  upload plus project/task endpoints currently opt in. API-key-authenticated
+  uploads use the usual access check and add `via=api` to the
+  `IMAGE_UPLOADED` audit context.
 * State-changing requests are protected in layers. The pre-controller check
   trusts browser `Sec-Fetch-Site`: `same-origin` is accepted and every other
   value is rejected. Clients that only send `Origin` or `Referer` are compared
@@ -66,7 +69,8 @@ these limitations before deploying it:
   data for their output context.
 * The shipped Nginx configuration serves `/public/` as static content, denies
   `/private/`, marks protected image locations internal, rejects PHP paths and
-  dotfiles, and sends `Cross-Origin-Resource-Policy: same-site`, a strict
+  dotfiles (including under `/public/`), and sends
+  `Cross-Origin-Resource-Policy: same-site`, a strict
   Content Security Policy, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY` on every response
   it delivers itself, including static files and its own error pages. It does
@@ -102,10 +106,12 @@ these limitations before deploying it:
   `X-Forwarded-Proto` so the application derives the public scheme; port
   mappings stay internal, and default public ports need no configuration.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
-  modules are not individually pinned. Regenerate it at the end of every
-  deployment (<<_running_the_application>>). `APP_DEBUG` defaults to `false`; HTTP
-  error responses never include stack traces. Docker development and its `prod`
-  image target are still not by themselves a hardened deployment.
+  modules are not individually pinned. Regenerate it whenever `public/js`
+  changes; the Docker build does so automatically, while a manual deployment
+  must run the command (<<_running_the_application>>). `APP_DEBUG` defaults to
+  `false`; HTTP error responses never include stack traces. Docker development
+  and its `prod` image target are still not by themselves a hardened
+  deployment.
 
 When adding a feature, keep its frontend and server-side authorization and
 validation aligned; see <<_precontrolleraction_chain>> and

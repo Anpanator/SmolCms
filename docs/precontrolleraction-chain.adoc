@@ -10,15 +10,17 @@ the facade skips actions that return `false`. The current order is:
 . Request mapping: every handler.
 . Validation: every handler (it is a no-op for a plain `Request`).
 
-The same-origin check accepts a cross-origin request only for a CORS-enabled
-API-key handler with a Bearer header and no session cookie, which is how
-`POST /upload-image` supports cross-origin browser uploads. It compares scheme,
-host, and port and falls back to `Referer` when `Origin` is absent.
-Session-authenticated unsafe requests without browser fetch metadata must also
-present the session's `X-CSRF-Token`; a presented token must always match. An
-action can stop the chain with a `Response`; otherwise the controller handler
-runs. Comments next to the action list in `CoreServiceConfiguration` and this
-list must be updated together when the order changes.
+The same-origin check trusts browser `Sec-Fetch-Site`. Without it, `Origin` or
+`Referer` is compared against the configured `ALLOWED_ORIGINS`, never the
+client-supplied `Host`; an unverifiable value is cross-origin. A cross-origin
+request is accepted only for a CORS-enabled API-key handler with a Bearer header
+and no session cookie, which is how `POST /upload-image` supports cross-origin
+browser uploads. Session-authenticated unsafe requests without trusted
+same-origin metadata must also present the session's `X-CSRF-Token`; a presented
+token must always match. An action can stop the chain with a `Response`;
+otherwise the controller handler runs. Comments next to the action list in
+`CoreServiceConfiguration` and this list must be updated together when the order
+changes.
 
 `#[Authenticated(...)]` declares a handler's minimum `AccessLevel`.
 `apiEnabled: true` opts a handler into Bearer API-key authentication; otherwise
@@ -30,8 +32,8 @@ request that carries a valid session reloads the user's role from the database
 and refreshes the role in the session snapshot, even when the handler has no
 `#[Authenticated]` attribute. A stale role therefore cannot keep access on the
 public image routes. An access-level change also rotates the session
-identifier, and a user whose stored `state` is not `active` receives `403` and
-loses the session.
+identifier. A user whose stored `state` is not `active` loses the session and is
+treated as anonymous, so protected handlers return `401`.
 
 `#[AuthorizedResource(resourceIdParam: 'id', policy: ImageDetailResourcePolicy::class)]`
 adds an object-level check to a handler. Authorization resolves the policy from

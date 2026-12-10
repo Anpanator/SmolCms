@@ -97,7 +97,7 @@ class RequestFactory
     /**
      * Detects the original request scheme. TLS is normally terminated by a
      * reverse proxy, so a forwarded scheme wins over the plain HTTP hop to
-     * PHP-FPM. Same-origin checks compare this scheme with the browser Origin.
+     * PHP-FPM. The scheme is used to rebuild the request URL.
      */
     private function isHttpsRequest(): bool
     {
@@ -132,7 +132,9 @@ class RequestFactory
      * Validates the client-supplied Host header against ALLOWED_HOSTS. The
      * allowlist accepts hostnames or IP addresses, optionally with an explicit
      * port; a bare host entry matches any port. The parsed request URL is then
-     * built from the validated value, so same-origin checks stay pinned to it.
+     * built from the validated value. Same-origin decisions do not trust that
+     * URL's host: CorsService uses Fetch Metadata or the configured
+     * ALLOWED_ORIGINS instead.
      */
     private function validateHostHeader(string $host, bool $isHttps): void
     {

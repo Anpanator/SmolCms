@@ -77,7 +77,7 @@ class SecurityHeaderParityTest extends SimpleTestCase
             self::assertStringContainsString(self::INCLUDE_DIRECTIVE, $serverLevel, "$name: server level");
             self::assertStringContainsString(
                 self::INCLUDE_DIRECTIVE,
-                $this->block($serverBlock, 'location ^~ /public/ {'),
+                $this->block($serverBlock, 'location /public/ {'),
                 "$name: /public/ location",
             );
 

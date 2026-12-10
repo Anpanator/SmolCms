@@ -31,6 +31,18 @@ class NginxConfigurationTest extends TestCase
         }
     }
 
+    public function testPublicPrefixDoesNotBypassDotfileAndPhpDenials(): void
+    {
+        foreach ($this->configurations() as $name => $configuration) {
+            self::assertStringContainsString('location /public/ {', $configuration, $name);
+            self::assertStringNotContainsString(
+                'location ^~ /public/ {',
+                $configuration,
+                "$name: ^~ would skip the dotfile and PHP regex denials under /public/",
+            );
+        }
+    }
+
     public function testTlsIsDocumentedAsAReverseProxyRequirement(): void
     {
         foreach ($this->configurations() as $name => $configuration) {
