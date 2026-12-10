@@ -55,6 +55,7 @@ export function createProjectBoardView({
     let activeTaskId = null;
     let authRedirected = false;
     let filters = {q: ''};
+    let resetScrollOnLoad = false;
     let autoRefreshEnabled = false;
     let autoRefreshTimer = null;
     let boardLoading = 0;
@@ -64,6 +65,7 @@ export function createProjectBoardView({
         search: projectId === null ? null : {
             onSubmit: (query) => {
                 filters = {q: query};
+                resetScrollOnLoad = true;
                 void loadBoard();
             },
         },
@@ -191,8 +193,13 @@ export function createProjectBoardView({
             return;
         }
         const currentRequest = ++boardRequestId;
+        const shouldResetScroll = resetScrollOnLoad;
+        resetScrollOnLoad = false;
         boardLoading++;
         try {
+            if (shouldResetScroll) {
+                board.resetScroll();
+            }
             if (!silent) {
                 board.setLoading();
             }
@@ -200,7 +207,7 @@ export function createProjectBoardView({
             if (currentRequest !== boardRequestId || (silent && board.isBusy())) {
                 return;
             }
-            board.render(data);
+            board.render(data, {activeTaskId});
         } catch (error) {
             if (currentRequest !== boardRequestId) {
                 return;

@@ -391,6 +391,9 @@ export function createProjectBoard({
     let moving = false;
     let loadingPages = 0;
     let suppressClickUntil = 0;
+    // A rebuilt board keeps the columns' horizontal position unless the page
+    // explicitly resets it for a new project or search.
+    let pendingScrollLeft = null;
     let currentActiveTaskId = normalizeActiveTaskId(activeTaskId);
 
     columnsElement.addEventListener('click', (event) => {
@@ -517,8 +520,16 @@ export function createProjectBoard({
     }
 
     function setLoading(text = 'Loading board…') {
+        if (pendingScrollLeft === null) {
+            pendingScrollLeft = columnsElement.scrollLeft;
+        }
         clearMessage(message);
         columnsElement.replaceChildren(el('p', {className: 'project-board-status', children: text}));
+    }
+
+    function resetScroll() {
+        pendingScrollLeft = 0;
+        columnsElement.scrollLeft = 0;
     }
 
     function setMessage(text, kind = 'error') {
@@ -539,9 +550,11 @@ export function createProjectBoard({
         }
     }
 
-    function render(payload) {
+    function render(payload, {activeTaskId: selectedTaskId = currentActiveTaskId} = {}) {
         const data = normalizeBoardData(payload);
-        const scrollLeft = columnsElement.scrollLeft;
+        currentActiveTaskId = normalizeActiveTaskId(selectedTaskId);
+        const scrollLeft = pendingScrollLeft ?? columnsElement.scrollLeft;
+        pendingScrollLeft = null;
         clearMessage(message);
         renderedColumns = [];
         columnsElement.replaceChildren();
@@ -621,7 +634,16 @@ export function createProjectBoard({
         return dragged !== null || moving || loadingPages > 0;
     }
 
-    return {element, render, setLoading, setMessage, setActiveTask, appendColumnPage, isBusy};
+    return {
+        element,
+        render,
+        setLoading,
+        setMessage,
+        setActiveTask,
+        appendColumnPage,
+        resetScroll,
+        isBusy,
+    };
 }
 
 export {DONE_PAGE_SIZE};

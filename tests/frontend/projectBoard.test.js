@@ -173,6 +173,19 @@ function toggleAutoRefresh(view, enabled) {
     return toggle;
 }
 
+function scrollBoard(view, offset = 160) {
+    const columns = view.querySelector('.project-board-columns');
+    columns.style.width = '16rem';
+    columns.style.maxWidth = '16rem';
+    assertTrue(
+        columns.scrollWidth - columns.clientWidth >= offset,
+        'the test board should overflow horizontally enough to scroll',
+    );
+    columns.scrollLeft = offset;
+    assertEqual(columns.scrollLeft, offset, 'the board columns should keep the requested scroll offset');
+    return columns;
+}
+
 export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
     const {view, fetchMock, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -351,6 +364,266 @@ export async function testAutoRefreshDoesNotReloadTheOpenTaskPanel() {
         );
     } finally {
         restore();
+    }
+}
+
+export async function testAutoRefreshRestoresScrollAndTheActiveCardWithoutReopeningThePanel() {
+    const intervals = manualIntervals();
+    let boardTitle = 'Refine the board';
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            const body = boardResponse();
+            body.columns[0].tasks[0].title = boardTitle;
+            return {status: 200, body};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        setIntervalFn: intervals.setIntervalFn,
+        clearIntervalFn: intervals.clearIntervalFn,
+    });
+    try {
+        const columns = scrollBoard(view, 160);
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+
+        const panel = view.querySelector('.project-task-panel');
+        assertTrue(panel !== null, 'the task should open before the refresh');
+        const detailCalls = () => fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+        )).length;
+        assertEqual(detailCalls(), 1, 'opening the task should load it once');
+
+        toggleAutoRefresh(view, true);
+        boardTitle = 'Refined elsewhere';
+        intervals.tick();
+        await settle();
+
+        assertEqual(columns.scrollLeft, 160, 'auto-refresh should restore the horizontal board scroll offset');
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        assertTrue(
+            card.classList.contains('project-board-card--active'),
+            'auto-refresh should keep the open task card highlighted',
+        );
+        assertEqual(card.getAttribute('aria-current'), 'true');
+        assertEqual(
+            card.querySelector('.project-board-card-title').textContent,
+            'Refined elsewhere',
+            'auto-refresh should still rebuild the board with new data',
+        );
+        assertEqual(view.querySelector('.project-task-panel'), panel, 'auto-refresh must not replace the open panel');
+        assertEqual(detailCalls(), 1, 'auto-refresh must not reload or reopen the task panel');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskHighlightSurvivesLinkAndHistoryRebuilds() {
+    const fetchMock = mockFetch((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const fixture = document.getElementById('test-fixture');
+    const views = [];
+    const mount = (query) => {
+        const view = createProjectBoardView({
+            session: {getUser: () => testUser()},
+            navigate: () => {},
+            query: new URLSearchParams(query),
+        });
+        fixture.append(view);
+        views.push(view);
+        return view;
+    };
+    const activeCard = (view) => view.querySelector('.project-board-card--active');
+    try {
+        const linked = mount({project: '1', task: '101'});
+        await settle();
+        assertEqual(
+            activeCard(linked)?.getAttribute('data-task-id'),
+            '101',
+            'a task opened from a link should be highlighted',
+        );
+        assertTrue(linked.querySelector('.project-task-panel') !== null, 'a linked task should open its panel');
+
+        linked.remove();
+        const back = mount({project: '1'});
+        await settle();
+        assertEqual(activeCard(back), null, 'going back to the board without a task should clear the highlight');
+        assertEqual(back.querySelector('.project-task-panel'), null, 'going back should not keep the task panel open');
+
+        back.remove();
+        const forward = mount({project: '1', task: '101'});
+        await settle();
+        assertEqual(
+            activeCard(forward)?.getAttribute('data-task-id'),
+            '101',
+            'going forward to the task URL should restore the highlight',
+        );
+        assertTrue(forward.querySelector('.project-task-panel') !== null, 'going forward should open the task again');
+    } finally {
+        for (const view of views) {
+            view.remove();
+        }
+        restoreFetch();
+    }
+}
+
+export async function testChangingTheBoardSearchResetsScrollAndStaleHighlight() {
+    let filtered = false;
+    const {view, fetchMock, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            const body = boardResponse();
+            if (filtered) {
+                for (const column of body.columns) {
+                    column.tasks = [];
+                    column.hasMore = false;
+                }
+            }
+            return {status: 200, body};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const columns = scrollBoard(view, 140);
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+        assertTrue(
+            view.querySelector('.project-board-card[data-task-id="101"]')
+                .classList.contains('project-board-card--active'),
+            'the open task should start highlighted',
+        );
+
+        filtered = true;
+        view.querySelector('.projects-sidebar-search-input').value = 'ALP';
+        await submitForm(view.querySelector('.projects-sidebar-search'));
+
+        assertEqual(boardCalls(fetchMock).length, 2, 'changing the search should reload the board');
+        assertEqual(columns.scrollLeft, 0, 'changing the search should not restore the old scroll offset');
+        assertEqual(
+            view.querySelectorAll('.project-board-card--active').length,
+            0,
+            'a removed task must not leave a stale highlight behind',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testManualBoardReloadPreservesScroll() {
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 204};
+        }
+        return {status: 204};
+    });
+    try {
+        const columns = scrollBoard(view, 130);
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+
+        const titleInput = view.querySelector('.project-task-edit-form input[name="title"]');
+        titleInput.value = 'Updated without scrolling away';
+        await submitForm(view.querySelector('.project-task-edit-form'));
+        await settle();
+
+        assertTrue(boardCalls(fetchMock).length >= 2, 'saving the panel should reload the board');
+        assertEqual(columns.scrollLeft, 130, 'a manual board reload should keep the horizontal scroll offset');
+        assertTrue(
+            view.querySelector('.project-board-card[data-task-id="101"]')
+                .classList.contains('project-board-card--active'),
+            'a manual board reload should keep the open task highlighted',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testFreshBoardDoesNotRestoreAnotherViewsScrollOrHighlight() {
+    const fetchMock = mockFetch((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board' || path === '/api/projects/2/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const fixture = document.getElementById('test-fixture');
+    const views = [];
+    const mount = (query) => {
+        const view = createProjectBoardView({
+            session: {getUser: () => testUser()},
+            navigate: () => {},
+            query: new URLSearchParams(query),
+        });
+        fixture.append(view);
+        views.push(view);
+        return view;
+    };
+    try {
+        const first = mount({project: '1'});
+        await settle();
+        const firstColumns = scrollBoard(first, 150);
+        first.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+        assertEqual(firstColumns.scrollLeft, 150, 'the first board should keep its scroll offset while open');
+        assertTrue(first.querySelector('.project-board-card--active') !== null);
+        first.remove();
+
+        const next = mount({project: '2'});
+        await settle();
+        const nextColumns = next.querySelector('.project-board-columns');
+        assertEqual(nextColumns.scrollLeft, 0, 'a fresh project board should not inherit a stale scroll offset');
+        assertEqual(next.querySelector('.project-task-panel'), null, 'a fresh project board should not inherit the panel');
+        assertEqual(
+            next.querySelector('.project-board-card--active'),
+            null,
+            'a fresh project board should not inherit the old highlight',
+        );
+    } finally {
+        for (const view of views) {
+            view.remove();
+        }
+        restoreFetch();
     }
 }
 
