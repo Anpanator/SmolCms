@@ -134,6 +134,24 @@ readonly class UserService extends EntityService
         });
     }
 
+    /**
+     * Changes only the display name. A full entity update would write every
+     * column and can revert a concurrent role, state, or password change that
+     * happened after authorization loaded the request user.
+     */
+    public function updateDisplayName(int $id, string $displayName): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE user SET display_name = :display_name WHERE id = :id'
+        );
+        $statement->execute([
+            'display_name' => $displayName,
+            'id' => $id,
+        ]);
+
+        return $statement->rowCount() > 0;
+    }
+
     public function recordSuccessfulLogin(int $id, ?string $clientAddress = null): ?UserEntity
     {
         return $this->withinTransaction(function () use ($id, $clientAddress): ?UserEntity {

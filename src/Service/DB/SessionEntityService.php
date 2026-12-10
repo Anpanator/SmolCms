@@ -31,18 +31,20 @@ readonly class SessionEntityService extends EntityService
 
     /**
      * Marks the session as active so garbage collection does not expire it.
-     * The creation time doubles as the last-activity timestamp.
+     * The creation time doubles as the last-activity timestamp, so this is a
+     * targeted single-column UPDATE instead of a read-modify-write cycle.
      */
     public function touchBySessionId(string $sessionId): bool
     {
-        $session = $this->findOneBySessionId($sessionId);
-        if ($session === null) {
-            return false;
-        }
+        $statement = $this->pdo->prepare(
+            'UPDATE session SET created = :created WHERE session_id = :session_id'
+        );
+        $statement->execute([
+            'created' => (new DateTime())->format(DateTimeFormat::SQL),
+            'session_id' => $sessionId,
+        ]);
 
-        $session->setCreated(new DateTime());
-        $this->saveOrUpdate($session);
-        return true;
+        return $statement->rowCount() > 0;
     }
 
     public function deleteOlderThan(int $seconds): int

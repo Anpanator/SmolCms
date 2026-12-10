@@ -88,11 +88,16 @@ readonly class ProfileController
     public function getUserAction(IdRequest $request): Response
     {
         $sessionUser = $this->requestIdentityService->getUserData();
-        $viewer = $sessionUser === null ? null : $this->userService->findOneById($sessionUser->id);
+        $viewer = $this->requestIdentityService->getUserEntity();
+        if ($viewer === null && $sessionUser !== null) {
+            $viewer = $this->userService->findOneById($sessionUser->id);
+        }
 
         $userId = (int)$request->id;
 
-        $user = $this->userService->findOneById($userId);
+        $user = $viewer !== null && $viewer->getId() === $userId
+            ? $viewer
+            : $this->userService->findOneById($userId);
         if ($user === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }

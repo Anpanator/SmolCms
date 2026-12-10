@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\UserSettingsUpdateRequest;
 use SmolCms\Data\Response\JsonResponse;
@@ -27,10 +28,20 @@ readonly class UserProfileController
     public function postAction(UserSettingsUpdateRequest $request): Response
     {
         $userData = $this->requestIdentityService->getUserData();
-        $user = $this->userService->findOneById($userData->id);
-        $user->setDisplayName($request->displayName);
-        $this->userService->saveOrUpdate($user);
-        $updatedUserData = new SessionUserData($user->getId(), $user->getDisplayName(), $user->getAccessLevel());
+        if ($userData === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $user = $this->requestIdentityService->getUserEntity()
+            ?? $this->userService->findOneById($userData->id);
+        if ($user === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $userId = $user->getId() ?? $userData->id;
+        if (!$this->userService->updateDisplayName($userId, (string)$request->displayName)) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        $user->setDisplayName((string)$request->displayName);
+        $updatedUserData = new SessionUserData($userId, $user->getDisplayName(), $user->getAccessLevel());
         if (!$this->requestIdentityService->isAuthenticatedViaApi()) {
             $this->sessionService->setUserData($updatedUserData);
         }

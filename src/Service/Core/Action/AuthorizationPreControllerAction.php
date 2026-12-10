@@ -73,17 +73,23 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
                 $sessionUserData = null;
                 $sessionUser = null;
             } else {
-                $currentAccessLevel = $sessionUser->getAccessLevel();
-                if ($sessionUserData->accessLevel !== $currentAccessLevel) {
-                    $this->sessionService->regenerateId(rotateCsrfToken: false);
-                }
-                $sessionUserData = new SessionUserData(
+                $currentUserData = new SessionUserData(
                     $sessionUserData->id,
                     $sessionUser->getDisplayName(),
-                    $currentAccessLevel,
+                    $sessionUser->getAccessLevel(),
                 );
-                $this->sessionService->setUserData($sessionUserData);
-                $this->requestIdentityService->setSessionUser($sessionUserData);
+                $snapshotChanged = $sessionUserData->displayName !== $currentUserData->displayName
+                    || $sessionUserData->accessLevel !== $currentUserData->accessLevel;
+                if ($snapshotChanged) {
+                    if ($sessionUserData->accessLevel !== $currentUserData->accessLevel) {
+                        $this->sessionService->regenerateId(rotateCsrfToken: false);
+                    }
+                    // Writing an unchanged snapshot would mark the session as
+                    // modified and make PHP rewrite the row on every request.
+                    $this->sessionService->setUserData($currentUserData);
+                }
+                $sessionUserData = $currentUserData;
+                $this->requestIdentityService->setSessionUser($currentUserData, $sessionUser);
             }
         }
 
@@ -129,7 +135,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
                 $sessionUser->getDisplayName(),
                 $sessionUser->getAccessLevel(),
             );
-            $this->requestIdentityService->setApiUser($userData);
+            $this->requestIdentityService->setApiUser($userData, $sessionUser);
         }
 
         if (!$sessionUser instanceof UserEntity) {

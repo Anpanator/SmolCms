@@ -160,6 +160,30 @@ class SessionHandlerTest extends FunctionalTestCase
         self::assertSame('active-data', $this->sessionHandler->read($activeSessionId));
     }
 
+    public function testGc_AllowsTheActivityRefreshIntervalAsIdleLifetimeTolerance(): void
+    {
+        $withinToleranceId = $this->trackSession('handler-gc-within-tolerance');
+        $beyondToleranceId = $this->trackSession('handler-gc-beyond-tolerance');
+        $withinTolerance = (new DateTime())->modify('-86500 seconds');
+        $beyondTolerance = (new DateTime())->modify('-86900 seconds');
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $withinToleranceId,
+            created: $withinTolerance,
+            data: 'recent-enough',
+        ));
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $beyondToleranceId,
+            created: $beyondTolerance,
+            data: 'expired',
+        ));
+
+        self::assertSame(1, $this->sessionHandler->gc(86400));
+        self::assertNotNull($this->sessionEntityService->findOneBySessionId($withinToleranceId));
+        self::assertNull($this->sessionEntityService->findOneBySessionId($beyondToleranceId));
+    }
+
     public function testWrite_ThrowsForInvalidSessionData(): void
     {
         $sessionId = $this->trackSession('handler-invalid-data');

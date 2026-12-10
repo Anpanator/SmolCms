@@ -227,7 +227,7 @@ class ResourceAuthorizationPreControllerActionTest extends SimpleTestCase
             ->willReturn($user)
             ->seal();
         $this->sessionService
-            ->expects(self::once())
+            ->expects(self::never())
             ->method('setUserData');
         $this->sessionService
             ->expects(self::never())
@@ -260,6 +260,7 @@ class ResourceAuthorizationPreControllerActionTest extends SimpleTestCase
         );
 
         self::assertNull($result);
+        self::assertSame($user, $this->requestIdentityService->getUserEntity());
     }
 
     private function expectAnonymousSession(): void

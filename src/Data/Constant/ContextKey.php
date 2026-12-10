@@ -16,13 +16,14 @@ enum ContextKey
     case AUTHENTICATED_VIA_API;
     case REQUEST_ID;
     case REQUEST_USER;
+    case REQUEST_USER_ENTITY;
 
     public function type(): string
     {
         return match ($this) {
             self::REQUEST_ID => 'string',
             self::AUTHENTICATED_VIA_API => 'boolean',
-            self::REQUEST_USER => 'object',
+            self::REQUEST_USER, self::REQUEST_USER_ENTITY => 'object',
         };
     }
 }

@@ -272,7 +272,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn($this->createUser(AccessLevel::NOVICE, 'Session name'))
             ->seal();
-        $this->sessionService->expects(self::once())->method('setUserData');
+        $this->sessionService->expects(self::never())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
 
         $result = $this->action->process($request, $controller, 'corsApiUpload', $handlerArguments);
@@ -325,12 +325,49 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->willReturn($this->createUser(AccessLevel::FELLOW, 'Session name'))
             ->seal();
         $this->sessionService->expects(self::never())->method('regenerateId');
-        $this->sessionService->expects(self::once())->method('setUserData');
+        $this->sessionService->expects(self::never())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
 
         $result = $this->action->process($request, $controller, 'restrictedFellow', $handlerArguments);
 
         self::assertNull($result);
+        self::assertSame('Session name', $this->requestIdentityService->getUserData()?->displayName);
+        self::assertSame(1, $this->requestIdentityService->getUserEntity()?->getId());
+    }
+
+    public function testProcessWritesOnlyTheDisplayNameChangeWithoutRotatingTheSession(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_WithAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'Old name', AccessLevel::FELLOW))
+            ->seal();
+        $this->apiKeyAuthenticationService->expects(self::never())->method('resolve');
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::FELLOW, 'New name'))
+            ->seal();
+        $this->sessionService->expects(self::never())->method('regenerateId');
+        $this->sessionService
+            ->expects(self::once())
+            ->method('setUserData')
+            ->with(self::callback(static fn(SessionUserData $data): bool => (
+                $data->id === 1
+                && $data->displayName === 'New name'
+                && $data->accessLevel === AccessLevel::FELLOW
+            )));
+        $this->sessionService->expects(self::never())->method('destroySession');
+
+        $result = $this->action->process($request, $controller, 'restrictedFellow', $handlerArguments);
+
+        self::assertNull($result);
+        self::assertSame('New name', $this->requestIdentityService->getUserData()?->displayName);
+        self::assertSame(1, $this->requestIdentityService->getUserEntity()?->getId());
     }
 
     public function testProcessAcceptsApiKeyAsRequestIdentityWithoutWritingSessionData(): void

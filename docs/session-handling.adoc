@@ -6,29 +6,38 @@ session cookie lasts 24 hours and is `HttpOnly` and `SameSite=Strict`; its
 constant is `null`, from the request scheme. The identifier is regenerated on
 login and whenever the stored role changes, so a fixated identifier cannot
 survive authentication. A random 256-bit synchronizer CSRF token is stored in
-the same session and rotates with the identifier; `GET /api/session` returns it
-as `csrfToken` for authenticated users only.
+the same session and rotates when the identifier is regenerated on login. The
+identifier rotation that refreshes a changed role deliberately preserves the
+token, so an open page does not lose its synchronizer secret because an
+administrator changed its role. `GET /api/session` returns the token as
+`csrfToken` for authenticated users only.
 
 At startup, a presented session ID is checked against stored sessions before
-it is resumed. A valid resume refreshes the cookie's expiry for another 24
-hours. Reads and writes also refresh the session's stored activity timestamp,
-and garbage collection expires sessions only after 24 hours without activity,
-matching the cookie lifetime.
+it is resumed. The validated row is reused for the session read, so a valid
+resume performs one session lookup. A valid resume refreshes the cookie's
+expiry for another 24 hours. The stored activity timestamp is refreshed with a
+single targeted `UPDATE` at most once every five minutes. Garbage collection
+adds that five-minute interval as tolerance, so an idle session is not deleted
+before its cookie lifetime has elapsed even when its stored timestamp lags the
+last request. Unchanged session data is not rewritten.
 
 An absolute 30-day lifetime is stored inside the session data. Once it has
 elapsed, the session is destroyed even if it was active recently; the sliding
 cookie therefore acts as an idle timeout, not as an unlimited extension.
 
-Session writes are a single atomic database upsert, so concurrent requests
-cannot interleave a read-modify-write cycle and lose the row. There is still no
-cross-request session lock, so concurrent writers use last-write-wins
+Session data changes are a single atomic database upsert, so concurrent
+requests cannot interleave a read-modify-write cycle and lose the row. There is
+still no cross-request session lock, so concurrent writers use last-write-wins
 semantics.
 
 The session user snapshot includes `AccessLevel`, the role used for
 authorization. Every request that carries a valid session reloads the current
-user role from the database and refreshes the snapshot, including routes that
-do not require authentication; see <<_precontrolleraction_chain>>. A user whose
-stored `state` is not `active` is rejected and has its session destroyed.
+user role from the database, including routes that do not require
+authentication; see <<_precontrolleraction_chain>>. The snapshot is written
+back only when that role or the display name changed, and the freshly loaded
+`UserEntity` is cached in `RequestIdentityService` for the rest of the request
+so controllers do not load the same row again. A user whose stored `state` is
+not `active` is rejected and has its session destroyed.
 
 Request identity is separate from the cookie session. Authorization resolves
 the current actor from the session or from an allowed Bearer API key and stores

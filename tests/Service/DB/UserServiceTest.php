@@ -333,6 +333,32 @@ class UserServiceTest extends FunctionalTestCase
         self::assertCount(min(30, $expectedTotal), $result['users']);
     }
 
+    public function testUpdateDisplayNameDoesNotRevertConcurrentRoleStateOrPasswordChanges(): void
+    {
+        $user = $this->createUser('display-name-lost-update', 'Original Name');
+        $userId = $user->getId();
+        self::assertNotNull($userId);
+
+        // Simulate another request changing fields after this request loaded
+        // its authorization row but before the display-name update.
+        $concurrent = $this->userService->findOneById($userId);
+        self::assertNotNull($concurrent);
+        $concurrent->setAccessLevel(AccessLevel::ADMIN);
+        $concurrent->setState('disabled');
+        $concurrent->setPassword('concurrent-password-hash');
+        $this->userService->update($concurrent);
+
+        self::assertTrue($this->userService->updateDisplayName($userId, 'Updated Name'));
+        self::assertFalse($this->userService->updateDisplayName(PHP_INT_MAX, 'Missing User'));
+
+        $updated = $this->userService->findOneById($userId);
+        self::assertNotNull($updated);
+        self::assertSame('Updated Name', $updated->getDisplayName());
+        self::assertSame(AccessLevel::ADMIN, $updated->getAccessLevel());
+        self::assertSame('disabled', $updated->getState());
+        self::assertSame('concurrent-password-hash', $updated->getPassword());
+    }
+
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */
     private function auditEntriesFor(int $userId, AuditActionType $actionType): array
     {
