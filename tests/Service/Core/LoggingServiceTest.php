@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestLogFiles;
 
 class LoggingServiceTest extends SimpleTestCase
 {
@@ -21,9 +22,8 @@ class LoggingServiceTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $testId = bin2hex(random_bytes(8));
-        $this->infoLogFilePath = ROOT_DIR . "/private/init/logging-info-{$testId}.log";
-        $this->errorLogFilePath = ROOT_DIR . "/private/init/logging-error-{$testId}.log";
+        $this->infoLogFilePath = TestLogFiles::createLogFilePath('logging-info');
+        $this->errorLogFilePath = TestLogFiles::createLogFilePath('logging-error');
         $this->contextService = new ContextService();
         $this->loggingService = new LoggingService(
             $this->infoLogFilePath,

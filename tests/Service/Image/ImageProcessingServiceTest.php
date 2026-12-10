@@ -22,6 +22,7 @@ use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\TestLogFiles;
 use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageProcessingServiceTest extends FunctionalTestCase
@@ -314,7 +315,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
         self::assertSame($first->getChecksum(), $second->getChecksum());
         self::assertFileExists($this->originalPath($first));
-        $logBefore = file_get_contents(ERROR_LOG_FILE_PATH);
+        $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logBefore);
 
         self::assertSame(1, $this->testee->processBatch(10));
@@ -322,7 +323,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertFileDoesNotExist($this->originalPath($first));
         self::assertSame(ImageStatus::ACCEPTED, $this->imageEntityService->findOneById($first->getId())->getStatus());
         self::assertNull($this->imageEntityService->findOneById($second->getId()));
-        $logAfter = file_get_contents(ERROR_LOG_FILE_PATH);
+        $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
         $newLogEntries = substr($logAfter, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
@@ -366,13 +367,13 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         $fileName = ImagePathLayout::fileName($checksum, ImageType::PNG->getFileExtension());
         $originalPath = $this->originalStorage->getStoragePath() . '/' . $fileName;
         $this->originalStorage->storeBytes($content, $fileName);
-        $logBefore = file_get_contents(ERROR_LOG_FILE_PATH);
+        $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logBefore);
 
         self::assertSame(0, $this->testee->processBatch(10));
 
         self::assertFileDoesNotExist($originalPath);
-        $logAfter = file_get_contents(ERROR_LOG_FILE_PATH);
+        $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
         $newLogEntries = substr($logAfter, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
@@ -422,11 +423,11 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         );
         self::assertFileExists($originalPath);
 
-        $logBefore = file_get_contents(ERROR_LOG_FILE_PATH);
+        $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logBefore);
         self::assertSame(0, $this->testee->processBatch(10));
         self::assertFileDoesNotExist($originalPath);
-        $logAfter = file_get_contents(ERROR_LOG_FILE_PATH);
+        $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
         $newLogEntries = substr($logAfter, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);

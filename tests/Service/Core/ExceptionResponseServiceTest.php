@@ -21,6 +21,7 @@ use SmolCms\Service\Core\ExceptionResponseService;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestLogFiles;
 use Throwable;
 
 class ExceptionResponseServiceTest extends SimpleTestCase
@@ -265,9 +266,8 @@ class ExceptionResponseServiceTest extends SimpleTestCase
     /** @return array{LoggingService, string, string} */
     private function createRealLoggingService(): array
     {
-        $testId = bin2hex(random_bytes(8));
-        $infoLogPath = ROOT_DIR . "/private/init/exception-logging-info-{$testId}.log";
-        $errorLogPath = ROOT_DIR . "/private/init/exception-logging-error-{$testId}.log";
+        $infoLogPath = TestLogFiles::createLogFilePath('exception-logging-info');
+        $errorLogPath = TestLogFiles::createLogFilePath('exception-logging-error');
         return [new LoggingService($infoLogPath, $errorLogPath), $infoLogPath, $errorLogPath];
     }
 

@@ -4,14 +4,12 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core;
 
-use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\Request;
-use SmolCms\Service\Core\ContextService;
-use SmolCms\Service\Core\LoggingService;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\TestLogFiles;
 
 class ErrorLoggingFunctionalTest extends FunctionalTestCase
 {
@@ -20,34 +18,9 @@ class ErrorLoggingFunctionalTest extends FunctionalTestCase
 
     public static function setUpBeforeClass(): void
     {
-        self::$infoLogPath = ROOT_DIR . '/private/init/functional-logging-info-' . bin2hex(random_bytes(8)) . '.log';
-        self::$errorLogPath = ROOT_DIR . '/private/init/functional-logging-error-' . bin2hex(random_bytes(8)) . '.log';
         parent::setUpBeforeClass();
-        self::registerTestServices(new Service(
-            identifier: LoggingService::class,
-            parameters: [
-                'infoLogFilePath' => self::$infoLogPath,
-                'errorLogFilePath' => self::$errorLogPath,
-                'contextService' => ContextService::class,
-            ],
-        ));
-    }
-
-    public static function tearDownAfterClass(): void
-    {
-        foreach ([self::$infoLogPath, self::$errorLogPath] as $logPath) {
-            if (is_file($logPath)) {
-                unlink($logPath);
-            }
-        }
-        parent::tearDownAfterClass();
-    }
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        file_put_contents(self::$infoLogPath, '');
-        file_put_contents(self::$errorLogPath, '');
+        self::$infoLogPath = TestLogFiles::getInfoLogFilePath();
+        self::$errorLogPath = TestLogFiles::getErrorLogFilePath();
     }
 
     public function testFailedLoginValidationProducesOneInfoLogLineWithoutATrace(): void

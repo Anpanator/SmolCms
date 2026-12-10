@@ -39,4 +39,11 @@ function shims such as `getallheaders()`.
 
 Keep test-created files under `private/init`, `private/sql`, or `private/upload`;
 upload tests stub `ImageUploadValidator` because `is_uploaded_file()` cannot
-pass in in-process requests.
+pass in in-process requests. `TestLogFiles` owns a per-run scratch directory
+below `private/init/test-logs/` and a `FunctionalTestCase` override points
+`LoggingService` at it, so test output never appends to the production
+`private/logs/info.log` or `error.log` files. The scratch logs are emptied
+before every functional test method and the run directory is removed when the
+test process exits; log assertions use `TestLogFiles` instead of the config
+paths. Additional service graphs created inside a test must override
+`LoggingService` with the same paths as well.

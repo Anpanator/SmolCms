@@ -11,6 +11,7 @@
 /private/logs/*.log
 /private/upload/**
 !/private/upload/.gitkeep
+/private/init/test-logs/
 /private/img/sample/**
 !/private/img/sample/.gitkeep
 /private/img/dl/**

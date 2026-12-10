@@ -22,6 +22,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\PasswordService;
 use SmolCms\Service\Core\ApplicationCore;
 use SmolCms\Service\Core\ContextService;
+use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\DB\UserService;
@@ -48,14 +49,6 @@ class FunctionalTestCase extends SimpleTestCase
             }
         }
 
-        // LoggingService writes through error_log(), which only creates the file
-        // on the first entry. Tests that diff log contents need the files to exist.
-        foreach ([INFO_LOG_FILE_PATH, ERROR_LOG_FILE_PATH] as $logFilePath) {
-            if (!is_file($logFilePath)) {
-                touch($logFilePath);
-            }
-        }
-
         self::$serviceConfiguration = new CoreServiceConfiguration();
 
         self::registerTestServices(
@@ -64,6 +57,16 @@ class FunctionalTestCase extends SimpleTestCase
                 class: null,
                 parameters: [
                     'sqlite::memory:',
+                ]
+            ),
+            // Keep test output out of the production files from config.php. The
+            // per-run scratch directory is reset before every test method.
+            new Service(
+                identifier: LoggingService::class,
+                parameters: [
+                    'infoLogFilePath' => TestLogFiles::getInfoLogFilePath(),
+                    'errorLogFilePath' => TestLogFiles::getErrorLogFilePath(),
+                    'contextService' => ContextService::class,
                 ]
             ),
             new Service(
@@ -89,6 +92,7 @@ class FunctionalTestCase extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        TestLogFiles::resetLogFiles();
         $this->destroySessions();
         // Rebuild the schema for every test method. The in-memory database is
         // cheap to recreate, and executionOrder="defects" means rows must not

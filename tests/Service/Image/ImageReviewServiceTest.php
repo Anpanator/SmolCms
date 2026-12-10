@@ -20,6 +20,7 @@ use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\TestLogFiles;
 use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageReviewServiceTest extends FunctionalTestCase
@@ -264,7 +265,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
         );
         $originalPath = IMAGE_STORAGE_DIR . '/' . ImagePathLayout::originalRelativePath($checksum, 'jpeg');
         $targetPath = ROOT_DIR . '/private/review-file-target-' . bin2hex(random_bytes(4)) . '.txt';
-        $logBefore = file_get_contents(ERROR_LOG_FILE_PATH);
+        $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logBefore);
 
         if (!is_dir(dirname($originalPath)) && !mkdir(dirname($originalPath), 0777, true) && !is_dir(dirname($originalPath))) {
@@ -278,7 +279,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             self::assertNull($this->imageEntityService->findOneById($image->getId()));
             self::assertTrue(is_link($originalPath));
 
-            $logAfter = file_get_contents(ERROR_LOG_FILE_PATH);
+            $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
             self::assertIsString($logAfter);
             $newLogEntries = substr($logAfter, strlen($logBefore));
             self::assertStringContainsString('[WARNING]', $newLogEntries);
