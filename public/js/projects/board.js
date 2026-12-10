@@ -380,20 +380,11 @@ export function createProjectBoard({
     onMoveTask = async () => false,
     activeTaskId = null,
 } = {}) {
-    const title = el('h1', {className: 'page-title project-board-title', children: 'Project board'});
-    const projectName = el('p', {
-        className: 'project-board-project-name',
-        attributes: {hidden: 'hidden'},
-    });
     const message = createMessageBox();
     const columnsElement = el('div', {className: 'project-board-columns'});
     const element = el('section', {
         className: 'content project-board-content',
-        children: [
-            el('div', {className: 'project-board-header', children: [title, projectName]}),
-            message,
-            columnsElement,
-        ],
+        children: [message, columnsElement],
     });
     let renderedColumns = [];
     let dragged = null;
@@ -549,9 +540,6 @@ export function createProjectBoard({
 
     function render(payload) {
         const data = normalizeBoardData(payload);
-        const name = data.project.name;
-        projectName.textContent = name;
-        projectName.hidden = name === '';
         clearMessage(message);
         renderedColumns = [];
         columnsElement.replaceChildren();

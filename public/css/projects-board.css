@@ -157,26 +157,6 @@
     min-width: 0;
 }
 
-.project-board-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-2);
-    margin-bottom: var(--space-3);
-}
-
-.project-board-title {
-    margin-bottom: 0;
-    text-align: left;
-}
-
-.project-board-project-name {
-    margin-bottom: 0;
-    color: var(--color-muted);
-    font-weight: 600;
-}
-
 .project-board-columns {
     display: flex;
     gap: var(--space-3);

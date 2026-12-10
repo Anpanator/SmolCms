@@ -195,9 +195,14 @@ export async function testBoardLoadsSidebarAndColumnsWithProjectIds() {
         assertEqual(columns[3].querySelectorAll('.project-board-card').length, 10, 'Rejected should start with ten tasks');
         assertTrue(columns[3].querySelector('.project-board-show-more') !== null);
         assertEqual(
-            view.querySelector('.project-board-project-name').textContent,
-            'Alpha',
-            'the board should show the project name',
+            view.querySelector('.project-board-content .page-title'),
+            null,
+            'the board content should not render a page title',
+        );
+        assertEqual(
+            view.querySelector('.project-board-project-name'),
+            null,
+            'the board content should not render the project name',
         );
     } finally {
         restore();
