@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Config;
 
 use PDO;
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Controller\IndexController;
 use SmolCms\Data\Business\Service;
@@ -13,7 +13,7 @@ use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\Router;
 
-class ServiceConfigurationTest extends TestCase
+class ServiceConfigurationTest extends SimpleTestCase
 {
     private CoreServiceConfiguration $serviceConfiguration;
 
@@ -61,6 +61,7 @@ class ServiceConfigurationTest extends TestCase
 
     protected function setUp(): void
     {
+        parent::setUp();
         $this->serviceConfiguration = new CoreServiceConfiguration();
     }
 }

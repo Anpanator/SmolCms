@@ -16,8 +16,10 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Image\ImageUploadService;
+use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\ImageTestUtils;
 
 class ImageUploadServiceTest extends FunctionalTestCase
 {
@@ -31,67 +33,25 @@ class ImageUploadServiceTest extends FunctionalTestCase
     private PDO $pdo;
     #[Autowire]
     private AuditLogQueryService $auditLogQueryService;
+    #[Autowire]
+    private TagService $tagService;
 
     private int $userId;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->pdo->exec('DELETE FROM image_tag; DELETE FROM image;');
         $this->loginUser('image-uploader', 'Image Uploader');
         $userData = $this->sessionService->getUserData();
         self::assertNotNull($userData);
         $this->userId = $userData->id;
-        $this->cleanImageStorage();
+        ImageTestUtils::cleanImageDirs();
     }
 
     protected function tearDown(): void
     {
         parent::tearDown();
-        $this->cleanImageStorage();
-    }
-
-    private static function cleanImageStorage(): void
-    {
-        $dir = IMAGE_STORAGE_DIR;
-        if (!is_dir($dir)) {
-            return;
-        }
-        $entries = scandir($dir);
-        if ($entries === false) {
-            return;
-        }
-        foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $entryPath = $dir . '/' . $entry;
-            if (is_dir($entryPath)) {
-                self::rmDirRecursive($entryPath);
-            } else {
-                unlink($entryPath);
-            }
-        }
-    }
-
-    private static function rmDirRecursive(string $path): void
-    {
-        $items = scandir($path);
-        if ($items === false) {
-            return;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $itemPath = $path . '/' . $item;
-            if (is_dir($itemPath)) {
-                self::rmDirRecursive($itemPath);
-            } else {
-                unlink($itemPath);
-            }
-        }
-        rmdir($path);
+        ImageTestUtils::cleanImageDirs();
     }
 
     public function testUpload_storesOriginalBytesAndCreatesPendingRecord(): void
@@ -224,8 +184,7 @@ class ImageUploadServiceTest extends FunctionalTestCase
         }
 
         self::assertSame([], $this->imageEntityService->findByStatus(ImageStatus::PENDING));
-        $associationCount = (int)$this->pdo->query('SELECT COUNT(*) FROM image_tag')->fetchColumn();
-        self::assertSame(0, $associationCount);
+        self::assertSame(0, $this->tagService->getUsageCount('tagme'));
         self::assertFileDoesNotExist($storedPath, 'A failed upload must not leave its stored original behind.');
         $entries = array_values(array_filter(
             $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20),

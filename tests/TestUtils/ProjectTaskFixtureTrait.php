@@ -10,11 +10,15 @@ use SmolCms\Data\Constant\ProjectStateKind;
 use SmolCms\Data\Persistence\ProjectEntity;
 use SmolCms\Data\Persistence\ProjectMemberEntity;
 use SmolCms\Data\Persistence\ProjectStateEntity;
+use SmolCms\Data\Persistence\ProjectTaskEntity;
 use SmolCms\Data\Persistence\ProjectTaskFieldEntity;
+use SmolCms\Data\Persistence\TaskEntity;
 use SmolCms\Service\DB\ProjectEntityService;
 use SmolCms\Service\DB\ProjectMemberEntityService;
 use SmolCms\Service\DB\ProjectStateEntityService;
+use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
+use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\TestUtils\Attributes\Autowire;
 
 /**
@@ -34,6 +38,12 @@ trait ProjectTaskFixtureTrait
 
     #[Autowire]
     private ProjectTaskFieldEntityService $fixtureProjectTaskFieldEntityService;
+
+    #[Autowire]
+    private TaskEntityService $fixtureTaskEntityService;
+
+    #[Autowire]
+    private ProjectTaskEntityService $fixtureProjectTaskEntityService;
 
     /**
      * @return array{project: ProjectEntity, states: array<string, ProjectStateEntity>}
@@ -118,5 +128,55 @@ trait ProjectTaskFixtureTrait
         $this->fixtureProjectTaskFieldEntityService->saveAsNew($field);
 
         return $field;
+    }
+
+    protected function createTaskFixture(string $title, int $priority): TaskEntity
+    {
+        $now = new DateTime();
+        $task = new TaskEntity(
+            id: null,
+            title: $title,
+            description: '',
+            priority: $priority,
+            created: $now,
+            updated: $now,
+        );
+        $this->fixtureTaskEntityService->saveAsNew($task);
+
+        return $task;
+    }
+
+    protected function addTaskToProjectFixture(
+        int $projectId,
+        ?int $taskId,
+        int $stateId,
+        string $projectIdValue,
+        ?DateTime $stateChangedAt = null,
+    ): ProjectTaskEntity {
+        $now = new DateTime();
+        $membership = new ProjectTaskEntity(
+            id: null,
+            projectId: $projectId,
+            taskId: IdTestUtils::requireId($taskId),
+            stateId: $stateId,
+            projectIdValue: $projectIdValue,
+            sequence: (int)substr($projectIdValue, strrpos($projectIdValue, '-') + 1),
+            added: $now,
+            stateChangedAt: $stateChangedAt ?? $now,
+        );
+        $this->fixtureProjectTaskEntityService->saveAsNew($membership);
+
+        return $membership;
+    }
+
+    /** @param list<array{id: int, name: string, kind: string, position: int}> $states */
+    protected static function stateIds(array $states): array
+    {
+        $ids = [];
+        foreach ($states as $state) {
+            $ids[$state['name']] = $state['id'];
+        }
+
+        return $ids;
     }
 }

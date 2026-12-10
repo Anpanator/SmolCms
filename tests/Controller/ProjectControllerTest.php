@@ -4,15 +4,12 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
-use LogicException;
 use ReflectionProperty;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\Persistence\ProjectTaskEntity;
-use SmolCms\Data\Persistence\TaskEntity;
 use SmolCms\Data\Persistence\TaskFieldValueEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
@@ -21,14 +18,17 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\SessionEntityService;
-use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
+use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 
 class ProjectControllerTest extends FunctionalTestCase
 {
+    use ProjectTaskFixtureTrait;
+
     #[Autowire]
     private UserService $userService;
 
@@ -43,9 +43,6 @@ class ProjectControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private RequestIdentityService $requestIdentityService;
-
-    #[Autowire]
-    private TaskEntityService $taskEntityService;
 
     #[Autowire]
     private ProjectTaskEntityService $projectTaskEntityService;
@@ -163,7 +160,7 @@ class ProjectControllerTest extends FunctionalTestCase
 
         $memberLogin = 'project-controller-member';
         $this->loginUser($memberLogin, 'Project Member');
-        $memberId = self::requireId($this->userService->findOneByLoginName($memberLogin)?->getId());
+        $memberId = IdTestUtils::requireId($this->userService->findOneByLoginName($memberLogin)?->getId());
 
         $this->loginUser('project-controller-owner', 'Project Owner');
         $addResponse = $this->simulateApiRequest(
@@ -203,7 +200,7 @@ class ProjectControllerTest extends FunctionalTestCase
 
         $memberLogin = 'project-controller-detail-member';
         $this->loginUser($memberLogin, 'Detail Member');
-        $memberId = self::requireId($this->userService->findOneByLoginName($memberLogin)?->getId());
+        $memberId = IdTestUtils::requireId($this->userService->findOneByLoginName($memberLogin)?->getId());
         $this->loginUser('project-controller-detail-owner', 'Detail Owner');
         $this->simulateApiRequest(
             HttpMethod::POST,
@@ -276,7 +273,7 @@ class ProjectControllerTest extends FunctionalTestCase
 
         $memberLogin = 'project-controller-member-user';
         $this->loginUser($memberLogin, 'Member User');
-        $memberId = self::requireId($this->userService->findOneByLoginName($memberLogin)?->getId());
+        $memberId = IdTestUtils::requireId($this->userService->findOneByLoginName($memberLogin)?->getId());
         $this->loginUser('project-controller-member-owner', 'Member Owner');
 
         $added = $this->decode($this->simulateApiRequest(
@@ -411,8 +408,8 @@ class ProjectControllerTest extends FunctionalTestCase
             self::assertSame(HttpStatus::CONFLICT, $mandatoryRemoval->getStatus());
         }
 
-        $task = $this->createTask('State reassignment', 6);
-        $this->addTaskToProject($projectId, $task->getId(), $reviewId, 'ST-1');
+        $task = $this->createTaskFixture('State reassignment', 6);
+        $this->addTaskToProjectFixture($projectId, $task->getId(), $reviewId, 'ST-1');
 
         $removed = $this->decode($this->simulateApiRequest(
             HttpMethod::POST,
@@ -422,7 +419,7 @@ class ProjectControllerTest extends FunctionalTestCase
         self::assertNotContains($reviewId, array_column($removed['states'], 'id'));
         self::assertSame(
             $states['QA'],
-            $this->projectTaskEntityService->findOne($projectId, self::requireId($task->getId()))?->getStateId(),
+            $this->projectTaskEntityService->findOne($projectId, IdTestUtils::requireId($task->getId()))?->getStateId(),
         );
 
         $missingReplacement = $this->simulateApiRequest(
@@ -542,17 +539,17 @@ class ProjectControllerTest extends FunctionalTestCase
         $sequence = 1;
         $todoTaskIds = [];
         foreach ([3, 9, 5, 1, 10] as $priority) {
-            $task = $this->createTask('Todo ' . $priority, $priority);
-            $todoTaskIds[$priority] = self::requireId($task->getId());
-            $this->addTaskToProject($projectId, $task->getId(), $states['TODO'], 'BD-' . $sequence++);
+            $task = $this->createTaskFixture('Todo ' . $priority, $priority);
+            $todoTaskIds[$priority] = IdTestUtils::requireId($task->getId());
+            $this->addTaskToProjectFixture($projectId, $task->getId(), $states['TODO'], 'BD-' . $sequence++);
         }
 
         $base = new DateTime('2026-02-01 08:00:00');
         $doneTaskIds = [];
         for ($index = 0; $index < 11; $index++) {
-            $task = $this->createTask('Done ' . $index, 4);
-            $doneTaskIds[$index] = self::requireId($task->getId());
-            $this->addTaskToProject(
+            $task = $this->createTaskFixture('Done ' . $index, 4);
+            $doneTaskIds[$index] = IdTestUtils::requireId($task->getId());
+            $this->addTaskToProjectFixture(
                 $projectId,
                 $task->getId(),
                 $states['Done'],
@@ -564,9 +561,9 @@ class ProjectControllerTest extends FunctionalTestCase
         $rejectedBase = new DateTime('2026-02-02 08:00:00');
         $rejectedTaskIds = [];
         for ($index = 0; $index < 11; $index++) {
-            $task = $this->createTask('Rejected ' . $index, 4);
-            $rejectedTaskIds[$index] = self::requireId($task->getId());
-            $this->addTaskToProject(
+            $task = $this->createTaskFixture('Rejected ' . $index, 4);
+            $rejectedTaskIds[$index] = IdTestUtils::requireId($task->getId());
+            $this->addTaskToProjectFixture(
                 $projectId,
                 $task->getId(),
                 $states['Rejected'],
@@ -730,7 +727,7 @@ class ProjectControllerTest extends FunctionalTestCase
     public function testApiKeyAuthenticationWorksWithoutASession(): void
     {
         $this->loginUser('project-controller-api-key', 'Project API Key');
-        $userId = self::requireId($this->userService->findOneByLoginName('project-controller-api-key')?->getId());
+        $userId = IdTestUtils::requireId($this->userService->findOneByLoginName('project-controller-api-key')?->getId());
         $apiKey = $this->apiKeyService->generateForUser($userId);
         $this->sessionService->destroySession();
         self::assertNull($this->sessionService->getUserData());
@@ -831,55 +828,4 @@ class ProjectControllerTest extends FunctionalTestCase
         return $this->decode($response);
     }
 
-    /** @param list<array{id: int, name: string, kind: string, position: int}> $states */
-    private static function stateIds(array $states): array
-    {
-        $ids = [];
-        foreach ($states as $state) {
-            $ids[$state['name']] = $state['id'];
-        }
-
-        return $ids;
-    }
-
-    private function createTask(string $title, int $priority): TaskEntity
-    {
-        $now = new DateTime();
-        $task = new TaskEntity(
-            id: null,
-            title: $title,
-            description: '',
-            priority: $priority,
-            created: $now,
-            updated: $now,
-        );
-        $this->taskEntityService->saveAsNew($task);
-
-        return $task;
-    }
-
-    private function addTaskToProject(
-        int $projectId,
-        ?int $taskId,
-        int $stateId,
-        string $projectIdValue,
-        ?DateTime $stateChangedAt = null,
-    ): void {
-        $now = new DateTime();
-        $this->projectTaskEntityService->saveAsNew(new ProjectTaskEntity(
-            id: null,
-            projectId: $projectId,
-            taskId: self::requireId($taskId),
-            stateId: $stateId,
-            projectIdValue: $projectIdValue,
-            sequence: (int)substr($projectIdValue, strrpos($projectIdValue, '-') + 1),
-            added: $now,
-            stateChangedAt: $stateChangedAt ?? $now,
-        ));
-    }
-
-    private static function requireId(?int $id): int
-    {
-        return $id ?? throw new LogicException('Expected an entity ID.');
-    }
 }

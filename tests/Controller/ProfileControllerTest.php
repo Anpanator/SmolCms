@@ -15,7 +15,6 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\TagApprovalEntity;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
@@ -28,12 +27,15 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ProfileControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private SessionService $sessionService;
@@ -274,13 +276,13 @@ class ProfileControllerTest extends FunctionalTestCase
 
     public function testPublicProfileReturnsUserDetailsAndApprovedTagSuggestionCount(): void
     {
-        $target = $this->createUser(
+        $target = $this->createUserFixture(
             'public-profile-' . bin2hex(random_bytes(5)),
             'Public Profile User',
             AccessLevel::FELLOW,
-            new DateTime('2026-10-21 07:08:09'),
+            registerDate: new DateTime('2026-10-21 07:08:09'),
         );
-        $targetId = self::userId($target);
+        $targetId = IdTestUtils::requireId($target->getId());
         for ($index = 0; $index < 2; $index++) {
             $this->tagApprovalService->saveAsNew(new TagApprovalEntity(
                 id: null,
@@ -311,11 +313,11 @@ class ProfileControllerTest extends FunctionalTestCase
 
     public function testAnonymousPublicProfileShowsOnlyFifteenNewestAcceptedUploads(): void
     {
-        $target = $this->createUser(
+        $target = $this->createUserFixture(
             'public-profile-uploads-' . bin2hex(random_bytes(5)),
             'Public Upload User',
         );
-        $targetId = self::userId($target);
+        $targetId = IdTestUtils::requireId($target->getId());
         $uploads = [];
         for ($index = 0; $index < 17; $index++) {
             $uploadDate = new DateTime('2026-10-19 00:00:00');
@@ -399,11 +401,11 @@ class ProfileControllerTest extends FunctionalTestCase
             deletedAt: new DateTime('2026-10-20 12:00:00'),
         );
 
-        $otherUser = $this->createUser(
+        $otherUser = $this->createUserFixture(
             'profile-visibility-other-' . bin2hex(random_bytes(5)),
             'Other Profile User',
         );
-        $otherUserId = self::userId($otherUser);
+        $otherUserId = IdTestUtils::requireId($otherUser->getId());
         $otherAccepted = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $otherUserId,
@@ -471,25 +473,25 @@ class ProfileControllerTest extends FunctionalTestCase
     public function testModActionsAreVisibleOnlyToModeratorsOfLowerRankedOtherUsers(): void
     {
         $suffix = bin2hex(random_bytes(5));
-        $lowerTarget = $this->createUser('profile-mod-lower-' . $suffix, 'Lower Ranked User');
-        $lowerTargetId = self::userId($lowerTarget);
+        $lowerTarget = $this->createUserFixture('profile-mod-lower-' . $suffix, 'Lower Ranked User');
+        $lowerTargetId = IdTestUtils::requireId($lowerTarget->getId());
         $this->auditLogService->record($lowerTargetId, AuditActionType::TAG_ADDED, 'lower-oldest');
         $this->auditLogService->record($lowerTargetId, AuditActionType::TAG_REMOVED, 'lower-newest');
 
-        $equalTarget = $this->createUser(
+        $equalTarget = $this->createUserFixture(
             'profile-mod-equal-' . $suffix,
             'Equal Ranked User',
             AccessLevel::MOD,
         );
-        $equalTargetId = self::userId($equalTarget);
+        $equalTargetId = IdTestUtils::requireId($equalTarget->getId());
         $this->auditLogService->record($equalTargetId, AuditActionType::TAG_ADDED, 'equal-entry');
 
-        $higherTarget = $this->createUser(
+        $higherTarget = $this->createUserFixture(
             'profile-mod-higher-' . $suffix,
             'Higher Ranked User',
             AccessLevel::ADMIN,
         );
-        $higherTargetId = self::userId($higherTarget);
+        $higherTargetId = IdTestUtils::requireId($higherTarget->getId());
         $this->auditLogService->record($higherTargetId, AuditActionType::TAG_ADDED, 'higher-entry');
 
         $anonymousProfile = $this->getUserProfileBody($lowerTargetId);
@@ -520,7 +522,7 @@ class ProfileControllerTest extends FunctionalTestCase
         );
         $selfUser = $this->userService->findOneByLoginName('profile-mod-viewer-self-' . $suffix);
         self::assertNotNull($selfUser);
-        $selfUserId = self::userId($selfUser);
+        $selfUserId = IdTestUtils::requireId($selfUser->getId());
         $this->auditLogService->record($selfUserId, AuditActionType::TAG_ADDED, 'self-entry');
 
         self::assertSame([], $this->getUserProfileBody($selfUserId)['modActions']);
@@ -534,12 +536,12 @@ class ProfileControllerTest extends FunctionalTestCase
         $sessionViewer = $this->sessionService->getUserData();
         self::assertNotNull($sessionViewer);
 
-        $target = $this->createUser(
+        $target = $this->createUserFixture(
             'profile-mod-demoted-target-' . $suffix,
             'Lower Ranked Target',
             AccessLevel::NOVICE,
         );
-        $targetId = self::userId($target);
+        $targetId = IdTestUtils::requireId($target->getId());
         $this->auditLogService->record($targetId, AuditActionType::TAG_ADDED, 'demoted-oldest');
         $this->auditLogService->record($targetId, AuditActionType::TAG_REMOVED, 'demoted-newest');
 
@@ -595,28 +597,4 @@ class ProfileControllerTest extends FunctionalTestCase
         return json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
     }
 
-    private function createUser(
-        string $loginName,
-        string $displayName,
-        AccessLevel $accessLevel = AccessLevel::NOVICE,
-        ?DateTime $registerDate = null,
-    ): UserEntity {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: $registerDate ?? new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: $accessLevel,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
-    }
-
-    private static function userId(UserEntity $user): int
-    {
-        return $user->getId() ?? throw new \LogicException('Persisted test user must have an id.');
-    }
 }

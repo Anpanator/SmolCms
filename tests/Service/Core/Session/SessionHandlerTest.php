@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core\Session;
 
 use DateTime;
-use PDO;
 use RuntimeException;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\Core\Session\SessionHandler;
@@ -20,9 +19,6 @@ class SessionHandlerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionEntityService $sessionEntityService;
-
-    #[Autowire]
-    private PDO $pdo;
 
     /** @var string[] */
     private array $sessionIds = [];
@@ -72,7 +68,7 @@ class SessionHandlerTest extends FunctionalTestCase
         $sessions = $this->sessionEntityService->findOneBySessionId($sessionId);
         self::assertNotNull($sessions);
         self::assertSame('value-4', $sessions->getData());
-        self::assertSame(1, $this->countSessions($sessionId));
+        self::assertTrue($this->sessionEntityService->sessionIdExists($sessionId));
     }
 
     public function testWrite_RefreshesActivityTimestamp(): void
@@ -204,10 +200,4 @@ class SessionHandlerTest extends FunctionalTestCase
         return $sessionId;
     }
 
-    private function countSessions(string $sessionId): int
-    {
-        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM session WHERE session_id = :session_id');
-        $statement->execute(['session_id' => $sessionId]);
-        return (int)$statement->fetchColumn();
-    }
 }

@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Tag;
 
-use DateTime;
 use PDO;
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ImageStatus;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
@@ -17,9 +14,12 @@ use SmolCms\Service\Tag\TagSuggestionService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class TagSuggestionServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private TagSuggestionService $tagSuggestionService;
 
@@ -37,7 +37,7 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     public function testCreateSuggestionsNormalizesDuplicatesAndMapsQueueEntries(): void
     {
-        $user = $this->createUser('suggestion-queue-' . bin2hex(random_bytes(4)), 'Suggestion Author');
+        $user = $this->createUserFixture('suggestion-queue-' . bin2hex(random_bytes(4)), 'Suggestion Author');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $user->getId(),
@@ -70,7 +70,7 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     public function testApproveRollsBackTagAttachmentAndSuggestionWhenApprovalInsertFails(): void
     {
-        $user = $this->createUser('suggestion-rollback-' . bin2hex(random_bytes(4)), 'Rollback Author');
+        $user = $this->createUserFixture('suggestion-rollback-' . bin2hex(random_bytes(4)), 'Rollback Author');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $user->getId(),
@@ -104,7 +104,7 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     public function testCreateSuggestionsSkipsDuplicateConstraintRaceAndContinues(): void
     {
-        $user = $this->createUser('suggestion-race-' . bin2hex(random_bytes(4)), 'Race Author');
+        $user = $this->createUserFixture('suggestion-race-' . bin2hex(random_bytes(4)), 'Race Author');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $user->getId(),
@@ -139,7 +139,7 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     public function testRejectRemovesOnlyTheSuggestionAndIsFalseForUnknownIds(): void
     {
-        $user = $this->createUser('suggestion-reject-' . bin2hex(random_bytes(4)), 'Reject Author');
+        $user = $this->createUserFixture('suggestion-reject-' . bin2hex(random_bytes(4)), 'Reject Author');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $user->getId(),
@@ -154,22 +154,6 @@ class TagSuggestionServiceTest extends FunctionalTestCase
         self::assertNotContains($tagName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
         self::assertNull($this->tagService->getUsageCount($tagName));
         self::assertSame([], $this->tagService->getTagsForImage($image->getId()));
-    }
-
-    private function createUser(string $loginName, string $displayName): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
     }
 
     private function findSuggestionId(string $tagName): int

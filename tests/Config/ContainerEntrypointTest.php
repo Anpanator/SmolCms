@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Config;
 
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 
-class ContainerEntrypointTest extends TestCase
+class ContainerEntrypointTest extends SimpleTestCase
 {
     private function entrypoint(): string
     {

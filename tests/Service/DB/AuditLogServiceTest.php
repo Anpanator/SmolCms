@@ -7,19 +7,19 @@ namespace SmolCms\Test\Service\DB;
 use DateTime;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PDO;
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\AuditLogEntity;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class AuditLogServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private AuditLogService $auditLogService;
 
@@ -29,12 +29,9 @@ class AuditLogServiceTest extends FunctionalTestCase
     #[Autowire]
     private UserService $userService;
 
-    #[Autowire]
-    private PDO $pdo;
-
     public function testRecordAndGetEntriesMapPersistedLogData(): void
     {
-        $user = $this->createUser('audit-record-' . bin2hex(random_bytes(4)), 'Audit Record User');
+        $user = $this->createUserFixture('audit-record-' . bin2hex(random_bytes(4)), 'Audit Record User');
         $context = 'image_id=17;tag=recorded';
 
         $this->auditLogService->record($user->getId(), AuditActionType::TAG_ADDED, $context);
@@ -61,7 +58,7 @@ class AuditLogServiceTest extends FunctionalTestCase
 
     public function testGetRecentEntriesForUserReturnsNewestEntriesFirstAndHonorsLimit(): void
     {
-        $user = $this->createUser('audit-recent-' . bin2hex(random_bytes(4)), 'Audit Recent User');
+        $user = $this->createUserFixture('audit-recent-' . bin2hex(random_bytes(4)), 'Audit Recent User');
         $actionTypes = [
             AuditActionType::TAG_ADDED,
             AuditActionType::TAG_REMOVED,
@@ -99,7 +96,7 @@ class AuditLogServiceTest extends FunctionalTestCase
 
     public function testGetRecentEntriesForUserReturnsEmptyWhenUserHasNoEntries(): void
     {
-        $user = $this->createUser('audit-recent-empty-' . bin2hex(random_bytes(4)), 'Audit Empty User');
+        $user = $this->createUserFixture('audit-recent-empty-' . bin2hex(random_bytes(4)), 'Audit Empty User');
 
         self::assertSame([], $this->auditLogQueryService->getRecentEntriesForUser($user->getId(), 15));
     }
@@ -131,10 +128,10 @@ class AuditLogServiceTest extends FunctionalTestCase
         $decoyUsers = [];
 
         foreach ($cases as $label => [$literalQuery, $wildcardDecoy]) {
-            $matchingUser = $this->createUser('audit-' . $literalQuery, 'Matching ' . $label);
+            $matchingUser = $this->createUserFixture('audit-' . $literalQuery, 'Matching ' . $label);
             $this->auditLogService->record($matchingUser->getId(), AuditActionType::TAG_ADDED, 'matching');
             if (!isset($decoyUsers[$wildcardDecoy])) {
-                $decoyUser = $this->createUser('audit-' . $wildcardDecoy, 'Decoy ' . $label);
+                $decoyUser = $this->createUserFixture('audit-' . $wildcardDecoy, 'Decoy ' . $label);
                 $this->auditLogService->record($decoyUser->getId(), AuditActionType::TAG_REMOVED, 'decoy');
                 $decoyUsers[$wildcardDecoy] = true;
             }
@@ -149,8 +146,8 @@ class AuditLogServiceTest extends FunctionalTestCase
     public function testNumericSearchMatchesUserIdsAndNamesWithLeadingZeroAndOverflowInputs(): void
     {
         $numericName = '74821963';
-        $loginMatch = $this->createUser('audit-login-' . $numericName, 'Login Numeric Match');
-        $displayMatch = $this->createUser('audit-display-numeric', 'Display Numeric ' . $numericName);
+        $loginMatch = $this->createUserFixture('audit-login-' . $numericName, 'Login Numeric Match');
+        $displayMatch = $this->createUserFixture('audit-display-numeric', 'Display Numeric ' . $numericName);
         $this->auditLogService->record($loginMatch->getId(), AuditActionType::TAG_ADDED, 'login match');
         $this->auditLogService->record($displayMatch->getId(), AuditActionType::TAG_REMOVED, 'display match');
 
@@ -166,13 +163,13 @@ class AuditLogServiceTest extends FunctionalTestCase
         $leadingZeroResults = $this->auditLogQueryService->getEntries(1, '000000' . $loginMatch->getId());
         self::assertSame([$loginMatch->getId()], self::entryUserIds($leadingZeroResults['entries']));
 
-        $zeroName = $this->createUser('audit-zero-000', 'Zero Numeric Search');
+        $zeroName = $this->createUserFixture('audit-zero-000', 'Zero Numeric Search');
         $this->auditLogService->record($zeroName->getId(), AuditActionType::TAG_ADDED, 'zero name');
         $zeroResults = $this->auditLogQueryService->getEntries(1, '000');
         self::assertContains($zeroName->getId(), self::entryUserIds($zeroResults['entries']));
 
         $overflow = str_repeat('9', strlen((string)PHP_INT_MAX) + 5);
-        $overflowUser = $this->createUser('audit-overflow-' . $overflow, 'Overflow Numeric Search');
+        $overflowUser = $this->createUserFixture('audit-overflow-' . $overflow, 'Overflow Numeric Search');
         $this->auditLogService->record($overflowUser->getId(), AuditActionType::TAG_ADDED, 'overflow name');
         $overflowResults = $this->auditLogQueryService->getEntries(1, $overflow);
         self::assertSame([$overflowUser->getId()], self::entryUserIds($overflowResults['entries']));
@@ -181,7 +178,7 @@ class AuditLogServiceTest extends FunctionalTestCase
     public function testEmptySearchAndPagination(): void
     {
         $suffix = bin2hex(random_bytes(4));
-        $user = $this->createUser('audit-page-' . $suffix, 'Audit Page ' . $suffix);
+        $user = $this->createUserFixture('audit-page-' . $suffix, 'Audit Page ' . $suffix);
         for ($index = 0; $index < 35; $index++) {
             $this->auditLogService->record(
                 $user->getId(),
@@ -203,27 +200,8 @@ class AuditLogServiceTest extends FunctionalTestCase
             $firstPage['entries'][array_key_last($firstPage['entries'])]['id'],
         );
 
-        $expectedTotal = (int)$this->pdo->query(
-            'SELECT COUNT(*) FROM audit_log l INNER JOIN user u ON u.id = l.user_id'
-        )->fetchColumn();
         $unfiltered = $this->auditLogQueryService->getEntries(1, '');
-        self::assertSame($expectedTotal, $unfiltered['total']);
-    }
-
-    private function createUser(string $loginName, string $displayName): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
+        self::assertSame(35, $unfiltered['total']);
     }
 
     /** @param list<array{user: array{id: int}}> $entries @return list<int> */

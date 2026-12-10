@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Action;
 
-use DateTime;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
@@ -13,7 +12,6 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
@@ -28,9 +26,12 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class AuthorizationPreControllerActionTest extends SimpleTestCase
 {
+    use UserFixtureTrait;
+
     private AuthorizationPreControllerAction $action;
 
     #[Mock(SessionAuthenticationService::class)]
@@ -118,7 +119,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Fresh name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Fresh name', AccessLevel::FELLOW))
             ->seal();
         $this->sessionService
             ->expects(self::once())
@@ -157,7 +158,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Banned user', 'banned'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Banned user', AccessLevel::FELLOW, 'banned'))
             ->seal();
         $this->sessionService->expects(self::once())->method('destroySession');
         $this->sessionService->expects(self::never())->method('setUserData');
@@ -183,7 +184,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::ADMIN, 'Disabled user', 'disabled'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Disabled user', AccessLevel::ADMIN, 'disabled'))
             ->seal();
         $this->sessionService->expects(self::once())->method('destroySession');
         $this->sessionService->expects(self::never())->method('setUserData');
@@ -270,7 +271,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::NOVICE, 'Session name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Session name', AccessLevel::NOVICE))
             ->seal();
         $this->sessionService->expects(self::never())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
@@ -296,7 +297,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::WIZARD, 'Fresh name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Fresh name', AccessLevel::WIZARD))
             ->seal();
         $this->sessionService->expects(self::once())->method('regenerateId');
         $this->sessionService->expects(self::once())->method('setUserData');
@@ -322,7 +323,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Session name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Session name', AccessLevel::FELLOW))
             ->seal();
         $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService->expects(self::never())->method('setUserData');
@@ -350,7 +351,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW, 'New name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'New name', AccessLevel::FELLOW))
             ->seal();
         $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService
@@ -390,7 +391,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Fresh name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Fresh name', AccessLevel::FELLOW))
             ->seal();
         $this->sessionService->expects(self::never())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
@@ -429,7 +430,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW, 'Fresh name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Fresh name', AccessLevel::FELLOW))
             ->seal();
         $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService->expects(self::never())->method('setUserData');
@@ -457,7 +458,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW, 'API user'));
+            ->willReturn(self::newUserEntity(1, 'test-user', 'API user', AccessLevel::FELLOW));
         $this->sessionService->expects(self::never())->method('setUserData');
 
         $apiResult = $this->action->process(
@@ -500,7 +501,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::ADMIN, 'Banned owner', 'banned'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Banned owner', AccessLevel::ADMIN, 'banned'))
             ->seal();
         $this->sessionService->expects(self::never())->method('destroySession');
         $this->sessionService->expects(self::never())->method('setUserData');
@@ -531,7 +532,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::FELLOW))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'test', AccessLevel::FELLOW))
             ->seal();
         $this->sessionService->expects(self::never())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
@@ -562,7 +563,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->expects(self::once())
             ->method('findOneById')
             ->with(1)
-            ->willReturn($this->createUser(AccessLevel::NOVICE, 'Current display name'))
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Current display name', AccessLevel::NOVICE))
             ->seal();
         $this->sessionService
             ->expects(self::once())
@@ -641,23 +642,6 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
     }
 
-    private function createUser(
-        AccessLevel $accessLevel,
-        string $displayName = 'test',
-        string $state = 'active',
-    ): UserEntity
-    {
-        return new UserEntity(
-            id: 1,
-            loginName: 'test-user',
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: $state,
-            registerDate: new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: $accessLevel,
-        );
-    }
 }
 
 class AuthorizationPreControllerActionTest_NoAuthController

@@ -8,6 +8,7 @@ use RuntimeException;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\FileSystemTestUtils;
 
 class FileSystemAccessServiceTest extends SimpleTestCase
 {
@@ -34,8 +35,8 @@ class FileSystemAccessServiceTest extends SimpleTestCase
 
     protected function tearDown(): void
     {
-        self::rmDirRecursive(ROOT_DIR . self::TEST_DIR);
-        self::rmDirRecursive(ROOT_DIR . self::SIBLING_DIR);
+        FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::TEST_DIR);
+        FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::SIBLING_DIR);
         parent::tearDown();
     }
 
@@ -46,27 +47,6 @@ class FileSystemAccessServiceTest extends SimpleTestCase
         }
     }
 
-    private static function rmDirRecursive(string $path): void
-    {
-        if (!is_dir($path)) {
-            return;
-        }
-        $items = scandir($path);
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $itemPath = $path . '/' . $item;
-            if (is_link($itemPath)) {
-                unlink($itemPath);
-            } elseif (is_dir($itemPath)) {
-                self::rmDirRecursive($itemPath);
-            } else {
-                unlink($itemPath);
-            }
-        }
-        rmdir($path);
-    }
 
     public function testReadFile_success(): void
     {

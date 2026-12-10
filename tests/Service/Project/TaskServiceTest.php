@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Project;
 
 use DateTime;
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ProjectFieldType;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
@@ -15,13 +13,17 @@ use SmolCms\Exception\ProjectTaskValidationException;
 use SmolCms\Service\DB\ProjectEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Project\TaskService;
+use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class TaskServiceTest extends FunctionalTestCase
 {
+    use AssertThrowsTrait;
     use ProjectTaskFixtureTrait;
+    use UserFixtureTrait;
 
     #[Autowire]
     private TaskService $taskService;
@@ -34,7 +36,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testCreateEmptyTaskUsesTheRequestedState(): void
     {
-        $owner = $this->createUser('task-empty-owner');
+        $owner = $this->createUserFixture('task-empty-owner', 'Task Test User');
         $fixture = $this->createProjectFixture($owner->getId(), 'EMP', nextTaskNumber: 9);
         $projectId = $fixture['project']->getId();
 
@@ -56,7 +58,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testCreateTaskAllocatesPerProjectIdsAndDefaultStates(): void
     {
-        $owner = $this->createUser('task-create-owner');
+        $owner = $this->createUserFixture('task-create-owner', 'Task Test User');
         $first = $this->createProjectFixture($owner->getId(), 'ALP', nextTaskNumber: 3, name: 'Alpha');
         $second = $this->createProjectFixture($owner->getId(), 'BET', nextTaskNumber: 7, name: 'Beta');
         $firstProjectId = $first['project']->getId();
@@ -118,8 +120,8 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testVisibilityIsScopedToOwnedAndAssignedProjects(): void
     {
-        $owner = $this->createUser('task-visible-owner');
-        $stranger = $this->createUser('task-visible-stranger');
+        $owner = $this->createUserFixture('task-visible-owner', 'Task Test User');
+        $stranger = $this->createUserFixture('task-visible-stranger', 'Task Test User');
         $fixture = $this->createProjectFixture($owner->getId(), 'VIS');
         $projectId = $fixture['project']->getId();
 
@@ -152,7 +154,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testAddAndRemoveProjectKeepsFieldValuesAndRejectsLastRemoval(): void
     {
-        $owner = $this->createUser('task-membership-owner');
+        $owner = $this->createUserFixture('task-membership-owner', 'Task Test User');
         $first = $this->createProjectFixture($owner->getId(), 'ONE', nextTaskNumber: 2);
         $second = $this->createProjectFixture($owner->getId(), 'TWO', nextTaskNumber: 9);
         $firstProjectId = $first['project']->getId();
@@ -198,7 +200,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testDependenciesRejectCyclesSelfAndDuplicatesAndCanBeRemoved(): void
     {
-        $owner = $this->createUser('task-dependency-owner');
+        $owner = $this->createUserFixture('task-dependency-owner', 'Task Test User');
         $fixture = $this->createProjectFixture($owner->getId(), 'DEP');
         $projectId = $fixture['project']->getId();
         $first = $this->taskService->createTask($owner->getId(), 'First', '', 5, [$projectId]);
@@ -238,7 +240,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testStateTransitionRequiresDoneDependenciesInSameProjectAndAllowsBackwards(): void
     {
-        $owner = $this->createUser('task-state-owner');
+        $owner = $this->createUserFixture('task-state-owner', 'Task Test User');
         $first = $this->createProjectFixture($owner->getId(), 'STA');
         $second = $this->createProjectFixture($owner->getId(), 'STB');
         $firstProjectId = $first['project']->getId();
@@ -342,7 +344,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testDynamicFieldsInheritAcrossProjectsAndValidateTypes(): void
     {
-        $owner = $this->createUser('task-fields-owner');
+        $owner = $this->createUserFixture('task-fields-owner', 'Task Test User');
         $first = $this->createProjectFixture($owner->getId(), 'FLD');
         $second = $this->createProjectFixture($owner->getId(), 'FL2');
         $third = $this->createProjectFixture($owner->getId(), 'FL3');
@@ -437,7 +439,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testSearchFiltersAndPagination(): void
     {
-        $owner = $this->createUser('task-search-owner');
+        $owner = $this->createUserFixture('task-search-owner', 'Task Test User');
         $first = $this->createProjectFixture($owner->getId(), 'SRA');
         $second = $this->createProjectFixture($owner->getId(), 'SRB');
         $firstProjectId = $first['project']->getId();
@@ -526,7 +528,7 @@ class TaskServiceTest extends FunctionalTestCase
 
     public function testSearchFiltersByCustomFields(): void
     {
-        $owner = $this->createUser('task-search-field-owner');
+        $owner = $this->createUserFixture('task-search-field-owner', 'Task Test User');
         $first = $this->createProjectFixture($owner->getId(), 'SFC');
         $second = $this->createProjectFixture($owner->getId(), 'SFD');
         $firstProjectId = $first['project']->getId();
@@ -607,22 +609,6 @@ class TaskServiceTest extends FunctionalTestCase
         );
     }
 
-    private function createUser(string $prefix): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $prefix . '-' . bin2hex(random_bytes(4)),
-            password: $this->hashTestPassword('secure-password-123'),
-            displayName: 'Task Test User',
-            state: 'active',
-            registerDate: new DateTime(),
-            lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
-    }
-
     private function assertThrowsValidation(callable $operation): void
     {
         $this->assertThrows(ProjectTaskValidationException::class, $operation);
@@ -638,15 +624,4 @@ class TaskServiceTest extends FunctionalTestCase
         $this->assertThrows(ProjectTaskNotFoundException::class, $operation);
     }
 
-    /** @param class-string<\Throwable> $exceptionClass */
-    private function assertThrows(string $exceptionClass, callable $operation): void
-    {
-        try {
-            $operation();
-        } catch (\Throwable $throwable) {
-            self::assertInstanceOf($exceptionClass, $throwable);
-            return;
-        }
-        self::fail("Expected $exceptionClass to be thrown.");
-    }
 }

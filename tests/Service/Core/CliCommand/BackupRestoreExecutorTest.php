@@ -11,6 +11,7 @@ use SmolCms\Service\Core\CliCommand\BackupDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\RestoreDatabaseExecutor;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\FileSystemTestUtils;
 
 class BackupRestoreExecutorTest extends SimpleTestCase
 {
@@ -30,32 +31,10 @@ class BackupRestoreExecutorTest extends SimpleTestCase
 
     protected function tearDown(): void
     {
-        self::rmDirRecursive(ROOT_DIR . self::TEST_DIR);
+        FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::TEST_DIR);
         parent::tearDown();
     }
 
-    private static function rmDirRecursive(string $path): void
-    {
-        if (!is_dir($path)) {
-            return;
-        }
-        $items = scandir($path);
-        if ($items === false) {
-            return;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $itemPath = $path . '/' . $item;
-            if (is_dir($itemPath)) {
-                self::rmDirRecursive($itemPath);
-            } else {
-                unlink($itemPath);
-            }
-        }
-        rmdir($path);
-    }
 
     private function temporaryPath(string $suffix = ''): string
     {

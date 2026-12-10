@@ -7,11 +7,9 @@ namespace SmolCms\Test\Service\Image;
 use DateTime;
 use PDO;
 use PDOException;
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
@@ -22,9 +20,12 @@ use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageReviewServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private ImageReviewService $imageReviewService;
 
@@ -57,9 +58,9 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testReviewQueueMapsPendingReviewImagesAndUploader(): void
     {
-        $user = $this->createUser('image-review-queue-' . bin2hex(random_bytes(4)), 'Review Queue Uploader');
-        $thumbFilename = $this->storedFileName('review-thumb');
-        $sampleFilename = $this->storedFileName('review-sample');
+        $user = $this->createUserFixture('image-review-queue-' . bin2hex(random_bytes(4)), 'Review Queue Uploader');
+        $thumbFilename = ImageTestUtils::storedFileName('review-thumb');
+        $sampleFilename = ImageTestUtils::storedFileName('review-sample');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $user->getId(),
@@ -91,9 +92,9 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testDeletionQueueMapsQueuedImagesAndExcludesActiveOnes(): void
     {
-        $user = $this->createUser('image-delete-queue-' . bin2hex(random_bytes(4)), 'Delete Queue Uploader');
-        $thumbFilename = $this->storedFileName('delete-thumb');
-        $sampleFilename = $this->storedFileName('delete-sample');
+        $user = $this->createUserFixture('image-delete-queue-' . bin2hex(random_bytes(4)), 'Delete Queue Uploader');
+        $thumbFilename = ImageTestUtils::storedFileName('delete-thumb');
+        $sampleFilename = ImageTestUtils::storedFileName('delete-sample');
         $queued = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $user->getId(),
@@ -329,7 +330,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testQueueForDeletionRecordsAuditForDirectServiceCall(): void
     {
-        $actor = $this->createUser('image-review-audit-' . bin2hex(random_bytes(4)), 'Audit Moderator');
+        $actor = $this->createUserFixture('image-review-audit-' . bin2hex(random_bytes(4)), 'Audit Moderator');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -345,7 +346,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testQueueForDeletionRollsBackWhenAuditWriteFails(): void
     {
-        $actor = $this->createUser('image-review-rollback-' . bin2hex(random_bytes(4)), 'Rollback Moderator');
+        $actor = $this->createUserFixture('image-review-rollback-' . bin2hex(random_bytes(4)), 'Rollback Moderator');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -370,7 +371,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testDeleteQueuedRecordsAuditForDirectServiceCall(): void
     {
-        $actor = $this->createUser('image-delete-audit-' . bin2hex(random_bytes(4)), 'Delete Moderator');
+        $actor = $this->createUserFixture('image-delete-audit-' . bin2hex(random_bytes(4)), 'Delete Moderator');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -388,7 +389,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testDeleteQueuedRollsBackRowAndFilesWhenAuditWriteFails(): void
     {
-        $actor = $this->createUser('image-delete-rollback-' . bin2hex(random_bytes(4)), 'Delete Rollback Mod');
+        $actor = $this->createUserFixture('image-delete-rollback-' . bin2hex(random_bytes(4)), 'Delete Rollback Mod');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -419,7 +420,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testDeleteAllQueuedRollsBackRowsAndFilesWhenAuditWriteFails(): void
     {
-        $actor = $this->createUser('image-delete-all-rollback-' . bin2hex(random_bytes(4)), 'Delete All Rollback');
+        $actor = $this->createUserFixture('image-delete-all-rollback-' . bin2hex(random_bytes(4)), 'Delete All Rollback');
         $first = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -455,7 +456,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
     public function testDeleteAllQueuedRecordsOneAuditEntryPerDeletedImage(): void
     {
-        $actor = $this->createUser('image-delete-all-audit-' . bin2hex(random_bytes(4)), 'Delete All Moderator');
+        $actor = $this->createUserFixture('image-delete-all-audit-' . bin2hex(random_bytes(4)), 'Delete All Moderator');
         $first = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -524,24 +525,4 @@ class ImageReviewServiceTest extends FunctionalTestCase
         );
     }
 
-    private function createUser(string $loginName, string $displayName): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
-    }
-
-    private function storedFileName(string $label): string
-    {
-        return bin2hex(random_bytes(16)) . '-' . $label . '.jpeg';
-    }
 }

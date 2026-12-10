@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
-use PDO;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
@@ -36,9 +35,6 @@ class TagApiControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private AuditLogQueryService $auditLogService;
-
-    #[Autowire]
-    private PDO $pdo;
 
     public function testNonJsonBodyOnApiRouteIsRejectedAsUnsupportedMediaType(): void
     {
@@ -202,9 +198,10 @@ class TagApiControllerTest extends FunctionalTestCase
             self::assertNull($duplicateResponse->getContent());
         }
 
-        $countStatement = $this->pdo->prepare('SELECT COUNT(*) FROM tag WHERE name = :name');
-        $countStatement->execute(['name' => mb_strtolower($tagName, 'UTF-8')]);
-        self::assertSame(1, (int)$countStatement->fetchColumn());
+        self::assertSame(
+            1,
+            $this->tagService->browseTags(1, mb_strtolower($tagName, 'UTF-8'))['total'],
+        );
     }
 
     public function testCreateTagInvalidNamesAndCategoriesReturnBadRequest(): void
@@ -345,9 +342,7 @@ class TagApiControllerTest extends FunctionalTestCase
         self::assertNull($response->getContent());
         self::assertNull($this->tagService->getUsageCount($tagName));
 
-        $associationStatement = $this->pdo->prepare('SELECT COUNT(*) FROM image_tag WHERE image_id = :image_id');
-        $associationStatement->execute(['image_id' => $image->getId()]);
-        self::assertSame(0, (int)$associationStatement->fetchColumn());
+        self::assertSame(0, $this->tagService->countTagsForImage($image->getId()));
 
         $entries = array_values(array_filter(
             $this->auditLogService->getEntries(1, $loginName)['entries'],

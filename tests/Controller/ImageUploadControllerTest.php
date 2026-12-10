@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
-use PDO;
 use ReflectionProperty;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
@@ -25,12 +24,13 @@ use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\SessionEntityService;
+use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
-use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
 
 readonly class TestImageUploadValidator extends ImageUploadValidator
@@ -72,7 +72,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
     private SessionEntityService $sessionEntityService;
 
     #[Autowire]
-    private PDO $pdo;
+    private UserService $userService;
 
     /** @var array<string, mixed> */
     private array $originalCookie;
@@ -102,16 +102,15 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $this->originalCookie = $_COOKIE;
         $_COOKIE = [];
         parent::setUp();
-        $this->pdo->exec('DELETE FROM image_tag; DELETE FROM image;');
         $this->uploadUrl = new Url(protocol: 'https', host: 'localhost', path: '/upload-image');
-        $this->cleanImageStorage();
+        ImageTestUtils::cleanImageDirs();
     }
 
     protected function tearDown(): void
     {
         $this->sessionService->destroySession();
         parent::tearDown();
-        $this->cleanImageStorage();
+        ImageTestUtils::cleanImageDirs();
         $_COOKIE = $this->originalCookie;
     }
 
@@ -518,8 +517,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $userData = $this->sessionService->getUserData();
         self::assertNotNull($userData);
         $apiKey = $this->apiKeyService->generateForUser($userData->id);
-        $deleteUser = $this->pdo->prepare('DELETE FROM user WHERE id = :id');
-        $deleteUser->execute(['id' => $userData->id]);
+        self::assertTrue($this->userService->deleteById($userData->id));
         $this->sessionService->destroySession();
         $this->sessionService->startSession();
 
@@ -801,46 +799,4 @@ class ImageUploadControllerTest extends FunctionalTestCase
         return false;
     }
 
-    private function cleanImageStorage(): void
-    {
-        $dir = IMAGE_STORAGE_DIR;
-        if (!is_dir($dir)) {
-            return;
-        }
-        $entries = scandir($dir);
-        if ($entries === false) {
-            return;
-        }
-        foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $entryPath = $dir . '/' . $entry;
-            if (is_dir($entryPath)) {
-                $this->rmDirRecursive($entryPath);
-            } else {
-                unlink($entryPath);
-            }
-        }
-    }
-
-    private function rmDirRecursive(string $path): void
-    {
-        $entries = scandir($path);
-        if ($entries === false) {
-            return;
-        }
-        foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $entryPath = $path . '/' . $entry;
-            if (is_dir($entryPath)) {
-                $this->rmDirRecursive($entryPath);
-            } else {
-                unlink($entryPath);
-            }
-        }
-        rmdir($path);
-    }
 }

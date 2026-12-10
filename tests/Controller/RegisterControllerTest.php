@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
-use PDO;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
@@ -14,6 +13,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -28,7 +28,7 @@ class RegisterControllerTest extends FunctionalTestCase
     private RateLimitService $rateLimitService;
 
     #[Autowire]
-    private PDO $pdo;
+    private AuditLogQueryService $auditLogService;
 
     private Url $url;
 
@@ -230,14 +230,13 @@ class RegisterControllerTest extends FunctionalTestCase
         self::assertGreaterThan(0, (int)$retryAfter);
         self::assertLessThanOrEqual(RATE_LIMIT_REGISTER_COOLDOWN_SECONDS, (int)$retryAfter);
 
-        $statement = $this->pdo->prepare(
-            'SELECT context FROM audit_log WHERE action_type = :action_type ORDER BY id DESC LIMIT 1'
-        );
-        $statement->execute(['action_type' => AuditActionType::RATE_LIMITED->value]);
-        $context = $statement->fetchColumn();
-        self::assertIsString($context);
-        self::assertStringContainsString('endpoint=register', $context);
-        self::assertStringContainsString('client=' . $clientAddress, $context);
+        $entries = array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser(null, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
+        ));
+        self::assertNotEmpty($entries);
+        self::assertStringContainsString('endpoint=register', $entries[0]['context']);
+        self::assertStringContainsString('client=' . $clientAddress, $entries[0]['context']);
     }
 
     public function testPostAction_RejectsPasswordRepeatOverByteLimit(): void

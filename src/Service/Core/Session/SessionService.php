@@ -34,6 +34,9 @@ class SessionService
 
     private ?Closure $cookieEmitter = null;
 
+    /** @var Closure(): bool|null */
+    private ?Closure $headersSentReader = null;
+
     private RequestSchemeResolver $schemeResolver;
 
     /**
@@ -55,6 +58,12 @@ class SessionService
     public function setCookieEmitter(Closure $cookieEmitter): void
     {
         $this->cookieEmitter = $cookieEmitter;
+    }
+
+    /** Injects the headers-sent probe so tests can exercise both branches without a subclass. */
+    public function setHeadersSentReader(Closure $headersSentReader): void
+    {
+        $this->headersSentReader = $headersSentReader;
     }
 
     /**
@@ -341,7 +350,9 @@ class SessionService
 
     protected function headersSent(): bool
     {
-        return headers_sent();
+        return $this->headersSentReader !== null
+            ? ($this->headersSentReader)()
+            : headers_sent();
     }
 
     /** @param array<string, int|string|bool> $options */

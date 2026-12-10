@@ -600,14 +600,19 @@ readonly class TagService extends EntityService
 
     public function getUsageCount(string $tagName): ?int
     {
-        $normalizedName = self::normalizeName($tagName);
-        return $this->findTag($normalizedName)?->getUsageCount();
+        return $this->findTagByName($tagName)?->getUsageCount();
+    }
+
+    /** Finds an existing tag by its normalized name without creating it. */
+    public function findTagByName(string $tagName): ?TagEntity
+    {
+        return $this->findTag(self::normalizeName($tagName));
     }
 
     /** Finds the ID of an existing tag by name without creating it. */
     public function findTagIdByName(string $tagName): ?int
     {
-        return $this->findTag(self::normalizeName($tagName))?->getId();
+        return $this->findTagByName($tagName)?->getId();
     }
 
     private function findTag(string $name): ?TagEntity

@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Config;
 
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 
-class NginxConfigurationTest extends TestCase
+class NginxConfigurationTest extends SimpleTestCase
 {
     /** @return array<string, string> */
     private function configurations(): array

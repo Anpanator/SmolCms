@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Data\Business;
 
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\Data\Business\Route;
 use SmolCms\Data\Constant\HttpMethod;
 
-class RouteTest extends TestCase
+class RouteTest extends SimpleTestCase
 {
     public function testGetHandler_handlerPropertyNullReturnsCorrectDefaultFromHttpMethod(): void
     {

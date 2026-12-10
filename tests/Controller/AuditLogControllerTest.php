@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Controller;
 
-use DateTime;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\DB\AuditLogService;
@@ -18,10 +16,12 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class AuditLogControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private AuditLogService $auditLogService;
@@ -36,7 +36,7 @@ class AuditLogControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $this->simulateAuditRequest()->getStatus());
 
         $token = bin2hex(random_bytes(5));
-        $target = $this->createUser('audit-login-' . $token, 'Audit Display ' . $token, AccessLevel::FELLOW);
+        $target = $this->createUserFixture('audit-login-' . $token, 'Audit Display ' . $token, AccessLevel::FELLOW);
         $targetId = $target->getId();
         $this->auditLogService->record($targetId, AuditActionType::TAG_ADDED, 'image_id=42;tag=filter-' . $token);
         $this->loginUserWithAccessLevel(
@@ -68,7 +68,7 @@ class AuditLogControllerTest extends FunctionalTestCase
     public function testAuditLogPaginatesNewestIdFirstAndRejectsInvalidParameters(): void
     {
         $token = bin2hex(random_bytes(5));
-        $target = $this->createUser('audit-page-' . $token, 'Audit Page ' . $token, AccessLevel::NOVICE);
+        $target = $this->createUserFixture('audit-page-' . $token, 'Audit Page ' . $token, AccessLevel::NOVICE);
         for ($index = 0; $index < 31; $index++) {
             $this->auditLogService->record(
                 $target->getId(),
@@ -99,22 +99,6 @@ class AuditLogControllerTest extends FunctionalTestCase
         self::assertSame('row-0', $secondPage['entries'][0]['context']);
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateAuditRequest(['page' => '0'])->getStatus());
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateAuditRequest(['q' => ['not-a-string']])->getStatus());
-    }
-
-    private function createUser(string $loginName, string $displayName, AccessLevel $accessLevel): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: $this->hashTestPassword('secure-password-123'),
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-19 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: $accessLevel,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
     }
 
     private function simulateAuditRequest(?array $params = null): Response

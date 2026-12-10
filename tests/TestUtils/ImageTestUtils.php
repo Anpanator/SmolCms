@@ -69,6 +69,11 @@ final class ImageTestUtils
         return bin2hex(random_bytes(32));
     }
 
+    public static function storedFileName(string $label): string
+    {
+        return bin2hex(random_bytes(16)) . '-' . $label . '.jpeg';
+    }
+
     /**
      * Absolute path of an image file with the given stored file name. Originals
      * are flat in IMAGE_STORAGE_DIR; generated variants use the sharded layout.
@@ -99,44 +104,7 @@ final class ImageTestUtils
     public static function cleanImageDirs(): void
     {
         foreach (self::IMAGE_BASE_DIRS as $baseDir) {
-            if (!is_dir($baseDir)) {
-                continue;
-            }
-            $entries = scandir($baseDir);
-            if ($entries === false) {
-                continue;
-            }
-            foreach ($entries as $entry) {
-                if ($entry === '.' || $entry === '..' || str_starts_with($entry, '.')) {
-                    continue;
-                }
-                $entryPath = $baseDir . '/' . $entry;
-                if (is_dir($entryPath)) {
-                    self::removeDirectoryRecursive($entryPath);
-                } else {
-                    unlink($entryPath);
-                }
-            }
+            FileSystemTestUtils::removeDirectoryContents($baseDir, preserveHidden: true);
         }
-    }
-
-    private static function removeDirectoryRecursive(string $path): void
-    {
-        $entries = scandir($path);
-        if ($entries === false) {
-            return;
-        }
-        foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
-            $entryPath = $path . '/' . $entry;
-            if (is_dir($entryPath)) {
-                self::removeDirectoryRecursive($entryPath);
-            } else {
-                unlink($entryPath);
-            }
-        }
-        rmdir($path);
     }
 }

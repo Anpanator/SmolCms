@@ -8,7 +8,6 @@ use DateTime;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImagePathLayout;
@@ -17,9 +16,12 @@ use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageQueryServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private ImageQueryService $imageQueryService;
 
@@ -53,7 +55,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-01 10:00:00'),
         );
-        $newerThumb = $this->storedFileName('newer-thumb');
+        $newerThumb = ImageTestUtils::storedFileName('newer-thumb');
         $newer = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -89,10 +91,10 @@ class ImageQueryServiceTest extends FunctionalTestCase
 
     public function testImageDetailMapsUploaderVariantUrlsAndTags(): void
     {
-        $user = $this->createUser('image-detail-' . bin2hex(random_bytes(4)), 'Image Detail Uploader');
-        $thumbFilename = $this->storedFileName('detail-thumb');
-        $sampleFilename = $this->storedFileName('detail-sample');
-        $downloadFilename = $this->storedFileName('detail-download');
+        $user = $this->createUserFixture('image-detail-' . bin2hex(random_bytes(4)), 'Image Detail Uploader');
+        $thumbFilename = ImageTestUtils::storedFileName('detail-thumb');
+        $sampleFilename = ImageTestUtils::storedFileName('detail-sample');
+        $downloadFilename = ImageTestUtils::storedFileName('detail-download');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $user->getId(),
@@ -136,7 +138,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
-            thumbFilename: $this->storedFileName('missing-thumb'),
+            thumbFilename: ImageTestUtils::storedFileName('missing-thumb'),
         );
 
         self::assertNull($this->imageQueryService->getThumbSrc($image));
@@ -144,7 +146,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
 
     public function testThumbSrcIsNullWhenTheFileResolvesOutsideTheWhitelist(): void
     {
-        $thumbFilename = $this->storedFileName('external-thumb');
+        $thumbFilename = ImageTestUtils::storedFileName('external-thumb');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -171,27 +173,6 @@ class ImageQueryServiceTest extends FunctionalTestCase
         self::assertNotNull($detail);
         self::assertNull($detail['uploaderId']);
         self::assertNull($detail['uploader']);
-    }
-
-    private function createUser(string $loginName, string $displayName): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: \SmolCms\Data\Constant\AccessLevel::NOVICE,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
-    }
-
-    private function storedFileName(string $label): string
-    {
-        return bin2hex(random_bytes(16)) . '-' . $label . '.jpeg';
     }
 
     private function imageWithoutThumb(): ImageEntity

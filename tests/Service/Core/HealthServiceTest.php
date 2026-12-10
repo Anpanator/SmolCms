@@ -6,12 +6,16 @@ namespace SmolCms\Test\Service\Core;
 
 use PDO;
 use PDOException;
-use PDOStatement;
+use PHPUnit\Framework\MockObject\Stub;
 use SmolCms\Service\Core\HealthService;
+use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class HealthServiceTest extends SimpleTestCase
 {
+    #[StubAttribute(PDO::class)]
+    private PDO|Stub $pdo;
+
     public function testReturnsTrueWhenSelectOneSucceeds(): void
     {
         $service = new HealthService(new PDO('sqlite::memory:'));
@@ -21,17 +25,8 @@ class HealthServiceTest extends SimpleTestCase
 
     public function testReturnsFalseWhenTheQueryFails(): void
     {
-        $pdo = new class extends PDO {
-            public function __construct()
-            {
-            }
-
-            public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
-            {
-                throw new PDOException('database unavailable');
-            }
-        };
-        $service = new HealthService($pdo);
+        $this->pdo->method('query')->willThrowException(new PDOException('database unavailable'));
+        $service = new HealthService($this->pdo);
 
         self::assertFalse($service->isDatabaseReachable());
     }

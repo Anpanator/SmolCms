@@ -379,20 +379,18 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
 
     public function testFixtureControllerProducesQueryParametersAndARequestBodySchema(): void
     {
-        $configuration = new class extends RoutingConfiguration {
-            public function getRoutes(): array
-            {
-                return [
-                    'FIXTURE' => new Route(
-                        path: '/api/projects/{projectId}/fixture',
-                        method: HttpMethod::POST,
-                        controller: OpenApiFixtureController::class,
-                        handler: 'createAction',
-                    ),
-                ];
-            }
-        };
-        $generator = new ProjectOpenApiGenerator($configuration);
+        $customRoutingConfiguration = $this->createStub(RoutingConfiguration::class);
+        $customRoutingConfiguration
+            ->method('getRoutes')
+            ->willReturn([
+                'FIXTURE' => new Route(
+                    path: '/api/projects/{projectId}/fixture',
+                    method: HttpMethod::POST,
+                    controller: OpenApiFixtureController::class,
+                    handler: 'createAction',
+                ),
+            ]);
+        $generator = new ProjectOpenApiGenerator($customRoutingConfiguration);
         $spec = $generator->generate();
         $operation = $spec['paths']['/api/projects/{projectId}/fixture']['post'];
 

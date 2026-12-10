@@ -6,10 +6,10 @@ namespace SmolCms\Test\Data\Business;
 
 use Exception;
 use InvalidArgumentException;
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\Data\Business\Service;
 
-class ServiceTest extends TestCase
+class ServiceTest extends SimpleTestCase
 {
     public function testConstruct_successWithIdentifierAndClassSet() {
         $service = new Service(

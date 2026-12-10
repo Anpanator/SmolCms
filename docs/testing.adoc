@@ -14,20 +14,29 @@ Chromium through `tests/frontend/runner.html`; Chromium is required and can be
 selected with `CHROMIUM_BINARY`. No alternate browser or skipped-test path is
 used.
 
-`SimpleTestCase` initializes properties marked with `#[Mock(...)]` and
-`#[Stub(...)]`; overridden `setUp()` methods must call `parent::setUp()`.
-`FunctionalTestCase` uses an in-memory SQLite database and
+Test classes extend `SimpleTestCase` (or `FunctionalTestCase`) rather than
+PHPUnit's `TestCase`. `SimpleTestCase` initializes properties marked with
+`#[Mock(...)]` and `#[Stub(...)]`; overridden `setUp()` methods must call
+`parent::setUp()`. `FunctionalTestCase` uses an in-memory SQLite database and
 `simulateRequest()` for HTTP-level tests. Its `loginUser()` helper creates a
 user at the default `NOVICE` access level; use the role-specific helper when a
 test needs a higher gate. The in-memory schema is rebuilt for every test method,
 so rows and sessions cannot leak across tests regardless of execution order.
 
-PHPUnit's `executionOrder` is `defects`; dependency resolution is configured
-separately. The suite treats warnings, notices, output, risky tests, and other
-PHPUnit issues as failures.
+PHPUnit's `executionOrder` is `defects`; tests must not depend on execution
+order or `@depends`. The suite treats warnings, notices, output, risky tests,
+and other PHPUnit issues as failures.
 
 Use `#[Mock(...)]` and `#[Stub(...)]` properties typed as `Type|MockObject`;
 functional tests use `#[Autowire]` and call `parent::setUpBeforeClass()` before
-`registerTestServices(...)`. Keep test-created files under `private/init`,
-`private/sql`, or `private/upload`; upload tests stub `ImageUploadValidator`
-because `is_uploaded_file()` cannot pass in in-process requests.
+`registerTestServices(...)`. Build fixtures through entity services and the
+shared helpers (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
+`FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL, CLI
+migration and backup tests, SQLite trigger fault injection, and concurrency
+tests that intentionally bypass the services. `RequestFactory` provides
+`setBodyReader()` and `setHeaderReader()` seams; never define process-wide
+function shims such as `getallheaders()`.
+
+Keep test-created files under `private/init`, `private/sql`, or `private/upload`;
+upload tests stub `ImageUploadValidator` because `is_uploaded_file()` cannot
+pass in in-process requests.

@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Config;
 
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 
-class DockerPersistenceTest extends TestCase
+class DockerPersistenceTest extends SimpleTestCase
 {
     public function testDatabaseDirectoryIsBindMountedFromTheHostStateDirectory(): void
     {

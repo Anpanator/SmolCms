@@ -114,6 +114,16 @@ readonly class UserTagUsageService extends EntityService
         ];
     }
 
+    /** Returns the tracked usage for a user and tag, or null when no tag or row exists. */
+    public function findUsageForUserAndTag(int $userId, string $tagName): ?UserTagUsageEntity
+    {
+        $tagId = $this->tagService->findTagIdByName($tagName);
+        if ($tagId === null) {
+            return null;
+        }
+        return $this->findUsage($userId, $tagId);
+    }
+
     private function findTrackableTagId(string $tagName): ?int
     {
         try {

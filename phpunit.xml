@@ -7,8 +7,7 @@
          failOnAllIssues="true"
          displayDetailsOnAllIssues="true"
          cacheDirectory=".phpunit.cache"
-         beStrictAboutCoverageMetadata="true"
-         resolveDependencies="true">
+         beStrictAboutCoverageMetadata="true">
   <testsuites>
     <testsuite name="default">
       <directory>tests</directory>

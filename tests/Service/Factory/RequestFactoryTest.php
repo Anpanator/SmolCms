@@ -2,685 +2,661 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Service\Factory {
+namespace SmolCms\Test\Service\Factory;
 
-    use SmolCms\Test\Service\Factory\RequestFactoryHeaderShim;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\MockObject;
+use SmolCms\Data\Business\Url;
+use SmolCms\Data\Constant\HttpContentType;
+use SmolCms\Data\Constant\HttpHeader;
+use SmolCms\Data\Constant\HttpMethod;
+use SmolCms\Exception\BadRequestException;
+use SmolCms\Exception\PayloadTooLargeException;
+use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Factory\RequestFactory;
+use SmolCms\Service\Factory\UrlFactory;
+use SmolCms\TestUtils\Attributes\Mock;
+use SmolCms\TestUtils\SimpleTestCase;
 
-    function getallheaders(): array
-    {
-        return RequestFactoryHeaderShim::get();
-    }
+class RequestFactoryTest extends SimpleTestCase
+{
+#[Mock(UrlFactory::class)]
+private UrlFactory|MockObject $urlFactory;
+
+private RequestFactory $requestFactory;
+private array $originalServer;
+private array $originalGet;
+private array $originalPost;
+private array $originalFiles;
+
+/** @var array<string, mixed> */
+private array $originalCookie;
+
+/** @var array<string, mixed> */
+private array $headers = [];
+
+protected function setUp(): void
+{
+    parent::setUp();
+    $this->originalServer = $_SERVER;
+    $this->originalGet = $_GET;
+    $this->originalPost = $_POST;
+    $this->originalFiles = $_FILES;
+    $this->originalCookie = $_COOKIE;
+    $this->headers = [];
+    $this->requestFactory = new RequestFactory($this->urlFactory);
+    $this->requestFactory->setHeaderReader(fn(): array => $this->headers);
 }
 
-namespace SmolCms\Test\Service\Factory {
+protected function tearDown(): void
+{
+    $_SERVER = $this->originalServer;
+    $_GET = $this->originalGet;
+    $_POST = $this->originalPost;
+    $_FILES = $this->originalFiles;
+    $_COOKIE = $this->originalCookie;
+    parent::tearDown();
+}
 
-    use PHPUnit\Framework\Attributes\DataProvider;
-    use PHPUnit\Framework\MockObject\MockObject;
-    use SmolCms\Data\Business\Url;
-    use SmolCms\Data\Constant\HttpContentType;
-    use SmolCms\Data\Constant\HttpHeader;
-    use SmolCms\Data\Constant\HttpMethod;
-    use SmolCms\Exception\BadRequestException;
-    use SmolCms\Exception\PayloadTooLargeException;
-    use SmolCms\Service\Core\Session\SessionService;
-    use SmolCms\Service\Factory\RequestFactory;
-    use SmolCms\Service\Factory\UrlFactory;
-    use SmolCms\TestUtils\Attributes\Mock;
-    use SmolCms\TestUtils\SimpleTestCase;
-
-    final class RequestFactoryHeaderShim
+    public function testBuildRequestFromGlobals_usesHttpWhenHttpsIsAbsent(): void
     {
-        private static array $headers = [];
+        $this->setRequestGlobals();
+        $url = $this->expectUrl('http://example.com/resource?from=uri');
 
-        public static function get(): array
-        {
-            return self::$headers;
-        }
+        $request = $this->requestFactory->buildRequestFromGlobals();
 
-        public static function set(array $headers): void
-        {
-            self::$headers = $headers;
-        }
+        self::assertSame($url, $request->url);
     }
 
-    class RequestFactoryTest extends SimpleTestCase
+    public function testBuildRequestFromGlobals_usesHttpsWhenHttpsIsOn(): void
     {
-        #[Mock(UrlFactory::class)]
-        private UrlFactory|MockObject $urlFactory;
+        $this->setRequestGlobals(https: 'on');
+        $url = $this->expectUrl('https://example.com/resource?from=uri');
 
-        private RequestFactory $requestFactory;
-        private array $originalServer;
-        private array $originalGet;
-        private array $originalPost;
-        private array $originalFiles;
-        private array $originalHeaders;
+        $request = $this->requestFactory->buildRequestFromGlobals();
 
-        /** @var array<string, mixed> */
-        private array $originalCookie;
+        self::assertSame($url, $request->url);
+    }
 
-        protected function setUp(): void
-        {
-            parent::setUp();
-            $this->originalServer = $_SERVER;
-            $this->originalGet = $_GET;
-            $this->originalPost = $_POST;
-            $this->originalFiles = $_FILES;
-            $this->originalHeaders = RequestFactoryHeaderShim::get();
-            $this->originalCookie = $_COOKIE;
-            $this->requestFactory = new RequestFactory($this->urlFactory);
+    public function testBuildRequestFromGlobals_usesHttpWhenHttpsIsOff(): void
+    {
+        $this->setRequestGlobals(https: 'off');
+        $url = $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_usesForwardedProtoWhenTlsTerminatesAtAProxy(): void
+    {
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+        $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_usesTheFirstForwardedProtoValue(): void
+    {
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
+        $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_usesHttpsWhenTheServerPortIs443(): void
+    {
+        $this->setRequestGlobals();
+        $_SERVER['SERVER_PORT'] = '443';
+        $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_keepsDefaultPortsImplicitWhenHostOmitsThem(): void
+    {
+        $this->setRequestGlobals();
+        $_SERVER['SERVER_PORT'] = '8080';
+        $url = $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(
+            $url,
+            $request->url,
+            'the internal server port must not leak into the public request URL',
+        );
+    }
+
+    public function testBuildRequestFromGlobals_rejectsHostOutsideTheAllowlist(): void
+    {
+        $this->requestFactory->setAllowedHosts(['allowed.example']);
+        $this->setRequestGlobals();
+        $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage('Host is not allowed.');
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_acceptsBareHostForAnyPort(): void
+    {
+        $this->requestFactory->setAllowedHosts(['example.com']);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = 'example.com:8443';
+        $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_acceptsAllowedHostWithMatchingPort(): void
+    {
+        $this->requestFactory->setAllowedHosts(['example.com:8443']);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = 'example.com:8443';
+        $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_rejectsAllowedHostWithAnotherPort(): void
+    {
+        $this->requestFactory->setAllowedHosts(['example.com:8443']);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = 'example.com:8080';
+        $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage('Host is not allowed.');
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_matchesTheDefaultPortForTheScheme(): void
+    {
+        $this->requestFactory->setAllowedHosts(['example.com:443']);
+        $this->setRequestGlobals(https: 'on');
+        $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_rejectsMalformedHostHeader(): void
+    {
+        $this->requestFactory->setAllowedHosts(['example.com']);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = 'evil.example@example.com';
+        $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage('Invalid Host header.');
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_skipsHostValidationWhenAllowlistIsEmpty(): void
+    {
+        $this->requestFactory->setAllowedHosts([]);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = 'unknown.example:9000';
+        $url = $this->expectUrl('http://unknown.example:9000/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_mapsQueryPostHeadersAndFiles(): void
+    {
+        $getParams = ['page' => '2', 'filter' => 'recent'];
+        $postParams = ['title' => 'A title'];
+        $headers = ['X-Correlation-ID' => 'request-123'];
+        $files = [
+            'attachment' => [
+                'name' => 'document.txt',
+                'type' => 'text/plain',
+                'tmp_name' => '/tmp/document.txt',
+                'error' => UPLOAD_ERR_OK,
+                'size' => 12,
+            ],
+        ];
+        $this->setRequestGlobals(
+            https: 'on',
+            method: 'POST',
+            getParams: $getParams,
+            postParams: $postParams,
+            headers: $headers,
+            files: $files,
+            clientAddress: '203.0.113.77',
+        );
+        $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+        self::assertSame(HttpMethod::POST, $request->method);
+        self::assertSame($headers, $request->headers);
+        self::assertSame($postParams, $request->postParams);
+        self::assertSame($getParams, $request->getParams);
+        self::assertSame($files, $request->files);
+        self::assertSame('203.0.113.77', $request->clientAddress);
+    }
+
+    public function testBuildRequestFromGlobals_leavesClientAddressNullWithoutRemoteAddress(): void
+    {
+        $this->setRequestGlobals();
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertNull($request->clientAddress);
+    }
+
+    public function testBuildRequestFromGlobals_mapsAuthorizationWithoutInventingCookieHeader(): void
+    {
+        $_COOKIE[SessionService::SESSION_NAME] = 'cookie-that-must-not-become-a-header';
+        $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . str_repeat('a', 64)];
+        $this->setRequestGlobals(method: 'POST', headers: $headers);
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($headers, $request->headers);
+        self::assertFalse(
+            array_any(
+                array_keys($request->headers),
+                static fn(string|int $name): bool => is_string($name) && strcasecmp($name, 'Cookie') === 0,
+            ),
+            'RequestFactory must not turn the session cookie into a Cookie request header.',
+        );
+    }
+
+    public function testBuildRequestFromGlobals_rejectsUnsupportedHttpMethodAsBadRequest(): void
+    {
+        $this->setRequestGlobals(method: 'TRACE');
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage("Unsupported HTTP method 'TRACE'.");
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_mapsPatchMethod(): void
+    {
+        $this->setRequestGlobals(method: 'PATCH');
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(HttpMethod::PATCH, $request->method);
+    }
+
+    public function testBuildRequestFromGlobals_mapsHeadMethod(): void
+    {
+        $this->setRequestGlobals(method: 'HEAD');
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(HttpMethod::HEAD, $request->method);
+    }
+
+    public function testBuildRequestFromGlobals_ignoresPostSuperGlobalForJsonContentType(): void
+    {
+        $_POST = ['form' => 'data'];
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        // No JSON body is available, so downstream validation must receive null instead of $_POST
+        self::assertNull($request->postParams);
+    }
+
+    public function testBuildRequestFromGlobals_decodesJsonObjectBody(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value . '; charset=UTF-8'],
+        );
+        $this->requestFactory->setBodyReader(
+            static fn(string $stream): string => '{"name":"Ada","count":3}',
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(['name' => 'Ada', 'count' => 3], $request->postParams);
+    }
+
+    public static function invalidJsonBodyProvider(): array
+    {
+        return [
+            'malformed JSON' => ['{malformed'],
+            'string scalar' => ['"scalar"'],
+            'integer scalar' => ['42'],
+            'boolean scalar' => ['true'],
+            'null scalar' => ['null'],
+        ];
+    }
+
+    #[DataProvider('invalidJsonBodyProvider')]
+    public function testBuildRequestFromGlobals_returnsNullForMalformedOrNonArrayJson(string $body): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
+        );
+        $this->requestFactory->setBodyReader(static fn(string $stream): string => $body);
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertNull($request->postParams);
+    }
+
+    public function testBuildRequestFromGlobals_rejectsJsonBodyDeclaredOverTheLimitWithoutReadingIt(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                HttpHeader::CONTENT_LENGTH->value => (string)(JSON_REQUEST_MAX_BYTES + 1),
+            ],
+        );
+        $this->requestFactory->setBodyReader(
+            static function (string $stream, int $maxBytes): string {
+                self::fail('An oversized declared JSON body must be rejected before reading.');
+            },
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $this->expectException(PayloadTooLargeException::class);
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_usesServerContentLengthForTheJsonLimit(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
+        );
+        $_SERVER['CONTENT_LENGTH'] = (string)(JSON_REQUEST_MAX_BYTES + 1);
+        $this->requestFactory->setBodyReader(
+            static function (string $stream, int $maxBytes): string {
+                self::fail('An oversized declared JSON body must be rejected before reading.');
+            },
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $this->expectException(PayloadTooLargeException::class);
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_rejectsChunkedJsonBodyThatExceedsTheLimitWhileReading(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                'Transfer-Encoding' => 'chunked',
+            ],
+        );
+        $this->requestFactory->setBodyReader(
+            static function (string $stream, int $maxBytes): string {
+                self::assertSame('php://input', $stream);
+                self::assertSame(JSON_REQUEST_MAX_BYTES + 1, $maxBytes);
+                return str_repeat('a', $maxBytes);
+            },
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $this->expectException(PayloadTooLargeException::class);
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_boundsTheReadWhenContentLengthUnderstatesTheBody(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                HttpHeader::CONTENT_LENGTH->value => '16',
+            ],
+        );
+        $this->requestFactory->setBodyReader(
+            static fn(string $stream, int $maxBytes): string => str_repeat('a', $maxBytes),
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $this->expectException(PayloadTooLargeException::class);
+
+        $this->requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_acceptsJsonBodyAtTheLimit(): void
+    {
+        $padding = str_repeat('a', JSON_REQUEST_MAX_BYTES - strlen('{"pad":""}'));
+        $body = '{"pad":"' . $padding . '"}';
+        self::assertSame(JSON_REQUEST_MAX_BYTES, strlen($body));
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                HttpHeader::CONTENT_LENGTH->value => (string)strlen($body),
+            ],
+        );
+        $this->requestFactory->setBodyReader(
+            static fn(string $stream, int $maxBytes): string => $body,
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(['pad' => $padding], $request->postParams);
+    }
+
+    public function testBuildRequestFromGlobals_acceptsJsonBodyBelowTheLimitWithoutContentLength(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                'Transfer-Encoding' => 'chunked',
+            ],
+        );
+        $this->requestFactory->setBodyReader(
+            static fn(string $stream, int $maxBytes): string => '{"name":"Ada"}',
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(['name' => 'Ada'], $request->postParams);
+        self::assertTrue($request->bodyPresent);
+    }
+
+    public function testBuildRequestFromGlobals_doesNotApplyTheJsonLimitToMultipartUploads(): void
+    {
+        $postParams = ['caption' => 'a large multipart upload'];
+        $files = [
+            'image' => [
+                'name' => 'large.png',
+                'type' => 'image/png',
+                'tmp_name' => '/tmp/large.png',
+                'error' => UPLOAD_ERR_OK,
+                'size' => 50 * 1024 * 1024,
+            ],
+        ];
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: $postParams,
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => HttpContentType::MULTIPART_FORM_DATA->value . '; boundary=test',
+                HttpHeader::CONTENT_LENGTH->value => (string)(JSON_REQUEST_MAX_BYTES * 2),
+            ],
+            files: $files,
+        );
+        $this->requestFactory->setBodyReader(
+            static function (string $stream, int $maxBytes): string {
+                self::fail('Multipart bodies must not be read as JSON.');
+            },
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($postParams, $request->postParams);
+        self::assertSame($files, $request->files);
+        self::assertTrue($request->bodyPresent);
+    }
+
+    public function testBuildRequestFromGlobals_keepsPostSuperGlobalForFormContentType(): void
+    {
+        $postParams = ['loginName' => 'admin', 'password' => 'hunter2'];
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: $postParams,
+            headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::FORM_URL_ENCODED->value],
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($postParams, $request->postParams);
+        self::assertSame(HttpContentType::FORM_URL_ENCODED->value, $request->contentType);
+        self::assertTrue($request->bodyPresent);
+    }
+
+    public function testBuildRequestFromGlobals_recordsTextPlainBodyWithoutParsingItAsFormData(): void
+    {
+        $_POST = ['name' => 'form-fallback'];
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: ['name' => 'form-fallback'],
+            headers: [HttpHeader::CONTENT_TYPE->value => 'text/plain'],
+        );
+        $this->requestFactory->setBodyReader(
+            static fn(string $stream): string => '{"name":"json-body"}',
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('text/plain', $request->contentType);
+        self::assertTrue($request->bodyPresent);
+        self::assertFalse($request->isJsonContentType());
+        self::assertSame(['name' => 'form-fallback'], $request->postParams);
+    }
+
+    public function testBuildRequestFromGlobals_treatsEmptyBodyAsAbsent(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [
+                HttpHeader::CONTENT_TYPE->value => 'text/plain',
+                'Content-Length' => '0',
+            ],
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertFalse($request->bodyPresent);
+        self::assertNull($request->postParams);
+    }
+
+    public function testBuildRequestFromGlobals_acceptsVendorJsonMediaType(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [HttpHeader::CONTENT_TYPE->value => 'application/ld+json; charset=UTF-8'],
+        );
+        $this->requestFactory->setBodyReader(
+            static fn(string $stream): string => '{"name":"Ada"}',
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(['name' => 'Ada'], $request->postParams);
+        self::assertTrue($request->isJsonContentType());
+    }
+
+    private function setRequestGlobals(
+        ?string $https = null,
+        string  $method = 'GET',
+        array   $getParams = [],
+        array   $postParams = [],
+        array   $headers = ['X-Test-Header' => 'test-value'],
+        array   $files = [],
+        ?string $clientAddress = null,
+    ): void
+    {
+        $_SERVER = [
+            'HTTP_HOST' => 'example.com',
+            'REQUEST_URI' => '/resource?from=uri',
+            'REQUEST_METHOD' => $method,
+        ];
+        if ($https !== null) {
+            $_SERVER['HTTPS'] = $https;
         }
-
-        protected function tearDown(): void
-        {
-            $_SERVER = $this->originalServer;
-            $_GET = $this->originalGet;
-            $_POST = $this->originalPost;
-            $_FILES = $this->originalFiles;
-            $_COOKIE = $this->originalCookie;
-            RequestFactoryHeaderShim::set($this->originalHeaders);
-            parent::tearDown();
+        if ($clientAddress !== null) {
+            $_SERVER['REMOTE_ADDR'] = $clientAddress;
         }
-
-        public function testBuildRequestFromGlobals_usesHttpWhenHttpsIsAbsent(): void
-        {
-            $this->setRequestGlobals();
-            $url = $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_usesHttpsWhenHttpsIsOn(): void
-        {
-            $this->setRequestGlobals(https: 'on');
-            $url = $this->expectUrl('https://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_usesHttpWhenHttpsIsOff(): void
-        {
-            $this->setRequestGlobals(https: 'off');
-            $url = $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_usesForwardedProtoWhenTlsTerminatesAtAProxy(): void
-        {
-            $this->setRequestGlobals();
-            $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
-            $url = $this->expectUrl('https://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_usesTheFirstForwardedProtoValue(): void
-        {
-            $this->setRequestGlobals();
-            $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
-            $url = $this->expectUrl('https://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_usesHttpsWhenTheServerPortIs443(): void
-        {
-            $this->setRequestGlobals();
-            $_SERVER['SERVER_PORT'] = '443';
-            $url = $this->expectUrl('https://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_keepsDefaultPortsImplicitWhenHostOmitsThem(): void
-        {
-            $this->setRequestGlobals();
-            $_SERVER['SERVER_PORT'] = '8080';
-            $url = $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame(
-                $url,
-                $request->url,
-                'the internal server port must not leak into the public request URL',
-            );
-        }
-
-        public function testBuildRequestFromGlobals_rejectsHostOutsideTheAllowlist(): void
-        {
-            $this->requestFactory->setAllowedHosts(['allowed.example']);
-            $this->setRequestGlobals();
-            $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
-
-            $this->expectException(BadRequestException::class);
-            $this->expectExceptionMessage('Host is not allowed.');
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_acceptsBareHostForAnyPort(): void
-        {
-            $this->requestFactory->setAllowedHosts(['example.com']);
-            $this->setRequestGlobals();
-            $_SERVER['HTTP_HOST'] = 'example.com:8443';
-            $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_acceptsAllowedHostWithMatchingPort(): void
-        {
-            $this->requestFactory->setAllowedHosts(['example.com:8443']);
-            $this->setRequestGlobals();
-            $_SERVER['HTTP_HOST'] = 'example.com:8443';
-            $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_rejectsAllowedHostWithAnotherPort(): void
-        {
-            $this->requestFactory->setAllowedHosts(['example.com:8443']);
-            $this->setRequestGlobals();
-            $_SERVER['HTTP_HOST'] = 'example.com:8080';
-            $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
-
-            $this->expectException(BadRequestException::class);
-            $this->expectExceptionMessage('Host is not allowed.');
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_matchesTheDefaultPortForTheScheme(): void
-        {
-            $this->requestFactory->setAllowedHosts(['example.com:443']);
-            $this->setRequestGlobals(https: 'on');
-            $url = $this->expectUrl('https://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_rejectsMalformedHostHeader(): void
-        {
-            $this->requestFactory->setAllowedHosts(['example.com']);
-            $this->setRequestGlobals();
-            $_SERVER['HTTP_HOST'] = 'evil.example@example.com';
-            $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
-
-            $this->expectException(BadRequestException::class);
-            $this->expectExceptionMessage('Invalid Host header.');
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_skipsHostValidationWhenAllowlistIsEmpty(): void
-        {
-            $this->requestFactory->setAllowedHosts([]);
-            $this->setRequestGlobals();
-            $_SERVER['HTTP_HOST'] = 'unknown.example:9000';
-            $url = $this->expectUrl('http://unknown.example:9000/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-        }
-
-        public function testBuildRequestFromGlobals_mapsQueryPostHeadersAndFiles(): void
-        {
-            $getParams = ['page' => '2', 'filter' => 'recent'];
-            $postParams = ['title' => 'A title'];
-            $headers = ['X-Correlation-ID' => 'request-123'];
-            $files = [
-                'attachment' => [
-                    'name' => 'document.txt',
-                    'type' => 'text/plain',
-                    'tmp_name' => '/tmp/document.txt',
-                    'error' => UPLOAD_ERR_OK,
-                    'size' => 12,
-                ],
-            ];
-            $this->setRequestGlobals(
-                https: 'on',
-                method: 'POST',
-                getParams: $getParams,
-                postParams: $postParams,
-                headers: $headers,
-                files: $files,
-                clientAddress: '203.0.113.77',
-            );
-            $url = $this->expectUrl('https://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($url, $request->url);
-            self::assertSame(HttpMethod::POST, $request->method);
-            self::assertSame($headers, $request->headers);
-            self::assertSame($postParams, $request->postParams);
-            self::assertSame($getParams, $request->getParams);
-            self::assertSame($files, $request->files);
-            self::assertSame('203.0.113.77', $request->clientAddress);
-        }
-
-        public function testBuildRequestFromGlobals_leavesClientAddressNullWithoutRemoteAddress(): void
-        {
-            $this->setRequestGlobals();
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertNull($request->clientAddress);
-        }
-
-        public function testBuildRequestFromGlobals_mapsAuthorizationWithoutInventingCookieHeader(): void
-        {
-            $_COOKIE[SessionService::SESSION_NAME] = 'cookie-that-must-not-become-a-header';
-            $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . str_repeat('a', 64)];
-            $this->setRequestGlobals(method: 'POST', headers: $headers);
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($headers, $request->headers);
-            self::assertFalse(
-                array_any(
-                    array_keys($request->headers),
-                    static fn(string|int $name): bool => is_string($name) && strcasecmp($name, 'Cookie') === 0,
-                ),
-                'RequestFactory must not turn the session cookie into a Cookie request header.',
-            );
-        }
-
-        public function testBuildRequestFromGlobals_rejectsUnsupportedHttpMethodAsBadRequest(): void
-        {
-            $this->setRequestGlobals(method: 'TRACE');
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $this->expectException(BadRequestException::class);
-            $this->expectExceptionMessage("Unsupported HTTP method 'TRACE'.");
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_mapsPatchMethod(): void
-        {
-            $this->setRequestGlobals(method: 'PATCH');
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame(HttpMethod::PATCH, $request->method);
-        }
-
-        public function testBuildRequestFromGlobals_mapsHeadMethod(): void
-        {
-            $this->setRequestGlobals(method: 'HEAD');
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame(HttpMethod::HEAD, $request->method);
-        }
-
-        public function testBuildRequestFromGlobals_ignoresPostSuperGlobalForJsonContentType(): void
-        {
-            $_POST = ['form' => 'data'];
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            // No JSON body is available, so downstream validation must receive null instead of $_POST
-            self::assertNull($request->postParams);
-        }
-
-        public function testBuildRequestFromGlobals_decodesJsonObjectBody(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value . '; charset=UTF-8'],
-            );
-            $this->requestFactory->setBodyReader(
-                static fn(string $stream): string => '{"name":"Ada","count":3}',
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame(['name' => 'Ada', 'count' => 3], $request->postParams);
-        }
-
-        public static function invalidJsonBodyProvider(): array
-        {
-            return [
-                'malformed JSON' => ['{malformed'],
-                'string scalar' => ['"scalar"'],
-                'integer scalar' => ['42'],
-                'boolean scalar' => ['true'],
-                'null scalar' => ['null'],
-            ];
-        }
-
-        #[DataProvider('invalidJsonBodyProvider')]
-        public function testBuildRequestFromGlobals_returnsNullForMalformedOrNonArrayJson(string $body): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
-            );
-            $this->requestFactory->setBodyReader(static fn(string $stream): string => $body);
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertNull($request->postParams);
-        }
-
-        public function testBuildRequestFromGlobals_rejectsJsonBodyDeclaredOverTheLimitWithoutReadingIt(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [
-                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
-                    HttpHeader::CONTENT_LENGTH->value => (string)(JSON_REQUEST_MAX_BYTES + 1),
-                ],
-            );
-            $this->requestFactory->setBodyReader(
-                static function (string $stream, int $maxBytes): string {
-                    self::fail('An oversized declared JSON body must be rejected before reading.');
-                },
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $this->expectException(PayloadTooLargeException::class);
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_usesServerContentLengthForTheJsonLimit(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
-            );
-            $_SERVER['CONTENT_LENGTH'] = (string)(JSON_REQUEST_MAX_BYTES + 1);
-            $this->requestFactory->setBodyReader(
-                static function (string $stream, int $maxBytes): string {
-                    self::fail('An oversized declared JSON body must be rejected before reading.');
-                },
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $this->expectException(PayloadTooLargeException::class);
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_rejectsChunkedJsonBodyThatExceedsTheLimitWhileReading(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [
-                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
-                    'Transfer-Encoding' => 'chunked',
-                ],
-            );
-            $this->requestFactory->setBodyReader(
-                static function (string $stream, int $maxBytes): string {
-                    self::assertSame('php://input', $stream);
-                    self::assertSame(JSON_REQUEST_MAX_BYTES + 1, $maxBytes);
-                    return str_repeat('a', $maxBytes);
-                },
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $this->expectException(PayloadTooLargeException::class);
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_boundsTheReadWhenContentLengthUnderstatesTheBody(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [
-                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
-                    HttpHeader::CONTENT_LENGTH->value => '16',
-                ],
-            );
-            $this->requestFactory->setBodyReader(
-                static fn(string $stream, int $maxBytes): string => str_repeat('a', $maxBytes),
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $this->expectException(PayloadTooLargeException::class);
-
-            $this->requestFactory->buildRequestFromGlobals();
-        }
-
-        public function testBuildRequestFromGlobals_acceptsJsonBodyAtTheLimit(): void
-        {
-            $padding = str_repeat('a', JSON_REQUEST_MAX_BYTES - strlen('{"pad":""}'));
-            $body = '{"pad":"' . $padding . '"}';
-            self::assertSame(JSON_REQUEST_MAX_BYTES, strlen($body));
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [
-                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
-                    HttpHeader::CONTENT_LENGTH->value => (string)strlen($body),
-                ],
-            );
-            $this->requestFactory->setBodyReader(
-                static fn(string $stream, int $maxBytes): string => $body,
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame(['pad' => $padding], $request->postParams);
-        }
-
-        public function testBuildRequestFromGlobals_acceptsJsonBodyBelowTheLimitWithoutContentLength(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [
-                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
-                    'Transfer-Encoding' => 'chunked',
-                ],
-            );
-            $this->requestFactory->setBodyReader(
-                static fn(string $stream, int $maxBytes): string => '{"name":"Ada"}',
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame(['name' => 'Ada'], $request->postParams);
-            self::assertTrue($request->bodyPresent);
-        }
-
-        public function testBuildRequestFromGlobals_doesNotApplyTheJsonLimitToMultipartUploads(): void
-        {
-            $postParams = ['caption' => 'a large multipart upload'];
-            $files = [
-                'image' => [
-                    'name' => 'large.png',
-                    'type' => 'image/png',
-                    'tmp_name' => '/tmp/large.png',
-                    'error' => UPLOAD_ERR_OK,
-                    'size' => 50 * 1024 * 1024,
-                ],
-            ];
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: $postParams,
-                headers: [
-                    HttpHeader::CONTENT_TYPE->value => HttpContentType::MULTIPART_FORM_DATA->value . '; boundary=test',
-                    HttpHeader::CONTENT_LENGTH->value => (string)(JSON_REQUEST_MAX_BYTES * 2),
-                ],
-                files: $files,
-            );
-            $this->requestFactory->setBodyReader(
-                static function (string $stream, int $maxBytes): string {
-                    self::fail('Multipart bodies must not be read as JSON.');
-                },
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($postParams, $request->postParams);
-            self::assertSame($files, $request->files);
-            self::assertTrue($request->bodyPresent);
-        }
-
-        public function testBuildRequestFromGlobals_keepsPostSuperGlobalForFormContentType(): void
-        {
-            $postParams = ['loginName' => 'admin', 'password' => 'hunter2'];
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: $postParams,
-                headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::FORM_URL_ENCODED->value],
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame($postParams, $request->postParams);
-            self::assertSame(HttpContentType::FORM_URL_ENCODED->value, $request->contentType);
-            self::assertTrue($request->bodyPresent);
-        }
-
-        public function testBuildRequestFromGlobals_recordsTextPlainBodyWithoutParsingItAsFormData(): void
-        {
-            $_POST = ['name' => 'form-fallback'];
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: ['name' => 'form-fallback'],
-                headers: [HttpHeader::CONTENT_TYPE->value => 'text/plain'],
-            );
-            $this->requestFactory->setBodyReader(
-                static fn(string $stream): string => '{"name":"json-body"}',
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame('text/plain', $request->contentType);
-            self::assertTrue($request->bodyPresent);
-            self::assertFalse($request->isJsonContentType());
-            self::assertSame(['name' => 'form-fallback'], $request->postParams);
-        }
-
-        public function testBuildRequestFromGlobals_treatsEmptyBodyAsAbsent(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [
-                    HttpHeader::CONTENT_TYPE->value => 'text/plain',
-                    'Content-Length' => '0',
-                ],
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertFalse($request->bodyPresent);
-            self::assertNull($request->postParams);
-        }
-
-        public function testBuildRequestFromGlobals_acceptsVendorJsonMediaType(): void
-        {
-            $this->setRequestGlobals(
-                method: 'POST',
-                postParams: [],
-                headers: [HttpHeader::CONTENT_TYPE->value => 'application/ld+json; charset=UTF-8'],
-            );
-            $this->requestFactory->setBodyReader(
-                static fn(string $stream): string => '{"name":"Ada"}',
-            );
-            $this->expectUrl('http://example.com/resource?from=uri');
-
-            $request = $this->requestFactory->buildRequestFromGlobals();
-
-            self::assertSame(['name' => 'Ada'], $request->postParams);
-            self::assertTrue($request->isJsonContentType());
-        }
-
-        private function setRequestGlobals(
-            ?string $https = null,
-            string  $method = 'GET',
-            array   $getParams = [],
-            array   $postParams = [],
-            array   $headers = ['X-Test-Header' => 'test-value'],
-            array   $files = [],
-            ?string $clientAddress = null,
-        ): void
-        {
-            $_SERVER = [
-                'HTTP_HOST' => 'example.com',
-                'REQUEST_URI' => '/resource?from=uri',
-                'REQUEST_METHOD' => $method,
-            ];
-            if ($https !== null) {
-                $_SERVER['HTTPS'] = $https;
-            }
-            if ($clientAddress !== null) {
-                $_SERVER['REMOTE_ADDR'] = $clientAddress;
-            }
-            $_GET = $getParams;
-            $_POST = $postParams;
-            $_FILES = $files;
-            RequestFactoryHeaderShim::set($headers);
-        }
-
-        private function expectUrl(string $urlString): Url
-        {
-            $url = new Url(
-                protocol: 'https',
-                host: 'example.com',
-                path: '/resource',
-                query: 'from=uri',
-            );
-            $this->urlFactory
-                ->expects(self::once())
-                ->method('createUrlFromUrlString')
-                ->with($urlString)
-                ->willReturn($url)
-                ->seal();
-            return $url;
-        }
+        $_GET = $getParams;
+        $_POST = $postParams;
+        $_FILES = $files;
+        $this->headers = $headers;
+    }
+
+    private function expectUrl(string $urlString): Url
+    {
+        $url = new Url(
+            protocol: 'https',
+            host: 'example.com',
+            path: '/resource',
+            query: 'from=uri',
+        );
+        $this->urlFactory
+            ->expects(self::once())
+            ->method('createUrlFromUrlString')
+            ->with($urlString)
+            ->willReturn($url)
+            ->seal();
+        return $url;
     }
 }

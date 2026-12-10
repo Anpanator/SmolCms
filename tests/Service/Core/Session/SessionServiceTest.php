@@ -126,12 +126,8 @@ class SessionServiceTest extends SimpleTestCase
 
     public function testResumeSession_doesNotEmitRefreshedCookieWhenHeadersAreSent(): void
     {
-        $sessionService = new class extends SessionService {
-            protected function headersSent(): bool
-            {
-                return true;
-            }
-        };
+        $sessionService = new SessionService();
+        $sessionService->setHeadersSentReader(static fn(): bool => true);
         $sessionService->startSession();
         $sessionId = session_id();
         self::assertTrue(session_write_close());

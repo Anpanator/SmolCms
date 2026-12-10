@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
-use PDO;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
@@ -19,9 +18,6 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
-
-    #[Autowire]
-    private PDO $pdo;
 
     private function makeEntity(
         ImageStatus $status = ImageStatus::PENDING,
@@ -142,52 +138,45 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     public function testFindProcessableImagesReturnsPendingAndPartialRowsOldestFirstAndAppliesLimit(): void
     {
-        // The in-memory database is shared across test methods; isolate this query
-        // and restore an empty table even when an assertion fails.
-        $this->pdo->exec('DELETE FROM image_tag; DELETE FROM image;');
-        try {
-            $pending = $this->makeEntity(
-                status: ImageStatus::PENDING,
-                uploadDate: new DateTime('2026-01-03 00:00:00'),
-            );
-            $partial = $this->makeEntity(
-                status: ImageStatus::PENDING_REVIEW,
-                uploadDate: new DateTime('2026-01-01 00:00:00'),
-                thumbFilename: 'partial.avif',
-            );
-            $complete = $this->makeEntity(
-                status: ImageStatus::ACCEPTED,
-                uploadDate: new DateTime('2026-01-02 00:00:00'),
-                thumbFilename: 'complete.avif',
-            );
-            $complete->setSampleFilename('complete.webp');
-            $complete->setDownloadFilename('complete.webp');
-            $deleted = $this->makeEntity(
-                status: ImageStatus::PENDING,
-                uploadDate: new DateTime('2025-12-01 00:00:00'),
-                deletedAt: new DateTime('2025-12-02 00:00:00'),
-            );
-            foreach ([$pending, $partial, $complete, $deleted] as $entity) {
-                $this->imageEntityService->saveAsNew($entity);
-            }
-
-            $result = $this->imageEntityService->findProcessableImages(10);
-
-            self::assertSame(
-                [$partial->getId(), $pending->getId()],
-                array_map(static fn(ImageEntity $entity): ?int => $entity->getId(), $result),
-            );
-            self::assertSame(
-                [$partial->getId()],
-                array_map(
-                    static fn(ImageEntity $entity): ?int => $entity->getId(),
-                    $this->imageEntityService->findProcessableImages(1),
-                ),
-            );
-            self::assertSame([], $this->imageEntityService->findProcessableImages(0));
-        } finally {
-            $this->pdo->exec('DELETE FROM image_tag; DELETE FROM image;');
+        $pending = $this->makeEntity(
+            status: ImageStatus::PENDING,
+            uploadDate: new DateTime('2026-01-03 00:00:00'),
+        );
+        $partial = $this->makeEntity(
+            status: ImageStatus::PENDING_REVIEW,
+            uploadDate: new DateTime('2026-01-01 00:00:00'),
+            thumbFilename: 'partial.avif',
+        );
+        $complete = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-01-02 00:00:00'),
+            thumbFilename: 'complete.avif',
+        );
+        $complete->setSampleFilename('complete.webp');
+        $complete->setDownloadFilename('complete.webp');
+        $deleted = $this->makeEntity(
+            status: ImageStatus::PENDING,
+            uploadDate: new DateTime('2025-12-01 00:00:00'),
+            deletedAt: new DateTime('2025-12-02 00:00:00'),
+        );
+        foreach ([$pending, $partial, $complete, $deleted] as $entity) {
+            $this->imageEntityService->saveAsNew($entity);
         }
+
+        $result = $this->imageEntityService->findProcessableImages(10);
+
+        self::assertSame(
+            [$partial->getId(), $pending->getId()],
+            array_map(static fn(ImageEntity $entity): ?int => $entity->getId(), $result),
+        );
+        self::assertSame(
+            [$partial->getId()],
+            array_map(
+                static fn(ImageEntity $entity): ?int => $entity->getId(),
+                $this->imageEntityService->findProcessableImages(1),
+            ),
+        );
+        self::assertSame([], $this->imageEntityService->findProcessableImages(0));
     }
 
     public function testFindByOriginalChecksumReturnsAllRowsForChecksumAndExtension(): void

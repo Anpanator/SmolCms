@@ -10,7 +10,6 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -19,10 +18,12 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class UserManagementControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private UserService $userService;
@@ -40,7 +41,12 @@ class UserManagementControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $this->simulateUsersRequest()->getStatus());
 
         $token = bin2hex(random_bytes(5));
-        $target = $this->createUser('users-search-login-' . $token, 'Users Search Display ' . $token, AccessLevel::FELLOW);
+        $target = $this->createUserFixture(
+            'users-search-login-' . $token,
+            'Users Search Display ' . $token,
+            AccessLevel::FELLOW,
+            registerDate: new DateTime('2026-10-19 12:00:00'),
+        );
         $this->loginUserWithAccessLevel(
             'users-mod-' . bin2hex(random_bytes(4)),
             'Users Mod',
@@ -70,7 +76,7 @@ class UserManagementControllerTest extends FunctionalTestCase
 
         $pageToken = bin2hex(random_bytes(5));
         for ($index = 0; $index < 31; $index++) {
-            $this->createUser(
+            $this->createUserFixture(
                 'users-page-' . $pageToken . '-' . sprintf('%02d', $index),
                 'Users Page ' . $pageToken . ' ' . $index,
                 AccessLevel::NOVICE,
@@ -102,10 +108,10 @@ class UserManagementControllerTest extends FunctionalTestCase
             $this->simulateUserUpdate(1, ['displayName' => 'Changed', 'accessLevel' => AccessLevel::NOVICE->value])->getStatus(),
         );
 
-        $admin = $this->createUser('users-admin-' . bin2hex(random_bytes(4)), 'Protected Admin', AccessLevel::ADMIN);
-        $sameLevelMod = $this->createUser('users-target-mod-' . bin2hex(random_bytes(4)), 'Target Mod', AccessLevel::MOD);
-        $fellow = $this->createUser('users-target-fellow-' . bin2hex(random_bytes(4)), 'Target Fellow', AccessLevel::FELLOW);
-        $novice = $this->createUser('users-target-novice-' . bin2hex(random_bytes(4)), 'Target Novice', AccessLevel::NOVICE);
+        $admin = $this->createUserFixture('users-admin-' . bin2hex(random_bytes(4)), 'Protected Admin', AccessLevel::ADMIN);
+        $sameLevelMod = $this->createUserFixture('users-target-mod-' . bin2hex(random_bytes(4)), 'Target Mod', AccessLevel::MOD);
+        $fellow = $this->createUserFixture('users-target-fellow-' . bin2hex(random_bytes(4)), 'Target Fellow', AccessLevel::FELLOW);
+        $novice = $this->createUserFixture('users-target-novice-' . bin2hex(random_bytes(4)), 'Target Novice', AccessLevel::NOVICE);
         $actorLoginName = 'users-update-mod-' . bin2hex(random_bytes(4));
         $this->loginUserWithAccessLevel(
             $actorLoginName,
@@ -216,7 +222,7 @@ class UserManagementControllerTest extends FunctionalTestCase
     public function testUserUpdateCanChangeStateAndAuditsTheChange(): void
     {
         $token = bin2hex(random_bytes(5));
-        $target = $this->createUser('users-state-target-' . $token, 'State Target', AccessLevel::NOVICE);
+        $target = $this->createUserFixture('users-state-target-' . $token, 'State Target', AccessLevel::NOVICE);
         $this->loginUserWithAccessLevel(
             'users-state-mod-' . $token,
             'Users State Mod',
@@ -297,7 +303,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             'Users Required Fields Mod',
             AccessLevel::MOD,
         );
-        $target = $this->createUser(
+        $target = $this->createUserFixture(
             'users-required-fields-target-' . bin2hex(random_bytes(4)),
             'Required Fields Target',
             AccessLevel::NOVICE,
@@ -345,8 +351,8 @@ class UserManagementControllerTest extends FunctionalTestCase
     public function testUserUpdateCanChangeLoginNameAndChecksUniquenessAndValidation(): void
     {
         $token = bin2hex(random_bytes(5));
-        $target = $this->createUser('users-login-target-' . $token, 'Login Target', AccessLevel::NOVICE);
-        $other = $this->createUser('users-login-other-' . $token, 'Login Other', AccessLevel::NOVICE);
+        $target = $this->createUserFixture('users-login-target-' . $token, 'Login Target', AccessLevel::NOVICE);
+        $other = $this->createUserFixture('users-login-other-' . $token, 'Login Other', AccessLevel::NOVICE);
         $this->loginUserWithAccessLevel(
             'users-login-mod-' . $token,
             'Users Login Mod',
@@ -409,22 +415,6 @@ class UserManagementControllerTest extends FunctionalTestCase
                 ])->getStatus(),
             );
         }
-    }
-
-    private function createUser(string $loginName, string $displayName, AccessLevel $accessLevel): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: $this->hashTestPassword('secure-password-123'),
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-19 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: $accessLevel,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
     }
 
     /** @return list<array{actionType: int, context: string}> */

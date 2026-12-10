@@ -7,10 +7,8 @@ namespace SmolCms\Test\Service\Image;
 use DateTime;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
@@ -21,9 +19,12 @@ use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageReviewServiceBatchTest extends SimpleTestCase
 {
+    use UserFixtureTrait;
+
     #[Mock(ImageEntityService::class)]
     private ImageEntityService|MockObject $imageEntityService;
 
@@ -73,8 +74,8 @@ class ImageReviewServiceBatchTest extends SimpleTestCase
             ->method('findByIds')
             ->with([5, 6])
             ->willReturn([
-                5 => $this->createUser(5, 'First Uploader'),
-                6 => $this->createUser(6, 'Second Uploader'),
+                5 => self::newUserEntity(5, 'user-5', 'First Uploader'),
+                6 => self::newUserEntity(6, 'user-6', 'Second Uploader'),
             ]);
         $this->userService->expects(self::never())->method('findOneById');
 
@@ -101,7 +102,7 @@ class ImageReviewServiceBatchTest extends SimpleTestCase
         $this->userService->expects(self::once())
             ->method('findByIds')
             ->with([9])
-            ->willReturn([9 => $this->createUser(9, 'Queued Uploader')]);
+            ->willReturn([9 => self::newUserEntity(9, 'user-9', 'Queued Uploader')]);
         $this->userService->expects(self::never())->method('findOneById');
 
         $queue = $this->imageReviewService->getDeletionQueue();
@@ -149,20 +150,6 @@ class ImageReviewServiceBatchTest extends SimpleTestCase
             status: $status,
             checksum: str_repeat('a', 64),
             originalExtension: 'jpeg',
-        );
-    }
-
-    private function createUser(int $id, string $displayName): UserEntity
-    {
-        return new UserEntity(
-            id: $id,
-            loginName: 'user-' . $id,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-01-01 00:00:00'),
-            lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
         );
     }
 }

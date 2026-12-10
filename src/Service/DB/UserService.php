@@ -44,6 +44,18 @@ readonly class UserService extends EntityService
         return $result[0] ?? null;
     }
 
+    /** Deletes a user row; returns false when the id does not exist. */
+    public function deleteById(int $id): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->delete(UserEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->withParameters(['id' => $id]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+        return $statement->rowCount() > 0;
+    }
+
     /**
      * @return array{users: list<array{id: int, loginName: string, displayName: string, accessLevel: AccessLevel, registerDate: string}>, page: int, perPage: int, total: int}
      */

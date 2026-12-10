@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Project;
 
 use DateTime;
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
@@ -16,13 +14,17 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Project\Exception\ProjectForbiddenException;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Service\Project\TaskService;
+use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class TaskCommentServiceTest extends FunctionalTestCase
 {
+    use AssertThrowsTrait;
     use ProjectTaskFixtureTrait;
+    use UserFixtureTrait;
 
     #[Autowire]
     private TaskService $taskService;
@@ -38,7 +40,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testCreateListUpdateAndDeleteComment(): void
     {
-        $owner = $this->createUser('comment-owner', 'Comment Owner');
+        $owner = $this->createUserFixture('comment-owner', 'Comment Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'CMT');
         $task = $this->taskService->createTask(
             $owner->getId(),
@@ -100,9 +102,9 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testAuthorOnlyEditAndDeleteWhileMembersCanReadAndAdd(): void
     {
-        $owner = $this->createUser('comment-permission-owner', 'Comment Owner');
-        $member = $this->createUser('comment-permission-member', 'Comment Member');
-        $stranger = $this->createUser('comment-permission-stranger', 'Comment Stranger');
+        $owner = $this->createUserFixture('comment-permission-owner', 'Comment Owner');
+        $member = $this->createUserFixture('comment-permission-member', 'Comment Member');
+        $stranger = $this->createUserFixture('comment-permission-stranger', 'Comment Stranger');
         $fixture = $this->createProjectFixture($owner->getId(), 'PER');
         $projectId = $fixture['project']->getId();
         $this->addProjectMemberFixture($projectId, $member->getId());
@@ -157,7 +159,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testCommentBodyMustBeNonBlankAndWithinTheLengthLimit(): void
     {
-        $owner = $this->createUser('comment-validation-owner', 'Comment Owner');
+        $owner = $this->createUserFixture('comment-validation-owner', 'Comment Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'VAL');
         $task = $this->taskService->createTask(
             $owner->getId(),
@@ -194,7 +196,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testDeletingATaskDeletesItsComments(): void
     {
-        $owner = $this->createUser('comment-delete-owner', 'Comment Owner');
+        $owner = $this->createUserFixture('comment-delete-owner', 'Comment Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'DEL');
         $task = $this->taskService->createTask(
             $owner->getId(),
@@ -214,7 +216,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testCreateSimpleAndOptionsDecisionsWithListShape(): void
     {
-        $owner = $this->createUser('decision-shape-owner', 'Decision Owner');
+        $owner = $this->createUserFixture('decision-shape-owner', 'Decision Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'DEC');
         $task = $this->taskService->createTask(
             $owner->getId(),
@@ -287,7 +289,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testDecisionCreationValidationBoundaries(): void
     {
-        $owner = $this->createUser('decision-validation-owner', 'Decision Owner');
+        $owner = $this->createUserFixture('decision-validation-owner', 'Decision Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'DVL');
         $task = $this->taskService->createTask(
             $owner->getId(),
@@ -358,9 +360,9 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testAnyVisibleMemberResolvesADecisionOnceWithAnExistingOption(): void
     {
-        $owner = $this->createUser('decision-resolve-owner', 'Decision Owner');
-        $member = $this->createUser('decision-resolve-member', 'Decision Member');
-        $stranger = $this->createUser('decision-resolve-stranger', 'Decision Stranger');
+        $owner = $this->createUserFixture('decision-resolve-owner', 'Decision Owner');
+        $member = $this->createUserFixture('decision-resolve-member', 'Decision Member');
+        $stranger = $this->createUserFixture('decision-resolve-stranger', 'Decision Stranger');
         $fixture = $this->createProjectFixture($owner->getId(), 'DRS');
         $projectId = $fixture['project']->getId();
         $this->addProjectMemberFixture($projectId, $member->getId());
@@ -422,8 +424,8 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testCustomResolutionAppendsAndChoosesAnOption(): void
     {
-        $owner = $this->createUser('decision-custom-owner', 'Decision Owner');
-        $member = $this->createUser('decision-custom-member', 'Decision Member');
+        $owner = $this->createUserFixture('decision-custom-owner', 'Decision Owner');
+        $member = $this->createUserFixture('decision-custom-member', 'Decision Member');
         $fixture = $this->createProjectFixture($owner->getId(), 'DCS');
         $projectId = $fixture['project']->getId();
         $this->addProjectMemberFixture($projectId, $member->getId());
@@ -456,7 +458,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testResolutionRejectsInvalidChoicesAndNonDecisionComments(): void
     {
-        $owner = $this->createUser('decision-invalid-owner', 'Decision Owner');
+        $owner = $this->createUserFixture('decision-invalid-owner', 'Decision Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'DIN');
         $projectId = $fixture['project']->getId();
         $task = $this->taskService->createTask($owner->getId(), 'Invalid resolution task', '', 5, [$projectId]);
@@ -533,7 +535,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testConditionalResolutionStoresOnlyTheFirstChoice(): void
     {
-        $owner = $this->createUser('decision-race-owner', 'Decision Owner');
+        $owner = $this->createUserFixture('decision-race-owner', 'Decision Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'DRC');
         $task = $this->taskService->createTask(
             $owner->getId(),
@@ -571,7 +573,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     public function testEditingKeepsDecisionDataAndDeletingCascadesIt(): void
     {
-        $owner = $this->createUser('decision-lifecycle-owner', 'Decision Owner');
+        $owner = $this->createUserFixture('decision-lifecycle-owner', 'Decision Owner');
         $fixture = $this->createProjectFixture($owner->getId(), 'DLF');
         $task = $this->taskService->createTask(
             $owner->getId(),
@@ -625,31 +627,4 @@ class TaskCommentServiceTest extends FunctionalTestCase
         self::assertNull($this->taskCommentEntityService->findDecisionForComment($taskDecision['id']));
     }
 
-    private function createUser(string $loginName, string $displayName): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName . '-' . bin2hex(random_bytes(4)),
-            password: $this->hashTestPassword('secure-password-123'),
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime(),
-            lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
-    }
-
-    /** @param class-string<\Throwable> $exceptionClass */
-    private function assertThrows(string $exceptionClass, callable $operation): void
-    {
-        try {
-            $operation();
-        } catch (\Throwable $throwable) {
-            self::assertInstanceOf($exceptionClass, $throwable);
-            return;
-        }
-        self::fail("Expected $exceptionClass to be thrown.");
-    }
 }

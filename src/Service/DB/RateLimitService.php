@@ -51,6 +51,12 @@ readonly class RateLimitService extends EntityService
         return $retryAfter > 0 ? $retryAfter : null;
     }
 
+    /** Returns the current window counter, or zero when the key has no row. */
+    public function getCounter(string $rateKey): int
+    {
+        return $this->findOneByKey($rateKey)?->getCounter() ?? 0;
+    }
+
     /**
      * Records one failed attempt. When the window counter reaches maxFailures the
      * key is blocked for baseCooldownSeconds; each further failure doubles the

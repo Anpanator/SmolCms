@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
-use PDO;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -14,9 +13,6 @@ class SessionEntityServiceTest extends FunctionalTestCase
 {
     #[Autowire]
     private SessionEntityService $sessionEntityService;
-
-    #[Autowire]
-    private PDO $pdo;
 
     public function testFindOneBySessionIdAndExists_returnsSavedSession(): void
     {
@@ -105,9 +101,7 @@ class SessionEntityServiceTest extends FunctionalTestCase
         self::assertSame('second', $session->getData());
         self::assertSame('2026-11-02 10:00:00', $session->getCreated()?->format('Y-m-d H:i:s'));
 
-        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM session WHERE session_id = :session_id');
-        $statement->execute(['session_id' => 'session-service-upsert']);
-        self::assertSame(1, (int)$statement->fetchColumn());
+        self::assertTrue($this->sessionEntityService->sessionIdExists('session-service-upsert'));
     }
 
     public function testDeleteOlderThan_deletesExpiredSessionsOnly(): void

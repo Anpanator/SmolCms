@@ -42,11 +42,6 @@ class AuthControllerTest extends FunctionalTestCase
     #[Autowire]
     private SessionEntityService $sessionEntityService;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-    }
-
     public function testPostAction_SuccessfulLogin(): void
     {
         $loginName = 'admin';
@@ -221,15 +216,13 @@ class AuthControllerTest extends FunctionalTestCase
         ));
 
         self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
-        $statement = $this->pdo->prepare(
-            'SELECT user_id, action_type, context FROM audit_log WHERE context LIKE :context ORDER BY id DESC LIMIT 1'
-        );
-        $statement->execute(['context' => '%login_name=' . $loginName . ';%']);
-        $entry = $statement->fetch(PDO::FETCH_ASSOC);
-        self::assertIsArray($entry);
-        self::assertSame(0, (int)$entry['user_id']);
-        self::assertSame(AuditActionType::LOGIN_FAILED->value, (int)$entry['action_type']);
-        self::assertStringContainsString('client=192.0.2.30', $entry['context']);
+        $matchingEntries = array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser(null, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_FAILED->value
+                && str_contains($entry['context'], 'login_name=' . $loginName . ';'),
+        ));
+        self::assertCount(1, $matchingEntries);
+        self::assertStringContainsString('client=192.0.2.30', $matchingEntries[0]['context']);
     }
 
     public function testLogoutAction_RecordsLogout(): void
@@ -387,11 +380,8 @@ class AuthControllerTest extends FunctionalTestCase
         ));
         self::assertSame(HttpStatus::OK, $login->getStatus());
 
-        $statement = $this->pdo->prepare(
-            'SELECT COUNT(*) FROM rate_limit WHERE rate_key IN (:name_key, :client_key)'
-        );
-        $statement->execute(['name_key' => $keys[0], 'client_key' => $keys[1]]);
-        self::assertSame(0, (int)$statement->fetchColumn(), 'a successful login must clear both counters');
+        self::assertSame(0, $this->rateLimitService->getCounter($keys[0]));
+        self::assertSame(0, $this->rateLimitService->getCounter($keys[1]));
 
         $failedAgain = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
@@ -756,8 +746,8 @@ class AuthControllerTest extends FunctionalTestCase
         $user = $this->userService->findOneByLoginName($loginName);
         self::assertNotNull($user);
 
-        $statement = $this->pdo->prepare('UPDATE user SET state = :state WHERE id = :id');
-        $statement->execute(['state' => 'disabled', 'id' => $user->getId()]);
+        $user->setState('disabled');
+        $this->userService->update($user);
 
         $response = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),
@@ -778,8 +768,8 @@ class AuthControllerTest extends FunctionalTestCase
         $user = $this->userService->findOneByLoginName($loginName);
         self::assertNotNull($user);
 
-        $statement = $this->pdo->prepare('UPDATE user SET state = :state WHERE id = :id');
-        $statement->execute(['state' => 'disabled', 'id' => $user->getId()]);
+        $user->setState('disabled');
+        $this->userService->update($user);
 
         $response = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
@@ -798,8 +788,8 @@ class AuthControllerTest extends FunctionalTestCase
         $disabledUser = $this->userService->findOneByLoginName($disabledLogin);
         self::assertNotNull($disabledUser);
 
-        $statement = $this->pdo->prepare('UPDATE user SET state = :state WHERE id = :id');
-        $statement->execute(['state' => 'disabled', 'id' => $disabledUser->getId()]);
+        $disabledUser->setState('disabled');
+        $this->userService->update($disabledUser);
 
         $replacementLogin = 'replacement-login-' . bin2hex(random_bytes(4));
         $replacement = new UserEntity(

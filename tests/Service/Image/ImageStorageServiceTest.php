@@ -11,6 +11,7 @@ use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\StoredImage;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\FileSystemTestUtils;
 
 class ImageStorageServiceTest extends SimpleTestCase
 {
@@ -34,31 +35,9 @@ class ImageStorageServiceTest extends SimpleTestCase
     protected function tearDown(): void
     {
         parent::tearDown();
-        self::rmDirRecursive(ROOT_DIR . self::TEST_STORAGE_DIR);
+        FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::TEST_STORAGE_DIR);
     }
 
-    private static function rmDirRecursive(string $path): void
-    {
-        if (!is_dir($path)) {
-            return;
-        }
-        $items = scandir($path);
-        if ($items === false) {
-            return;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $itemPath = $path . '/' . $item;
-            if (is_dir($itemPath)) {
-                self::rmDirRecursive($itemPath);
-            } else {
-                unlink($itemPath);
-            }
-        }
-        rmdir($path);
-    }
 
     public function testStoreImage_createsTwoCharSubdirectoryIfNotExists(): void
     {

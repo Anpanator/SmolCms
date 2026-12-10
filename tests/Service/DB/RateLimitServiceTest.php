@@ -40,9 +40,9 @@ class RateLimitServiceTest extends FunctionalTestCase
         self::assertLessThanOrEqual(60, $checkedRetryAfter);
 
         // Blocked requests must not keep incrementing the counter.
-        $counterBefore = $this->fetchCounter($key);
+        $counterBefore = $this->rateLimitService->getCounter($key);
         self::assertIsInt($this->rateLimitService->consume($key, 2, 60, 60));
-        self::assertSame($counterBefore, $this->fetchCounter($key));
+        self::assertSame($counterBefore, $this->rateLimitService->getCounter($key));
     }
 
     public function testKeysHaveIndependentCounters(): void
@@ -69,7 +69,7 @@ class RateLimitServiceTest extends FunctionalTestCase
         ]);
 
         self::assertNull($this->rateLimitService->consume($key, 2, 60, 60));
-        self::assertSame(1, $this->fetchCounter($key), 'a new window must reset the counter');
+        self::assertSame(1, $this->rateLimitService->getCounter($key), 'a new window must reset the counter');
     }
 
     public function testFailedLoginCooldownDoublesWithEachFailureUpToTheCap(): void
@@ -137,14 +137,14 @@ class RateLimitServiceTest extends FunctionalTestCase
         $this->rateLimitService->reset($key);
 
         self::assertNull($this->rateLimitService->getRetryAfterSeconds($key));
-        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM rate_limit WHERE rate_key = :rate_key');
-        $statement->execute(['rate_key' => $key]);
-        self::assertSame(0, (int)$statement->fetchColumn());
+        self::assertSame(0, $this->rateLimitService->getCounter($key));
     }
 
     public function testGetRetryAfterSecondsIsNullForAnUnknownKey(): void
     {
-        self::assertNull($this->rateLimitService->getRetryAfterSeconds('test:missing:' . bin2hex(random_bytes(4))));
+        $key = 'test:missing:' . bin2hex(random_bytes(4));
+        self::assertNull($this->rateLimitService->getRetryAfterSeconds($key));
+        self::assertSame(0, $this->rateLimitService->getCounter($key));
     }
 
     public function testConsumeWithEndpointRecordsRateLimitedAuditInTheSameTransaction(): void
@@ -184,7 +184,7 @@ class RateLimitServiceTest extends FunctionalTestCase
             "login_name=$loginName;client=$clientAddress",
             $entries[0]['context'],
         );
-        self::assertSame(1, $this->fetchCounter($key));
+        self::assertSame(1, $this->rateLimitService->getCounter($key));
     }
 
     public function testRecordLoginRateLimitIfBlockedRecordsRateLimitedAudit(): void
@@ -233,9 +233,7 @@ class RateLimitServiceTest extends FunctionalTestCase
             $this->pdo->exec('DROP TRIGGER fail_audit_insert');
         }
 
-        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM rate_limit WHERE rate_key = :rate_key');
-        $statement->execute(['rate_key' => $key]);
-        self::assertSame(0, (int)$statement->fetchColumn());
+        self::assertSame(0, $this->rateLimitService->getCounter($key));
         self::assertSame([], $this->auditEntriesFor(AuditActionType::LOGIN_FAILED));
     }
 
@@ -254,12 +252,6 @@ class RateLimitServiceTest extends FunctionalTestCase
         ));
     }
 
-    private function fetchCounter(string $key): int
-    {
-        $statement = $this->pdo->prepare('SELECT counter FROM rate_limit WHERE rate_key = :rate_key');
-        $statement->execute(['rate_key' => $key]);
-        return (int)$statement->fetchColumn();
-    }
 
     private static function assertBetween(int $minimum, int $maximum, ?int $actual): void
     {

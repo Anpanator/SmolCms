@@ -16,6 +16,7 @@ use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\FileSystemTestUtils;
 
 class WorkerExecutorTest extends SimpleTestCase
 {
@@ -43,32 +44,10 @@ class WorkerExecutorTest extends SimpleTestCase
 
     protected function tearDown(): void
     {
-        self::rmDirRecursive(ROOT_DIR . self::LOCK_DIR);
+        FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::LOCK_DIR);
         parent::tearDown();
     }
 
-    private static function rmDirRecursive(string $path): void
-    {
-        if (!is_dir($path)) {
-            return;
-        }
-        $items = scandir($path);
-        if ($items === false) {
-            return;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $itemPath = $path . '/' . $item;
-            if (is_dir($itemPath)) {
-                self::rmDirRecursive($itemPath);
-            } else {
-                unlink($itemPath);
-            }
-        }
-        rmdir($path);
-    }
 
     private function createTestee(?FileSystemAccessService $fileSystemAccessService = null): WorkerExecutor
     {

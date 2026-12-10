@@ -4,15 +4,11 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Project;
 
 use DateTime;
-use LogicException;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Constant\ProjectStateKind;
-use SmolCms\Data\Persistence\ProjectTaskEntity;
-use SmolCms\Data\Persistence\TaskEntity;
 use SmolCms\Data\Persistence\TaskFieldValueEntity;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Service\DB\ProjectTaskEntityService;
-use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Project\Exception\ProjectConflictException;
@@ -21,17 +17,18 @@ use SmolCms\Service\Project\Exception\ProjectNotFoundException;
 use SmolCms\Service\Project\ProjectService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
+use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 
 class ProjectServiceTest extends FunctionalTestCase
 {
+    use ProjectTaskFixtureTrait;
+
     #[Autowire]
     private ProjectService $projectService;
 
     #[Autowire]
     private UserService $userService;
-
-    #[Autowire]
-    private TaskEntityService $taskEntityService;
 
     #[Autowire]
     private ProjectTaskEntityService $projectTaskEntityService;
@@ -41,7 +38,7 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testCreateProjectCreatesDefaultStatesAndOwnerDetail(): void
     {
-        $ownerId = $this->createUser('create-owner');
+        $ownerId = $this->loginUserWithSuffix('create-owner');
 
         $detail = $this->projectService->createProject($ownerId, 'My Project', 'my-project', 'mp');
 
@@ -67,8 +64,8 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testVisibilitySeparatesOwnedAndAssignedProjects(): void
     {
-        $ownerId = $this->createUser('visibility-owner');
-        $memberId = $this->createUser('visibility-member');
+        $ownerId = $this->loginUserWithSuffix('visibility-owner');
+        $memberId = $this->loginUserWithSuffix('visibility-member');
         $owned = $this->createProject($ownerId, 'visibility-owned');
         $shared = $this->createProject($ownerId, 'visibility-shared');
         $this->projectService->addMember($ownerId, self::projectId($shared), $memberId);
@@ -98,7 +95,7 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testCreateProjectRejectsDuplicateSlugAndInvalidInput(): void
     {
-        $ownerId = $this->createUser('duplicate-owner');
+        $ownerId = $this->loginUserWithSuffix('duplicate-owner');
         $this->projectService->createProject($ownerId, 'Duplicate', 'duplicate-slug', 'DS');
 
         foreach (['duplicate-slug', 'DUPLICATE-SLUG'] as $slug) {
@@ -127,7 +124,7 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testRenameKeepsSlugAndTaskShortImmutable(): void
     {
-        $ownerId = $this->createUser('rename-owner');
+        $ownerId = $this->loginUserWithSuffix('rename-owner');
         $created = $this->createProject($ownerId, 'rename-project');
 
         $renamed = $this->projectService->renameProject(
@@ -144,8 +141,8 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testTransferOwnershipAddsOldOwnerAsMemberAndRemovesNewOwnerFromMembers(): void
     {
-        $ownerId = $this->createUser('transfer-owner');
-        $newOwnerId = $this->createUser('transfer-new-owner');
+        $ownerId = $this->loginUserWithSuffix('transfer-owner');
+        $newOwnerId = $this->loginUserWithSuffix('transfer-new-owner');
         $project = $this->createProject($ownerId, 'transfer-project');
         $projectId = self::projectId($project);
         $this->projectService->addMember($ownerId, $projectId, $newOwnerId);
@@ -166,8 +163,8 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testMemberManagementRejectsMissingUsersOwnerAndDuplicates(): void
     {
-        $ownerId = $this->createUser('member-owner');
-        $memberId = $this->createUser('member-member');
+        $ownerId = $this->loginUserWithSuffix('member-owner');
+        $memberId = $this->loginUserWithSuffix('member-member');
         $projectId = self::projectId($this->createProject($ownerId, 'member-project'));
 
         $detail = $this->projectService->addMember($ownerId, $projectId, $memberId);
@@ -191,8 +188,8 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testRemoveMemberReturnsFalseForNonMembersAndAllowsReassignment(): void
     {
-        $ownerId = $this->createUser('remove-owner');
-        $memberId = $this->createUser('remove-member');
+        $ownerId = $this->loginUserWithSuffix('remove-owner');
+        $memberId = $this->loginUserWithSuffix('remove-member');
         $projectId = self::projectId($this->createProject($ownerId, 'remove-project'));
 
         self::assertFalse($this->projectService->removeMember($ownerId, $projectId, $memberId));
@@ -214,7 +211,7 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testStatesCanBeAddedRemovedWithReplacementAndMandatoryStatesAreProtected(): void
     {
-        $ownerId = $this->createUser('state-owner');
+        $ownerId = $this->loginUserWithSuffix('state-owner');
         $projectId = self::projectId($this->createProject($ownerId, 'state-project'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
@@ -261,8 +258,8 @@ class ProjectServiceTest extends FunctionalTestCase
             }
         }
 
-        $task = $this->createTask('Reassign me', 5);
-        $this->addTaskToProject($projectId, $task->getId(), $reviewId, 'SP-1');
+        $task = $this->createTaskFixture('Reassign me', 5);
+        $this->addTaskToProjectFixture($projectId, $task->getId(), $reviewId, 'SP-1');
         $remainingStates = $this->projectService->removeState(
             $ownerId,
             $projectId,
@@ -273,7 +270,7 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertNotContains($reviewId, array_column($remainingStates, 'id'));
         self::assertSame(
             $states['QA'],
-            $this->projectTaskEntityService->findOne($projectId, self::requireId($task->getId()))?->getStateId(),
+            $this->projectTaskEntityService->findOne($projectId, IdTestUtils::requireId($task->getId()))?->getStateId(),
         );
 
         try {
@@ -292,7 +289,7 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testFieldsSupportSelectOptionsAndCrud(): void
     {
-        $ownerId = $this->createUser('field-owner');
+        $ownerId = $this->loginUserWithSuffix('field-owner');
         $projectId = self::projectId($this->createProject($ownerId, 'field-project'));
 
         $fields = $this->projectService->createField(
@@ -376,8 +373,8 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertSame([], $updated[0]['options']);
         self::assertTrue($updated[0]['required']);
 
-        $task = $this->createTask('Field value holder', 2);
-        $taskId = self::requireId($task->getId());
+        $task = $this->createTaskFixture('Field value holder', 2);
+        $taskId = IdTestUtils::requireId($task->getId());
         $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
             id: null,
             taskId: $taskId,
@@ -396,22 +393,22 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testBoardOrdersColumnsAndPaginatesDoneTasks(): void
     {
-        $ownerId = $this->createUser('board-owner');
+        $ownerId = $this->loginUserWithSuffix('board-owner');
         $projectId = self::projectId($this->createProject($ownerId, 'board-project'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $sequence = 1;
         foreach ([3, 9, 5, 1, 10] as $priority) {
-            $task = $this->createTask('Todo priority ' . $priority, $priority);
-            $this->addTaskToProject($projectId, $task->getId(), $states['TODO'], 'BP-' . $sequence++);
+            $task = $this->createTaskFixture('Todo priority ' . $priority, $priority);
+            $this->addTaskToProjectFixture($projectId, $task->getId(), $states['TODO'], 'BP-' . $sequence++);
         }
 
         $base = new DateTime('2026-01-01 10:00:00');
         $doneTaskIds = [];
         for ($index = 0; $index < 12; $index++) {
-            $task = $this->createTask('Done task ' . $index, 5);
+            $task = $this->createTaskFixture('Done task ' . $index, 5);
             $doneTaskIds[$index] = $task->getId();
-            $this->addTaskToProject(
+            $this->addTaskToProjectFixture(
                 $projectId,
                 $task->getId(),
                 $states['Done'],
@@ -423,9 +420,9 @@ class ProjectServiceTest extends FunctionalTestCase
         $rejectedBase = new DateTime('2026-01-02 10:00:00');
         $rejectedTaskIds = [];
         for ($index = 0; $index < 12; $index++) {
-            $task = $this->createTask('Rejected task ' . $index, 5);
+            $task = $this->createTaskFixture('Rejected task ' . $index, 5);
             $rejectedTaskIds[$index] = $task->getId();
-            $this->addTaskToProject(
+            $this->addTaskToProjectFixture(
                 $projectId,
                 $task->getId(),
                 $states['Rejected'],
@@ -452,7 +449,7 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertSame(12, $doneColumn['total']);
         self::assertTrue($doneColumn['hasMore']);
         self::assertCount(10, $doneColumn['tasks']);
-        self::assertSame(self::requireId($doneTaskIds[11]), $doneColumn['tasks'][0]['id']);
+        self::assertSame(IdTestUtils::requireId($doneTaskIds[11]), $doneColumn['tasks'][0]['id']);
         self::assertSame($states['Done'], $doneColumn['tasks'][0]['stateId']);
         self::assertSame('BP-17', $doneColumn['tasks'][0]['projectIdValue']);
 
@@ -460,19 +457,19 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertSame(12, $rejectedColumn['total']);
         self::assertTrue($rejectedColumn['hasMore']);
         self::assertCount(10, $rejectedColumn['tasks']);
-        self::assertSame(self::requireId($rejectedTaskIds[11]), $rejectedColumn['tasks'][0]['id']);
+        self::assertSame(IdTestUtils::requireId($rejectedTaskIds[11]), $rejectedColumn['tasks'][0]['id']);
         self::assertSame($states['Rejected'], $rejectedColumn['tasks'][0]['stateId']);
         self::assertSame('BP-29', $rejectedColumn['tasks'][0]['projectIdValue']);
 
         $secondPage = $this->projectService->getBoard($ownerId, $projectId, 10, 10);
         self::assertCount(2, $secondPage['columns'][4]['tasks']);
         self::assertFalse($secondPage['columns'][4]['hasMore']);
-        self::assertSame(self::requireId($doneTaskIds[1]), $secondPage['columns'][4]['tasks'][0]['id']);
+        self::assertSame(IdTestUtils::requireId($doneTaskIds[1]), $secondPage['columns'][4]['tasks'][0]['id']);
         self::assertCount(2, $secondPage['columns'][5]['tasks']);
         self::assertFalse($secondPage['columns'][5]['hasMore']);
-        self::assertSame(self::requireId($rejectedTaskIds[1]), $secondPage['columns'][5]['tasks'][0]['id']);
+        self::assertSame(IdTestUtils::requireId($rejectedTaskIds[1]), $secondPage['columns'][5]['tasks'][0]['id']);
 
-        $forbiddenUserId = $this->createUser('board-outsider');
+        $forbiddenUserId = $this->loginUserWithSuffix('board-outsider');
         try {
             $this->projectService->getBoard($forbiddenUserId, $projectId);
             self::fail('Expected an invisible board to be forbidden.');
@@ -493,15 +490,15 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testBoardBreaksEqualPriorityTiesByTaskId(): void
     {
-        $ownerId = $this->createUser('board-tie-owner');
+        $ownerId = $this->loginUserWithSuffix('board-tie-owner');
         $projectId = self::projectId($this->createProject($ownerId, 'board-tie-project'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $taskIds = [];
         foreach (['First tie', 'Second tie', 'Third tie'] as $index => $title) {
-            $task = $this->createTask($title, 5);
-            $taskIds[] = self::requireId($task->getId());
-            $this->addTaskToProject(
+            $task = $this->createTaskFixture($title, 5);
+            $taskIds[] = IdTestUtils::requireId($task->getId());
+            $this->addTaskToProjectFixture(
                 $projectId,
                 $task->getId(),
                 $states['TODO'],
@@ -517,7 +514,7 @@ class ProjectServiceTest extends FunctionalTestCase
 
     public function testBoardFiltersBySearchTextAndCustomFieldValues(): void
     {
-        $ownerId = $this->createUser('board-filter-owner');
+        $ownerId = $this->loginUserWithSuffix('board-filter-owner');
         $projectId = self::projectId($this->createProject($ownerId, 'board-filter-project'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
@@ -563,12 +560,12 @@ class ProjectServiceTest extends FunctionalTestCase
         );
         $fieldIds = array_column($fields, 'id', 'name');
 
-        $firstTaskId = self::requireId($this->createTask('Fix login bug', 3)->getId());
-        $secondTaskId = self::requireId($this->createTask('Write docs', 4)->getId());
-        $thirdTaskId = self::requireId($this->createTask('Unrelated chore', 5)->getId());
-        $this->addTaskToProject($projectId, $firstTaskId, $states['TODO'], 'BF-1');
-        $this->addTaskToProject($projectId, $secondTaskId, $states['TODO'], 'BF-2');
-        $this->addTaskToProject($projectId, $thirdTaskId, $states['TODO'], 'BF-3');
+        $firstTaskId = IdTestUtils::requireId($this->createTaskFixture('Fix login bug', 3)->getId());
+        $secondTaskId = IdTestUtils::requireId($this->createTaskFixture('Write docs', 4)->getId());
+        $thirdTaskId = IdTestUtils::requireId($this->createTaskFixture('Unrelated chore', 5)->getId());
+        $this->addTaskToProjectFixture($projectId, $firstTaskId, $states['TODO'], 'BF-1');
+        $this->addTaskToProjectFixture($projectId, $secondTaskId, $states['TODO'], 'BF-2');
+        $this->addTaskToProjectFixture($projectId, $thirdTaskId, $states['TODO'], 'BF-3');
 
         foreach (['Summary' => 'Login fails', 'Estimate' => '5', 'Due' => '2026-05-01', 'Severity' => 'High', 'Approved' => '1'] as $name => $value) {
             $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
@@ -689,12 +686,12 @@ class ProjectServiceTest extends FunctionalTestCase
         }
     }
 
-    private function createUser(string $suffix): int
+    private function loginUserWithSuffix(string $suffix): int
     {
         $loginName = 'project-service-' . $suffix;
         $this->loginUser($loginName, 'Project ' . $suffix);
 
-        return self::requireId($this->userService->findOneByLoginName($loginName)?->getId());
+        return IdTestUtils::requireId($this->userService->findOneByLoginName($loginName)?->getId());
     }
 
     /** @return array{project: array<string, mixed>, isOwner: bool} */
@@ -714,58 +711,4 @@ class ProjectServiceTest extends FunctionalTestCase
         return (int)$detail['project']['id'];
     }
 
-    /** @param list<array{id: int, name: string, kind: string, position: int}> $states */
-    private static function stateIds(array $states): array
-    {
-        $ids = [];
-        foreach ($states as $state) {
-            $ids[$state['name']] = $state['id'];
-        }
-
-        return $ids;
-    }
-
-    private function createTask(string $title, int $priority): TaskEntity
-    {
-        $now = new DateTime();
-        $task = new TaskEntity(
-            id: null,
-            title: $title,
-            description: '',
-            priority: $priority,
-            created: $now,
-            updated: $now,
-        );
-        $this->taskEntityService->saveAsNew($task);
-
-        return $task;
-    }
-
-    private function addTaskToProject(
-        int $projectId,
-        ?int $taskId,
-        int $stateId,
-        string $projectIdValue,
-        ?DateTime $stateChangedAt = null,
-    ): ProjectTaskEntity {
-        $now = new DateTime();
-        $membership = new ProjectTaskEntity(
-            id: null,
-            projectId: $projectId,
-            taskId: self::requireId($taskId),
-            stateId: $stateId,
-            projectIdValue: $projectIdValue,
-            sequence: (int)substr($projectIdValue, strrpos($projectIdValue, '-') + 1),
-            added: $now,
-            stateChangedAt: $stateChangedAt ?? $now,
-        );
-        $this->projectTaskEntityService->saveAsNew($membership);
-
-        return $membership;
-    }
-
-    private static function requireId(?int $id): int
-    {
-        return $id ?? throw new LogicException('Expected an entity ID.');
-    }
 }

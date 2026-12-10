@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Tag;
 
-use PDO;
+use DateTime;
+use SmolCms\Data\Persistence\UserTagUsageEntity;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 
 class UserTagUsageServiceTest extends FunctionalTestCase
 {
@@ -18,9 +20,6 @@ class UserTagUsageServiceTest extends FunctionalTestCase
     #[Autowire]
     private TagService $tagService;
 
-    #[Autowire]
-    private PDO $pdo;
-
     public function testAddIncrementsAndRemoveFloorsUsageWithoutChangingLastUsedAt(): void
     {
         $tagName = 'user-usage-' . bin2hex(random_bytes(4));
@@ -28,23 +27,29 @@ class UserTagUsageServiceTest extends FunctionalTestCase
 
         $this->userTagUsageService->recordTagAdded(901, $tagName);
         $this->userTagUsageService->recordTagAdded(901, $tagName);
-        $afterAdds = $this->findUsage(901, $tagName);
+        $afterAdds = $this->userTagUsageService->findUsageForUserAndTag(901, $tagName);
         self::assertNotNull($afterAdds);
-        self::assertSame(2, (int)$afterAdds['usage_count']);
-        self::assertNotNull($afterAdds['last_used_at']);
+        self::assertSame(2, $afterAdds->getUsageCount());
+        self::assertNotNull($afterAdds->getLastUsedAt());
 
         $this->userTagUsageService->recordTagRemoved(901, $tagName);
-        $afterFirstRemoval = $this->findUsage(901, $tagName);
+        $afterFirstRemoval = $this->userTagUsageService->findUsageForUserAndTag(901, $tagName);
         self::assertNotNull($afterFirstRemoval);
-        self::assertSame(1, (int)$afterFirstRemoval['usage_count']);
-        self::assertSame($afterAdds['last_used_at'], $afterFirstRemoval['last_used_at']);
+        self::assertSame(1, $afterFirstRemoval->getUsageCount());
+        self::assertSame(
+            $afterAdds->getLastUsedAt()?->format('Y-m-d H:i:s'),
+            $afterFirstRemoval->getLastUsedAt()?->format('Y-m-d H:i:s'),
+        );
 
         $this->userTagUsageService->recordTagRemoved(901, $tagName);
         $this->userTagUsageService->recordTagRemoved(901, $tagName);
-        $afterFloor = $this->findUsage(901, $tagName);
+        $afterFloor = $this->userTagUsageService->findUsageForUserAndTag(901, $tagName);
         self::assertNotNull($afterFloor);
-        self::assertSame(0, (int)$afterFloor['usage_count']);
-        self::assertSame($afterAdds['last_used_at'], $afterFloor['last_used_at']);
+        self::assertSame(0, $afterFloor->getUsageCount());
+        self::assertSame(
+            $afterAdds->getLastUsedAt()?->format('Y-m-d H:i:s'),
+            $afterFloor->getLastUsedAt()?->format('Y-m-d H:i:s'),
+        );
     }
 
     public function testRecentListExcludesRemovedTagsAndIncludesAttachedTags(): void
@@ -112,14 +117,14 @@ class UserTagUsageServiceTest extends FunctionalTestCase
         $this->tagService->createTag($tagName);
 
         $this->userTagUsageService->recordTagRemoved(902, $tagName);
-        $usage = $this->findUsage(902, $tagName);
+        $usage = $this->userTagUsageService->findUsageForUserAndTag(902, $tagName);
         self::assertNotNull($usage);
-        self::assertSame(0, (int)$usage['usage_count']);
-        self::assertNull($usage['last_used_at']);
+        self::assertSame(0, $usage->getUsageCount());
+        self::assertNull($usage->getLastUsedAt());
 
         $this->userTagUsageService->recordTagAdded(902, 'TAGME');
         $this->userTagUsageService->recordTagRemoved(902, 'tagme');
-        self::assertNull($this->findUsage(902, 'tagme'));
+        self::assertNull($this->userTagUsageService->findUsageForUserAndTag(902, 'tagme'));
     }
 
     public function testQuickTagsExcludeTagmeEvenWhenAUsageRowExists(): void
@@ -130,12 +135,18 @@ class UserTagUsageServiceTest extends FunctionalTestCase
         $tagmeId = $this->tagService->findOrCreateTagId('tagme');
         $tagId = $this->tagService->findOrCreateTagId($tagName);
 
-        $statement = $this->pdo->prepare(
-            'INSERT INTO user_tag_usage (user_id, tag_id, usage_count, last_used_at) '
-            . 'VALUES (:user_id, :tag_id, :usage_count, CURRENT_TIMESTAMP)'
-        );
-        $statement->execute(['user_id' => $userId, 'tag_id' => $tagmeId, 'usage_count' => 100]);
-        $statement->execute(['user_id' => $userId, 'tag_id' => $tagId, 'usage_count' => 1]);
+        $this->userTagUsageService->saveAsNew(new UserTagUsageEntity(
+            userId: $userId,
+            tagId: $tagmeId,
+            usageCount: 100,
+            lastUsedAt: new DateTime(),
+        ));
+        $this->userTagUsageService->saveAsNew(new UserTagUsageEntity(
+            userId: $userId,
+            tagId: $tagId,
+            usageCount: 1,
+            lastUsedAt: new DateTime(),
+        ));
 
         $quickTags = $this->userTagUsageService->getQuickTags($userId);
 
@@ -147,29 +158,11 @@ class UserTagUsageServiceTest extends FunctionalTestCase
 
     private function insertUserTagUsage(int $userId, string $tagName, int $usageCount, string $lastUsedAt): void
     {
-        $statement = $this->pdo->prepare(
-            'INSERT INTO user_tag_usage (user_id, tag_id, usage_count, last_used_at) '
-            . 'VALUES (:user_id, :tag_id, :usage_count, :last_used_at)'
-        );
-        $statement->execute([
-            'user_id' => $userId,
-            'tag_id' => $this->tagService->findOrCreateTagId($tagName),
-            'usage_count' => $usageCount,
-            'last_used_at' => $lastUsedAt,
-        ]);
-    }
-
-    /** @return array{usage_count: int|string, last_used_at: string|null}|null */
-    private function findUsage(int $userId, string $tagName): ?array
-    {
-        $statement = $this->pdo->prepare(
-            'SELECT user_usage.usage_count, user_usage.last_used_at '
-            . 'FROM user_tag_usage AS user_usage '
-            . 'INNER JOIN tag ON tag.id = user_usage.tag_id '
-            . 'WHERE user_usage.user_id = :user_id AND tag.name = :tag_name COLLATE NOCASE'
-        );
-        $statement->execute(['user_id' => $userId, 'tag_name' => $tagName]);
-        $usage = $statement->fetch(PDO::FETCH_ASSOC);
-        return is_array($usage) ? $usage : null;
+        $this->userTagUsageService->saveAsNew(new UserTagUsageEntity(
+            userId: $userId,
+            tagId: IdTestUtils::requireId($this->tagService->findTagIdByName($tagName)),
+            usageCount: $usageCount,
+            lastUsedAt: new DateTime($lastUsedAt),
+        ));
     }
 }

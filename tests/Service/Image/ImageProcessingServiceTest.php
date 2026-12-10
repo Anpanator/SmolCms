@@ -7,13 +7,11 @@ namespace SmolCms\Test\Service\Image;
 use DateTime;
 use GdImage;
 use InvalidArgumentException;
-use PDO;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -22,10 +20,14 @@ use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageProcessingServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     private const string TEST_BASE_DIR = '/private/upload/test-image-processing';
 
     #[Autowire]
@@ -36,8 +38,6 @@ class ImageProcessingServiceTest extends FunctionalTestCase
     private UserService $userService;
     #[Autowire]
     private ImageStorageService $originalStorage;
-    #[Autowire]
-    private PDO $pdo;
 
     public static function setUpBeforeClass(): void
     {
@@ -64,65 +64,15 @@ class ImageProcessingServiceTest extends FunctionalTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        // The in-memory DB is shared across classes; rows from other tests (their files
-        // are already cleaned up) would otherwise occupy batch slots and break assertions.
-        $this->pdo->exec('DELETE FROM image');
-        self::rmDirContents(IMAGE_STORAGE_DIR);
-        self::rmDirRecursive(ROOT_DIR . self::TEST_BASE_DIR);
+        FileSystemTestUtils::removeDirectoryContents(IMAGE_STORAGE_DIR, preserveHidden: true);
+        FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::TEST_BASE_DIR);
     }
 
     protected function tearDown(): void
     {
         parent::tearDown();
-        self::rmDirContents(IMAGE_STORAGE_DIR);
-        self::rmDirRecursive(ROOT_DIR . self::TEST_BASE_DIR);
-    }
-
-    private static function rmDirContents(string $path): void
-    {
-        if (!is_dir($path)) {
-            return;
-        }
-        $items = scandir($path);
-        if ($items === false) {
-            return;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $itemPath = $path . '/' . $item;
-            if (is_dir($itemPath)) {
-                self::rmDirRecursive($itemPath);
-            } else {
-                unlink($itemPath);
-            }
-        }
-    }
-
-    private static function rmDirRecursive(string $path): void
-    {
-        if (!is_dir($path)) {
-            return;
-        }
-        self::rmDirContents($path);
-        rmdir($path);
-    }
-
-    private function createUser(AccessLevel $accessLevel): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: 'img-proc-' . bin2hex(random_bytes(8)),
-            password: 'untestable',
-            displayName: 'Image Processing Test User',
-            state: 'active',
-            registerDate: new DateTime(),
-            lastLoginDate: null,
-            accessLevel: $accessLevel,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
+        FileSystemTestUtils::removeDirectoryContents(IMAGE_STORAGE_DIR, preserveHidden: true);
+        FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::TEST_BASE_DIR);
     }
 
     private function createPendingImage(
@@ -199,7 +149,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_pngImage_generatesVariantsAndAcceptsForWizard(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $entity = $this->createPendingImage(self::createTestImage(640, 320), ImageType::PNG, $wizard->getId());
 
         $processed = $this->testee->processBatch(10);
@@ -241,7 +191,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_pngDownload_isPixelLossless(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $original = self::createTestImage(300, 200);
         $entity = $this->createPendingImage($original, ImageType::PNG, $wizard->getId());
 
@@ -263,7 +213,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_jpegImage_reencodesAtHighQualityAndSetsPendingReviewForNovice(): void
     {
-        $novice = $this->createUser(AccessLevel::NOVICE);
+        $novice = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::NOVICE);
         $injectedPayload = "\nSMOLCMS-UNSAFE-TRAILING-PAYLOAD";
         $originalContent = self::jpegWithExifApp1Segment(
                 self::encodeImage(self::createTestImage(300, 200), ImageType::JPEG, 75)
@@ -300,7 +250,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_webpImage_reencodesLosslessly(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $originalContent = self::encodeImage(self::createTestImage(300, 200), ImageType::WEBP, 66);
         $entity = $this->createPendingImageFromContent($originalContent, ImageType::WEBP, $wizard->getId());
 
@@ -325,7 +275,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_avifImage_reencodesAtQuality75(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $originalContent = self::encodeImage(self::createTestImage(300, 200), ImageType::AVIF, 100);
         $entity = $this->createPendingImageFromContent($originalContent, ImageType::AVIF, $wizard->getId());
 
@@ -347,7 +297,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_duplicatePendingImagesKeepsOldestAndDiscardsNewer(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $image = self::createTestImage(24, 16);
         $first = $this->createPendingImage(
             $image,
@@ -382,7 +332,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_pendingDuplicateOfProcessedImageIsDiscardedWithoutReprocessing(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $image = self::createTestImage(24, 16);
         $first = $this->createPendingImage(
             $image,
@@ -432,7 +382,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_reprocessingIsIdempotentAndRetriesCompletedOriginalCleanup(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $entity = $this->createPendingImage(self::createTestImage(48, 32), ImageType::PNG, $wizard->getId());
         $originalPath = $this->originalPath($entity);
         $originalContent = file_get_contents($originalPath);
@@ -485,7 +435,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_corruptOriginal_staysPendingAndBatchContinues(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $corruptContent = 'this is not decodable image data';
         $corruptChecksum = hash('sha256', $corruptContent);
         $this->originalStorage->storeBytes($corruptContent, ImagePathLayout::originalRelativePath($corruptChecksum, 'png'));
@@ -523,7 +473,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_oversizedImageStaysPendingWithoutDecoding(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $oversizedImage = self::createTestImage(ImageDimensions::MAX_DIMENSION + 1, 1);
         $originalContent = self::encodeImage($oversizedImage, ImageType::PNG);
         $entity = $this->createPendingImageFromContent($originalContent, ImageType::PNG, $wizard->getId());
@@ -541,7 +491,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_missingOriginalFile_staysPendingWithoutException(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $missingChecksum = hash('sha256', 'never-stored-original-' . bin2hex(random_bytes(8)));
         $entity = new ImageEntity(
             id: null,
@@ -578,7 +528,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_respectsBatchLimitAndOldestFirstOrder(): void
     {
-        $wizard = $this->createUser(AccessLevel::WIZARD);
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $oldest = $this->createPendingImage(self::createTestImage(8, 8), ImageType::PNG, $wizard->getId(), new DateTime('2026-01-01 00:00:00'));
         $middle = $this->createPendingImage(self::createTestImage(9, 8), ImageType::PNG, $wizard->getId(), new DateTime('2026-01-02 00:00:00'));
         $newest = $this->createPendingImage(self::createTestImage(10, 8), ImageType::PNG, $wizard->getId(), new DateTime('2026-01-03 00:00:00'));

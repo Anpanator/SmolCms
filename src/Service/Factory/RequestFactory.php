@@ -20,6 +20,9 @@ class RequestFactory
     /** @var Closure(string, int): (string|false) */
     private Closure $bodyReader;
 
+    /** @var Closure(): array<string, mixed> */
+    private Closure $headerReader;
+
     /** @var list<string> */
     private array $allowedHosts;
 
@@ -41,6 +44,8 @@ class RequestFactory
         // access whitelist does not apply here.
         $this->bodyReader = static fn(string $stream, int $length): string|false =>
             file_get_contents($stream, length: $length);
+        $this->headerReader = static fn(): array =>
+            function_exists('getallheaders') ? (getallheaders() ?: []) : [];
         $configuredHosts = defined('ALLOWED_HOSTS') ? constant('ALLOWED_HOSTS') : [];
         $this->allowedHosts = is_array($configuredHosts)
             ? array_values(array_filter($configuredHosts, 'is_string'))
@@ -55,6 +60,18 @@ class RequestFactory
     public function setBodyReader(Closure $bodyReader): void
     {
         $this->bodyReader = $bodyReader;
+    }
+
+    /**
+     * Injects the incoming-header source. Production reads getallheaders();
+     * tests supply their headers directly instead of defining a namespaced
+     * function shim that would leak into the rest of the test run.
+     *
+     * @param Closure(): array<string, mixed> $headerReader
+     */
+    public function setHeaderReader(Closure $headerReader): void
+    {
+        $this->headerReader = $headerReader;
     }
 
     /**
@@ -77,7 +94,7 @@ class RequestFactory
         $this->validateHostHeader($host, $isHttps);
         $urlString = $this->getRequestUrl($host, $_SERVER['REQUEST_URI'] ?? '', $scheme);
         $url = $this->urlFactory->createUrlFromUrlString($urlString);
-        $headers = getallheaders() ?: null;
+        $headers = ($this->headerReader)() ?: null;
         $contentType = Request::findHeader($headers ?? [], HttpHeader::CONTENT_TYPE->value);
         $isJsonContentType = Request::isJsonMediaType($contentType);
         $rawBody = null;

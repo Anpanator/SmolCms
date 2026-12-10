@@ -14,9 +14,13 @@ use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class UserServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private UserService $userService;
 
@@ -166,12 +170,12 @@ class UserServiceTest extends FunctionalTestCase
 
     public function testUpdateUserRecordsStateChangeAuditForDirectServiceCall(): void
     {
-        $actor = $this->createUserWithAccessLevel(
+        $actor = $this->createUserFixture(
             'user-audit-actor-' . bin2hex(random_bytes(4)),
             'Audit Actor',
             AccessLevel::MOD,
         );
-        $target = $this->createUser('user-audit-target-' . bin2hex(random_bytes(4)), 'Audit Target');
+        $target = $this->createUserFixture('user-audit-target-' . bin2hex(random_bytes(4)), 'Audit Target');
 
         $updated = $this->userService->updateUser(
             $target->getId(),
@@ -193,12 +197,12 @@ class UserServiceTest extends FunctionalTestCase
 
     public function testUpdateUserDoesNotRecordAuditWhenStateIsUnchanged(): void
     {
-        $actor = $this->createUserWithAccessLevel(
+        $actor = $this->createUserFixture(
             'user-audit-noop-actor-' . bin2hex(random_bytes(4)),
             'Noop Actor',
             AccessLevel::MOD,
         );
-        $target = $this->createUser('user-audit-noop-target-' . bin2hex(random_bytes(4)), 'Noop Target');
+        $target = $this->createUserFixture('user-audit-noop-target-' . bin2hex(random_bytes(4)), 'Noop Target');
 
         $this->userService->updateUser(
             $target->getId(),
@@ -214,12 +218,12 @@ class UserServiceTest extends FunctionalTestCase
 
     public function testUpdateUserRollsBackWhenAuditWriteFails(): void
     {
-        $actor = $this->createUserWithAccessLevel(
+        $actor = $this->createUserFixture(
             'user-audit-rollback-actor-' . bin2hex(random_bytes(4)),
             'Rollback Actor',
             AccessLevel::MOD,
         );
-        $target = $this->createUser('user-audit-rollback-target-' . bin2hex(random_bytes(4)), 'Rollback Target');
+        $target = $this->createUserFixture('user-audit-rollback-target-' . bin2hex(random_bytes(4)), 'Rollback Target');
         $this->pdo->exec(
             "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
              BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
@@ -279,9 +283,9 @@ class UserServiceTest extends FunctionalTestCase
         $createdDecoys = [];
 
         foreach ($cases as $label => [$literalQuery, $wildcardDecoy]) {
-            $matchingUser = $this->createUser('login-' . $literalQuery, 'Matching ' . $label);
+            $matchingUser = $this->createUserFixture('login-' . $literalQuery, 'Matching ' . $label);
             if (!isset($createdDecoys[$wildcardDecoy])) {
-                $this->createUser('login-' . $wildcardDecoy, 'Decoy ' . $label);
+                $this->createUserFixture('login-' . $wildcardDecoy, 'Decoy ' . $label);
                 $createdDecoys[$wildcardDecoy] = true;
             }
 
@@ -295,8 +299,8 @@ class UserServiceTest extends FunctionalTestCase
     public function testSearchUsersNumericQueriesMatchNamesAndIdsAndHandleOverflow(): void
     {
         $numericName = '83194627';
-        $loginMatch = $this->createUser('numeric-login-' . $numericName, 'Login Match');
-        $displayMatch = $this->createUser('numeric-display-match', 'Display Match ' . $numericName);
+        $loginMatch = $this->createUserFixture('numeric-login-' . $numericName, 'Login Match');
+        $displayMatch = $this->createUserFixture('numeric-display-match', 'Display Match ' . $numericName);
 
         $nameMatches = $this->userService->searchUsers(1, $numericName);
         self::assertSame(2, $nameMatches['total']);
@@ -310,32 +314,31 @@ class UserServiceTest extends FunctionalTestCase
         $leadingZeroMatches = $this->userService->searchUsers(1, '000000' . $loginMatch->getId());
         self::assertContains($loginMatch->getId(), array_column($leadingZeroMatches['users'], 'id'));
 
-        $zeroName = $this->createUser('zero-query-000', 'Zero Query');
+        $zeroName = $this->createUserFixture('zero-query-000', 'Zero Query');
         $zeroMatches = $this->userService->searchUsers(1, '000');
         self::assertContains($zeroName->getId(), array_column($zeroMatches['users'], 'id'));
 
         $overflow = str_repeat('9', strlen((string)PHP_INT_MAX) + 5);
-        $overflowUser = $this->createUser('numeric-overflow-' . $overflow, 'Overflow User');
+        $overflowUser = $this->createUserFixture('numeric-overflow-' . $overflow, 'Overflow User');
         $overflowMatches = $this->userService->searchUsers(1, $overflow);
         self::assertSame([$overflowUser->getId()], array_column($overflowMatches['users'], 'id'));
     }
 
     public function testSearchUsersEmptyQueryReturnsUnfilteredPageMetadata(): void
     {
-        $this->createUser('empty-search-' . bin2hex(random_bytes(4)), 'Empty Search');
-        $expectedTotal = (int)$this->pdo->query('SELECT COUNT(*) FROM user')->fetchColumn();
+        $this->createUserFixture('empty-search-' . bin2hex(random_bytes(4)), 'Empty Search');
 
         $result = $this->userService->searchUsers(1, '');
 
-        self::assertSame($expectedTotal, $result['total']);
+        self::assertSame(1, $result['total']);
         self::assertSame(1, $result['page']);
         self::assertSame(30, $result['perPage']);
-        self::assertCount(min(30, $expectedTotal), $result['users']);
+        self::assertCount(1, $result['users']);
     }
 
     public function testUpdateDisplayNameDoesNotRevertConcurrentRoleStateOrPasswordChanges(): void
     {
-        $user = $this->createUser('display-name-lost-update', 'Original Name');
+        $user = $this->createUserFixture('display-name-lost-update', 'Original Name');
         $userId = $user->getId();
         self::assertNotNull($userId);
 
@@ -368,28 +371,13 @@ class UserServiceTest extends FunctionalTestCase
         ));
     }
 
-    private function createUser(string $loginName, string $displayName): UserEntity
+    public function testDeleteByIdRemovesTheUserAndReportsMissingIds(): void
     {
-        return $this->createUserWithAccessLevel($loginName, $displayName, AccessLevel::NOVICE);
-    }
+        $user = $this->createUserFixture('delete-user-' . bin2hex(random_bytes(4)), 'Delete User');
+        $userId = IdTestUtils::requireId($user->getId());
 
-    private function createUserWithAccessLevel(
-        string $loginName,
-        string $displayName,
-        AccessLevel $accessLevel,
-    ): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: $accessLevel,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
+        self::assertTrue($this->userService->deleteById($userId));
+        self::assertNull($this->userService->findOneById($userId));
+        self::assertFalse($this->userService->deleteById($userId));
     }
 }

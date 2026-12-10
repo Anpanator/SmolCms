@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Config;
 
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 
-class UploadLimitsConfigurationTest extends TestCase
+class UploadLimitsConfigurationTest extends SimpleTestCase
 {
     public function testPhpUploadLimitsMatchTheTenFileRequestBudget(): void
     {

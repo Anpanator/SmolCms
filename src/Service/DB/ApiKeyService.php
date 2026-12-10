@@ -46,13 +46,19 @@ readonly class ApiKeyService extends EntityService
         return $apiKey;
     }
 
-    public function hasForUser(int $userId): bool
+    public function findForUser(int $userId): ?ApiKeyEntity
     {
         $criteria = new QueryCriteria();
         $criteria->select(ApiKeyEntity::class)
             ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
-            ->withParameters(['user_id' => $userId]);
-        return $this->countResults($criteria) > 0;
+            ->withParameters(['user_id' => $userId])
+            ->maxResults(1);
+        return ($this->execute($criteria) ?? [])[0] ?? null;
+    }
+
+    public function hasForUser(int $userId): bool
+    {
+        return $this->findForUser($userId) !== null;
     }
 
     public function deleteForUser(int $userId): bool

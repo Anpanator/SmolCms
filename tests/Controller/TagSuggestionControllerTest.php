@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Controller;
 
-use DateTime;
-use PDO;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
@@ -42,9 +40,6 @@ class TagSuggestionControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
-
-    #[Autowire]
-    private PDO $pdo;
 
     public function testCreateSuggestionsRequiresFellowNormalizesAndSkipsDuplicatesAndRealTags(): void
     {
@@ -214,12 +209,14 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             static fn(array $suggestion): bool => in_array($suggestion['tagName'], [$firstName, $secondName], true),
         ));
         self::assertSame([$firstName, $secondName], array_column($matching, 'tagName'));
+        $firstSuggestion = $this->findSuggestion($image->getId(), $firstName);
+        self::assertNotNull($firstSuggestion);
         self::assertSame([
-            'id' => $this->getSuggestionId($image->getId(), $firstName),
+            'id' => $firstSuggestion['id'],
             'tagName' => $firstName,
             'imageId' => $image->getId(),
             'suggestedBy' => ['id' => $fellowId, 'displayName' => 'Queue Fellow'],
-            'created' => $this->getSuggestionCreated($image->getId(), $firstName),
+            'created' => $firstSuggestion['created'],
         ], $matching[0]);
         self::assertArrayHasKey('created', $matching[1]);
     }
@@ -237,7 +234,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         $image = ImageTestUtils::createImageEntity($this->imageEntityService, $suggesterId);
         $tagName = 'approved-' . bin2hex(random_bytes(4));
         $this->tagSuggestionService->createSuggestions($image->getId(), $suggesterId, [$tagName]);
-        $suggestionId = $this->getSuggestionId($image->getId(), $tagName);
+        $suggestion = $this->findSuggestion($image->getId(), $tagName);
+        self::assertNotNull($suggestion);
+        $suggestionId = $suggestion['id'];
 
         self::assertSame(
             HttpStatus::FORBIDDEN,
@@ -254,17 +253,8 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         self::assertSame(1, $this->tagService->getUsageCount($tagName));
         self::assertContains($tagName, $this->tagService->getTagsForImage($image->getId()));
 
-        $tagIdStatement = $this->pdo->prepare('SELECT id FROM tag WHERE name = :name COLLATE NOCASE');
-        $tagIdStatement->execute(['name' => $tagName]);
-        $tagId = (int)$tagIdStatement->fetchColumn();
-        $tagIdStatement->closeCursor();
-        $approvalStatement = $this->pdo->prepare(
-            'SELECT COUNT(*) FROM tag_approval WHERE tag_id = :tag_id AND user_id = :user_id'
-        );
-        $approvalStatement->execute(['tag_id' => $tagId, 'user_id' => $suggesterId]);
-        self::assertSame(1, (int)$approvalStatement->fetchColumn());
-        $approvalStatement->closeCursor();
-        self::assertSame(0, $this->countSuggestions($image->getId(), $tagName));
+        self::assertSame(1, $this->tagApprovalService->countForUser($suggesterId));
+        self::assertNull($this->findSuggestion($image->getId(), $tagName));
 
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/approve', 'x')->getStatus());
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateSuggestionAction('/api/tag-suggestions/approve', '999999')->getStatus());
@@ -279,7 +269,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         $image = ImageTestUtils::createImageEntity($this->imageEntityService, $suggesterId);
         $tagName = 'rejected-' . bin2hex(random_bytes(4));
         $this->tagSuggestionService->createSuggestions($image->getId(), $suggesterId, [$tagName]);
-        $suggestionId = $this->getSuggestionId($image->getId(), $tagName);
+        $suggestion = $this->findSuggestion($image->getId(), $tagName);
+        self::assertNotNull($suggestion);
+        $suggestionId = $suggestion['id'];
 
         self::assertSame(
             HttpStatus::FORBIDDEN,
@@ -297,7 +289,7 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         $response = $this->simulateSuggestionAction('/api/tag-suggestions/reject', (string)$suggestionId);
         self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
         self::assertNull($response->getContent());
-        self::assertSame(0, $this->countSuggestions($image->getId(), $tagName));
+        self::assertNull($this->findSuggestion($image->getId(), $tagName));
         self::assertNull($this->tagService->getUsageCount($tagName));
         self::assertSame(0, $this->tagApprovalService->countForUser($suggesterId));
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateSuggestionAction('/api/tag-suggestions/reject', '999999')->getStatus());
@@ -329,36 +321,15 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         ));
     }
 
-    private function getSuggestionId(int $imageId, string $tagName): int
+    /** @return array{id: int, tagName: string, imageId: int, suggestedBy: array{id: int, displayName: string}, created: string}|null */
+    private function findSuggestion(int $imageId, string $tagName): ?array
     {
-        $statement = $this->pdo->prepare(
-            'SELECT id FROM tag_suggestion WHERE image_id = :image_id AND tag_name = :tag_name COLLATE NOCASE'
-        );
-        $statement->execute(['image_id' => $imageId, 'tag_name' => $tagName]);
-        $id = (int)$statement->fetchColumn();
-        $statement->closeCursor();
-        return $id;
-    }
-
-    private function getSuggestionCreated(int $imageId, string $tagName): string
-    {
-        $statement = $this->pdo->prepare(
-            'SELECT created FROM tag_suggestion WHERE image_id = :image_id AND tag_name = :tag_name COLLATE NOCASE'
-        );
-        $statement->execute(['image_id' => $imageId, 'tag_name' => $tagName]);
-        $created = (new DateTime((string)$statement->fetchColumn()))->format('Y-m-d H:i:s');
-        $statement->closeCursor();
-        return $created;
-    }
-
-    private function countSuggestions(int $imageId, string $tagName): int
-    {
-        $statement = $this->pdo->prepare(
-            'SELECT COUNT(*) FROM tag_suggestion WHERE image_id = :image_id AND tag_name = :tag_name COLLATE NOCASE'
-        );
-        $statement->execute(['image_id' => $imageId, 'tag_name' => $tagName]);
-        $count = (int)$statement->fetchColumn();
-        $statement->closeCursor();
-        return $count;
+        foreach ($this->tagSuggestionService->getQueue() as $suggestion) {
+            if ($suggestion['imageId'] === $imageId
+                && strcasecmp($suggestion['tagName'], $tagName) === 0) {
+                return $suggestion;
+            }
+        }
+        return null;
     }
 }

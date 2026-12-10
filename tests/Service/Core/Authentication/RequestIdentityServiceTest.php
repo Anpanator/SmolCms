@@ -4,17 +4,18 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Authentication;
 
-use DateTime;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\DTO\SessionUserData;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class RequestIdentityServiceTest extends SimpleTestCase
 {
+    use UserFixtureTrait;
+
     private ContextService $contextService;
     private RequestIdentityService $requestIdentityService;
 
@@ -51,7 +52,7 @@ class RequestIdentityServiceTest extends SimpleTestCase
     public function testSetSessionUserCachesTheFreshlyLoadedUserEntityForTheRequest(): void
     {
         $userData = new SessionUserData(7, 'Session User', AccessLevel::FELLOW);
-        $user = $this->createUser(7, 'Session User', AccessLevel::FELLOW);
+        $user = self::newUserEntity(7, 'user-7', 'Session User', AccessLevel::FELLOW);
 
         $this->requestIdentityService->setSessionUser($userData, $user);
 
@@ -62,7 +63,7 @@ class RequestIdentityServiceTest extends SimpleTestCase
     public function testSetApiUserCanCacheTheFreshlyLoadedUserEntityForTheRequest(): void
     {
         $userData = new SessionUserData(8, 'API User', AccessLevel::WIZARD);
-        $user = $this->createUser(8, 'API User', AccessLevel::WIZARD);
+        $user = self::newUserEntity(8, 'user-8', 'API User', AccessLevel::WIZARD);
 
         $this->requestIdentityService->setApiUser($userData, $user);
 
@@ -87,7 +88,7 @@ class RequestIdentityServiceTest extends SimpleTestCase
     {
         $this->requestIdentityService->setApiUser(
             new SessionUserData(9, 'API User', AccessLevel::ADMIN),
-            $this->createUser(9, 'API User', AccessLevel::ADMIN),
+            self::newUserEntity(9, 'user-9', 'API User', AccessLevel::ADMIN),
         );
 
         $this->requestIdentityService->clear();
@@ -110,17 +111,4 @@ class RequestIdentityServiceTest extends SimpleTestCase
         self::assertFalse($this->requestIdentityService->isAuthenticatedViaApi());
     }
 
-    private function createUser(int $id, string $displayName, AccessLevel $accessLevel): UserEntity
-    {
-        return new UserEntity(
-            id: $id,
-            loginName: 'user-' . $id,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-01-01 00:00:00'),
-            lastLoginDate: null,
-            accessLevel: $accessLevel,
-        );
-    }
 }

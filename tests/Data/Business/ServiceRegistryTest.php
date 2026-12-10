@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Data\Business;
 
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Exception\ServiceConflictException;
 
-class ServiceRegistryTest extends TestCase
+class ServiceRegistryTest extends SimpleTestCase
 {
     public function testAddService_throwsOnDuplicateKey(): void
     {

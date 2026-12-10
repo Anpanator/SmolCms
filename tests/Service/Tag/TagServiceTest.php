@@ -7,10 +7,8 @@ namespace SmolCms\Test\Service\Tag;
 use DateTime;
 use InvalidArgumentException;
 use PDO;
-use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -20,9 +18,12 @@ use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class TagServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private TagService $tagService;
 
@@ -109,7 +110,7 @@ class TagServiceTest extends FunctionalTestCase
 
     public function testTagChangesRecordAuditForDirectServiceCalls(): void
     {
-        $actor = $this->createUser('tag-audit-actor-' . bin2hex(random_bytes(4)), 'Tag Audit Actor');
+        $actor = $this->createUserFixture('tag-audit-actor-' . bin2hex(random_bytes(4)), 'Tag Audit Actor');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -136,7 +137,7 @@ class TagServiceTest extends FunctionalTestCase
 
     public function testAddTagsRollsBackWhenAuditWriteFails(): void
     {
-        $actor = $this->createUser('tag-add-rollback-' . bin2hex(random_bytes(4)), 'Tag Add Rollback');
+        $actor = $this->createUserFixture('tag-add-rollback-' . bin2hex(random_bytes(4)), 'Tag Add Rollback');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: $actor->getId(),
@@ -162,7 +163,7 @@ class TagServiceTest extends FunctionalTestCase
 
     public function testDeleteTagRollsBackWhenAuditWriteFails(): void
     {
-        $actor = $this->createUser('tag-delete-rollback-' . bin2hex(random_bytes(4)), 'Tag Delete Rollback');
+        $actor = $this->createUserFixture('tag-delete-rollback-' . bin2hex(random_bytes(4)), 'Tag Delete Rollback');
         $tagName = 'tag-delete-rollback-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($tagName);
         $this->failAuditWrites();
@@ -380,10 +381,11 @@ class TagServiceTest extends FunctionalTestCase
         self::assertNull($this->tagService->createTag('ätag-' . $suffix));
         self::assertNull($this->tagService->createTag('ÄTAG-' . $suffix));
 
-        $countStatement = $this->pdo->prepare('SELECT COUNT(*) FROM tag WHERE name = :name');
-        $countStatement->execute(['name' => $normalizedTagName]);
-        self::assertSame(1, (int)$countStatement->fetchColumn(), 'Unicode case variants should persist only one tag');
-        $countStatement->closeCursor();
+        self::assertSame(
+            1,
+            $this->tagService->browseTags(1, $normalizedTagName)['total'],
+            'Unicode case variants should persist only one tag',
+        );
 
         self::assertSame(
             $this->tagService->suggestTags('Ä'),
@@ -508,6 +510,20 @@ class TagServiceTest extends FunctionalTestCase
         self::assertCount(1, $secondPage['tags']);
     }
 
+    public function testFindTagByNameNormalizesTheLookupAndReturnsThePersistedEntity(): void
+    {
+        $tagName = 'Find-Tag-' . bin2hex(random_bytes(4));
+
+        self::assertNull($this->tagService->findTagByName($tagName));
+        self::assertNotNull($this->tagService->createTag($tagName, 'Artist'));
+
+        $tag = $this->tagService->findTagByName(mb_strtoupper($tagName, 'UTF-8'));
+
+        self::assertNotNull($tag);
+        self::assertSame(mb_strtolower($tagName, 'UTF-8'), $tag->getName());
+        self::assertSame(0, $tag->getUsageCount());
+    }
+
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */
     private function auditEntriesFor(int $userId, AuditActionType $actionType): array
     {
@@ -525,19 +541,4 @@ class TagServiceTest extends FunctionalTestCase
         );
     }
 
-    private function createUser(string $loginName, string $displayName): UserEntity
-    {
-        $user = new UserEntity(
-            id: null,
-            loginName: $loginName,
-            password: 'hashed-password',
-            displayName: $displayName,
-            state: 'active',
-            registerDate: new DateTime('2026-10-20 12:00:00'),
-            lastLoginDate: null,
-            accessLevel: AccessLevel::NOVICE,
-        );
-        $this->userService->saveAsNew($user);
-        return $user;
-    }
 }

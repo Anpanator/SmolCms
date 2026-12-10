@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Config;
 
-use PHPUnit\Framework\TestCase;
+use SmolCms\TestUtils\SimpleTestCase;
 
-class DockerConfigurationTest extends TestCase
+class DockerConfigurationTest extends SimpleTestCase
 {
     private function compose(): string
     {
