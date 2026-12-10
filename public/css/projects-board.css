@@ -745,6 +745,10 @@
     width: 30%;
 }
 
+.project-task-decision-custom [hidden] {
+    display: none;
+}
+
 .project-task-decision-action {
     width: 6.5rem;
     text-align: right;

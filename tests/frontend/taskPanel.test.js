@@ -911,6 +911,42 @@ export async function testCustomDecisionFlowRendersExplanation() {
     }
 }
 
+export async function testCustomDecisionControlsHideUntilRevealed() {
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: [taskComment({decision: optionsDecision()})]}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const reveal = panel.element.querySelector('.project-task-decision-custom-choose');
+        const confirm = panel.element.querySelector('.project-task-decision-custom-confirm');
+        const cancel = panel.element.querySelector('.project-task-decision-custom-cancel');
+        const input = panel.element.querySelector('.project-task-decision-custom-input');
+        const display = (element) => getComputedStyle(element).display;
+
+        assertEqual(display(reveal), 'inline-block', 'only the reveal button should be visible at first');
+        assertEqual(display(confirm), 'none', 'the confirm button must not render before revealing');
+        assertEqual(display(cancel), 'none', 'the cancel button must not render before revealing');
+        assertEqual(display(input), 'none', 'the explanation input must not render before revealing');
+
+        reveal.click();
+        assertEqual(display(reveal), 'none', 'the reveal button should hide once editing starts');
+        assertTrue(display(confirm) !== 'none', 'revealing should show the confirm button');
+        assertTrue(display(cancel) !== 'none', 'revealing should show the cancel button');
+        assertTrue(display(input) !== 'none', 'revealing should show the explanation input');
+
+        cancel.click();
+        assertEqual(display(reveal), 'inline-block', 'cancelling should bring the reveal button back');
+        assertEqual(display(confirm), 'none', 'cancelling should hide the confirm button');
+        assertEqual(display(cancel), 'none', 'cancelling should hide the cancel button');
+        assertEqual(display(input), 'none', 'cancelling should hide the explanation input');
+    } finally {
+        restore();
+    }
+}
+
 export async function testDecisionConflictKeepsControlsAndShowsMessage() {
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
