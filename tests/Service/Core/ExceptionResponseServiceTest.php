@@ -13,6 +13,7 @@ use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\DuplicateImageException;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Exception\HttpException;
+use SmolCms\Exception\PayloadTooLargeException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\ExceptionResponseService;
@@ -45,6 +46,11 @@ class ExceptionResponseServiceTest extends SimpleTestCase
             ],
             'not found' => [new FileAccessException('File missing'), HttpStatus::NOT_FOUND, LogLevel::WARNING],
             'conflict' => [new DuplicateImageException('Duplicate image'), HttpStatus::CONFLICT, LogLevel::INFO],
+            'payload too large' => [
+                new PayloadTooLargeException('Body too large'),
+                HttpStatus::PAYLOAD_TOO_LARGE,
+                LogLevel::INFO,
+            ],
             'tagme blocked' => [
                 new TagmeRemovalBlockedException('Tagme removal blocked'),
                 HttpStatus::CONFLICT,

@@ -299,6 +299,11 @@ Consequences worth knowing:
 * A single file above `upload_max_filesize` arrives as `UPLOAD_ERR_INI_SIZE` and
   maps to `413`.
 
+JSON request bodies have a separate application limit:
+`JSON_REQUEST_MAX_BYTES` (64 KiB by default). Requests above it are rejected
+with an empty `413` before JSON decoding; this does not affect multipart
+uploads.
+
 === Success response
 
 A successful call returns `201 Created`, the header

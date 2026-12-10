@@ -30,6 +30,12 @@ class AppConfigTest extends SimpleTestCase
         self::assertStringContainsString('return new Response($status);', $serviceSource);
     }
 
+    public function testJsonRequestBodyLimitDefaultsTo64KiB(): void
+    {
+        self::assertTrue(defined('JSON_REQUEST_MAX_BYTES'));
+        self::assertSame(64 * 1024, JSON_REQUEST_MAX_BYTES);
+    }
+
     public function testAbuseProtectionConfigurationDefaultsAreSafe(): void
     {
         self::assertTrue(defined('ALLOWED_HOSTS'));

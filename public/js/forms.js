@@ -22,7 +22,7 @@ export function messageForStatus(status, conflictMessage = 'This login name is a
         case 409:
             return conflictMessage;
         case 413:
-            return 'The upload is too large. Each request is limited to 100 MB total, and each image is limited to 100 MB.';
+            return 'The request is too large. Uploads are limited to 100 MB total per request, and each image is limited to 100 MB.';
         case 500:
             return 'Something went wrong on the server. Please try again later.';
         default:

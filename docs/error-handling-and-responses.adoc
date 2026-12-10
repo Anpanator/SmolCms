@@ -5,26 +5,32 @@ A matched route runs the pre-controller chain and controller. Exceptions that
 implement `HttpException` carry their own `HttpStatus` and are mapped by
 `ExceptionResponseService`; other exceptions become `500`. Current mappings
 include `BadRequestException` (`400`), `UserUpdateForbiddenException` (`403`),
-`FileAccessException` (`404`), and `DuplicateImageException` /
-`TagmeRemovalBlockedException` (`409`). Unmatched paths return `404`, while a
-known path with an unsupported method returns `405` with an `Allow` header.
+`FileAccessException` (`404`), `DuplicateImageException` /
+`TagmeRemovalBlockedException` (`409`), and `PayloadTooLargeException` (`413`).
+Unmatched paths return `404`, while a known path with an unsupported method
+returns `405` with an `Allow` header.
 
-Framework error responses (`400`, `401`, `403`, `404`, `405`, `409`, `415`,
-`429`, `500`, `503`) have empty bodies. Stack traces are never written to the
-response; the log entry contains the exception class, message, and trace. Client
-errors (4xx) are logged at informational or warning level and server failures at
-error level. `APP_DEBUG` (default `false`) only controls PHP's low-level
-`display_errors` setting; it does not add debug data to responses.
+Framework error responses (`400`, `401`, `403`, `404`, `405`, `409`, `413`,
+`415`, `429`, `500`, `503`) have empty bodies. Stack traces are never written
+to the response; the log entry contains the exception class, message, and
+trace. Client errors (4xx) are logged at informational or warning level and
+server failures at error level. `APP_DEBUG` (default `false`) only controls
+PHP's low-level `display_errors` setting; it does not add debug data to
+responses.
 
 The SPA uses status codes for user-facing errors. Validation details and other
 diagnostics stay in the log. Every log line carries a per-request
 `request_id=<hex>` correlation value (or `request_id=-` for CLI work), so an
 error entry can be matched to the surrounding request log lines.
 
-For `application/json` requests, `RequestFactory` decodes `php://input` into
-POST parameters and records the media type on the `Request`. API routes reject
-a non-JSON body with `415 Unsupported Media Type`; multipart uploads and empty
-bodies are not affected. Malformed or non-array JSON yields no mapped POST
+For `application/json` requests, `RequestFactory` reads at most
+`JSON_REQUEST_MAX_BYTES` plus one byte from `php://input` (64 KiB by default)
+and decodes the result into POST parameters. A declared `Content-Length` above
+the limit is rejected with `413 Payload Too Large` before the body is read; a
+body without a usable length, such as a chunked request, is bounded during the
+read. Oversized bodies never reach JSON decoding. Multipart uploads and empty
+bodies are not affected. API routes reject a non-JSON body with
+`415 Unsupported Media Type`. Malformed or non-array JSON yields no mapped POST
 parameters, so validated handlers reject missing required fields with `400`.
 
 Common success statuses are `200` for `POST /login` and `POST /settings`, and

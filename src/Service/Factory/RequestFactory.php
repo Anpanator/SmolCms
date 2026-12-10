@@ -12,14 +12,18 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Request;
 use SmolCms\Exception\BadRequestException;
+use SmolCms\Exception\PayloadTooLargeException;
 use ValueError;
 
 class RequestFactory
 {
+    /** @var Closure(string, int): (string|false) */
     private Closure $bodyReader;
 
     /** @var list<string> */
     private array $allowedHosts;
+
+    private int $jsonRequestMaxBytes;
 
 
     /**
@@ -29,14 +33,19 @@ class RequestFactory
         private UrlFactory $urlFactory
     )
     {
-        $this->bodyReader = static fn(string $stream): string|false => file_get_contents($stream);
+        $this->bodyReader = static fn(string $stream, int $length): string|false =>
+            file_get_contents($stream, length: $length);
         $configuredHosts = defined('ALLOWED_HOSTS') ? constant('ALLOWED_HOSTS') : [];
         $this->allowedHosts = is_array($configuredHosts)
             ? array_values(array_filter($configuredHosts, 'is_string'))
             : [];
+        $this->jsonRequestMaxBytes = JSON_REQUEST_MAX_BYTES;
     }
 
-    /** Injects a body reader, primarily for request-body parsing tests. */
+    /**
+     * Injects a body reader, primarily for request-body parsing tests. The
+     * reader receives the stream name and a byte limit.
+     */
     public function setBodyReader(Closure $bodyReader): void
     {
         $this->bodyReader = $bodyReader;
@@ -66,7 +75,7 @@ class RequestFactory
         $isJsonContentType = $this->isJsonContentType($contentType);
         $rawBody = null;
         $postParams = $isJsonContentType
-            ? $this->decodeJsonBody($rawBody)
+            ? $this->decodeJsonBody($headers, $rawBody)
             : ($_POST ?: null);
         $files = $_FILES ?: null;
         $clientAddress = $_SERVER['REMOTE_ADDR'] ?? null;
@@ -208,18 +217,29 @@ class RequestFactory
     }
 
     /**
-     * Decodes the JSON request body. Unusable JSON bodies (invalid JSON,
-     * non-array results) yield null, so downstream validation produces 400.
+     * Decodes the JSON request body. The declared length rejects an oversized
+     * body before it is read; a body without a usable Content-Length (including
+     * chunked requests) is bounded during the read. Exceeding the limit throws
+     * PayloadTooLargeException (413) before JSON decoding.
      *
+     * @param array<string, mixed>|null $headers
      * @param string|null $rawBody Receives the raw body so the caller can detect
      *                             a present body even when it is malformed.
      * @return array<string, mixed>|null
      */
-    private function decodeJsonBody(?string &$rawBody): ?array
+    private function decodeJsonBody(?array $headers, ?string &$rawBody): ?array
     {
-        $requestBody = ($this->bodyReader)('php://input');
+        $declaredLength = $this->getContentLength($headers);
+        if ($declaredLength !== null && $declaredLength > $this->jsonRequestMaxBytes) {
+            throw $this->createPayloadTooLargeException();
+        }
+
+        $requestBody = ($this->bodyReader)('php://input', $this->jsonRequestMaxBytes + 1);
         if ($requestBody === false) {
             return null;
+        }
+        if (strlen($requestBody) > $this->jsonRequestMaxBytes) {
+            throw $this->createPayloadTooLargeException();
         }
         $rawBody = $requestBody;
         try {
@@ -228,6 +248,14 @@ class RequestFactory
             return null;
         }
         return is_array($decoded) ? $decoded : null;
+    }
+
+    private function createPayloadTooLargeException(): PayloadTooLargeException
+    {
+        return new PayloadTooLargeException(sprintf(
+            'JSON request body exceeds the %d byte limit.',
+            $this->jsonRequestMaxBytes,
+        ));
     }
 
     /**
@@ -239,9 +267,8 @@ class RequestFactory
      */
     private function hasRequestBody(?array $headers, ?array $postParams, ?array $files): bool
     {
-        $contentLength = $this->getHeaderValue($headers, 'Content-Length')
-            ?? (isset($_SERVER['CONTENT_LENGTH']) ? (string)$_SERVER['CONTENT_LENGTH'] : null);
-        if ($contentLength !== null && ctype_digit(trim($contentLength)) && (int)trim($contentLength) > 0) {
+        $contentLength = $this->getContentLength($headers);
+        if ($contentLength !== null && $contentLength > 0) {
             return true;
         }
 
@@ -251,6 +278,33 @@ class RequestFactory
 
         return ($postParams !== null && $postParams !== [])
             || ($files !== null && $files !== []);
+    }
+
+    /**
+     * Returns the largest valid Content-Length declared by the header or the
+     * FastCGI server variable, or null when neither is a non-negative decimal
+     * integer.
+     *
+     * @param array<string, mixed>|null $headers
+     */
+    private function getContentLength(?array $headers): ?int
+    {
+        $candidates = [
+            $this->getHeaderValue($headers, HttpHeader::CONTENT_LENGTH->value),
+            isset($_SERVER['CONTENT_LENGTH']) ? (string)$_SERVER['CONTENT_LENGTH'] : null,
+        ];
+        $contentLength = null;
+        foreach ($candidates as $candidate) {
+            if ($candidate === null) {
+                continue;
+            }
+            $candidate = trim($candidate);
+            if (!ctype_digit($candidate)) {
+                continue;
+            }
+            $contentLength = max($contentLength ?? 0, (int)$candidate);
+        }
+        return $contentLength;
     }
 
     /** @param array<string, mixed>|null $headers */

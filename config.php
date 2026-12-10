@@ -78,6 +78,11 @@ ConfigLoader::defineIfUndefined('IMAGE_SAMPLE_DIR', ROOT_DIR . '/private/img/sam
 ConfigLoader::defineIfUndefined('IMAGE_DOWNLOAD_DIR', ROOT_DIR . '/private/img/dl');
 ConfigLoader::defineIfUndefined('IMAGE_PROCESSING_LOCK_FILE', ROOT_DIR . '/private/img/processing.lock');
 
+// Maximum size of a JSON request body in bytes. JSON endpoints only carry
+// small documents; the body is rejected with 413 before it is decoded.
+// Multipart uploads use IMAGE_UPLOAD_MAX_TOTAL_BYTES and are not affected.
+ConfigLoader::defineIfUndefined('JSON_REQUEST_MAX_BYTES', 64 * 1024);
+
 // Per-request upload budget across all files. PHP's post_max_size and the web
 // server's client_max_body_size must be at least this large; see docs/image-uploads.adoc.
 ConfigLoader::defineIfUndefined('IMAGE_UPLOAD_MAX_TOTAL_BYTES', 100 * 1024 * 1024);

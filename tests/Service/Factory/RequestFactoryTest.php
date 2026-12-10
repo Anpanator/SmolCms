@@ -21,6 +21,7 @@ namespace SmolCms\Test\Service\Factory {
     use SmolCms\Data\Constant\HttpHeader;
     use SmolCms\Data\Constant\HttpMethod;
     use SmolCms\Exception\BadRequestException;
+    use SmolCms\Exception\PayloadTooLargeException;
     use SmolCms\Service\Core\Session\SessionService;
     use SmolCms\Service\Factory\RequestFactory;
     use SmolCms\Service\Factory\UrlFactory;
@@ -386,6 +387,171 @@ namespace SmolCms\Test\Service\Factory {
             $request = $this->requestFactory->buildRequestFromGlobals();
 
             self::assertNull($request->postParams);
+        }
+
+        public function testBuildRequestFromGlobals_rejectsJsonBodyDeclaredOverTheLimitWithoutReadingIt(): void
+        {
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [
+                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                    HttpHeader::CONTENT_LENGTH->value => (string)(JSON_REQUEST_MAX_BYTES + 1),
+                ],
+            );
+            $this->requestFactory->setBodyReader(
+                static function (string $stream, int $maxBytes): string {
+                    self::fail('An oversized declared JSON body must be rejected before reading.');
+                },
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $this->expectException(PayloadTooLargeException::class);
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_usesServerContentLengthForTheJsonLimit(): void
+        {
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
+            );
+            $_SERVER['CONTENT_LENGTH'] = (string)(JSON_REQUEST_MAX_BYTES + 1);
+            $this->requestFactory->setBodyReader(
+                static function (string $stream, int $maxBytes): string {
+                    self::fail('An oversized declared JSON body must be rejected before reading.');
+                },
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $this->expectException(PayloadTooLargeException::class);
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_rejectsChunkedJsonBodyThatExceedsTheLimitWhileReading(): void
+        {
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [
+                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                    'Transfer-Encoding' => 'chunked',
+                ],
+            );
+            $this->requestFactory->setBodyReader(
+                static function (string $stream, int $maxBytes): string {
+                    self::assertSame('php://input', $stream);
+                    self::assertSame(JSON_REQUEST_MAX_BYTES + 1, $maxBytes);
+                    return str_repeat('a', $maxBytes);
+                },
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $this->expectException(PayloadTooLargeException::class);
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_boundsTheReadWhenContentLengthUnderstatesTheBody(): void
+        {
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [
+                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                    HttpHeader::CONTENT_LENGTH->value => '16',
+                ],
+            );
+            $this->requestFactory->setBodyReader(
+                static fn(string $stream, int $maxBytes): string => str_repeat('a', $maxBytes),
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $this->expectException(PayloadTooLargeException::class);
+
+            $this->requestFactory->buildRequestFromGlobals();
+        }
+
+        public function testBuildRequestFromGlobals_acceptsJsonBodyAtTheLimit(): void
+        {
+            $padding = str_repeat('a', JSON_REQUEST_MAX_BYTES - strlen('{"pad":""}'));
+            $body = '{"pad":"' . $padding . '"}';
+            self::assertSame(JSON_REQUEST_MAX_BYTES, strlen($body));
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [
+                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                    HttpHeader::CONTENT_LENGTH->value => (string)strlen($body),
+                ],
+            );
+            $this->requestFactory->setBodyReader(
+                static fn(string $stream, int $maxBytes): string => $body,
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame(['pad' => $padding], $request->postParams);
+        }
+
+        public function testBuildRequestFromGlobals_acceptsJsonBodyBelowTheLimitWithoutContentLength(): void
+        {
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: [],
+                headers: [
+                    HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value,
+                    'Transfer-Encoding' => 'chunked',
+                ],
+            );
+            $this->requestFactory->setBodyReader(
+                static fn(string $stream, int $maxBytes): string => '{"name":"Ada"}',
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame(['name' => 'Ada'], $request->postParams);
+            self::assertTrue($request->bodyPresent);
+        }
+
+        public function testBuildRequestFromGlobals_doesNotApplyTheJsonLimitToMultipartUploads(): void
+        {
+            $postParams = ['caption' => 'a large multipart upload'];
+            $files = [
+                'image' => [
+                    'name' => 'large.png',
+                    'type' => 'image/png',
+                    'tmp_name' => '/tmp/large.png',
+                    'error' => UPLOAD_ERR_OK,
+                    'size' => 50 * 1024 * 1024,
+                ],
+            ];
+            $this->setRequestGlobals(
+                method: 'POST',
+                postParams: $postParams,
+                headers: [
+                    HttpHeader::CONTENT_TYPE->value => HttpContentType::MULTIPART_FORM_DATA->value . '; boundary=test',
+                    HttpHeader::CONTENT_LENGTH->value => (string)(JSON_REQUEST_MAX_BYTES * 2),
+                ],
+                files: $files,
+            );
+            $this->requestFactory->setBodyReader(
+                static function (string $stream, int $maxBytes): string {
+                    self::fail('Multipart bodies must not be read as JSON.');
+                },
+            );
+            $this->expectUrl('http://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($postParams, $request->postParams);
+            self::assertSame($files, $request->files);
+            self::assertTrue($request->bodyPresent);
         }
 
         public function testBuildRequestFromGlobals_keepsPostSuperGlobalForFormContentType(): void

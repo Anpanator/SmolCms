@@ -337,7 +337,7 @@ export async function testAllFailedUploadsKeepTheirReasonsInTheErrorList() {
         assertTrue(!errorPanel(view).hidden, 'failed uploads should reveal the error column');
         assertTrue(message.textContent.includes('Could not upload 2 of 2 images'));
         assertTrue(message.textContent.includes('duplicate.png: This image has already been uploaded.'));
-        assertTrue(message.textContent.includes('too-large.png: The upload is too large.'));
+        assertTrue(message.textContent.includes('too-large.png: The request is too large.'));
         assertTrue(!message.className.includes('--success'));
         assertEqual(view.querySelector('#upload-file-count-progress').value, 0);
     } finally {
