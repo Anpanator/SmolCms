@@ -52,8 +52,11 @@ $criteria = (new QueryCriteria())
 ----
 
 The SQLite connection enables WAL, a 5-second busy timeout, `synchronous =
-NORMAL`, and foreign-key enforcement. `session.created` and the gallery access
-paths are indexed; see the migration comments for the measured query plans.
+NORMAL`, and foreign-key enforcement. Write transactions start with `BEGIN
+IMMEDIATE`, taking the write lock before their first read so a concurrent
+commit cannot invalidate the snapshot they would later try to write.
+`session.created` and the gallery access paths are indexed; see the migration
+comments for the measured query plans.
 
 Conditions combine in insertion order, and SQL's `AND` binds tighter than
 `OR`. Wrap alternatives in `andWhereGroup()` / `orWhereGroup()` to make the

@@ -10,7 +10,10 @@ use PDO;
  * PDO connection with the SQLite settings the application relies on:
  * WAL for concurrent reads while the worker writes, a short busy timeout so a
  * collision fails instead of blocking a request for PDO's 60-second default,
- * NORMAL synchronous writes, and enforced foreign keys.
+ * NORMAL synchronous writes, and enforced foreign keys. Write transactions
+ * begin IMMEDIATE so the write lock is taken before the first read instead of
+ * upgrading a read snapshot later, which WAL rejects immediately when another
+ * connection has committed in the meantime.
  */
 final class DatabaseConnection extends PDO
 {
@@ -37,5 +40,20 @@ final class DatabaseConnection extends PDO
         $this->exec('PRAGMA journal_mode = WAL');
         $this->exec('PRAGMA synchronous = NORMAL');
         $this->exec('PRAGMA foreign_keys = ON');
+    }
+
+    /**
+     * Starts an SQLite write transaction immediately. A deferred transaction that
+     * reads first and writes later fails with "database is locked" when another
+     * connection commits in between; the busy timeout does not retry that upgrade.
+     * An already open transaction is delegated to PDO, which rejects nesting.
+     */
+    public function beginTransaction(): bool
+    {
+        if ($this->inTransaction() || $this->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+            return parent::beginTransaction();
+        }
+
+        return $this->exec('BEGIN IMMEDIATE') !== false;
     }
 }
