@@ -55,7 +55,8 @@ CREATE TABLE image
     height             INTEGER      NULL,
     format             VARCHAR(16)  NULL,
     file_size          INTEGER      NULL,
-    deleted_at         DATETIME     NULL
+    deleted_at         DATETIME     NULL,
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_image_deleted_at ON image (deleted_at);
@@ -65,6 +66,8 @@ CREATE INDEX IF NOT EXISTS idx_image_status_upload_date
     ON image (status, upload_date DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_image_user_upload_date
     ON image (user_id, upload_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_image_sample_filename ON image (sample_filename);
+CREATE INDEX IF NOT EXISTS idx_image_download_filename ON image (download_filename);
 
 CREATE TABLE tag_category
 (
@@ -79,11 +82,13 @@ CREATE TABLE tag
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        VARCHAR(100) NOT NULL UNIQUE COLLATE NOCASE,
     category_id INTEGER NOT NULL,
-    usage_count INTEGER NOT NULL DEFAULT 0
+    usage_count INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (category_id) REFERENCES tag_category (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_tag_name ON tag (name);
 CREATE INDEX IF NOT EXISTS idx_tag_usage ON tag (usage_count DESC, name);
+CREATE INDEX IF NOT EXISTS idx_tag_category ON tag (category_id);
 
 CREATE TABLE image_tag
 (

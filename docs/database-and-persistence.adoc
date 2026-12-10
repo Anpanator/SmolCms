@@ -49,8 +49,40 @@ counts; suggestion and approval records are handled by the tag-suggestion
 services.
 
 SQLite is the only supported runtime database. The checked-in migrations use
-SQLite-specific SQL, and `private/init/init_sqlite.sql` is the flattened current
-schema that `--init-db` loads.
+SQLite-specific SQL, and `private/init/init_sqlite.sql` is the authoritative
+flattened current schema that `--init-db` loads. It is also the only source for
+the bootstrap `user`, `session`, and `migration` tables: no migration creates
+them, so an empty database must be initialized with `--init-db`. Migrations are
+forward upgrades for existing databases; `--init-db` records every shipped
+migration in the new database's ledger, so none need to replay. New migrations
+are not added to `private/init/migration_baseline.txt`; that manifest only
+repairs ledgers from legacy flat-schema databases.
+
+`private/init/schema_baseline.sql` is a frozen historical schema used only by
+`SchemaMigrationTest`. The test replays every migration over that baseline and
+compares the result with a fresh `init_sqlite.sql` database table by table:
+columns, indexes (including partial indexes), foreign keys, and the normalized
+table definition. Because the baseline is checked in and does not track
+`init_sqlite.sql`, adding a table or index only to the flat schema also fails.
+The test also mutates the new migration to remove its tag rebuild and asserts
+that the resulting schema drift is detected.
+
+`image.user_id` references `user.id` and `tag.category_id` references
+`tag_category.id`, both with `ON DELETE CASCADE` because those columns are
+`NOT NULL`. Deleting a user therefore removes their image rows; the application
+still owns deletion of the corresponding files. Deleting a tag category removes
+its tags and, through the existing child foreign keys, their `image_tag`,
+`user_tag_usage`, and `tag_approval` rows. The API does not currently delete
+categories. `image.sample_filename` and `image.download_filename` have their
+own indexes for the per-request image file lookups, and `tag.category_id` is
+indexed for the category-delete cascade.
+
+The migration refuses to rebuild either table when existing `image` or `tag`
+rows reference missing parents: the named `no_orphaned_image_or_tag_rows`
+preflight check aborts the transaction, so the migration runner rolls the whole
+file back. The rebuild copies the `sqlite_sequence` high-water marks for
+`image` and `tag` out before dropping the tables and restores them afterwards,
+so deleted highest ids are not reused.
 
 Every entity service receives the same configured `PDO` instance. That
 single-connection invariant is what makes `EntityService::withinTransaction()`

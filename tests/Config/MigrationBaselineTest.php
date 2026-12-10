@@ -130,10 +130,15 @@ class MigrationBaselineTest extends FunctionalTestCase
     public function testLegacyLedgerRepairBackfillsBaselineWithoutReplayingMigrationSeven(): void
     {
         $this->initializeDatabase();
+        $this->pdo->exec(
+            "INSERT INTO user (login_name, password, display_name, state, register_date, access_level) "
+            . "VALUES ('legacy-migration-user', 'hash', 'Legacy Migration User', 'active', '2026-01-01 00:00:00', 10)"
+        );
+        $userId = (int)$this->pdo->lastInsertId();
         $deletedAt = '2026-11-01 12:34:56';
         $this->pdo->exec(
             "INSERT INTO image (user_id, upload_date, status, checksum, original_extension, deleted_at) "
-            . "VALUES (1, '2026-10-01 00:00:00', 'accepted', '" . str_repeat('a', 64) . "', 'png', '$deletedAt')"
+            . "VALUES ($userId, '2026-10-01 00:00:00', 'accepted', '" . str_repeat('a', 64) . "', 'png', '$deletedAt')"
         );
         $this->simulateLegacyLedger();
 
@@ -250,8 +255,26 @@ class MigrationBaselineTest extends FunctionalTestCase
             ob_end_clean();
 
             self::assertSame(1, (int)$pdo->query('SELECT COUNT(*) FROM image_tag')->fetchColumn());
-            $foreignKeys = $pdo->query('PRAGMA foreign_key_list("image_tag")')->fetchAll(\PDO::FETCH_ASSOC);
-            self::assertNotEmpty($foreignKeys);
+            $image = $pdo->query('SELECT id, user_id FROM image')->fetch(\PDO::FETCH_ASSOC);
+            self::assertIsArray($image);
+            self::assertSame($imageId, (int)$image['id']);
+            self::assertSame($userId, (int)$image['user_id']);
+            $tag = $pdo->query(
+                "SELECT id, name FROM tag WHERE name = 'migration-tag'"
+            )->fetch(\PDO::FETCH_ASSOC);
+            self::assertIsArray($tag);
+            self::assertSame($tagId, (int)$tag['id']);
+            self::assertSame('migration-tag', $tag['name']);
+            $indexes = $pdo->query(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'"
+            )->fetchAll(\PDO::FETCH_COLUMN);
+            self::assertContains('idx_image_sample_filename', $indexes);
+            self::assertContains('idx_image_download_filename', $indexes);
+            self::assertContains('idx_tag_category', $indexes);
+            foreach (['image', 'tag', 'image_tag'] as $table) {
+                $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(\PDO::FETCH_ASSOC);
+                self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
+            }
             self::assertSame(
                 count($this->migrationFiles()),
                 (int)$pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn(),
