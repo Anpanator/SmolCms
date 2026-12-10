@@ -53,7 +53,8 @@ browser sends its session cookie automatically, so use `credentials: 'omit'`
 identity.
 
 A request that authenticates by API key and presents no session cookie does not
-start or resume a PHP session and receives no session cookie;
+start or resume a PHP session, write session data, or receive a session cookie;
+the identity lives only in the request-scoped `RequestIdentityService`.
 `SessionService::resumeSession()` starts a session only when a `session` cookie
 is already present. If a stale or invalid `session` cookie is presented, startup
 discards it before authorization and still does not start a session.

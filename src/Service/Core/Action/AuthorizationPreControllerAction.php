@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Service\Core\Action;
 
 use InvalidArgumentException;
-use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\DTO\SessionUserData;
@@ -14,9 +13,9 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Authentication\SessionAuthenticationService;
 use SmolCms\Service\Core\Authorization\ResourcePolicy;
-use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\ServiceBuilder;
@@ -34,7 +33,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         private ApiKeyAuthenticationService $apiKeyAuthenticationService,
         private SessionService $sessionService,
         private UserService $userService,
-        private ContextService $contextService,
+        private RequestIdentityService $requestIdentityService,
         private CorsService $corsService,
         ?HandlerMetadata $handlerMetadata = null,
         private ?ServiceBuilder $serviceBuilder = null,
@@ -52,7 +51,9 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
 
     public function process(Request $request, object $controller, string $handler, array &$handlerArguments): ?Response
     {
-        $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, false);
+        // Every simulated or real request starts without an identity. The
+        // request identity is request-scoped context, never session data.
+        $this->requestIdentityService->clear();
 
         $authenticated = $this->handlerMetadata->getAuthenticated($controller, $handler);
 
@@ -82,6 +83,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
                     $currentAccessLevel,
                 );
                 $this->sessionService->setUserData($sessionUserData);
+                $this->requestIdentityService->setSessionUser($sessionUserData);
             }
         }
 
@@ -118,18 +120,17 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         if ($authenticatedViaApi) {
             $sessionUser = $this->userService->findOneById($userData->id);
             if ($sessionUser === null || $sessionUser->getState() !== self::ACTIVE_USER_STATE) {
+                // An orphaned or disabled key owner gets 403 without touching
+                // the browser session (there may not even be one).
                 return new Response(HttpStatus::FORBIDDEN);
             }
-            $sessionUserData = new SessionUserData(
+            $userData = new SessionUserData(
                 $userData->id,
                 $sessionUser->getDisplayName(),
                 $sessionUser->getAccessLevel(),
             );
-            $this->sessionService->setUserData($sessionUserData);
-            $userData = $sessionUserData;
+            $this->requestIdentityService->setApiUser($userData);
         }
-
-        $this->contextService->setContext(ContextKey::AUTHENTICATED_VIA_API, $authenticatedViaApi);
 
         if (!$sessionUser instanceof UserEntity) {
             return new Response(HttpStatus::UNAUTHORIZED);

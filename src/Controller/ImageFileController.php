@@ -10,7 +10,7 @@ use SmolCms\Data\Request\ImageFileRequest;
 use SmolCms\Data\Response\Response;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageAccessPolicy;
@@ -38,7 +38,7 @@ readonly class ImageFileController
     public function __construct(
         private ImageEntityService      $imageEntityService,
         private ImageAccessPolicy       $imageAccessPolicy,
-        private SessionService          $sessionService,
+        private RequestIdentityService  $requestIdentityService,
         private FileSystemAccessService $fileSystemAccessService,
     )
     {
@@ -81,7 +81,7 @@ readonly class ImageFileController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        $userData = $this->sessionService->getUserData();
+        $userData = $this->requestIdentityService->getUserData();
         $accessLevel = $userData?->accessLevel ?? AccessLevel::NOVICE;
         $allowed = $asAttachment
             ? $this->imageAccessPolicy->canDownload($entity, $accessLevel, $userData?->id)

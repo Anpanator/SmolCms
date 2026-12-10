@@ -12,6 +12,7 @@ use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Authentication\SessionAuthenticationService;
 use SmolCms\Service\Core\Attribute\AuthorizedResource;
 use SmolCms\Service\Core\Authorization\ResourcePolicy;
@@ -22,7 +23,6 @@ use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
-use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class ResourceAuthorizationPreControllerActionTest extends SimpleTestCase
@@ -41,8 +41,8 @@ class ResourceAuthorizationPreControllerActionTest extends SimpleTestCase
     #[Mock(UserService::class)]
     private UserService|MockObject $userService;
 
-    #[Stub(ContextService::class)]
-    private ContextService|MockObject $contextService;
+    private ContextService $contextService;
+    private RequestIdentityService $requestIdentityService;
 
     #[Mock(ServiceBuilder::class)]
     private ServiceBuilder|MockObject $serviceBuilder;
@@ -53,12 +53,14 @@ class ResourceAuthorizationPreControllerActionTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->contextService = new ContextService();
+        $this->requestIdentityService = new RequestIdentityService($this->contextService);
         $this->action = new AuthorizationPreControllerAction(
             $this->sessionAuthenticationService,
             $this->apiKeyAuthenticationService,
             $this->sessionService,
             $this->userService,
-            $this->contextService,
+            $this->requestIdentityService,
             new CorsService(),
             new HandlerMetadata(),
             $this->serviceBuilder,

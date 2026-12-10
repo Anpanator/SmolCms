@@ -12,7 +12,7 @@ use SmolCms\Data\Request\TagSuggestionCreateRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Tag\TagName;
 use SmolCms\Service\Tag\TagSuggestionService;
@@ -20,9 +20,9 @@ use SmolCms\Service\Tag\TagSuggestionService;
 readonly class TagSuggestionController
 {
     public function __construct(
-        private TagSuggestionService $tagSuggestionService,
-        private ImageAccessPolicy $imageAccessPolicy,
-        private SessionService $sessionService,
+        private TagSuggestionService    $tagSuggestionService,
+        private ImageAccessPolicy       $imageAccessPolicy,
+        private RequestIdentityService  $requestIdentityService,
     )
     {
     }
@@ -32,7 +32,7 @@ readonly class TagSuggestionController
     {
         $imageId = $request->imageId;
         $tagNames = TagName::split($request->tags);
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }

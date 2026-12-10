@@ -8,6 +8,7 @@ use DateTime;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
@@ -16,6 +17,7 @@ use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Authentication\SessionAuthenticationService;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
@@ -43,21 +45,23 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
     #[Mock(UserService::class)]
     private UserService|MockObject $userService;
 
-    #[Stub(ContextService::class)]
-    private ContextService|MockObject $contextService;
-
     #[Stub(Request::class)]
     private Request|MockObject $request;
+
+    private ContextService $contextService;
+    private RequestIdentityService $requestIdentityService;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->contextService = new ContextService();
+        $this->requestIdentityService = new RequestIdentityService($this->contextService);
         $this->action = new AuthorizationPreControllerAction(
             $this->sessionAuthenticationService,
             $this->apiKeyAuthenticationService,
             $this->sessionService,
             $this->userService,
-            $this->contextService,
+            $this->requestIdentityService,
             new CorsService(),
         );
     }
@@ -92,6 +96,8 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         $result = $this->action->process($request, $controller, 'handle', $handlerArguments);
 
         self::assertNull($result);
+        self::assertNull($this->requestIdentityService->getUserData());
+        self::assertFalse($this->requestIdentityService->isAuthenticatedViaApi());
     }
 
     public function testProcessRefreshesSessionSnapshotForUnprotectedHandler(): void
@@ -130,6 +136,10 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         $result = $this->action->process($request, $controller, 'handle', $handlerArguments);
 
         self::assertNull($result);
+        self::assertSame(1, $this->requestIdentityService->getUserId());
+        self::assertSame('Fresh name', $this->requestIdentityService->getUserData()?->displayName);
+        self::assertSame(AccessLevel::FELLOW, $this->requestIdentityService->getAccessLevel());
+        self::assertFalse($this->requestIdentityService->isAuthenticatedViaApi());
     }
 
     public function testProcessDestroysSessionAndAllowsUnprotectedHandlerForNonActiveUser(): void
@@ -323,7 +333,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         self::assertNull($result);
     }
 
-    public function testProcessAcceptsApiKeyAndRefreshesSessionData(): void
+    public function testProcessAcceptsApiKeyAsRequestIdentityWithoutWritingSessionData(): void
     {
         $controller = new AuthorizationPreControllerActionTest_WithAuthController();
         $request = $this->request;
@@ -345,30 +355,22 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn($this->createUser(AccessLevel::FELLOW, 'Fresh name'))
             ->seal();
-        $this->sessionService
-            ->expects(self::once())
-            ->method('setUserData')
-            ->with(self::callback(static fn(SessionUserData $data): bool => (
-                $data->id === 1
-                && $data->displayName === 'Fresh name'
-                && $data->accessLevel === AccessLevel::FELLOW
-            )));
-        $this->sessionService
-            ->expects(self::never())
-            ->method('destroySession');
-        $this->sessionService
-            ->expects(self::never())
-            ->method('startSession');
-        $this->sessionService
-            ->expects(self::never())
-            ->method('resumeSession');
-        $this->sessionService
-            ->expects(self::never())
-            ->method('regenerateId');
+        $this->sessionService->expects(self::never())->method('setUserData');
+        $this->sessionService->expects(self::never())->method('destroySession');
+        $this->sessionService->expects(self::never())->method('startSession');
+        $this->sessionService->expects(self::never())->method('resumeSession');
+        $this->sessionService->expects(self::never())->method('regenerateId');
 
         $result = $this->action->process($request, $controller, 'apiRestrictedFellow', $handlerArguments);
 
         self::assertNull($result);
+        $identity = $this->requestIdentityService->getUserData();
+        self::assertNotNull($identity);
+        self::assertSame(1, $identity->id);
+        self::assertSame('Fresh name', $identity->displayName);
+        self::assertSame(AccessLevel::FELLOW, $identity->accessLevel);
+        self::assertTrue($this->requestIdentityService->isAuthenticatedViaApi());
+        self::assertTrue($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API));
     }
 
     public function testProcessAcceptsApiKeyWithoutRegeneratingSessionIdWhenLevelChanges(): void
@@ -393,11 +395,54 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->willReturn($this->createUser(AccessLevel::FELLOW, 'Fresh name'))
             ->seal();
         $this->sessionService->expects(self::never())->method('regenerateId');
-        $this->sessionService->expects(self::once())->method('setUserData');
+        $this->sessionService->expects(self::never())->method('setUserData');
 
         $result = $this->action->process($request, $controller, 'apiRestrictedFellow', $handlerArguments);
 
         self::assertNull($result);
+        self::assertSame(AccessLevel::FELLOW, $this->requestIdentityService->getAccessLevel());
+        self::assertTrue($this->requestIdentityService->isAuthenticatedViaApi());
+    }
+
+    public function testProcessClearsThePreviousApiKeyIdentityBeforeTheNextRequest(): void
+    {
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::exactly(2))
+            ->method('resolve')
+            ->willReturn(null);
+        $this->apiKeyAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'API user', AccessLevel::FELLOW));
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn($this->createUser(AccessLevel::FELLOW, 'API user'));
+        $this->sessionService->expects(self::never())->method('setUserData');
+
+        $apiResult = $this->action->process(
+            $request,
+            new AuthorizationPreControllerActionTest_WithAuthController(),
+            'apiRestrictedFellow',
+            $handlerArguments,
+        );
+        self::assertNull($apiResult);
+        self::assertSame(1, $this->requestIdentityService->getUserId());
+
+        $anonymousResult = $this->action->process(
+            $request,
+            new AuthorizationPreControllerActionTest_NoAuthController(),
+            'handle',
+            $handlerArguments,
+        );
+
+        self::assertNull($anonymousResult);
+        self::assertNull($this->requestIdentityService->getUserData());
+        self::assertFalse($this->requestIdentityService->isAuthenticatedViaApi());
+        self::assertFalse($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API));
     }
 
     public function testProcessRejectsApiKeyOfNonActiveOwner(): void
@@ -427,6 +472,8 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
 
         self::assertNotNull($result);
         self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
+        self::assertNull($this->requestIdentityService->getUserData());
+        self::assertFalse($this->requestIdentityService->isAuthenticatedViaApi());
     }
 
     public function testProcessForbidsApiKeyUserBelowRequiredAccessLevel(): void
@@ -449,20 +496,15 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn($this->createUser(AccessLevel::FELLOW))
             ->seal();
-        $this->sessionService
-            ->expects(self::once())
-            ->method('setUserData');
-        $this->sessionService
-            ->expects(self::never())
-            ->method('destroySession');
-        $this->sessionService
-            ->expects(self::never())
-            ->method('regenerateId');
+        $this->sessionService->expects(self::never())->method('setUserData');
+        $this->sessionService->expects(self::never())->method('destroySession');
+        $this->sessionService->expects(self::never())->method('regenerateId');
 
         $result = $this->action->process($request, $controller, 'apiRestrictedWizard', $handlerArguments);
 
         self::assertNotNull($result);
         self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
+        self::assertSame(AccessLevel::FELLOW, $this->requestIdentityService->getAccessLevel());
     }
 
     public function testProcessUsesSessionUserAndCurrentDatabaseAccessLevel(): void

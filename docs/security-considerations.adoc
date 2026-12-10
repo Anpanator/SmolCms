@@ -16,8 +16,9 @@ these limitations before deploying it:
   through `POST /api/users/update`, and the change is written to the audit log.
 * Object-level checks can be declared with
   `#[AuthorizedResource(resourceIdParam: 'id', policy: ...)]`. The policy is
-  resolved from the container and receives the refreshed session user or `null`
-  for anonymous callers. Image detail and neighbor navigation use this hook;
+  resolved from the container and receives the refreshed request user (session
+  or API key) or `null` for anonymous callers. Image detail and neighbor
+  navigation use this hook;
   accepted images stay public, while pending-review images follow the image
   access policy.
 * Users at `WIZARD` level or higher can generate an API key from their profile
@@ -29,7 +30,9 @@ these limitations before deploying it:
   are replaced or deleted.
   `#[Authenticated(..., apiEnabled: true)]` opts a handler into
   `Authorization: Bearer <key>` authentication; it is off by default, and the
-  upload plus project/task endpoints currently opt in. API-key-authenticated
+  upload plus project/task endpoints currently opt in. API-key identities are
+  request-scoped (<<_session_handling>>): they do not create or resume a
+  session, write session data, or emit a session cookie. API-key-authenticated
   uploads use the usual access check and add `via=api` to the
   `IMAGE_UPLOADED` audit context.
 * State-changing requests are protected in layers. The pre-controller check

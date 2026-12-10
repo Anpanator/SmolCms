@@ -9,14 +9,16 @@ use SmolCms\Data\Request\UserSettingsUpdateRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\UserService;
 
 readonly class UserProfileController
 {
     public function __construct(
-        private SessionService $sessionService,
-        private UserService    $userService,
+        private SessionService          $sessionService,
+        private RequestIdentityService  $requestIdentityService,
+        private UserService             $userService,
     )
     {
     }
@@ -24,12 +26,14 @@ readonly class UserProfileController
     #[Authenticated(AccessLevel::NOVICE)]
     public function postAction(UserSettingsUpdateRequest $request): Response
     {
-        $userData = $this->sessionService->getUserData();
+        $userData = $this->requestIdentityService->getUserData();
         $user = $this->userService->findOneById($userData->id);
         $user->setDisplayName($request->displayName);
         $this->userService->saveOrUpdate($user);
         $updatedUserData = new SessionUserData($user->getId(), $user->getDisplayName(), $user->getAccessLevel());
-        $this->sessionService->setUserData($updatedUserData);
+        if (!$this->requestIdentityService->isAuthenticatedViaApi()) {
+            $this->sessionService->setUserData($updatedUserData);
+        }
 
         return new JsonResponse(
             [

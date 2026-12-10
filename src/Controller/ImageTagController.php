@@ -12,7 +12,7 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Tag\TagName;
 use SmolCms\Service\Tag\TagService;
@@ -21,10 +21,10 @@ use SmolCms\Service\Tag\UserTagUsageService;
 readonly class ImageTagController
 {
     public function __construct(
-        private TagService $tagService,
-        private ImageAccessPolicy $imageAccessPolicy,
-        private SessionService $sessionService,
-        private UserTagUsageService $userTagUsageService,
+        private TagService                $tagService,
+        private ImageAccessPolicy         $imageAccessPolicy,
+        private RequestIdentityService    $requestIdentityService,
+        private UserTagUsageService       $userTagUsageService,
     )
     {
     }
@@ -34,7 +34,7 @@ readonly class ImageTagController
     {
         $imageId = $request->imageId;
         $tagNames = TagName::split($request->tags);
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -62,7 +62,7 @@ readonly class ImageTagController
     {
         $imageId = $request->imageId;
         $tagName = $request->tag;
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }

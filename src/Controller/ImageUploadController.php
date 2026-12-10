@@ -12,7 +12,7 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
@@ -24,7 +24,7 @@ readonly class ImageUploadController
         private ImageUploadValidator     $imageUploadValidator,
         private ImageTypeDetectionFacade $imageTypeDetectionFacade,
         private ImageUploadService       $imageUploadService,
-        private SessionService           $sessionService,
+        private RequestIdentityService   $requestIdentityService,
         private RateLimitService         $rateLimitService,
     )
     {
@@ -43,7 +43,7 @@ readonly class ImageUploadController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function postAction(ImageUploadRequest $request): Response
     {
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }

@@ -15,16 +15,16 @@ use SmolCms\Data\Request\TagSuggestionSearchRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 
 readonly class TagApiController
 {
     public function __construct(
-        private TagService $tagService,
-        private SessionService  $sessionService,
-        private UserTagUsageService $userTagUsageService,
+        private TagService                $tagService,
+        private RequestIdentityService    $requestIdentityService,
+        private UserTagUsageService       $userTagUsageService,
     )
     {
     }
@@ -45,7 +45,7 @@ readonly class TagApiController
     #[Authenticated(AccessLevel::NOVICE)]
     public function getQuickTagsAction(EmptyRequest $request): Response
     {
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -88,7 +88,7 @@ readonly class TagApiController
         if ($this->tagService->getUsageCount($tagName) === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        if (!$this->tagService->deleteTag($tagName, $this->sessionService->getUserData()?->id)) {
+        if (!$this->tagService->deleteTag($tagName, $this->requestIdentityService->getUserId())) {
             return new Response(HttpStatus::CONFLICT);
         }
 

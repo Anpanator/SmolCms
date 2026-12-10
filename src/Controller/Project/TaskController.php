@@ -20,16 +20,16 @@ use SmolCms\Data\Request\Project\TaskUpdateRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Service\Project\TaskService;
 
 readonly class TaskController
 {
     public function __construct(
-        private TaskService        $taskService,
-        private TaskCommentService $taskCommentService,
-        private SessionService     $sessionService,
+        private TaskService             $taskService,
+        private TaskCommentService      $taskCommentService,
+        private RequestIdentityService  $requestIdentityService,
     )
     {
     }
@@ -37,7 +37,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function createAction(TaskCreateRequest $request): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -59,7 +59,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function searchAction(TaskSearchRequest $request): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -83,7 +83,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getAction(EmptyRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -101,7 +101,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function updateAction(TaskUpdateRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -126,7 +126,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function deleteAction(EmptyRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -141,7 +141,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function addProjectAction(TaskProjectRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -160,7 +160,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function removeProjectAction(TaskProjectRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -179,7 +179,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function addDependencyAction(TaskDependencyRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -198,7 +198,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function removeDependencyAction(TaskDependencyRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -217,7 +217,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function updateStateAction(TaskStateRequest $request, string $projectId, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -241,7 +241,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getCommentsAction(EmptyRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -259,7 +259,7 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function createCommentAction(TaskCommentRequest $request, string $taskId): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -286,7 +286,7 @@ readonly class TaskController
         string                            $commentId,
     ): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -315,7 +315,7 @@ readonly class TaskController
         string                   $commentId,
     ): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -343,7 +343,7 @@ readonly class TaskController
         string       $commentId,
     ): Response
     {
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }

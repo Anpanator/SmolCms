@@ -10,14 +10,14 @@ use SmolCms\Data\Request\IdRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageReviewService;
 
 readonly class ImageReviewController
 {
     public function __construct(
-        private ImageReviewService $imageReviewService,
-        private SessionService     $sessionService,
+        private ImageReviewService      $imageReviewService,
+        private RequestIdentityService  $requestIdentityService,
     )
     {
     }
@@ -47,7 +47,7 @@ readonly class ImageReviewController
     {
         return ActionResultResponse::fromResult($this->imageReviewService->queueForDeletion(
             (int)$request->id,
-            $this->sessionService->getUserData()?->id,
+            $this->requestIdentityService->getUserId(),
         ));
     }
 }

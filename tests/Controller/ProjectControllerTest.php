@@ -5,6 +5,7 @@ namespace SmolCms\Test\Controller;
 
 use DateTime;
 use LogicException;
+use ReflectionProperty;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
@@ -15,9 +16,11 @@ use SmolCms\Data\Persistence\TaskEntity;
 use SmolCms\Data\Persistence\TaskFieldValueEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\ProjectTaskEntityService;
+use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
 use SmolCms\Service\DB\UserService;
@@ -34,6 +37,12 @@ class ProjectControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
+
+    #[Autowire]
+    private SessionEntityService $sessionEntityService;
+
+    #[Autowire]
+    private RequestIdentityService $requestIdentityService;
 
     #[Autowire]
     private TaskEntityService $taskEntityService;
@@ -726,28 +735,54 @@ class ProjectControllerTest extends FunctionalTestCase
         $this->sessionService->destroySession();
         self::assertNull($this->sessionService->getUserData());
 
-        $listResponse = $this->simulateApiRequest(
-            HttpMethod::GET,
-            '/api/projects',
-            null,
-            null,
-            [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey],
+        $sentinelSessionId = 'sentinel-' . bin2hex(random_bytes(8));
+        $sentinelCreated = new DateTime('2026-01-02 03:04:05');
+        $this->sessionEntityService->upsert($sentinelSessionId, 'sentinel-data', $sentinelCreated);
+        $sessionBefore = $_SESSION;
+        $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey];
+        $cookieEmitterProperty = new ReflectionProperty(SessionService::class, 'cookieEmitter');
+        $previousCookieEmitter = $cookieEmitterProperty->getValue($this->sessionService);
+        $emittedCookies = [];
+        $this->sessionService->setCookieEmitter(
+            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
+                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
+            },
         );
+        try {
+            $listResponse = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects',
+                null,
+                null,
+                $headers,
+            );
+            $createResponse = $this->simulateApiRequest(
+                HttpMethod::POST,
+                '/api/projects',
+                ['name' => 'API Key Project', 'slug' => 'api-key-project', 'taskShort' => 'AK'],
+                null,
+                $headers,
+            );
+        } finally {
+            $cookieEmitterProperty->setValue($this->sessionService, $previousCookieEmitter);
+        }
         self::assertSame(HttpStatus::OK, $listResponse->getStatus());
-
-        $createResponse = $this->simulateApiRequest(
-            HttpMethod::POST,
-            '/api/projects',
-            ['name' => 'API Key Project', 'slug' => 'api-key-project', 'taskShort' => 'AK'],
-            null,
-            [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey],
-        );
         self::assertSame(HttpStatus::CREATED, $createResponse->getStatus());
         self::assertTrue($this->decode($createResponse)['isOwner']);
+        self::assertSame([], $emittedCookies, 'API key authentication must not emit a session cookie.');
+        self::assertSame(PHP_SESSION_NONE, session_status());
+        self::assertSame($sessionBefore, $_SESSION, 'API key authentication must not write session data.');
+        self::assertSame($userId, $this->requestIdentityService->getUserId());
+        self::assertTrue($this->requestIdentityService->isAuthenticatedViaApi());
+        $sentinelSession = $this->sessionEntityService->findOneBySessionId($sentinelSessionId);
+        self::assertNotNull($sentinelSession);
+        self::assertSame('sentinel-data', $sentinelSession->getData());
+        self::assertSame(
+            $sentinelCreated->format('Y-m-d H:i:s'),
+            $sentinelSession->getCreated()?->format('Y-m-d H:i:s'),
+            'API key authentication must not update a session row.',
+        );
 
-        // API-key requests populate the in-process session store; clear it so the
-        // malformed key is actually evaluated instead of reusing the previous identity.
-        $this->sessionService->destroySession();
         $invalidKey = $this->simulateApiRequest(
             HttpMethod::GET,
             '/api/projects',

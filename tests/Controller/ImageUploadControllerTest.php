@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Controller;
 
+use DateTime;
 use PDO;
 use ReflectionProperty;
 use SmolCms\Data\Business\Service;
@@ -23,6 +24,7 @@ use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\RateLimitService;
+use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -64,6 +66,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private RateLimitService $rateLimitService;
+
+    #[Autowire]
+    private SessionEntityService $sessionEntityService;
 
     #[Autowire]
     private PDO $pdo;
@@ -184,6 +189,10 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::assertSame(PHP_SESSION_NONE, session_status());
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
         self::assertNull($this->sessionService->getUserData());
+        $sentinelSessionId = 'sentinel-' . bin2hex(random_bytes(8));
+        $sentinelCreated = new DateTime('2026-01-02 03:04:05');
+        $this->sessionEntityService->upsert($sentinelSessionId, 'sentinel-data', $sentinelCreated);
+        $sessionBefore = $_SESSION;
         $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
 
         $request = new Request(
@@ -227,6 +236,15 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::CREATED, $response->getStatus());
         self::assertSame(PHP_SESSION_NONE, session_status(), 'API key authentication must not start a PHP session.');
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertSame($sessionBefore, $_SESSION, 'API key authentication must not write session data.');
+        $sentinelSession = $this->sessionEntityService->findOneBySessionId($sentinelSessionId);
+        self::assertNotNull($sentinelSession);
+        self::assertSame('sentinel-data', $sentinelSession->getData());
+        self::assertSame(
+            $sentinelCreated->format('Y-m-d H:i:s'),
+            $sentinelSession->getCreated()?->format('Y-m-d H:i:s'),
+            'API key authentication must not update a session row.',
+        );
         $responseHeaders = $response->getHeaders();
         self::assertSame(HttpContentType::JSON->value, $responseHeaders[HttpHeader::CONTENT_TYPE->value]);
         self::assertFalse(self::hasHeader($responseHeaders, 'Set-Cookie'));

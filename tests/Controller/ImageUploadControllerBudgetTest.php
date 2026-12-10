@@ -15,7 +15,8 @@ use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
@@ -35,9 +36,6 @@ class ImageUploadControllerBudgetTest extends SimpleTestCase
     #[Mock(ImageUploadService::class)]
     private ImageUploadService|MockObject $imageUploadService;
 
-    #[StubAttribute(SessionService::class)]
-    private SessionService|Stub $sessionService;
-
     #[StubAttribute(RateLimitService::class)]
     private RateLimitService|Stub $rateLimitService;
 
@@ -46,14 +44,14 @@ class ImageUploadControllerBudgetTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->sessionService->method('getUserData')
-            ->willReturn(new SessionUserData(1, 'Upload Test User'));
+        $requestIdentityService = new RequestIdentityService(new ContextService());
+        $requestIdentityService->setSessionUser(new SessionUserData(1, 'Upload Test User'));
         $this->rateLimitService->method('consume')->willReturn(null);
         $this->controller = new ImageUploadController(
             $this->imageUploadValidator,
             $this->imageTypeDetectionFacade,
             $this->imageUploadService,
-            $this->sessionService,
+            $requestIdentityService,
             $this->rateLimitService,
         );
     }

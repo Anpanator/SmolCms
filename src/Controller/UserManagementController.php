@@ -12,7 +12,7 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\User\UserManagementPolicy;
 
@@ -21,9 +21,9 @@ readonly class UserManagementController
     private UserManagementPolicy $userManagementPolicy;
 
     public function __construct(
-        private UserService         $userService,
-        private SessionService      $sessionService,
-        ?UserManagementPolicy       $userManagementPolicy = null,
+        private UserService             $userService,
+        private RequestIdentityService  $requestIdentityService,
+        ?UserManagementPolicy           $userManagementPolicy = null,
     )
     {
         $this->userManagementPolicy = $userManagementPolicy ?? new UserManagementPolicy();
@@ -59,7 +59,7 @@ readonly class UserManagementController
         if ($target === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        $actor = $this->sessionService->getUserData();
+        $actor = $this->requestIdentityService->getUserData();
         if ($actor === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }

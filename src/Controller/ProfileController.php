@@ -13,7 +13,7 @@ use SmolCms\Data\Request\IdRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
@@ -26,13 +26,13 @@ readonly class ProfileController
     private const int RECENT_UPLOADS_LIMIT = 15;
 
     public function __construct(
-        private SessionService $sessionService,
-        private TagApprovalService $tagApprovalService,
-        private ImageQueryService $imageQueryService,
-        private UserService $userService,
-        private AuditLogQueryService $auditLogQueryService,
-        private ApiKeyService $apiKeyService,
-        private RateLimitService $rateLimitService,
+        private RequestIdentityService $requestIdentityService,
+        private TagApprovalService     $tagApprovalService,
+        private ImageQueryService      $imageQueryService,
+        private UserService            $userService,
+        private AuditLogQueryService   $auditLogQueryService,
+        private ApiKeyService          $apiKeyService,
+        private RateLimitService       $rateLimitService,
     )
     {
     }
@@ -40,7 +40,7 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::NOVICE)]
     public function getAction(EmptyRequest $request): Response
     {
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -54,7 +54,7 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::WIZARD)]
     public function generateApiKeyAction(EmptyRequest $request): Response
     {
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -78,7 +78,7 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::WIZARD)]
     public function deleteApiKeyAction(EmptyRequest $request): Response
     {
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
@@ -87,7 +87,7 @@ readonly class ProfileController
 
     public function getUserAction(IdRequest $request): Response
     {
-        $sessionUser = $this->sessionService->getUserData();
+        $sessionUser = $this->requestIdentityService->getUserData();
         $viewer = $sessionUser === null ? null : $this->userService->findOneById($sessionUser->id);
 
         $userId = (int)$request->id;

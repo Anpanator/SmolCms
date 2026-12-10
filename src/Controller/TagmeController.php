@@ -10,7 +10,7 @@ use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImageQueryService;
@@ -18,10 +18,10 @@ use SmolCms\Service\Image\ImageQueryService;
 readonly class TagmeController
 {
     public function __construct(
-        private ImageEntityService $imageEntityService,
-        private ImageQueryService $imageQueryService,
-        private ImageAccessPolicy $imageAccessPolicy,
-        private SessionService $sessionService,
+        private ImageEntityService      $imageEntityService,
+        private ImageQueryService       $imageQueryService,
+        private ImageAccessPolicy       $imageAccessPolicy,
+        private RequestIdentityService  $requestIdentityService,
     )
     {
     }
@@ -34,7 +34,7 @@ readonly class TagmeController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         if ($user === null
             || !$this->imageAccessPolicy->canViewSampleForTagme($image, $user->accessLevel, $user->id)) {
             return new Response(HttpStatus::NOT_FOUND);

@@ -22,7 +22,7 @@ use SmolCms\Data\Request\Project\ProjectStateRemoveRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Project\ProjectService;
 
 /**
@@ -36,8 +36,8 @@ use SmolCms\Service\Project\ProjectService;
 readonly class ProjectController
 {
     public function __construct(
-        private ProjectService $projectService,
-        private SessionService $sessionService,
+        private ProjectService           $projectService,
+        private RequestIdentityService  $requestIdentityService,
     )
     {
     }
@@ -278,8 +278,8 @@ readonly class ProjectController
 
     private function actorId(): int
     {
-        return $this->sessionService->getUserData()?->id
-            ?? throw new LogicException('An authenticated project handler ran without a session user.');
+        return $this->requestIdentityService->getUserId()
+            ?? throw new LogicException('An authenticated project handler ran without a request identity.');
     }
 
     private static function parseId(string $value): ?int

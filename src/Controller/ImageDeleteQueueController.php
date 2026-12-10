@@ -9,7 +9,7 @@ use SmolCms\Data\Request\IdRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageReviewService;
 
 /**
@@ -19,8 +19,8 @@ use SmolCms\Service\Image\ImageReviewService;
 readonly class ImageDeleteQueueController
 {
     public function __construct(
-        private ImageReviewService $imageReviewService,
-        private SessionService     $sessionService,
+        private ImageReviewService       $imageReviewService,
+        private RequestIdentityService   $requestIdentityService,
     )
     {
     }
@@ -36,7 +36,7 @@ readonly class ImageDeleteQueueController
     {
         return ActionResultResponse::fromResult($this->imageReviewService->restore(
             (int)$request->id,
-            $this->sessionService->getUserData()?->id,
+            $this->requestIdentityService->getUserId(),
         ));
     }
 
@@ -45,7 +45,7 @@ readonly class ImageDeleteQueueController
     {
         return ActionResultResponse::fromResult($this->imageReviewService->deleteQueued(
             (int)$request->id,
-            $this->sessionService->getUserData()?->id,
+            $this->requestIdentityService->getUserId(),
         ));
     }
 
@@ -53,7 +53,7 @@ readonly class ImageDeleteQueueController
     public function deleteAllAction(EmptyRequest $request): Response
     {
         $deletedIds = $this->imageReviewService->deleteAllQueued(
-            $this->sessionService->getUserData()?->id,
+            $this->requestIdentityService->getUserId(),
         );
 
         return new JsonResponse(['deletedCount' => count($deletedIds)]);

@@ -10,7 +10,7 @@ use SmolCms\Data\Request\ImageNeighborRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\AuthorizedResource;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImageDetailResourcePolicy;
 use SmolCms\Service\Image\ImageQueryService;
@@ -19,9 +19,9 @@ use SmolCms\Service\Tag\TagName;
 readonly class ImageApiController
 {
     public function __construct(
-        private ImageQueryService $imageQueryService,
-        private ImageAccessPolicy $imageAccessPolicy,
-        private SessionService $sessionService,
+        private ImageQueryService       $imageQueryService,
+        private ImageAccessPolicy       $imageAccessPolicy,
+        private RequestIdentityService  $requestIdentityService,
     )
     {
     }
@@ -31,7 +31,7 @@ readonly class ImageApiController
         $page = $request->page === null ? 1 : (int)$request->page;
         $tags = $request->tags === null ? [] : TagName::splitUnique($request->tags);
 
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         $canViewAllPending = $user !== null
             && $this->imageAccessPolicy->canViewAllPending($user->accessLevel);
         return new JsonResponse($this->imageQueryService->getImagePage(
@@ -61,7 +61,7 @@ readonly class ImageApiController
         $id = (int)$request->id;
         $direction = $request->direction;
 
-        $user = $this->sessionService->getUserData();
+        $user = $this->requestIdentityService->getUserData();
         $image = $this->imageAccessPolicy->findImage($id);
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);

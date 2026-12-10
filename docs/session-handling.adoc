@@ -30,5 +30,15 @@ user role from the database and refreshes the snapshot, including routes that
 do not require authentication; see <<_precontrolleraction_chain>>. A user whose
 stored `state` is not `active` is rejected and has its session destroyed.
 
+Request identity is separate from the cookie session. Authorization resolves
+the current actor from the session or from an allowed Bearer API key and stores
+it in `RequestIdentityService`, a request-scoped accessor backed by
+`ContextService`. Controllers and the upload audit path read that accessor.
+`SessionService` remains responsible only for the cookie session (`login`,
+`logout`, CSRF, quick-tags, and session-page data). An API-key request does not
+start or resume a session, write session data, or emit a session cookie; its
+identity disappears with the request. A session cookie still takes precedence
+when a request carries both kinds of credentials.
+
 Quick-tags visibility is also session-scoped: it defaults to off and is reset
 when a user logs in (see <<_frontend_single_page_application>>).

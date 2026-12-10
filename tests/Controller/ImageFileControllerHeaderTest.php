@@ -18,7 +18,8 @@ use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Request\ImageFileRequest;
 use SmolCms\Data\Request\Request;
-use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageAccessPolicy;
@@ -33,24 +34,24 @@ class ImageFileControllerHeaderTest extends SimpleTestCase
     #[StubAttribute(ImageEntityService::class)]
     private ImageEntityService|Stub $imageEntityService;
 
-    #[StubAttribute(SessionService::class)]
-    private SessionService|Stub $sessionService;
-
     #[StubAttribute(FileSystemAccessService::class)]
     private FileSystemAccessService|Stub $fileSystemAccessService;
 
     #[StubAttribute(TagService::class)]
     private TagService|Stub $tagService;
 
+    private RequestIdentityService $requestIdentityService;
+
     private ImageFileController $controller;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->requestIdentityService = new RequestIdentityService(new ContextService());
         $this->controller = new ImageFileController(
             $this->imageEntityService,
             new ImageAccessPolicy($this->imageEntityService, $this->tagService),
-            $this->sessionService,
+            $this->requestIdentityService,
             $this->fileSystemAccessService,
         );
     }
@@ -72,8 +73,9 @@ class ImageFileControllerHeaderTest extends SimpleTestCase
         $entity = $this->createAcceptedImage($storedName);
         $this->imageEntityService->method('findOneByDownloadFilename')->willReturn($entity);
         $this->fileSystemAccessService->method('fileExists')->willReturn(true);
-        $this->sessionService->method('getUserData')
-            ->willReturn(new SessionUserData(1, 'Downloader', AccessLevel::NOVICE));
+        $this->requestIdentityService->setSessionUser(
+            new SessionUserData(1, 'Downloader', AccessLevel::NOVICE),
+        );
 
         $response = $this->controller->downloadAction($this->createRequest(self::REQUEST_FILE_NAME));
 
