@@ -67,7 +67,7 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
             return null;
         }
 
-        $presentedToken = CorsService::getHeader($request, HttpHeader::X_CSRF_TOKEN->value);
+        $presentedToken = $request->getHeader(HttpHeader::X_CSRF_TOKEN->value);
         if ($presentedToken !== null) {
             $sessionToken = $this->sessionService->getCsrfToken();
             if ($sessionToken === null || !hash_equals($sessionToken, $presentedToken)) {

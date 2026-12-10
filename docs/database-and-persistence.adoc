@@ -59,10 +59,12 @@ outer transaction and could commit or roll back independently. Do not create a
 second `PDO` or register an alternate connection.
 
 Entity services map database columns to typed entities, including dates and
-backed enums. `AccessLevel` is persisted by its backing value and represents a
-user's authorization role. Missing or `NULL` database fields are passed as
-`null` during hydration, so constructors must accept null for fields that can
-be absent or nullable in the schema.
+backed enums. Date-times are stored as text in `DateTimeFormat::SQL`
+(`Y-m-d H:i:s`); `APP_TIMEZONE` pins the process timezone (UTC by default) so
+CLI workers, the web process, and the API agree. `AccessLevel` is persisted by
+its backing value and represents a user's authorization role. Missing or
+`NULL` database fields are passed as `null` during hydration, so constructors
+must accept null for fields that can be absent or nullable in the schema.
 
 `QueryCriteria` provides a small parameterized query interface. Typed helpers
 validate columns and operators against the entity metadata in `QueryBuilder`,

@@ -33,34 +33,21 @@ readonly class ImageReviewController
     #[Authenticated(AccessLevel::MOD)]
     public function approveAction(IdRequest $request): Response
     {
-        return $this->processAction((int)$request->id, $this->imageReviewService->approve(...));
+        return ActionResultResponse::fromResult($this->imageReviewService->approve((int)$request->id));
     }
 
     #[Authenticated(AccessLevel::MOD)]
     public function rejectAction(IdRequest $request): Response
     {
-        return $this->processAction((int)$request->id, $this->imageReviewService->reject(...));
+        return ActionResultResponse::fromResult($this->imageReviewService->reject((int)$request->id));
     }
 
     #[Authenticated(AccessLevel::MOD)]
     public function deleteAction(IdRequest $request): Response
     {
-        $id = (int)$request->id;
-        if (!$this->imageReviewService->queueForDeletion(
-            $id,
+        return ActionResultResponse::fromResult($this->imageReviewService->queueForDeletion(
+            (int)$request->id,
             $this->sessionService->getUserData()?->id,
-        )) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-
-        return new JsonResponse(status: HttpStatus::NO_CONTENT);
-    }
-
-    private function processAction(int $id, callable $action): Response
-    {
-        if (!$action($id)) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-        return new JsonResponse(status: HttpStatus::NO_CONTENT);
+        ));
     }
 }

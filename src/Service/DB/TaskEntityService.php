@@ -174,7 +174,7 @@ readonly class TaskEntityService extends EntityService
         }
 
         if ($titleQuery !== null && $titleQuery !== '') {
-            $parameters['search_title'] = '%' . self::escapeLikePattern($titleQuery) . '%';
+            $parameters['search_title'] = '%' . SqlHelper::escapeLikePattern($titleQuery) . '%';
             $criteria->andWhereRaw("title LIKE :search_title ESCAPE '\\'");
         }
         if ($priorityMin !== null) {
@@ -216,7 +216,7 @@ readonly class TaskEntityService extends EntityService
                 . ' WHERE ' . $alias . '.task_id = task.id'
                 . ' AND ' . $alias . '.field_id = :' . $idParameter;
             if ($filter['fieldType'] === 'text') {
-                $parameters[$valueParameter] = '%' . self::escapeLikePattern($filter['value']) . '%';
+                $parameters[$valueParameter] = '%' . SqlHelper::escapeLikePattern($filter['value']) . '%';
                 $condition .= ' AND ' . $alias . ".value LIKE :$valueParameter ESCAPE '\\'";
             } elseif ($filter['fieldType'] === 'number') {
                 $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
@@ -244,10 +244,6 @@ readonly class TaskEntityService extends EntityService
         return implode(', ', $placeholders);
     }
 
-    private static function escapeLikePattern(string $value): string
-    {
-        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
-    }
 
     public function findOneById(int $id): ?TaskEntity
     {

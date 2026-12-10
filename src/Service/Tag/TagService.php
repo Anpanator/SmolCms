@@ -20,7 +20,7 @@ use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\EntityService;
 use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\QueryCriteria;
-use Throwable;
+use SmolCms\Service\DB\SqlHelper;
 
 /**
  * Tag and tag-category persistence, including the maintained image usage counter.
@@ -438,7 +438,7 @@ readonly class TagService extends EntityService
         $criteria = new QueryCriteria();
         $criteria->select(TagEntity::class)
             ->andWhereRaw("name COLLATE NOCASE LIKE :prefix ESCAPE '\\'")
-            ->withParameters(['prefix' => self::escapeLikePattern($normalizedPrefix) . '%'])
+            ->withParameters(['prefix' => SqlHelper::escapeLikePattern($normalizedPrefix) . '%'])
             ->orderByColumn('usage_count', QueryCriteria::ORDER_DESC)
             ->orderByRaw('name COLLATE NOCASE')
             ->maxResults(self::SUGGEST_LIMIT);
@@ -824,7 +824,7 @@ readonly class TagService extends EntityService
             return;
         }
         $criteria->andWhereRaw("name COLLATE NOCASE LIKE :query ESCAPE '\\'")
-            ->withParameters(['query' => '%' . self::escapeLikePattern($query) . '%']);
+            ->withParameters(['query' => '%' . SqlHelper::escapeLikePattern($query) . '%']);
     }
 
     /**
@@ -848,21 +848,5 @@ readonly class TagService extends EntityService
         $normalized = TagName::normalizeCategory($name);
         TagName::assertValid($normalized);
         return $normalized;
-    }
-
-    private static function isUniqueConstraintViolation(Throwable $throwable): bool
-    {
-        for ($current = $throwable; $current !== null; $current = $current->getPrevious()) {
-            $message = mb_strtolower($current->getMessage(), 'UTF-8');
-            if (str_contains($message, 'unique constraint') || str_contains($message, 'duplicate entry')) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static function escapeLikePattern(string $value): string
-    {
-        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
     }
 }

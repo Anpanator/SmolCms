@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\DB;
 
 use DateTime;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\SessionEntity;
 
 readonly class SessionEntityService extends EntityService
@@ -49,7 +50,7 @@ readonly class SessionEntityService extends EntityService
         $qc = new QueryCriteria();
         $qc->delete(SessionEntity::class)
             ->andWhereColumn('created', QueryCriteria::OPERATOR_LESS_THAN, 'created')
-            ->withParameters(["created" => date("Y-m-d H:i:s", time() - $seconds)]);
+            ->withParameters(["created" => date(DateTimeFormat::SQL, time() - $seconds)]);
         $statement = $this->prepare($qc);
         $statement->execute();
         return $statement->rowCount();
@@ -79,7 +80,7 @@ readonly class SessionEntityService extends EntityService
         );
         $statement->execute([
             'session_id' => $sessionId,
-            'created' => $created->format('Y-m-d H:i:s'),
+            'created' => $created->format(DateTimeFormat::SQL),
             'data' => $data,
         ]);
     }

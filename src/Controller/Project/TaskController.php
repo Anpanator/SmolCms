@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller\Project;
 
+use SmolCms\Controller\ActionResultResponse;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
@@ -134,9 +135,7 @@ readonly class TaskController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        return $this->taskService->deleteTask($actor->id, $taskId)
-            ? new JsonResponse(status: HttpStatus::NO_CONTENT)
-            : new Response(HttpStatus::NOT_FOUND);
+        return ActionResultResponse::fromResult($this->taskService->deleteTask($actor->id, $taskId));
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
@@ -354,9 +353,9 @@ readonly class TaskController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        return $this->taskCommentService->deleteComment($actor->id, $taskId, $commentId)
-            ? new JsonResponse(status: HttpStatus::NO_CONTENT)
-            : new Response(HttpStatus::NOT_FOUND);
+        return ActionResultResponse::fromResult(
+            $this->taskCommentService->deleteComment($actor->id, $taskId, $commentId),
+        );
     }
 
     private static function parsePositiveInt(string $value): ?int

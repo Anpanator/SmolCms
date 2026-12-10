@@ -6,9 +6,9 @@ namespace SmolCms\Service\DB;
 
 use InvalidArgumentException;
 use PDO;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\AuditLogEntity;
 use SmolCms\Service\Core\CaseConverter;
-use SmolCms\Service\Tag\TagService;
 
 /**
  * Read side of the audit log, including user metadata for the admin view.
@@ -55,7 +55,7 @@ readonly class AuditLogQueryService extends EntityService
                 'id' => (int)$auditLog->getId(),
                 'actionType' => $auditLog->getActionType()->value,
                 'context' => $auditLog->getContext(),
-                'time' => $auditLog->getCreated()->format('Y-m-d H:i:s'),
+                'time' => $auditLog->getCreated()->format(DateTimeFormat::SQL),
             ];
         }
 
@@ -109,7 +109,7 @@ readonly class AuditLogQueryService extends EntityService
                 ],
                 'actionType' => $auditLog->getActionType()->value,
                 'context' => $auditLog->getContext(),
-                'time' => $auditLog->getCreated()->format('Y-m-d H:i:s'),
+                'time' => $auditLog->getCreated()->format(DateTimeFormat::SQL),
             ];
         }
 
@@ -136,7 +136,7 @@ readonly class AuditLogQueryService extends EntityService
             $conditions[] = 'id = :user_id';
             $parameters['user_id'] = $numericUserId;
         }
-        $pattern = '%' . TagService::escapeLikePattern($q) . '%';
+        $pattern = '%' . SqlHelper::escapeLikePattern($q) . '%';
         $conditions[] = "login_name LIKE :login_query ESCAPE '\\'";
         $conditions[] = "display_name LIKE :display_query ESCAPE '\\'";
         $parameters['login_query'] = $pattern;
@@ -145,23 +145,5 @@ readonly class AuditLogQueryService extends EntityService
         $criteria->andWhereRaw(
             'user_id IN (SELECT id FROM user WHERE ' . implode(' OR ', $conditions) . ')'
         )->withParameters($parameters);
-    }
-
-    private static function parseNumericId(string $q): ?int
-    {
-        if (!ctype_digit($q)) {
-            return null;
-        }
-
-        $digits = ltrim($q, '0');
-        if ($digits === '') {
-            return 0;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        if (strlen($digits) > strlen($maximum)
-            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-        return (int)$digits;
     }
 }

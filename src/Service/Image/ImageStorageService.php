@@ -10,6 +10,8 @@ use SmolCms\Service\File\FileSystemAccessService;
 
 readonly class ImageStorageService
 {
+    private const int REENCODE_QUALITY = 100;
+
     public function __construct(
         private string                  $storagePath,
         private FileSystemAccessService $fileSystemAccessService,
@@ -23,7 +25,7 @@ readonly class ImageStorageService
      */
     public function storeImage(GdImage $image, ImageType $imageType): StoredImage
     {
-        $content = $this->encode($image, $imageType);
+        $content = GdImageEncoder::encode($image, $imageType, self::REENCODE_QUALITY);
         return $this->storeContent($content, $imageType, imagesx($image), imagesy($image));
     }
 
@@ -117,28 +119,5 @@ readonly class ImageStorageService
         if ($this->fileSystemAccessService->fileExists($path)) {
             $this->fileSystemAccessService->deleteFile($path);
         }
-    }
-
-    private function encode(GdImage $image, ImageType $imageType): string
-    {
-        $obLevel = ob_get_level();
-        ob_start();
-        try {
-            $success = match ($imageType) {
-                ImageType::PNG => imagepng($image, null, 9),
-                ImageType::JPEG => imagejpeg($image, null, 100),
-                ImageType::AVIF => imageavif($image, null, 100),
-                ImageType::WEBP => imagewebp($image, null, 100),
-            };
-            $content = ob_get_clean();
-        } finally {
-            if (ob_get_level() > $obLevel) {
-                ob_end_clean();
-            }
-        }
-        if (!$success || $content === false || $content === '') {
-            throw new RuntimeException("Failed to encode image as {$imageType->value}");
-        }
-        return $content;
     }
 }

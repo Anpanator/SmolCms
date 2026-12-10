@@ -11,6 +11,13 @@ use SmolCms\Data\Constant\LogLevel;
 
 class LoggingService
 {
+    /**
+     * Log timestamps intentionally use a human-readable, timezone-bearing format
+     * that differs from DateTimeFormat::SQL. Logs are read by people, while the
+     * SQL format is a machine and API contract.
+     */
+    private const string TIMESTAMP_FORMAT = 'd-M-Y H:i:s T';
+
     private ?Closure $errorLogEmitter = null;
 
     public function __construct(
@@ -44,7 +51,7 @@ class LoggingService
 
     private function formatMessage(LogLevel $level, string $message): string
     {
-        $timestamp = date('d-M-Y H:i:s T');
+        $timestamp = date(self::TIMESTAMP_FORMAT);
         $requestId = $this->getRequestId();
         $normalizedMessage = str_replace(["\r\n", "\r"], "\n", $message);
         $formatted = '';

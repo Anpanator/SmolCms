@@ -8,6 +8,7 @@ use PDO;
 use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Exception\FileAccessException;
+use SmolCms\Service\DB\SqlHelper;
 use SmolCms\Service\File\FileSystemAccessService;
 use Throwable;
 
@@ -398,7 +399,7 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
             if ($table === '' || !$this->tableExists($table)) {
                 return false;
             }
-            $statement = $this->pdo->query('PRAGMA foreign_key_list(' . $this->quoteIdentifier($table) . ')');
+            $statement = $this->pdo->query('PRAGMA foreign_key_list(' . SqlHelper::quoteIdentifier($table) . ')');
             if ($statement->fetchAll(PDO::FETCH_ASSOC) === []) {
                 return false;
             }
@@ -425,7 +426,7 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
         if (!$this->tableExists($table)) {
             return false;
         }
-        $statement = $this->pdo->query('PRAGMA table_info(' . $this->quoteIdentifier($table) . ')');
+        $statement = $this->pdo->query('PRAGMA table_info(' . SqlHelper::quoteIdentifier($table) . ')');
         foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
             if (($row['name'] ?? null) === $column) {
                 return true;
@@ -464,10 +465,5 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
     {
         $stmt = $this->pdo->prepare('INSERT INTO migration (filename, checksum) VALUES (:filename, :checksum)');
         $stmt->execute(['filename' => $filename, 'checksum' => $checksum]);
-    }
-
-    private function quoteIdentifier(string $identifier): string
-    {
-        return '"' . str_replace('"', '""', $identifier) . '"';
     }
 }

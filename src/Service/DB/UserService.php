@@ -8,10 +8,10 @@ use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\CaseConverter;
-use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\User\UserManagementPolicy;
 
 readonly class UserService extends EntityService
@@ -73,7 +73,7 @@ readonly class UserService extends EntityService
                     'loginName' => $user->getLoginName(),
                     'displayName' => $user->getDisplayName(),
                     'accessLevel' => $user->getAccessLevel(),
-                    'registerDate' => $user->getRegisterDate()->format('Y-m-d H:i:s'),
+                    'registerDate' => $user->getRegisterDate()->format(DateTimeFormat::SQL),
                 ],
                 $users,
             ),
@@ -204,7 +204,7 @@ readonly class UserService extends EntityService
             return;
         }
 
-        $pattern = '%' . TagService::escapeLikePattern($q) . '%';
+        $pattern = '%' . SqlHelper::escapeLikePattern($q) . '%';
         $parameters = [
             'login_name_query' => $pattern,
             'display_name_query' => $pattern,
@@ -224,23 +224,5 @@ readonly class UserService extends EntityService
                 ->orWhereRaw("display_name LIKE :display_name_query ESCAPE '\\'");
         });
         $criteria->withParameters($parameters);
-    }
-
-    private static function parseNumericId(string $q): ?int
-    {
-        if (!ctype_digit($q)) {
-            return null;
-        }
-
-        $digits = ltrim($q, '0');
-        if ($digits === '') {
-            return 0;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        if (strlen($digits) > strlen($maximum)
-            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-        return (int)$digits;
     }
 }

@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\IdRequest;
 use SmolCms\Data\Response\JsonResponse;
@@ -35,25 +34,19 @@ readonly class ImageDeleteQueueController
     #[Authenticated(AccessLevel::MOD)]
     public function restoreAction(IdRequest $request): Response
     {
-        return $this->processAction(
+        return ActionResultResponse::fromResult($this->imageReviewService->restore(
             (int)$request->id,
-            fn(int $id): bool => $this->imageReviewService->restore(
-                $id,
-                $this->sessionService->getUserData()?->id,
-            ),
-        );
+            $this->sessionService->getUserData()?->id,
+        ));
     }
 
     #[Authenticated(AccessLevel::MOD)]
     public function deleteAction(IdRequest $request): Response
     {
-        return $this->processAction(
+        return ActionResultResponse::fromResult($this->imageReviewService->deleteQueued(
             (int)$request->id,
-            fn(int $id): bool => $this->imageReviewService->deleteQueued(
-                $id,
-                $this->sessionService->getUserData()?->id,
-            ),
-        );
+            $this->sessionService->getUserData()?->id,
+        ));
     }
 
     #[Authenticated(AccessLevel::MOD)]
@@ -64,14 +57,5 @@ readonly class ImageDeleteQueueController
         );
 
         return new JsonResponse(['deletedCount' => count($deletedIds)]);
-    }
-
-    private function processAction(int $id, callable $action): Response
-    {
-        if (!$action($id)) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-
-        return new JsonResponse(status: HttpStatus::NO_CONTENT);
     }
 }

@@ -7,6 +7,7 @@ namespace SmolCms\Service\Project;
 use DateTime;
 use DateTimeImmutable;
 use PDO;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Constant\ProjectStateKind;
 use SmolCms\Data\Persistence\ProjectEntity;
@@ -997,8 +998,8 @@ readonly class TaskService extends EntityService
             'title' => $task->getTitle(),
             'description' => $task->getDescription(),
             'priority' => $task->getPriority(),
-            'created' => $task->getCreated()->format('Y-m-d H:i:s'),
-            'updated' => $task->getUpdated()->format('Y-m-d H:i:s'),
+            'created' => $task->getCreated()->format(DateTimeFormat::SQL),
+            'updated' => $task->getUpdated()->format(DateTimeFormat::SQL),
             'projects' => $projects,
             'fieldValues' => $mappedFieldValues,
         ];
@@ -1196,7 +1197,7 @@ readonly class TaskService extends EntityService
         if ($exclusive) {
             $date = $date->modify('+1 day');
         }
-        return $date->format('Y-m-d H:i:s');
+        return $date->format(DateTimeFormat::SQL);
     }
 
     private function normalizePage(mixed $value): int

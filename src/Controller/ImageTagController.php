@@ -14,6 +14,7 @@ use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Image\ImageAccessPolicy;
+use SmolCms\Service\Tag\TagName;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 
@@ -32,7 +33,7 @@ readonly class ImageTagController
     public function addAction(ImageTagsRequest $request): Response
     {
         $imageId = $request->imageId;
-        $tagNames = self::parseTagNames($request->tags);
+        $tagNames = TagName::split($request->tags);
         $user = $this->sessionService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
@@ -86,18 +87,5 @@ readonly class ImageTagController
         $this->userTagUsageService->recordTagRemoved($user->id, $normalizedTagName);
 
         return new JsonResponse(status: HttpStatus::NO_CONTENT);
-    }
-
-    /** @return list<string> */
-    private static function parseTagNames(string $tags): array
-    {
-        $tagNames = [];
-        foreach (explode(',', $tags) as $tagName) {
-            $tagName = trim($tagName);
-            if ($tagName !== '') {
-                $tagNames[] = $tagName;
-            }
-        }
-        return $tagNames;
     }
 }

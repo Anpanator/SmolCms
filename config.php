@@ -5,6 +5,12 @@ use SmolCms\Config\ConfigLoader;
 
 require_once __DIR__ . '/src/Config/ConfigLoader.php';
 
+// Persisted and API date-times are written as this zone's wall-clock values.
+// Pin UTC so the web process, CLI workers, and tests agree regardless of the
+// host PHP configuration; a deployment may override APP_TIMEZONE locally.
+ConfigLoader::defineIfUndefined('APP_TIMEZONE', 'UTC');
+date_default_timezone_set(APP_TIMEZONE);
+
 // Defaults are defined only when config.local.php did not override them. The
 // local file is optional, git-ignored, and loaded by ConfigLoader before this
 // file. See docs/project-constants.adoc.

@@ -56,4 +56,20 @@ class TagNameTest extends SimpleTestCase
         $this->expectException(InvalidArgumentException::class);
         TagName::assertValid('tag,');
     }
+
+    public function testSplitTrimsAndDropsEmptyEntries(): void
+    {
+        self::assertSame(['nature', 'multi word', 'sky'], TagName::split(' nature , , multi word,sky, '));
+        self::assertSame([], TagName::split(' , , '));
+        self::assertSame([], TagName::split(''));
+    }
+
+    public function testSplitUniqueKeepsTheFirstSpellingOfEachName(): void
+    {
+        self::assertSame(
+            ['Nature', 'sky', 'ätag'],
+            TagName::splitUnique('Nature, nature, NATURE, sky, ätag, ÄTAG'),
+        );
+        self::assertSame([], TagName::splitUnique(' , '));
+    }
 }

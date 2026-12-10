@@ -133,6 +133,17 @@ namespace SmolCms\Test\Service\Factory {
             self::assertSame($url, $request->url);
         }
 
+        public function testBuildRequestFromGlobals_usesHttpsWhenTheServerPortIs443(): void
+        {
+            $this->setRequestGlobals();
+            $_SERVER['SERVER_PORT'] = '443';
+            $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+            $request = $this->requestFactory->buildRequestFromGlobals();
+
+            self::assertSame($url, $request->url);
+        }
+
         public function testBuildRequestFromGlobals_keepsDefaultPortsImplicitWhenHostOmitsThem(): void
         {
             $this->setRequestGlobals();

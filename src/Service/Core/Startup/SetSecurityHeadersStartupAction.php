@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Core\Startup;
 
 use Closure;
+use SmolCms\Service\Core\RequestSchemeResolver;
 
 /**
  * Emits the security headers for responses PHP delivers itself.
@@ -30,6 +31,7 @@ readonly class SetSecurityHeadersStartupAction implements StartupAction
 
     public function __construct(
         private ?Closure $headerEmitter = null,
+        private ?RequestSchemeResolver $schemeResolver = null,
     )
     {
     }
@@ -37,7 +39,7 @@ readonly class SetSecurityHeadersStartupAction implements StartupAction
     public function runAction(): void
     {
         $headers = self::STATIC_HEADERS;
-        if ($this->isHttpsRequest()) {
+        if (($this->schemeResolver ?? new RequestSchemeResolver())->isHttps()) {
             $headers[] = self::STRICT_TRANSPORT_SECURITY;
         }
 
@@ -56,22 +58,5 @@ readonly class SetSecurityHeadersStartupAction implements StartupAction
         if (!headers_sent()) {
             header($header);
         }
-    }
-
-    protected function isHttpsRequest(): bool
-    {
-        $https = $_SERVER['HTTPS'] ?? null;
-        if (is_string($https) && in_array(strtolower($https), ['on', '1', 'true'], true)) {
-            return true;
-        }
-
-        $forwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
-        if (is_string($forwardedProto)) {
-            if (strtolower(trim(explode(',', $forwardedProto)[0])) === 'https') {
-                return true;
-            }
-        }
-
-        return ($_SERVER['SERVER_PORT'] ?? null) === '443';
     }
 }

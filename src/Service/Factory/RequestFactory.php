@@ -7,12 +7,12 @@ namespace SmolCms\Service\Factory;
 
 use Closure;
 use JsonException;
-use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Request;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\PayloadTooLargeException;
+use SmolCms\Service\Core\RequestSchemeResolver;
 use ValueError;
 
 class RequestFactory
@@ -25,14 +25,18 @@ class RequestFactory
 
     private int $jsonRequestMaxBytes;
 
+    private RequestSchemeResolver $schemeResolver;
+
 
     /**
      * RequestFactory constructor.
      */
     public function __construct(
-        private UrlFactory $urlFactory
+        private UrlFactory $urlFactory,
+        ?RequestSchemeResolver $schemeResolver = null,
     )
     {
+        $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
         $this->bodyReader = static fn(string $stream, int $length): string|false =>
             file_get_contents($stream, length: $length);
         $configuredHosts = defined('ALLOWED_HOSTS') ? constant('ALLOWED_HOSTS') : [];
@@ -65,14 +69,15 @@ class RequestFactory
 
     public function buildRequestFromGlobals(): Request
     {
-        $isHttps = $this->isHttpsRequest();
+        $scheme = $this->schemeResolver->getScheme();
+        $isHttps = $scheme === 'https';
         $host = $_SERVER['HTTP_HOST'] ?? '';
         $this->validateHostHeader($host, $isHttps);
-        $urlString = $this->getRequestUrl($host, $_SERVER['REQUEST_URI'] ?? '', $isHttps);
+        $urlString = $this->getRequestUrl($host, $_SERVER['REQUEST_URI'] ?? '', $scheme);
         $url = $this->urlFactory->createUrlFromUrlString($urlString);
         $headers = getallheaders() ?: null;
-        $contentType = $this->getHeaderValue($headers, HttpHeader::CONTENT_TYPE->value);
-        $isJsonContentType = $this->isJsonContentType($contentType);
+        $contentType = Request::findHeader($headers ?? [], HttpHeader::CONTENT_TYPE->value);
+        $isJsonContentType = Request::isJsonMediaType($contentType);
         $rawBody = null;
         $postParams = $isJsonContentType
             ? $this->decodeJsonBody($headers, $rawBody)
@@ -94,38 +99,9 @@ class RequestFactory
     }
 
 
-    /**
-     * Detects the original request scheme. TLS is normally terminated by a
-     * reverse proxy, so a forwarded scheme wins over the plain HTTP hop to
-     * PHP-FPM. The scheme is used to rebuild the request URL.
-     */
-    private function isHttpsRequest(): bool
+    private function getRequestUrl(string $host, string $uri, string $scheme): string
     {
-        $https = $_SERVER['HTTPS'] ?? null;
-        if (is_string($https) && in_array(strtolower($https), ['on', '1', 'true'], true)) {
-            return true;
-        }
-
-        $forwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
-        if (is_string($forwardedProto)) {
-            $scheme = strtolower(trim(explode(',', $forwardedProto)[0]));
-            if ($scheme === 'https') {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @param string $host
-     * @param string $uri
-     * @param bool $isHttps
-     * @return string
-     */
-    private function getRequestUrl(string $host, string $uri, bool $isHttps): string
-    {
-        return ($isHttps ? "https" : "http") . "://$host$uri";
+        return "$scheme://$host$uri";
     }
 
     /**
@@ -274,7 +250,7 @@ class RequestFactory
             return true;
         }
 
-        if ($this->getHeaderValue($headers, 'Transfer-Encoding') !== null) {
+        if (Request::findHeader($headers ?? [], 'Transfer-Encoding') !== null) {
             return true;
         }
 
@@ -292,7 +268,7 @@ class RequestFactory
     private function getContentLength(?array $headers): ?int
     {
         $candidates = [
-            $this->getHeaderValue($headers, HttpHeader::CONTENT_LENGTH->value),
+            Request::findHeader($headers ?? [], HttpHeader::CONTENT_LENGTH->value),
             isset($_SERVER['CONTENT_LENGTH']) ? (string)$_SERVER['CONTENT_LENGTH'] : null,
         ];
         $contentLength = null;
@@ -307,25 +283,5 @@ class RequestFactory
             $contentLength = max($contentLength ?? 0, (int)$candidate);
         }
         return $contentLength;
-    }
-
-    /** @param array<string, mixed>|null $headers */
-    private function getHeaderValue(?array $headers, string $headerName): ?string
-    {
-        foreach ($headers ?? [] as $name => $value) {
-            if (is_string($name) && strcasecmp($name, $headerName) === 0 && is_string($value)) {
-                return $value;
-            }
-        }
-        return null;
-    }
-
-    private function isJsonContentType(?string $contentType): bool
-    {
-        if ($contentType === null) {
-            return false;
-        }
-        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
-        return $mediaType === HttpContentType::JSON->value || str_ends_with($mediaType, '+json');
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\DB;
 
 use DateTime;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\TaskCommentDecisionEntity;
 use SmolCms\Data\Persistence\TaskCommentDecisionOptionEntity;
 use SmolCms\Data\Persistence\TaskCommentEntity;
@@ -143,8 +144,8 @@ readonly class TaskCommentEntityService extends EntityService
                 'type' => $decision->getType()->value,
                 'chosen_option_id' => $chosenOptionId,
                 'decided_by_id' => $decidedById,
-                'decided_at' => $decidedAt->format('Y-m-d H:i:s'),
-                'created' => $decision->getCreated()->format('Y-m-d H:i:s'),
+                'decided_at' => $decidedAt->format(DateTimeFormat::SQL),
+                'created' => $decision->getCreated()->format(DateTimeFormat::SQL),
             ]);
         $statement = $this->prepare($criteria);
         $statement->execute();

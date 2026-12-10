@@ -6,6 +6,7 @@ import {get, postJson} from './api.js';
 import {el} from './dom.js';
 import {clearMessage, createMessageBox, isAuthError, messageForStatus, showMessage} from './forms.js';
 import {RoutePath} from './routes.js';
+import {uniqueTagNames} from './tagNames.js';
 
 const QUICK_TAGS_URL = RoutePath.API_TAGS_QUICK;
 const QUICK_TAGS_SETTING_URL = RoutePath.API_SESSION_QUICK_TAGS;
@@ -372,11 +373,4 @@ function normalizeQuickTags(values, limit) {
         }
     }
     return tags;
-}
-
-function uniqueTagNames(values) {
-    if (!Array.isArray(values)) {
-        return [];
-    }
-    return [...new Set(values.filter((tag) => typeof tag === 'string' && tag.trim() !== ''))];
 }

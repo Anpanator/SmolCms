@@ -8,6 +8,7 @@ use Closure;
 use PDO;
 use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
+use SmolCms\Service\DB\SqlHelper;
 use SmolCms\Service\File\FileSystemAccessService;
 use Throwable;
 
@@ -119,7 +120,7 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
     private function dropTables(array $tableNames): void
     {
         foreach ($tableNames as $tableName) {
-            $this->pdo->exec('DROP TABLE IF EXISTS ' . $this->quoteIdentifier($tableName));
+            $this->pdo->exec('DROP TABLE IF EXISTS ' . SqlHelper::quoteIdentifier($tableName));
             echo "Dropped table: $tableName\n";
         }
     }
@@ -171,10 +172,5 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
         if ($wereEnabled && !$this->pdo->inTransaction()) {
             $this->pdo->exec('PRAGMA foreign_keys = ON');
         }
-    }
-
-    private function quoteIdentifier(string $identifier): string
-    {
-        return '"' . str_replace('"', '""', $identifier) . '"';
     }
 }

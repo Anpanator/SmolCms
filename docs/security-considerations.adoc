@@ -119,6 +119,10 @@ these limitations before deploying it:
   configuration for one deployment. A TLS-terminating proxy must forward
   `X-Forwarded-Proto` so the application derives the public scheme; port
   mappings stay internal, and default public ports need no configuration.
+  One resolver reads `HTTPS`, the first `X-Forwarded-Proto` value, and
+  `SERVER_PORT=443`. It currently trusts the forwarded header from any peer,
+  so PHP-FPM must not be reachable directly by clients; configurable
+  trusted-proxy support is tracked separately (SMC-18).
 * The shell's generated SRI hash pins its `main.js` entry script; imported
   modules are not individually pinned. Regenerate it whenever `public/js`
   changes; the Docker build does so automatically, while a manual deployment

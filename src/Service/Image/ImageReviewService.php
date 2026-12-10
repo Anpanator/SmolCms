@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Image;
 
 use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\LogLevel;
@@ -30,7 +31,6 @@ use Throwable;
  */
 readonly class ImageReviewService
 {
-    private const UPLOAD_DATE_FORMAT = 'Y-m-d H:i:s';
 
     /**
      * Upper bound for one moderation queue response. Both queues are ordered,
@@ -250,7 +250,7 @@ readonly class ImageReviewService
                     'id' => $entity->getId(),
                     'thumbSrc' => $this->imageQueryService->getThumbSrc($entity),
                     'sampleSrc' => $this->imageQueryService->getSampleSrc($entity),
-                    'uploadDate' => $entity->getUploadDate()->format(self::UPLOAD_DATE_FORMAT),
+                    'uploadDate' => $entity->getUploadDate()->format(DateTimeFormat::SQL),
                     'uploaderId' => $uploader?->getId(),
                     'uploader' => $uploader?->getDisplayName(),
                 ];

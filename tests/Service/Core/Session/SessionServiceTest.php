@@ -383,6 +383,12 @@ class SessionServiceTest extends SimpleTestCase
         unset($_SERVER['HTTPS']);
         self::assertFalse($this->resumeAndGetEmittedSecure(new SessionService(null)));
 
+        unset($_SERVER['HTTP_X_FORWARDED_PROTO']);
+        $_SERVER['SERVER_PORT'] = '443';
+        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
+
+        $_SERVER['SERVER_PORT'] = '80';
+        unset($_SERVER['HTTPS']);
         $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
         self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
     }

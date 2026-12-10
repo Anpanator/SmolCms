@@ -144,7 +144,7 @@ readonly class ProjectTaskEntityService extends EntityService
             ->andWhereColumn('state_id', QueryCriteria::OPERATOR_EQUALS, 'state_id');
 
         if ($query !== null && $query !== '') {
-            $parameters['board_query'] = '%' . self::escapeLikePattern($query) . '%';
+            $parameters['board_query'] = '%' . SqlHelper::escapeLikePattern($query) . '%';
             $criteria->andWhereRaw(
                 '(EXISTS (SELECT 1 FROM task board_task WHERE board_task.id = project_task.task_id'
                 . " AND board_task.title LIKE :board_query ESCAPE '\\')"
@@ -162,7 +162,7 @@ readonly class ProjectTaskEntityService extends EntityService
                 . ' WHERE ' . $alias . '.task_id = project_task.task_id'
                 . ' AND ' . $alias . '.field_id = :' . $idParameter;
             if ($filter['fieldType'] === 'text') {
-                $parameters[$valueParameter] = '%' . self::escapeLikePattern($filter['value']) . '%';
+                $parameters[$valueParameter] = '%' . SqlHelper::escapeLikePattern($filter['value']) . '%';
                 $condition .= ' AND ' . $alias . ".value LIKE :$valueParameter ESCAPE '\\'";
             } elseif ($filter['fieldType'] === 'number') {
                 $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
@@ -173,11 +173,6 @@ readonly class ProjectTaskEntityService extends EntityService
         }
 
         return $criteria->withParameters($parameters);
-    }
-
-    private static function escapeLikePattern(string $value): string
-    {
-        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
     }
 
     public function findMaxSequenceForProject(int $projectId): int

@@ -8,6 +8,7 @@ use DateTime;
 use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\RateLimitEntity;
 use SmolCms\Service\Core\CaseConverter;
 
@@ -22,7 +23,6 @@ use SmolCms\Service\Core\CaseConverter;
  */
 readonly class RateLimitService extends EntityService
 {
-    private const string DATE_FORMAT = 'Y-m-d H:i:s';
 
     public function __construct(
         PDO $pdo,
@@ -322,8 +322,8 @@ readonly class RateLimitService extends EntityService
         );
         $statement->execute([
             'rate_key' => $rateKey,
-            'now' => $now->format(self::DATE_FORMAT),
-            'window_cutoff' => $windowCutoff->format(self::DATE_FORMAT),
+            'now' => $now->format(DateTimeFormat::SQL),
+            'window_cutoff' => $windowCutoff->format(DateTimeFormat::SQL),
         ]);
     }
 
@@ -348,8 +348,8 @@ readonly class RateLimitService extends EntityService
         );
         $statement->execute([
             'rate_key' => $rateKey,
-            'now' => $now->format(self::DATE_FORMAT),
-            'window_cutoff' => $windowCutoff->format(self::DATE_FORMAT),
+            'now' => $now->format(DateTimeFormat::SQL),
+            'window_cutoff' => $windowCutoff->format(DateTimeFormat::SQL),
         ]);
     }
 
@@ -360,7 +360,7 @@ readonly class RateLimitService extends EntityService
         );
         $statement->execute([
             'rate_key' => $rateKey,
-            'blocked_until' => $blockedUntil?->format(self::DATE_FORMAT),
+            'blocked_until' => $blockedUntil?->format(DateTimeFormat::SQL),
         ]);
     }
 
@@ -379,8 +379,8 @@ readonly class RateLimitService extends EntityService
         );
         $statement->execute([
             'current_key' => $currentKey,
-            'stale_cutoff' => $staleCutoff->format(self::DATE_FORMAT),
-            'now' => $now->format(self::DATE_FORMAT),
+            'stale_cutoff' => $staleCutoff->format(DateTimeFormat::SQL),
+            'now' => $now->format(DateTimeFormat::SQL),
         ]);
     }
 

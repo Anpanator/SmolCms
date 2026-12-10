@@ -6,6 +6,7 @@ namespace SmolCms\Service\Tag;
 
 use DateTime;
 use PDO;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\TagApprovalEntity;
 use SmolCms\Data\Persistence\TagSuggestionEntity;
 use SmolCms\Exception\PersistenceException;
@@ -16,7 +17,6 @@ use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\QueryCriteria;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
-use Throwable;
 
 readonly class TagSuggestionService extends EntityService
 {
@@ -110,7 +110,7 @@ readonly class TagSuggestionService extends EntityService
                     'id' => $suggestion->getUserId(),
                     'displayName' => $user?->getDisplayName() ?? '',
                 ],
-                'created' => $suggestion->getCreated()->format('Y-m-d H:i:s'),
+                'created' => $suggestion->getCreated()->format(DateTimeFormat::SQL),
             ];
         }
         return $queue;
@@ -178,16 +178,5 @@ readonly class TagSuggestionService extends EntityService
             ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
             ->withParameters(['id' => $suggestionId]);
         $this->execute($criteria);
-    }
-
-    private static function isUniqueConstraintViolation(Throwable $throwable): bool
-    {
-        for ($current = $throwable; $current !== null; $current = $current->getPrevious()) {
-            $message = mb_strtolower($current->getMessage(), 'UTF-8');
-            if (str_contains($message, 'unique constraint') || str_contains($message, 'duplicate entry')) {
-                return true;
-            }
-        }
-        return false;
     }
 }

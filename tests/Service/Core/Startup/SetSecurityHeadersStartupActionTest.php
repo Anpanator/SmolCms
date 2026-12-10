@@ -64,6 +64,11 @@ class SetSecurityHeadersStartupActionTest extends SimpleTestCase
             'Strict-Transport-Security: max-age=31536000',
             $this->emitHeadersForServer(['HTTP_X_FORWARDED_PROTO' => 'https']),
         );
+
+        self::assertContains(
+            'Strict-Transport-Security: max-age=31536000',
+            $this->emitHeadersForServer(['SERVER_PORT' => '443']),
+        );
     }
 
     /**

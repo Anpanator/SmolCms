@@ -17,24 +17,12 @@ readonly class ApiKeyAuthenticationService
 
     public function resolve(Request $request): ?SessionUserData
     {
-        $authorization = self::getAuthorizationHeader($request->headers);
+        $authorization = $request->getHeader(HttpHeader::AUTHORIZATION->value);
         if ($authorization === null
             || preg_match('/^Bearer\s+([a-f0-9]{64})$/iD', trim($authorization), $matches) !== 1) {
             return null;
         }
 
         return $this->apiKeyService->findUserDataByApiKey($matches[1]);
-    }
-
-    /** @param array<string, mixed> $headers */
-    private static function getAuthorizationHeader(array $headers): ?string
-    {
-        foreach ($headers as $name => $value) {
-            if (strcasecmp((string)$name, HttpHeader::AUTHORIZATION->value) === 0) {
-                return is_string($value) ? $value : null;
-            }
-        }
-
-        return null;
     }
 }

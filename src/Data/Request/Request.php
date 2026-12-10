@@ -28,6 +28,31 @@ readonly class Request
     }
 
     /**
+     * Returns a header value regardless of the header name's casing.
+     */
+    public function getHeader(string $headerName): ?string
+    {
+        return self::findHeader($this->headers, $headerName);
+    }
+
+    /**
+     * Header lookup for raw header arrays, used by RequestFactory before the
+     * Request exists. Non-string names and values are ignored.
+     *
+     * @param array<array-key, mixed> $headers
+     */
+    public static function findHeader(array $headers, string $headerName): ?string
+    {
+        foreach ($headers as $name => $value) {
+            if (is_string($name) && strcasecmp($name, $headerName) === 0 && is_string($value)) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Returns the request's media type, preferring the value recorded by
      * RequestFactory and falling back to the raw header for synthesized requests.
      */
@@ -37,21 +62,20 @@ readonly class Request
             return $this->contentType;
         }
 
-        foreach ($this->headers as $name => $value) {
-            if (is_string($name)
-                && strcasecmp($name, HttpHeader::CONTENT_TYPE->value) === 0
-                && is_string($value)
-            ) {
-                return $value;
-            }
-        }
-
-        return null;
+        return $this->getHeader(HttpHeader::CONTENT_TYPE->value);
     }
 
     public function isJsonContentType(): bool
     {
-        $contentType = $this->getContentType();
+        return self::isJsonMediaType($this->getContentType());
+    }
+
+    /**
+     * Whether a Content-Type value declares JSON, including vendor types such as
+     * application/ld+json. Parameters such as the charset are ignored.
+     */
+    public static function isJsonMediaType(?string $contentType): bool
+    {
         if ($contentType === null) {
             return false;
         }

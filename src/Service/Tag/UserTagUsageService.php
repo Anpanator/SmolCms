@@ -7,6 +7,7 @@ namespace SmolCms\Service\Tag;
 use DateTime;
 use InvalidArgumentException;
 use PDO;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\UserTagUsageEntity;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\EntityAttributeProcessor;
@@ -158,7 +159,7 @@ readonly class UserTagUsageService extends EntityService
                 'user_id' => $usage->getUserId(),
                 'tag_id' => $usage->getTagId(),
                 'usage_count' => $usage->getUsageCount(),
-                'last_used_at' => $usage->getLastUsedAt()?->format('Y-m-d H:i:s'),
+                'last_used_at' => $usage->getLastUsedAt()?->format(DateTimeFormat::SQL),
             ]);
         $this->execute($criteria);
     }

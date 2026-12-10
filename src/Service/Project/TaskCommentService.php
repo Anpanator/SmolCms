@@ -6,6 +6,7 @@ namespace SmolCms\Service\Project;
 use DateTime;
 use InvalidArgumentException;
 use PDO;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionType;
 use SmolCms\Data\Persistence\TaskCommentDecisionEntity;
@@ -347,8 +348,8 @@ readonly class TaskCommentService extends EntityService
             'authorId' => $authorId,
             'authorDisplayName' => $author?->getDisplayName() ?? 'Unknown',
             'body' => $comment->getBody(),
-            'created' => $comment->getCreated()->format('Y-m-d H:i:s'),
-            'updated' => $comment->getUpdated()->format('Y-m-d H:i:s'),
+            'created' => $comment->getCreated()->format(DateTimeFormat::SQL),
+            'updated' => $comment->getUpdated()->format(DateTimeFormat::SQL),
             'edited' => $comment->getUpdated() > $comment->getCreated(),
             'canEdit' => $isAuthor,
             'canDelete' => $isAuthor,
@@ -386,7 +387,7 @@ readonly class TaskCommentService extends EntityService
             'chosenOptionId' => $chosenOptionId,
             'decidedById' => $decidedById,
             'decidedByDisplayName' => $decided ? ($decidedBy?->getDisplayName() ?? 'Unknown') : null,
-            'decidedAt' => $decision->getDecidedAt()?->format('Y-m-d H:i:s'),
+            'decidedAt' => $decision->getDecidedAt()?->format(DateTimeFormat::SQL),
         ];
     }
 

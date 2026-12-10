@@ -5,6 +5,7 @@ namespace SmolCms\Service\Project;
 
 use DateTime;
 use PDO;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Constant\ProjectStateKind;
 use SmolCms\Data\Persistence\ProjectEntity;
@@ -572,7 +573,7 @@ readonly class ProjectService extends EntityService
                     'id' => $project->getOwnerId(),
                     'displayName' => $owner?->getDisplayName() ?? '',
                 ],
-                'created' => $project->getCreated()->format('Y-m-d H:i:s'),
+                'created' => $project->getCreated()->format(DateTimeFormat::SQL),
                 'states' => $this->buildStates($projectId),
                 'fields' => $this->buildFields($projectId),
                 'members' => $members,
@@ -655,7 +656,7 @@ readonly class ProjectService extends EntityService
                 'priority' => $task->getPriority(),
                 'projectIdValue' => $membership->getProjectIdValue(),
                 'stateId' => $membership->getStateId(),
-                'created' => $task->getCreated()->format('Y-m-d H:i:s'),
+                'created' => $task->getCreated()->format(DateTimeFormat::SQL),
             ];
         }
 

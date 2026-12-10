@@ -643,10 +643,10 @@ class ImageProcessingService
         $originalType = ImageType::from($entity->getOriginalExtension());
 
         $thumbImage = ImageResizer::resizeToFit($image, self::THUMB_MAX_SIZE, self::THUMB_MAX_SIZE);
-        $thumbContent = $this->encode($thumbImage, ImageType::AVIF, self::VARIANT_QUALITY);
+        $thumbContent = GdImageEncoder::encode($thumbImage, ImageType::AVIF, self::VARIANT_QUALITY);
 
         $sampleImage = ImageResizer::resizeToFit($image, self::SAMPLE_MAX_SIZE, self::SAMPLE_MAX_SIZE);
-        $sampleContent = $this->encode($sampleImage, ImageType::WEBP, self::VARIANT_QUALITY);
+        $sampleContent = GdImageEncoder::encode($sampleImage, ImageType::WEBP, self::VARIANT_QUALITY);
 
         $downloadImage = ImageResizer::resizeToFit($image, self::DOWNLOAD_MAX_SIZE, self::DOWNLOAD_MAX_SIZE);
         [$downloadContent, $downloadType] = $this->buildDownloadContent($downloadImage, $originalType);
@@ -784,10 +784,10 @@ class ImageProcessingService
     private function buildDownloadContent(GdImage $downloadImage, ImageType $originalType): array
     {
         return match ($originalType) {
-            ImageType::PNG => [$this->encode($downloadImage, ImageType::WEBP, IMG_WEBP_LOSSLESS), ImageType::WEBP],
-            ImageType::JPEG => [$this->encode($downloadImage, ImageType::JPEG, 90), ImageType::JPEG],
-            ImageType::WEBP => [$this->encode($downloadImage, ImageType::WEBP, IMG_WEBP_LOSSLESS), ImageType::WEBP],
-            ImageType::AVIF => [$this->encode($downloadImage, ImageType::AVIF, 75), ImageType::AVIF],
+            ImageType::PNG => [GdImageEncoder::encode($downloadImage, ImageType::WEBP, IMG_WEBP_LOSSLESS), ImageType::WEBP],
+            ImageType::JPEG => [GdImageEncoder::encode($downloadImage, ImageType::JPEG, 90), ImageType::JPEG],
+            ImageType::WEBP => [GdImageEncoder::encode($downloadImage, ImageType::WEBP, IMG_WEBP_LOSSLESS), ImageType::WEBP],
+            ImageType::AVIF => [GdImageEncoder::encode($downloadImage, ImageType::AVIF, 75), ImageType::AVIF],
         };
     }
 
@@ -804,28 +804,5 @@ class ImageProcessingService
         return $uploader->getAccessLevel()->value >= AccessLevel::WIZARD->value
             ? ImageStatus::ACCEPTED
             : ImageStatus::PENDING_REVIEW;
-    }
-
-    private function encode(GdImage $image, ImageType $imageType, int $quality): string
-    {
-        $obLevel = ob_get_level();
-        ob_start();
-        try {
-            $success = match ($imageType) {
-                ImageType::PNG => imagepng($image, null, 9),
-                ImageType::JPEG => imagejpeg($image, null, $quality),
-                ImageType::AVIF => imageavif($image, null, $quality),
-                ImageType::WEBP => imagewebp($image, null, $quality),
-            };
-            $content = ob_get_clean();
-        } finally {
-            if (ob_get_level() > $obLevel) {
-                ob_end_clean();
-            }
-        }
-        if (!$success || $content === false || $content === '') {
-            throw new RuntimeException("Failed to encode image as {$imageType->value} with quality $quality.");
-        }
-        return $content;
     }
 }

@@ -14,6 +14,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Image\ImageAccessPolicy;
+use SmolCms\Service\Tag\TagName;
 use SmolCms\Service\Tag\TagSuggestionService;
 
 readonly class TagSuggestionController
@@ -30,7 +31,7 @@ readonly class TagSuggestionController
     public function createAction(TagSuggestionCreateRequest $request): Response
     {
         $imageId = $request->imageId;
-        $tagNames = self::parseTagNames($request->tags);
+        $tagNames = TagName::split($request->tags);
         $user = $this->sessionService->getUserData();
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
@@ -57,33 +58,12 @@ readonly class TagSuggestionController
     #[Authenticated(AccessLevel::MOD)]
     public function approveAction(IdRequest $request): Response
     {
-        return $this->processAction((int)$request->id, $this->tagSuggestionService->approve(...));
+        return ActionResultResponse::fromResult($this->tagSuggestionService->approve((int)$request->id));
     }
 
     #[Authenticated(AccessLevel::MOD)]
     public function rejectAction(IdRequest $request): Response
     {
-        return $this->processAction((int)$request->id, $this->tagSuggestionService->reject(...));
-    }
-
-    private function processAction(int $suggestionId, callable $action): Response
-    {
-        if (!$action($suggestionId)) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-        return new JsonResponse(status: HttpStatus::NO_CONTENT);
-    }
-
-    /** @return list<string> */
-    private static function parseTagNames(string $tags): array
-    {
-        $tagNames = [];
-        foreach (explode(',', $tags) as $tagName) {
-            $tagName = trim($tagName);
-            if ($tagName !== '') {
-                $tagNames[] = $tagName;
-            }
-        }
-        return $tagNames;
+        return ActionResultResponse::fromResult($this->tagSuggestionService->reject((int)$request->id));
     }
 }

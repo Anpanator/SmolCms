@@ -25,17 +25,13 @@ final readonly class ValidateTagList implements PropertyValidationAttribute
             return false;
         }
 
-        $hasTag = false;
-        foreach (explode(',', $value) as $tag) {
-            if (trim($tag) === '') {
-                continue;
-            }
+        $tags = TagName::split($value);
+        foreach ($tags as $tag) {
             if (!TagName::isValid($tag)) {
                 return false;
             }
-            $hasTag = true;
         }
-        return $hasTag;
+        return $tags !== [];
     }
 
     public function getErrorMessage(): string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Image;
 
 use InvalidArgumentException;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\ImageEntity;
@@ -19,7 +20,6 @@ use SmolCms\Service\Tag\TagService;
  */
 readonly class ImageQueryService
 {
-    private const UPLOAD_DATE_FORMAT = 'Y-m-d H:i:s';
     public const int IMAGES_PER_PAGE = 20;
 
     public function __construct(
@@ -97,7 +97,7 @@ readonly class ImageQueryService
                 'id' => $entity->getId(),
                 'thumbSrc' => $this->getThumbSrc($entity),
                 'status' => $entity->getStatus()->value,
-                'uploadDate' => $entity->getUploadDate()->format(self::UPLOAD_DATE_FORMAT),
+                'uploadDate' => $entity->getUploadDate()->format(DateTimeFormat::SQL),
             ];
         }
         return $uploads;
@@ -139,7 +139,7 @@ readonly class ImageQueryService
         return [
             'status' => $entity->getStatus()->value,
             'id' => $entity->getId(),
-            'uploadDate' => $entity->getUploadDate()->format(self::UPLOAD_DATE_FORMAT),
+            'uploadDate' => $entity->getUploadDate()->format(DateTimeFormat::SQL),
             'uploaderId' => $uploader?->getId(),
             'uploader' => $uploader?->getDisplayName(),
             'width' => $entity->getWidth(),

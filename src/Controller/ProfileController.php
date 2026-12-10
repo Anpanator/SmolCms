@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
@@ -23,7 +24,6 @@ use SmolCms\Service\Image\ImageQueryService;
 readonly class ProfileController
 {
     private const int RECENT_UPLOADS_LIMIT = 15;
-    private const string PROFILE_DATE_FORMAT = 'Y-m-d H:i:s';
 
     public function __construct(
         private SessionService $sessionService,
@@ -82,10 +82,7 @@ readonly class ProfileController
         if ($user === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
-        if (!$this->apiKeyService->deleteForUser($user->id)) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-        return new JsonResponse(status: HttpStatus::NO_CONTENT);
+        return ActionResultResponse::fromResult($this->apiKeyService->deleteForUser($user->id));
     }
 
     public function getUserAction(IdRequest $request): Response
@@ -112,7 +109,7 @@ readonly class ProfileController
                 'id' => $targetId,
                 'displayName' => $user->getDisplayName(),
                 'accessLevel' => $user->getAccessLevel()->value,
-                'registerDate' => $user->getRegisterDate()->format(self::PROFILE_DATE_FORMAT),
+                'registerDate' => $user->getRegisterDate()->format(DateTimeFormat::SQL),
             ],
             'approvedTagSuggestions' => $this->tagApprovalService->countForUser($targetId),
             'recentUploads' => $this->imageQueryService->getRecentUploadsForUser(

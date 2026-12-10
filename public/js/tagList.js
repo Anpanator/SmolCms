@@ -8,6 +8,7 @@ import {el} from './dom.js';
 import {clearMessage, createMessageBox, isAuthError, messageForStatus, showMessage} from './forms.js';
 import {createConfirmDialog} from './modal.js';
 import {attachTagSuggestions} from './search.js';
+import {sortedUniqueTags, uniqueTagNames} from './tagNames.js';
 import {createTagLinkList} from './tagLinks.js';
 
 const ADD_TAGS_URL = '/api/image/tags';
@@ -293,17 +294,6 @@ export function createTagList({
 
 function parseImageId(value) {
     return Number.isSafeInteger(value) && value > 0 ? value : null;
-}
-
-function uniqueTagNames(values) {
-    if (!Array.isArray(values)) {
-        return [];
-    }
-    return [...new Set(values.filter((tag) => typeof tag === 'string' && tag.trim() !== ''))];
-}
-
-function sortedUniqueTags(values) {
-    return uniqueTagNames(values).sort((left, right) => left.localeCompare(right));
 }
 
 function buildHomePath(tag) {

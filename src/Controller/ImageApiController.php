@@ -14,6 +14,7 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImageDetailResourcePolicy;
 use SmolCms\Service\Image\ImageQueryService;
+use SmolCms\Service\Tag\TagName;
 
 readonly class ImageApiController
 {
@@ -28,7 +29,7 @@ readonly class ImageApiController
     public function getImageListAction(ImageListRequest $request): Response
     {
         $page = $request->page === null ? 1 : (int)$request->page;
-        $tags = self::parseTags($request->tags);
+        $tags = $request->tags === null ? [] : TagName::splitUnique($request->tags);
 
         $user = $this->sessionService->getUserData();
         $canViewAllPending = $user !== null
@@ -72,24 +73,5 @@ readonly class ImageApiController
             $user?->id,
             $user !== null && $this->imageAccessPolicy->canViewAllPending($user->accessLevel),
         )]);
-    }
-
-    /** @return list<string> */
-    private static function parseTags(?string $tags): array
-    {
-        if ($tags === null) {
-            return [];
-        }
-
-        $uniqueTags = [];
-        foreach (explode(',', $tags) as $tagName) {
-            $tagName = trim($tagName);
-            if ($tagName === '') {
-                continue;
-            }
-            $key = mb_strtolower($tagName, 'UTF-8');
-            $uniqueTags[$key] ??= $tagName;
-        }
-        return array_values($uniqueTags);
     }
 }

@@ -7,6 +7,7 @@ use Closure;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Exception\InvalidStateException;
+use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\SessionEntityService;
 
@@ -33,6 +34,8 @@ class SessionService
 
     private ?Closure $cookieEmitter = null;
 
+    private RequestSchemeResolver $schemeResolver;
+
     /**
      * @param bool|null $cookieSecure Force the session cookie's Secure flag. Null uses the
      *                                SESSION_COOKIE_SECURE configuration or derives it from
@@ -42,8 +45,10 @@ class SessionService
         private ?bool $cookieSecure = null,
         private ?AuditLogService $auditLogService = null,
         private ?SessionEntityService $sessionEntityService = null,
+        ?RequestSchemeResolver $schemeResolver = null,
     )
     {
+        $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
     }
 
     /** Injects a cookie emitter for environments where response headers cannot be observed. */
@@ -331,25 +336,7 @@ class SessionService
             }
         }
 
-        return $this->isHttpsRequest();
-    }
-
-    protected function isHttpsRequest(): bool
-    {
-        $https = $_SERVER['HTTPS'] ?? null;
-        if (is_string($https) && in_array(strtolower($https), ['on', '1', 'true'], true)) {
-            return true;
-        }
-
-        $forwardedProto = $_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null;
-        if (is_string($forwardedProto)) {
-            $scheme = strtolower(trim(explode(',', $forwardedProto)[0]));
-            if ($scheme === 'https') {
-                return true;
-            }
-        }
-
-        return ($_SERVER['SERVER_PORT'] ?? null) === '443';
+        return $this->schemeResolver->isHttps();
     }
 
     protected function headersSent(): bool

@@ -18,6 +18,7 @@ use SmolCms\Service\DB\QueryCriteria;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
+use Throwable;
 
 class EntityServiceTest extends SimpleTestCase
 {
@@ -538,6 +539,55 @@ class EntityServiceTest extends SimpleTestCase
 
         self::assertSame(4, $this->entityService->countResults($criteria));
     }
+
+    private function expectNoDatabaseAccess(): void
+    {
+        $this->pdo->expects(self::never())->method('prepare')->seal();
+        $this->PDOStatement->expects(self::never())->method('execute')->seal();
+    }
+
+    public function testParseNumericIdHandlesLeadingZerosAndOverflow(): void
+    {
+        $this->expectNoDatabaseAccess();
+        self::assertSame(42, TestEntityService::exposedParseNumericId('42'));
+        self::assertSame(42, TestEntityService::exposedParseNumericId('0042'));
+        self::assertSame(0, TestEntityService::exposedParseNumericId('0'));
+        self::assertSame(0, TestEntityService::exposedParseNumericId('000'));
+        self::assertSame(PHP_INT_MAX, TestEntityService::exposedParseNumericId((string)PHP_INT_MAX));
+
+        self::assertNull(TestEntityService::exposedParseNumericId(''));
+        self::assertNull(TestEntityService::exposedParseNumericId('-1'));
+        self::assertNull(TestEntityService::exposedParseNumericId('1.5'));
+        self::assertNull(TestEntityService::exposedParseNumericId(' 1'));
+        self::assertNull(TestEntityService::exposedParseNumericId((string)PHP_INT_MAX . '0'));
+        self::assertNull(TestEntityService::exposedParseNumericId('9223372036854775808'));
+    }
+
+    public function testIsUniqueConstraintViolationSearchesTheExceptionChain(): void
+    {
+        $this->expectNoDatabaseAccess();
+        self::assertTrue(TestEntityService::exposedIsUniqueConstraintViolation(
+            new PersistenceException(
+                'Failed to save new entity',
+                new RuntimeException('UNIQUE constraint failed: tag.name'),
+            ),
+        ));
+        self::assertTrue(TestEntityService::exposedIsUniqueConstraintViolation(
+            new PersistenceException(
+                'Failed to save new entity',
+                new RuntimeException('Duplicate entry for key user.login_name'),
+            ),
+        ));
+        self::assertFalse(TestEntityService::exposedIsUniqueConstraintViolation(
+            new RuntimeException('database is locked'),
+        ));
+        self::assertFalse(TestEntityService::exposedIsUniqueConstraintViolation(
+            new PersistenceException(
+                'outer',
+                new PersistenceException('inner', new RuntimeException('connection lost')),
+            ),
+        ));
+    }
 }
 
 readonly class TestEntityService extends EntityService
@@ -545,6 +595,16 @@ readonly class TestEntityService extends EntityService
     public function countResults(QueryCriteria $qc): int
     {
         return parent::countResults($qc);
+    }
+
+    public static function exposedParseNumericId(string $value): ?int
+    {
+        return parent::parseNumericId($value);
+    }
+
+    public static function exposedIsUniqueConstraintViolation(Throwable $throwable): bool
+    {
+        return parent::isUniqueConstraintViolation($throwable);
     }
 }
 

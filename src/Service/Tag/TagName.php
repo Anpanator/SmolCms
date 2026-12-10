@@ -42,6 +42,40 @@ final class TagName
     }
 
     /**
+     * Splits a comma-separated tag list, trimming entries and dropping empty
+     * ones. The original spelling is preserved; services normalize later.
+     *
+     * @return list<string>
+     */
+    public static function split(string $names): array
+    {
+        $result = [];
+        foreach (explode(',', $names) as $name) {
+            $name = trim($name);
+            if ($name !== '') {
+                $result[] = $name;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Splits a tag list and keeps the first spelling of each case-insensitively
+     * equal name.
+     *
+     * @return list<string>
+     */
+    public static function splitUnique(string $names): array
+    {
+        $result = [];
+        foreach (self::split($names) as $name) {
+            $key = mb_strtolower($name, 'UTF-8');
+            $result[$key] ??= $name;
+        }
+        return array_values($result);
+    }
+
+    /**
      * Whether the value is a well-formed tag name once normalized.
      */
     public static function isValid(string $name): bool

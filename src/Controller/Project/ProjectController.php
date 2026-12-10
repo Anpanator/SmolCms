@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Controller\Project;
 
 use LogicException;
+use SmolCms\Controller\ActionResultResponse;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ProjectFieldType;
@@ -113,16 +114,11 @@ readonly class ProjectController
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        $removed = $this->projectService->removeMember(
+        return ActionResultResponse::fromResult($this->projectService->removeMember(
             $this->actorId(),
             $id,
             (int)$request->userId,
-        );
-        if (!$removed) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-
-        return new JsonResponse(status: HttpStatus::NO_CONTENT);
+        ));
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]

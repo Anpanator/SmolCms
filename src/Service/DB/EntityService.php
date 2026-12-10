@@ -13,6 +13,7 @@ use ReflectionClass;
 use ReflectionEnum;
 use ReflectionException;
 use ReflectionNamedType;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
 use Throwable;
@@ -312,6 +313,43 @@ abstract readonly class EntityService
             ??= (new ReflectionEnum($enumClass))->getBackingType()->getName();
     }
 
+    /**
+     * Parses a user-supplied decimal id search term. Leading zeros are normal,
+     * and values that overflow a PHP integer are rejected instead of wrapping.
+     */
+    protected static function parseNumericId(string $value): ?int
+    {
+        if (!ctype_digit($value)) {
+            return null;
+        }
+
+        $digits = ltrim($value, '0');
+        if ($digits === '') {
+            return 0;
+        }
+        $maximum = (string)PHP_INT_MAX;
+        if (strlen($digits) > strlen($maximum)
+            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
+            return null;
+        }
+        return (int)$digits;
+    }
+
+    /**
+     * Detects a unique-constraint failure anywhere in the exception chain.
+     * SQLite and MySQL phrase the same violation differently.
+     */
+    protected static function isUniqueConstraintViolation(Throwable $throwable): bool
+    {
+        for ($current = $throwable; $current !== null; $current = $current->getPrevious()) {
+            $message = mb_strtolower($current->getMessage(), 'UTF-8');
+            if (str_contains($message, 'unique constraint') || str_contains($message, 'duplicate entry')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private function getFieldValueMap(object $entity): array
     {
         $data = [];
@@ -321,7 +359,7 @@ abstract readonly class EntityService
             $propVal = $entity->{"get$propName"}();
             //Should probably make this reusable
             if ($propVal instanceof DateTime) {
-                $propVal = $propVal->format('Y-m-d H:i:s');
+                $propVal = $propVal->format(DateTimeFormat::SQL);
             }
             if ($propVal instanceof BackedEnum) {
                 $propVal = $propVal->value;
