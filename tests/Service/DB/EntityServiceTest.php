@@ -485,6 +485,9 @@ class EntityServiceTest extends SimpleTestCase
             ->method('prepare');
         $this->pdo
             ->expects($this->never())
+            ->method('inTransaction');
+        $this->pdo
+            ->expects($this->never())
             ->method('beginTransaction')
             ->seal();
         $this->PDOStatement
@@ -493,7 +496,6 @@ class EntityServiceTest extends SimpleTestCase
             ->seal();
 
         $this->entityService->saveAll([]);
-        self::assertTrue(true);
     }
 
     public function testSaveAll_rejectsNonEntityValues(): void

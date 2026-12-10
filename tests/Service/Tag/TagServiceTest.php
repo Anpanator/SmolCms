@@ -100,14 +100,16 @@ class TagServiceTest extends FunctionalTestCase
         self::assertSame('multi word tag', TagService::normalizeName("  multi\tword\n tag  "));
         self::assertSame('ätag', TagService::normalizeName(' ÄTAG '));
 
+        $rejectedNames = 0;
         foreach (['', '  ', 'not,a,tag', str_repeat('x', 101)] as $invalidName) {
             try {
                 TagService::normalizeName($invalidName);
                 self::fail('Expected an invalid tag name to be rejected.');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                $rejectedNames++;
             }
         }
+        self::assertSame(4, $rejectedNames);
     }
 
     public function testCreateTag_normalizesNamesUsesDefaultCategoryAndDetectsCaseInsensitiveDuplicates(): void

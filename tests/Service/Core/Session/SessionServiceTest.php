@@ -357,18 +357,19 @@ class SessionServiceTest extends SimpleTestCase
         self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
     }
 
-    public function testSessionOptions_KeepHttpOnlyAndStrictSameSiteWithoutHardcodedSecureFlag(): void
+    public function testSessionCookieSecureFlagIsNotHardcodedInTheSharedOptions(): void
     {
-        $reflection = new ReflectionClass(SessionService::class);
-        $options = $reflection->getConstant('SESSION_OPTIONS');
+        $_SERVER['HTTPS'] = 'on';
 
-        self::assertIsArray($options);
-        self::assertTrue($options['cookie_httponly']);
-        self::assertSame('Strict', $options['cookie_samesite']);
-        self::assertArrayNotHasKey('cookie_secure', $options);
+        $cookie = $this->resumeAndGetEmittedCookie(new SessionService(false));
+
+        self::assertFalse($cookie['options']['secure']);
+        self::assertTrue($cookie['options']['httponly']);
+        self::assertSame('Strict', $cookie['options']['samesite']);
     }
 
-    private function resumeAndGetEmittedSecure(SessionService $sessionService): bool
+    /** @return array{name: string, value: string, options: array<string, int|string|bool>} */
+    private function resumeAndGetEmittedCookie(SessionService $sessionService): array
     {
         $this->closeActiveSession();
         session_set_cookie_params($this->originalCookieParams);
@@ -391,7 +392,13 @@ class SessionServiceTest extends SimpleTestCase
         self::assertIsArray($emittedCookie);
         self::assertSame($sessionId, $emittedCookie['value']);
 
-        return $emittedCookie['options']['secure'] === true;
+        /** @var array{name: string, value: string, options: array<string, int|string|bool>} $emittedCookie */
+        return $emittedCookie;
+    }
+
+    private function resumeAndGetEmittedSecure(SessionService $sessionService): bool
+    {
+        return $this->resumeAndGetEmittedCookie($sessionService)['options']['secure'] === true;
     }
 
     private function getAbsoluteExpiryKey(): string
@@ -434,25 +441,21 @@ class SessionServiceTest extends SimpleTestCase
         self::assertFalse($this->sessionService->getQuickTagsEnabled());
     }
 
-    public function testSessionOptions_MarkSessionCookieAsHttpOnly(): void
+    public function testSessionCookieIsMarkedHttpOnlyAndSameSiteStrict(): void
     {
-        $reflection = new ReflectionClass(SessionService::class);
-        $options = $reflection->getConstant('SESSION_OPTIONS');
+        $cookie = $this->resumeAndGetEmittedCookie($this->sessionService);
 
-        self::assertIsArray($options);
-        self::assertArrayHasKey('cookie_httponly', $options);
-        self::assertTrue($options['cookie_httponly']);
+        self::assertTrue($cookie['options']['httponly']);
+        self::assertSame('Strict', $cookie['options']['samesite']);
     }
 
-    public function testSessionOptions_KeepServerSideSessionsAsLongAsTheCookie(): void
+    public function testServerSideSessionGcLifetimeMatchesTheCookieLifetime(): void
     {
-        $reflection = new ReflectionClass(SessionService::class);
-        $options = $reflection->getConstant('SESSION_OPTIONS');
+        $this->sessionService->startSession();
 
-        self::assertIsArray($options);
-        self::assertArrayHasKey('gc_maxlifetime', $options);
-        self::assertSame($options['cookie_lifetime'], $options['gc_maxlifetime']);
-        self::assertSame(24 * 60 * 60, $options['gc_maxlifetime']);
+        $cookieParams = session_get_cookie_params();
+        self::assertSame(24 * 60 * 60, $cookieParams['lifetime']);
+        self::assertSame($cookieParams['lifetime'], (int)ini_get('session.gc_maxlifetime'));
     }
 
     private function closeActiveSession(): void

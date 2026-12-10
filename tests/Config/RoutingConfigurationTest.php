@@ -6,7 +6,11 @@ namespace SmolCms\Test\Config;
 
 use ReflectionMethod;
 use SmolCms\Config\RoutingConfiguration;
+use SmolCms\Controller\HealthController;
+use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\RouteEnum;
+use SmolCms\Service\Core\HandlerMetadata;
+use SmolCms\Service\Core\HealthService;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class RoutingConfigurationTest extends SimpleTestCase
@@ -87,11 +91,25 @@ class RoutingConfigurationTest extends SimpleTestCase
         }
     }
 
-    public function testHealthRouteDoesNotRequireAuthentication(): void
+    public function testHealthRouteIsPublicAndHandledByTheHealthController(): void
     {
         $routes = $this->routingConfiguration->getRoutes();
-
         self::assertArrayHasKey(RouteEnum::HEALTHZ->name, $routes);
-        self::assertSame(RouteEnum::HEALTHZ->path(), $routes[RouteEnum::HEALTHZ->name]->path);
+        $route = $routes[RouteEnum::HEALTHZ->name];
+
+        self::assertSame(RouteEnum::HEALTHZ->path(), $route->path);
+        self::assertSame(HttpMethod::GET, $route->method);
+        self::assertSame(HealthController::class, $route->controller);
+        $handler = $route->getHandlerOrDefault();
+        self::assertSame('getAction', $handler);
+
+        $controller = new HealthController($this->createStub(HealthService::class));
+        $metadata = new HandlerMetadata();
+        self::assertNull(
+            $metadata->getAuthenticated($controller, $handler),
+            'The health endpoint must stay reachable without a session or API key.',
+        );
+        self::assertNull($metadata->getRequiredAccessLevel($controller, $handler));
+        self::assertFalse($metadata->isApiEnabled($controller, $handler));
     }
 }
