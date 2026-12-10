@@ -23,7 +23,9 @@ these limitations before deploying it:
   access policy.
 * Users at `WIZARD` level or higher can generate an API key from their profile
   via `POST /api/profile/api-key` (201); the plaintext is shown once, only its
-  SHA-256 hash is stored, and regeneration replaces the previous key.
+  SHA-256 hash is stored, and regeneration replaces the previous key. The
+  profile confirms rotation because the old key stops working immediately, and
+  keeps key actions disabled until it knows whether a key exists.
   Authentication updates `last_used_at`. Key expiry is planned but not yet
   enforced (SMC-16): the nullable `expires_at` column and rejection of expired
   keys exist, but no code path sets an expiry, so keys remain valid until they

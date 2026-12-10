@@ -21,6 +21,9 @@ import {validateDisplayName} from '../validation.js';
 import {RoutePath} from '../routes.js';
 
 const RECENT_UPLOADS_LIMIT = 15;
+const API_KEY_STATE_UNKNOWN = 'unknown';
+const API_KEY_STATE_NONE = 'none';
+const API_KEY_STATE_PRESENT = 'present';
 
 export function createProfileView({session, navigate}) {
     const user = session.getUser();
@@ -41,7 +44,7 @@ export function createProfileView({session, navigate}) {
         : null;
     const recentUploadsSection = user ? createRecentUploadsSection() : null;
     const apiKeySection = hasAccessLevel(user, AccessLevel.WIZARD)
-        ? createApiKeySection({navigate})
+        ? createApiKeySection({navigate, reloadProfile: loadProfileData})
         : null;
 
     const form = el('form', {
@@ -69,25 +72,41 @@ export function createProfileView({session, navigate}) {
         children.push(recentUploadsSection.element);
     }
 
-    if (approvedTagSuggestionsField !== null && recentUploadsSection !== null) {
-        const approvedTagSuggestionsInput = approvedTagSuggestionsField.querySelector('input');
-        get('/api/profile')
+    const approvedTagSuggestionsInput = approvedTagSuggestionsField?.querySelector('input') ?? null;
+
+    function loadProfileData() {
+        return get('/api/profile')
             .then((data) => {
                 const count = data?.approvedTagSuggestions;
-                approvedTagSuggestionsInput.value = Number.isSafeInteger(count) && count >= 0
-                    ? String(count)
-                    : 'Unavailable';
-                renderRecentUploads(recentUploadsSection.grid, data?.recentUploads);
+                if (approvedTagSuggestionsInput !== null) {
+                    approvedTagSuggestionsInput.value = Number.isSafeInteger(count) && count >= 0
+                        ? String(count)
+                        : 'Unavailable';
+                }
+                if (recentUploadsSection !== null) {
+                    renderRecentUploads(recentUploadsSection.grid, data?.recentUploads);
+                }
                 if (typeof data?.hasApiKey === 'boolean') {
                     apiKeySection?.setHasApiKey(data.hasApiKey, true);
+                } else {
+                    apiKeySection?.setApiKeyUnavailable();
                 }
             })
             .catch(() => {
-                approvedTagSuggestionsInput.value = 'Unavailable';
-                recentUploadsSection.grid.replaceChildren(
-                    createRecentUploadsStatus('Recent uploads are unavailable.'),
-                );
+                if (approvedTagSuggestionsInput !== null) {
+                    approvedTagSuggestionsInput.value = 'Unavailable';
+                }
+                if (recentUploadsSection !== null) {
+                    recentUploadsSection.grid.replaceChildren(
+                        createRecentUploadsStatus('Recent uploads are unavailable.'),
+                    );
+                }
+                apiKeySection?.setApiKeyUnavailable();
             });
+    }
+
+    if (user !== null) {
+        loadProfileData();
     }
 
     form.addEventListener('submit', async (event) => {
@@ -116,7 +135,7 @@ export function createProfileView({session, navigate}) {
     return el('section', {className: 'page profile-page', children});
 }
 
-function createApiKeySection({navigate}) {
+function createApiKeySection({navigate, reloadProfile}) {
     const message = createMessageBox();
     const key = el('code', {className: 'profile-api-key-value'});
     const keyOutput = el('p', {
@@ -127,46 +146,100 @@ function createApiKeySection({navigate}) {
     const generateButton = el('button', {
         className: 'button button--primary profile-api-key-generate-button',
         attributes: {type: 'button'},
-        children: 'Generate API key',
+        children: 'Checking API key…',
     });
     const deleteButton = el('button', {
         className: 'button button--danger profile-api-key-delete-button',
         attributes: {type: 'button', hidden: 'hidden'},
         children: 'Delete API key',
     });
+    const retryButton = el('button', {
+        className: 'button profile-api-key-retry-button',
+        attributes: {type: 'button', hidden: 'hidden'},
+        children: 'Retry API key status',
+    });
     const actions = el('div', {
         className: 'profile-api-key-actions',
-        children: [generateButton, deleteButton],
+        children: [generateButton, deleteButton, retryButton],
     });
     let localKeyStateChanged = false;
+    let apiKeyState = API_KEY_STATE_UNKNOWN;
+    let apiKeyStateFailed = false;
 
-    function setHasApiKey(hasApiKey, fromProfile = false) {
+    function renderApiKeyState() {
+        if (apiKeyState === API_KEY_STATE_UNKNOWN) {
+            generateButton.textContent = apiKeyStateFailed ? 'API key status unavailable' : 'Checking API key…';
+            generateButton.disabled = true;
+            deleteButton.hidden = true;
+            retryButton.hidden = !apiKeyStateFailed;
+            return;
+        }
+
+        const hasApiKey = apiKeyState === API_KEY_STATE_PRESENT;
+        generateButton.textContent = hasApiKey ? 'Rotate API key' : 'Generate API key';
+        generateButton.disabled = false;
+        deleteButton.hidden = !hasApiKey;
+        retryButton.hidden = true;
+    }
+
+    function setHasApiKey(nextHasApiKey, fromProfile = false) {
         if (fromProfile && localKeyStateChanged) {
             return;
         }
         if (!fromProfile) {
             localKeyStateChanged = true;
         }
-        generateButton.textContent = hasApiKey ? 'Rotate API key' : 'Generate API key';
-        deleteButton.hidden = !hasApiKey;
+        apiKeyState = nextHasApiKey ? API_KEY_STATE_PRESENT : API_KEY_STATE_NONE;
+        apiKeyStateFailed = false;
+        renderApiKeyState();
+    }
+
+    function setApiKeyUnavailable() {
+        if (localKeyStateChanged) {
+            return;
+        }
+        apiKeyState = API_KEY_STATE_UNKNOWN;
+        apiKeyStateFailed = true;
+        renderApiKeyState();
+        showMessage(message, 'Could not check whether an API key exists. Retry before changing the key.');
     }
 
     generateButton.addEventListener('click', async (event) => {
         event.preventDefault();
+        if (generateButton.disabled || apiKeyState === API_KEY_STATE_UNKNOWN) {
+            return;
+        }
+        const isRotation = apiKeyState === API_KEY_STATE_PRESENT;
         generateButton.disabled = true;
-        clearMessage(message);
-        key.textContent = '';
-        keyOutput.hidden = true;
         try {
+            if (isRotation) {
+                const dialog = createConfirmDialog({
+                    message: 'Rotate your API key? The current key stops working immediately and cannot be recovered; '
+                        + 'applications using it will need the new key.',
+                    confirmLabel: 'Rotate API key',
+                    cancelLabel: 'Keep current key',
+                });
+                if (!(await dialog.result)) {
+                    return;
+                }
+            }
+
+            clearMessage(message);
+            key.textContent = '';
+            keyOutput.hidden = true;
             const data = await postJson(RoutePath.API_PROFILE_API_KEY, {});
             if (typeof data?.apiKey !== 'string' || data.apiKey === '') {
-                showMessage(message, 'Could not generate an API key.');
+                showMessage(message, isRotation
+                    ? 'Could not rotate the API key.'
+                    : 'Could not generate an API key.');
                 return;
             }
             key.textContent = data.apiKey;
             keyOutput.hidden = false;
             setHasApiKey(true);
-            showMessage(message, 'API key generated. Copy it now; it will only be shown once.', 'success');
+            showMessage(message, isRotation
+                ? 'API key rotated. Copy the new key now; it will only be shown once.'
+                : 'API key generated. Copy it now; it will only be shown once.', 'success');
         } catch (error) {
             if (isAuthError(error)) {
                 navigate('/login');
@@ -174,13 +247,13 @@ function createApiKeySection({navigate}) {
             }
             showMessage(message, messageForStatus(error?.status ?? 0));
         } finally {
-            generateButton.disabled = false;
+            renderApiKeyState();
         }
     });
 
     deleteButton.addEventListener('click', async (event) => {
         event.preventDefault();
-        if (deleteButton.disabled) {
+        if (deleteButton.disabled || apiKeyState !== API_KEY_STATE_PRESENT) {
             return;
         }
         deleteButton.disabled = true;
@@ -214,11 +287,33 @@ function createApiKeySection({navigate}) {
         }
     });
 
+    retryButton.addEventListener('click', async (event) => {
+        event.preventDefault();
+        if (retryButton.disabled) {
+            return;
+        }
+        retryButton.disabled = true;
+        clearMessage(message);
+        apiKeyState = API_KEY_STATE_UNKNOWN;
+        apiKeyStateFailed = false;
+        renderApiKeyState();
+        try {
+            await reloadProfile();
+        } catch {
+            setApiKeyUnavailable();
+        } finally {
+            retryButton.disabled = false;
+            renderApiKeyState();
+        }
+    });
+
     function resetApiKey() {
         key.textContent = '';
         keyOutput.hidden = true;
         setHasApiKey(false);
     }
+
+    renderApiKeyState();
 
     const element = el('section', {
         className: 'profile-api-key',
@@ -233,7 +328,7 @@ function createApiKeySection({navigate}) {
             keyOutput,
         ],
     });
-    return {element, setHasApiKey};
+    return {element, setHasApiKey, setApiKeyUnavailable};
 }
 
 function createReadOnlyField(label, name, value) {

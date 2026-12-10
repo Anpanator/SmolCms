@@ -134,11 +134,15 @@ export async function testProfileApiKeyButtonsShareOneActionRow(fixture) {
         const actions = view.querySelector('.profile-api-key-actions');
         const generateButton = view.querySelector('.profile-api-key-generate-button');
         const deleteButton = view.querySelector('.profile-api-key-delete-button');
+        const retryButton = view.querySelector('.profile-api-key-retry-button');
         assertTrue(actions !== null, 'API key controls should be grouped in an action row');
         assertEqual(generateButton?.parentElement, actions, 'the generate button should live in the action row');
         assertEqual(deleteButton?.parentElement, actions, 'the delete button should live in the action row');
+        assertEqual(retryButton?.parentElement, actions, 'the retry button should live in the action row');
         assertEqual(actions?.children[0], generateButton, 'generate/rotate should be the first action');
         assertEqual(actions?.children[1], deleteButton, 'delete should follow generate/rotate');
+        assertEqual(actions?.children[2], retryButton, 'retry should follow delete');
+        assertTrue(retryButton?.hidden, 'retry should be hidden while the key state is known');
         assertEqual(getComputedStyle(actions).display, 'flex', 'the action row should use a flex layout');
     } finally {
         restore();
@@ -191,6 +195,11 @@ export async function testProfileGeneratesAndShowsApiKeyOnce() {
         await settle();
         const button = view.querySelector('.profile-api-key-generate-button');
         button.click();
+        assertEqual(
+            document.querySelector('.modal-backdrop'),
+            null,
+            'generating the first key should not ask for confirmation',
+        );
         await settle();
 
         const call = fetchMock.calls.find((request) => request.url === '/api/profile/api-key');
@@ -208,9 +217,255 @@ export async function testProfileGeneratesAndShowsApiKeyOnce() {
             !view.querySelector('.profile-api-key-delete-button')?.hidden,
             'generating a key should reveal the delete button',
         );
+        assertEqual(
+            view.querySelector('.profile-api-key .form-message')?.textContent,
+            'API key generated. Copy it now; it will only be shown once.',
+            'the first key should use the generated wording',
+        );
+    } finally {
+        restore();
+    }
+}
+
+function apiKeyPostCalls(fetchMock) {
+    return fetchMock.calls.filter(
+        (call) => call.url === '/api/profile/api-key' && call.options.method === 'POST',
+    );
+}
+
+function apiKeyClick(button) {
+    button.click();
+    button.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+}
+
+export async function testProfileApiKeyActionIsLockedUntilProfileStateIsKnown() {
+    let releaseProfile;
+    const profileResponse = new Promise((resolve) => {
+        releaseProfile = resolve;
+    });
+    const fetchMock = mockFetch((url, options) => {
+        if (url === '/api/session') {
+            return sessionResponse(testUser({accessLevel: 400}));
+        }
+        if (url === '/api/profile') {
+            return profileResponse;
+        }
+        if (url === '/api/profile/api-key') {
+            return {status: 201, body: {apiKey: 'generated-secret-key'}};
+        }
+        throw new Error(`unexpected fetch of ${url}`);
+    });
+    const restore = useFetch(fetchMock);
+    const session = createSession();
+    await session.load();
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        const button = view.querySelector('.profile-api-key-generate-button');
+        assertEqual(button.textContent, 'Checking API key…', 'unknown key state should not claim there is no key');
+        assertTrue(button.disabled, 'the key action should be disabled until the key state is known');
+
+        apiKeyClick(button);
+        await settle();
+        assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'no key request may run before the key state is known');
+
+        releaseProfile({
+            status: 200,
+            body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true},
+        });
+        await settle();
+
+        assertEqual(button.textContent, 'Rotate API key');
+        assertEqual(button.disabled, false, 'the key action should unlock once the key state is known');
+        button.click();
+        assertTrue(document.querySelector('.modal-backdrop') !== null, 'known existing keys still require confirmation');
+        assertEqual(
+            apiKeyPostCalls(fetchMock).length,
+            0,
+            'the rotation request should wait for confirmation once the key state is known',
+        );
+        document.querySelector('.modal-backdrop .modal-cancel').click();
+        await settle();
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() {
+    let profileAttempts = 0;
+    const fetchMock = mockFetch((url, options) => {
+        if (url === '/api/session') {
+            return sessionResponse(testUser({accessLevel: 400}));
+        }
+        if (url === '/api/profile') {
+            profileAttempts++;
+            return profileAttempts === 1
+                ? {status: 500, body: null}
+                : {status: 200, body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true}};
+        }
+        if (url === '/api/profile/api-key') {
+            return {status: 201, body: {apiKey: 'generated-secret-key'}};
+        }
+        throw new Error(`unexpected fetch of ${url}`);
+    });
+    const restore = useFetch(fetchMock);
+    const session = createSession();
+    await session.load();
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+
+        const button = view.querySelector('.profile-api-key-generate-button');
+        const retryButton = view.querySelector('.profile-api-key-retry-button');
+        assertEqual(button.textContent, 'API key status unavailable');
+        assertTrue(button.disabled, 'a failed profile lookup must keep the key action disabled');
+        assertTrue(retryButton !== null && !retryButton.hidden, 'a failed lookup should offer a retry');
         assertTrue(
-            view.querySelector('.profile-api-key .form-message')?.textContent.includes('only be shown once'),
-            'the result should remind the user the key is shown once',
+            view.querySelector('.profile-api-key .form-message')?.textContent.includes('Retry'),
+            'the failed lookup should explain that the user can retry',
+        );
+
+        apiKeyClick(button);
+        await settle();
+        assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'a failed lookup must not allow a key request');
+
+        retryButton.click();
+        await settle();
+        assertEqual(profileAttempts, 2, 'retrying should reload the profile state');
+        assertEqual(button.textContent, 'Rotate API key');
+        assertEqual(button.disabled, false);
+        assertTrue(retryButton.hidden, 'a successful retry should hide the retry action');
+
+        button.click();
+        assertTrue(document.querySelector('.modal-backdrop') !== null, 'the recovered key state still requires confirmation');
+        assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'the retried state must not bypass confirmation');
+        document.querySelector('.modal-backdrop .modal-cancel').click();
+        await settle();
+        assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'cancelling after retry must not send a key request');
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileRotateApiKeyRequiresConfirmation() {
+    const profileResponse = {
+        status: 200,
+        body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true},
+    };
+    const {session, fetchMock, restore} = await createLoggedInSession(
+        testUser({accessLevel: 400}),
+        profileResponse,
+    );
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        const button = view.querySelector('.profile-api-key-generate-button');
+        assertEqual(button.textContent, 'Rotate API key');
+        button.click();
+
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null, 'rotating an existing key should ask for confirmation');
+        const dialogMessage = dialog.querySelector('.modal-message')?.textContent ?? '';
+        assertTrue(
+            dialogMessage.includes('stops working immediately'),
+            'the confirmation should explain that the old key stops working immediately',
+        );
+        assertTrue(
+            dialogMessage.includes('cannot be recovered'),
+            'the confirmation should explain that the old key cannot be recovered',
+        );
+        assertEqual(dialog.querySelector('.modal-actions .button--primary')?.textContent, 'Rotate API key');
+        assertEqual(
+            apiKeyPostCalls(fetchMock).length,
+            0,
+            'the rotation request should wait for confirmation',
+        );
+
+        dialog.querySelector('.modal-actions .button--primary').click();
+        await settle();
+
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'confirming should close the rotation dialog');
+        assertEqual(apiKeyPostCalls(fetchMock).length, 1, 'confirmation should send exactly one rotation request');
+        assertEqual(view.querySelector('.profile-api-key-value')?.textContent, 'generated-secret-key');
+        assertEqual(view.querySelector('.profile-api-key-output')?.hidden, false);
+        assertEqual(button.textContent, 'Rotate API key', 'rotating should keep the rotate label');
+        assertEqual(
+            view.querySelector('.profile-api-key .form-message')?.textContent,
+            'API key rotated. Copy the new key now; it will only be shown once.',
+            'replacing an existing key should use the rotated wording',
+        );
+        assertTrue(
+            !view.querySelector('.profile-api-key-delete-button')?.hidden,
+            'rotating should keep the delete button visible',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileRotateApiKeyCancelSendsNoRequest() {
+    const profileResponse = {
+        status: 200,
+        body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true},
+    };
+    const {session, fetchMock, restore} = await createLoggedInSession(
+        testUser({accessLevel: 400}),
+        profileResponse,
+    );
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        const button = view.querySelector('.profile-api-key-generate-button');
+        button.click();
+        assertTrue(document.querySelector('.modal-backdrop') !== null, 'rotating should open the confirmation dialog');
+
+        document.querySelector('.modal-backdrop .modal-cancel').click();
+        await settle();
+
+        assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'cancelling should not send a rotation request');
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'cancelling should close the dialog');
+        assertEqual(view.querySelector('.profile-api-key-output')?.hidden, true);
+        assertEqual(button.textContent, 'Rotate API key');
+        assertEqual(button.disabled, false, 'cancelling should re-enable the rotate button');
+        assertTrue(
+            !view.querySelector('.profile-api-key-delete-button')?.hidden,
+            'cancelling should keep the delete button visible',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileRotateApiKeyShowsApiErrorAfterConfirmation() {
+    const profileResponse = {
+        status: 200,
+        body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true},
+    };
+    const {session, fetchMock, restore} = await createLoggedInSession(
+        testUser({accessLevel: 400}),
+        profileResponse,
+        {POST: {status: 500, body: null}},
+    );
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        const button = view.querySelector('.profile-api-key-generate-button');
+        button.click();
+        document.querySelector('.modal-backdrop .modal-actions .button--primary').click();
+        await settle();
+
+        assertEqual(apiKeyPostCalls(fetchMock).length, 1, 'confirmation should attempt the rotation once');
+        assertEqual(
+            view.querySelector('.profile-api-key .form-message')?.textContent,
+            'Something went wrong on the server. Please try again later.',
+            'the rotation API error should use the shared status wording',
+        );
+        assertEqual(view.querySelector('.profile-api-key-output')?.hidden, true);
+        assertEqual(view.querySelector('.profile-api-key-value')?.textContent, '');
+        assertEqual(button.textContent, 'Rotate API key');
+        assertEqual(button.disabled, false, 'a failed rotation should re-enable the rotate button');
+        assertTrue(
+            !view.querySelector('.profile-api-key-delete-button')?.hidden,
+            'a failed rotation should keep the delete button visible',
         );
     } finally {
         restore();
@@ -232,7 +487,11 @@ export async function testProfileDeleteApiKeyConfirmsAndResetsTheKeyControls() {
 
         const generateButton = view.querySelector('.profile-api-key-generate-button');
         generateButton.click();
+        const rotateDialog = document.querySelector('.modal-backdrop');
+        assertTrue(rotateDialog !== null, 'generating another key should ask for confirmation');
+        rotateDialog.querySelector('.modal-actions .button--primary').click();
         await settle();
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'confirming rotation should close the dialog');
         assertEqual(view.querySelector('.profile-api-key-value')?.textContent, 'generated-secret-key');
         assertEqual(view.querySelector('.profile-api-key-output')?.hidden, false);
         assertEqual(generateButton.textContent, 'Rotate API key', 'generating another key should keep the rotate label');
@@ -253,6 +512,7 @@ export async function testProfileDeleteApiKeyConfirmsAndResetsTheKeyControls() {
         dialog.querySelector('.modal-actions .button--primary').click();
         await settle();
 
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'confirming deletion should close the dialog');
         const deleteRequest = fetchMock.calls.find(
             (call) => call.url === '/api/profile/api-key' && call.options.method === 'DELETE',
         );
