@@ -13,8 +13,10 @@ use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\EntityService;
+use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\QueryCriteria;
+use SmolCms\Service\DB\SqlHelper;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 
@@ -25,6 +27,7 @@ readonly class TagSuggestionService extends EntityService
         CaseConverter $caseConverter,
         QueryBuilder $queryBuilder,
         EntityAttributeProcessor $entityAttributeProcessor,
+        private ImageEntityService $imageEntityService,
         private TagService $tagService,
         private TagApprovalService $tagApprovalService,
         private UserService $userService,
@@ -43,6 +46,16 @@ readonly class TagSuggestionService extends EntityService
     public function createSuggestions(int $imageId, int $userId, array $tagNames): array
     {
         return $this->withinTransaction(function () use ($imageId, $userId, $tagNames): array {
+            // Verify both foreign-key parents inside the write transaction. The
+            // controller also checks access, but a concurrent deletion must not
+            // turn an FK failure into "already suggested" handling below.
+            if ($this->imageEntityService->findOneById($imageId) === null) {
+                throw new PersistenceException("Cannot suggest tags for missing image: $imageId");
+            }
+            if ($this->userService->findOneById($userId) === null) {
+                throw new PersistenceException("Cannot suggest tags for missing user: $userId");
+            }
+
             $storedNames = [];
             $seenNames = [];
 
@@ -68,7 +81,7 @@ readonly class TagSuggestionService extends EntityService
                 try {
                     $this->saveAsNew($suggestion);
                 } catch (PersistenceException $exception) {
-                    if (self::isUniqueConstraintViolation($exception)) {
+                    if (SqlHelper::isUniqueConstraintViolation($exception)) {
                         continue;
                     }
                     throw $exception;

@@ -35,6 +35,12 @@ class TagSuggestionServiceTest extends FunctionalTestCase
     #[Autowire]
     private PDO $pdo;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->pdo->exec('PRAGMA foreign_keys = ON');
+    }
+
     public function testCreateSuggestionsNormalizesDuplicatesAndMapsQueueEntries(): void
     {
         $user = $this->createUserFixture('suggestion-queue-' . bin2hex(random_bytes(4)), 'Suggestion Author');
@@ -66,6 +72,62 @@ class TagSuggestionServiceTest extends FunctionalTestCase
             $matchingQueueEntries[0]['suggestedBy'],
         );
         self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $matchingQueueEntries[0]['created']);
+    }
+
+    public function testCreateSuggestionsRejectsMissingImageAndUserInsideTransaction(): void
+    {
+        self::assertSame(1, (int)$this->pdo->query('PRAGMA foreign_keys')->fetchColumn());
+        $user = $this->createUserFixture('suggestion-missing-parent-' . bin2hex(random_bytes(4)), 'Missing Parent');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $user->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $tagName = 'missing-parent-' . bin2hex(random_bytes(4));
+
+        try {
+            $this->tagSuggestionService->createSuggestions(999999, $user->getId(), [$tagName]);
+            self::fail('Suggestions for a missing image must be rejected.');
+        } catch (PersistenceException $exception) {
+            self::assertStringContainsString('missing image: 999999', $exception->getMessage());
+        }
+
+        try {
+            $this->tagSuggestionService->createSuggestions($image->getId(), 999999, [$tagName]);
+            self::fail('Suggestions for a missing user must be rejected.');
+        } catch (PersistenceException $exception) {
+            self::assertStringContainsString('missing user: 999999', $exception->getMessage());
+        }
+
+        self::assertNotContains($tagName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
+    }
+
+    public function testCreateSuggestionsPropagatesNonUniqueDatabaseFailures(): void
+    {
+        $user = $this->createUserFixture('suggestion-fk-' . bin2hex(random_bytes(4)), 'FK Author');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $user->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $tagName = 'fk-failure-' . bin2hex(random_bytes(4));
+        $triggerName = 'fail_tag_suggestion_' . bin2hex(random_bytes(4));
+        $this->pdo->exec(
+            "CREATE TRIGGER $triggerName BEFORE INSERT ON tag_suggestion "
+            . "WHEN NEW.tag_name = '$tagName' "
+            . "BEGIN SELECT RAISE(ABORT, 'FOREIGN KEY constraint failed'); END",
+        );
+
+        try {
+            $this->tagSuggestionService->createSuggestions($image->getId(), $user->getId(), [$tagName]);
+            self::fail('A non-unique constraint failure must propagate.');
+        } catch (PersistenceException $exception) {
+            self::assertStringContainsString('Failed to save new entity', $exception->getMessage());
+        } finally {
+            $this->pdo->exec("DROP TRIGGER IF EXISTS $triggerName");
+        }
+
+        self::assertNotContains($tagName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
     }
 
     public function testApproveRollsBackTagAttachmentAndSuggestionWhenApprovalInsertFails(): void

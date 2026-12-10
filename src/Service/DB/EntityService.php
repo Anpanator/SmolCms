@@ -9,9 +9,6 @@ use DateTime;
 use Exception;
 use PDO;
 use PDOStatement;
-use ReflectionClass;
-use ReflectionEnum;
-use ReflectionException;
 use ReflectionNamedType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Exception\PersistenceException;
@@ -58,18 +55,19 @@ abstract readonly class EntityService
             $mappedData[$camelCaseField] = &$value;
         }
 
-        foreach ($this->getEntityPropertyInfo($entityClass) as $propName => $propType) {
+        $propertyTypes = $this->entityAttributeProcessor->getEntityPropertyTypes($entityClass);
+        $enumBackingTypes = $this->entityAttributeProcessor->getEntityEnumBackingTypes($entityClass);
+        foreach ($propertyTypes as $propName => $propType) {
             /** @var ReflectionNamedType $propType */
-            if (is_a($propType->getName(), DateTime::class, true) && isset($mappedData[$propName])) {
+            $typeName = $propType->getName();
+            if (is_a($typeName, DateTime::class, true) && isset($mappedData[$propName])) {
                 $entityProps[$propName] = new DateTime($mappedData[$propName]) ?? null;
-            } elseif (is_a($propType->getName(), BackedEnum::class, true) && isset($mappedData[$propName])) {
+            } elseif (is_a($typeName, BackedEnum::class, true) && isset($mappedData[$propName])) {
                 $enumValue = $mappedData[$propName];
-                $enumClass = $propType->getName();
-                $backingType = $this->getEnumBackingType($enumClass);
-                if ($backingType === 'int') {
+                if (($enumBackingTypes[$propName] ?? null) === 'int') {
                     $enumValue = (int)$enumValue;
                 }
-                $entityProps[$propName] = $enumClass::from($enumValue);
+                $entityProps[$propName] = $typeName::from($enumValue);
             } else {
                 $entityProps[$propName] = $mappedData[$propName] ?? null;
             }
@@ -287,33 +285,6 @@ abstract readonly class EntityService
     }
 
     /**
-     * @param string $entityClass
-     * @return array<string, ReflectionNamedType>
-     * @throws ReflectionException
-     */
-    private function getEntityPropertyInfo(string $entityClass): array
-    {
-        static $entityPropertyInfoCache = [];
-        if (isset($entityPropertyInfoCache[$entityClass])) {
-            return $entityPropertyInfoCache[$entityClass];
-        }
-
-        $refClass = new ReflectionClass($entityClass);
-        $result = [];
-        foreach ($refClass->getProperties() as $refProperty) {
-            $result[$refProperty->getName()] = $refProperty->getType();
-        }
-        return $entityPropertyInfoCache[$entityClass] = $result;
-    }
-
-    private function getEnumBackingType(string $enumClass): string
-    {
-        static $enumBackingTypeCache = [];
-        return $enumBackingTypeCache[$enumClass]
-            ??= (new ReflectionEnum($enumClass))->getBackingType()->getName();
-    }
-
-    /**
      * Parses a user-supplied decimal id search term. Leading zeros are normal,
      * and values that overflow a PHP integer are rejected instead of wrapping.
      */
@@ -335,26 +306,11 @@ abstract readonly class EntityService
         return (int)$digits;
     }
 
-    /**
-     * Detects a unique-constraint failure anywhere in the exception chain.
-     * SQLite and MySQL phrase the same violation differently.
-     */
-    protected static function isUniqueConstraintViolation(Throwable $throwable): bool
-    {
-        for ($current = $throwable; $current !== null; $current = $current->getPrevious()) {
-            $message = mb_strtolower($current->getMessage(), 'UTF-8');
-            if (str_contains($message, 'unique constraint') || str_contains($message, 'duplicate entry')) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private function getFieldValueMap(object $entity): array
     {
         $data = [];
-        $propertyNames = $this->getEntityPropertyInfo($entity::class);
-        foreach ($propertyNames as $propName => $propType) {
+        $propertyTypes = $this->entityAttributeProcessor->getEntityPropertyTypes($entity::class);
+        foreach (array_keys($propertyTypes) as $propName) {
             $dbField = $this->caseConverter->camelCaseToSnakeCase($propName);
             $propVal = $entity->{"get$propName"}();
             //Should probably make this reusable

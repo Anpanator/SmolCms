@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\DB;
 
-use RuntimeException;
 use SmolCms\Exception\InvalidStateException;
 
 /**
@@ -16,17 +15,25 @@ use SmolCms\Exception\InvalidStateException;
  * ({@see andWhereColumn()}, {@see orWhereColumn()}, {@see orderByColumn()});
  * the `*Raw` methods are an explicit escape hatch for SQL fragments the typed
  * helpers cannot express.
+ *
+ * The former `KEY_AND`/`KEY_OR` single-letter condition keys were intentionally
+ * replaced by named `connector` entries; {@see getWhereConditions()} exposes
+ * that internal shape and is not a compatibility surface.
  */
 class QueryCriteria
 {
     public const TYPE_SELECT = 'SELECT';
     public const TYPE_DELETE = 'DELETE';
     public const TYPE_UPDATE = 'UPDATE';
-    public const KEY_AND = 'A';
-    public const KEY_OR = 'O';
+
+    public const CONNECTOR_AND = 'AND';
+    public const CONNECTOR_OR = 'OR';
 
     public const CONDITION_TYPE_COLUMN = 'column';
+    public const CONDITION_TYPE_RAW = 'raw';
     public const CONDITION_TYPE_GROUP = 'group';
+
+    public const PARAMETER_NAME_PATTERN = '/^[A-Za-z_][A-Za-z0-9_]*$/';
 
     public const OPERATOR_EQUALS = '=';
     public const OPERATOR_NOT_EQUALS = '<>';
@@ -61,7 +68,12 @@ class QueryCriteria
 
     private string $type;
     private string $mainEntity;
-    /** @var list<array<string, string|array<string, mixed>>> */
+    /**
+     * Each entry names its connector (`AND`/`OR`) and condition type (`column`,
+     * `raw`, or `group`). Groups nest another list of the same shape.
+     *
+     * @var list<array<string, mixed>>
+     */
     private array $whereConditions = [];
     private array $parameters = [];
     /** @var list<array{type: string, column?: string, expression?: string, direction: string}> */
@@ -103,7 +115,7 @@ class QueryCriteria
      */
     public function andWhereColumn(string $column, string $operator, string $parameterName = ''): static
     {
-        return $this->addColumnCondition(self::KEY_AND, $column, $operator, $parameterName);
+        return $this->addColumnCondition(self::CONNECTOR_AND, $column, $operator, $parameterName);
     }
 
     /**
@@ -114,7 +126,7 @@ class QueryCriteria
     public function orWhereColumn(string $column, string $operator, string $parameterName = ''): static
     {
         $this->assertNotFirstCondition('orWhereColumn');
-        return $this->addColumnCondition(self::KEY_OR, $column, $operator, $parameterName);
+        return $this->addColumnCondition(self::CONNECTOR_OR, $column, $operator, $parameterName);
     }
 
     /**
@@ -125,7 +137,7 @@ class QueryCriteria
      */
     public function andWhereRaw(string $condition): static
     {
-        $this->whereConditions[] = [self::KEY_AND => $condition];
+        $this->addRawCondition(self::CONNECTOR_AND, $condition);
         return $this;
     }
 
@@ -137,7 +149,7 @@ class QueryCriteria
     public function orWhereRaw(string $condition): static
     {
         $this->assertNotFirstCondition('orWhereRaw');
-        $this->whereConditions[] = [self::KEY_OR => $condition];
+        $this->addRawCondition(self::CONNECTOR_OR, $condition);
         return $this;
     }
 
@@ -147,7 +159,7 @@ class QueryCriteria
      */
     public function andWhereGroup(callable $builder): static
     {
-        return $this->addGroup(self::KEY_AND, $builder);
+        return $this->addGroup(self::CONNECTOR_AND, $builder);
     }
 
     /**
@@ -157,23 +169,50 @@ class QueryCriteria
     public function orWhereGroup(callable $builder): static
     {
         $this->assertNotFirstCondition('orWhereGroup');
-        return $this->addGroup(self::KEY_OR, $builder);
+        return $this->addGroup(self::CONNECTOR_OR, $builder);
     }
 
+    /**
+     * Sets the parameters for this query, replacing any previously configured
+     * parameters. Kept as the short spelling of {@see replaceParameters()}.
+     *
+     * @throws InvalidStateException When a parameter name or value is invalid.
+     */
     public function withParameters(array $params): static
     {
+        return $this->replaceParameters($params);
+    }
+
+    /**
+     * Explicitly replaces every parameter configured for this query.
+     *
+     * Parameter names are identifiers without the leading colon, matching the
+     * names used by typed column conditions. Values must be scalar or null so
+     * they can be bound directly.
+     *
+     * @throws InvalidStateException When a parameter name or value is invalid.
+     */
+    public function replaceParameters(array $params): static
+    {
+        $this->validateParameters($params);
         $this->parameters = $params;
         return $this;
     }
 
     public function maxResults(int $resultCount): static
     {
+        if ($resultCount < 0) {
+            throw new InvalidStateException('Result limit must be zero or greater.');
+        }
         $this->limit = $resultCount;
         return $this;
     }
 
     public function skipResults(int $skipCount): static
     {
+        if ($skipCount < 0) {
+            throw new InvalidStateException('Result offset must be zero or greater.');
+        }
         $this->offset = $skipCount;
         return $this;
     }
@@ -220,7 +259,7 @@ class QueryCriteria
         return $this->mainEntity;
     }
 
-    /** @return list<array<string, string|array<string, mixed>>> */
+    /** @return list<array<string, mixed>> */
     public function getWhereConditions(): array
     {
         return $this->whereConditions;
@@ -254,14 +293,25 @@ class QueryCriteria
         string $parameterName,
     ): static {
         $this->whereConditions[] = [
-            $connector => [
-                'type' => self::CONDITION_TYPE_COLUMN,
-                'column' => $column,
-                'operator' => strtoupper(trim($operator)),
-                'parameter' => $parameterName,
-            ],
+            'connector' => $connector,
+            'type' => self::CONDITION_TYPE_COLUMN,
+            'column' => $column,
+            'operator' => strtoupper(trim($operator)),
+            'parameter' => $parameterName,
         ];
         return $this;
+    }
+
+    private function addRawCondition(string $connector, string $condition): void
+    {
+        if (trim($condition) === '') {
+            throw new InvalidStateException('A raw where condition must not be empty.');
+        }
+        $this->whereConditions[] = [
+            'connector' => $connector,
+            'type' => self::CONDITION_TYPE_RAW,
+            'sql' => $condition,
+        ];
     }
 
     private function addGroup(string $connector, callable $builder): static
@@ -272,12 +322,29 @@ class QueryCriteria
             throw new InvalidStateException('A where group must contain at least one condition.');
         }
         $this->whereConditions[] = [
-            $connector => [
-                'type' => self::CONDITION_TYPE_GROUP,
-                'conditions' => $group->whereConditions,
-            ],
+            'connector' => $connector,
+            'type' => self::CONDITION_TYPE_GROUP,
+            'conditions' => $group->whereConditions,
         ];
         return $this;
+    }
+
+    /**
+     * @param array<array-key, mixed> $params
+     */
+    private function validateParameters(array $params): void
+    {
+        foreach ($params as $name => $value) {
+            if (!is_string($name) || preg_match(self::PARAMETER_NAME_PATTERN, $name) !== 1) {
+                $displayName = is_string($name) ? $name : (string)$name;
+                throw new InvalidStateException(
+                    "Invalid query parameter name: $displayName. Use an identifier without the leading colon."
+                );
+            }
+            if (!is_scalar($value) && $value !== null) {
+                throw new InvalidStateException("Query parameter $name must be scalar or null.");
+            }
+        }
     }
 
     private function assertNotFirstCondition(string $method): void
@@ -298,6 +365,8 @@ class QueryCriteria
 
     private function checkQueryTypeSet(): void
     {
-        if (isset($this->type)) throw new RuntimeException("Query type is already set to: {$this->type}");
+        if (isset($this->type)) {
+            throw new InvalidStateException("Query type is already set to: {$this->type}");
+        }
     }
 }

@@ -386,6 +386,7 @@ class CoreServiceConfiguration
                     CaseConverter::class,
                     QueryBuilder::class,
                     EntityAttributeProcessor::class,
+                    ImageEntityService::class,
                     TagService::class,
                     TagApprovalService::class,
                     UserService::class,

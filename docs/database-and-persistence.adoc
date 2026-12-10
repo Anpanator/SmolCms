@@ -46,7 +46,15 @@ still attached (positive usage count); the list may overlap "Your most used"
 and excludes `tagme`.
 `TagService` coordinates tags, categories, image associations, and usage
 counts; suggestion and approval records are handled by the tag-suggestion
-services.
+services. Duplicate races are detected by
+`SqlHelper::isUniqueConstraintViolation()`. MySQL driver code 1062, SQL Server
+2601/2627, and PostgreSQL SQLSTATE 23505 are structural. SQLite reports every
+constraint as SQLSTATE 23000/driver code 19, so uniqueness there additionally
+requires SQLite's stable `UNIQUE constraint failed` /
+`PRIMARY KEY constraint failed` message; other integrity failures return
+false. Services that insert dependent rows still verify their parents inside
+the write transaction; the tag-suggestion service checks the image and user
+before inserting.
 
 SQLite is the only supported runtime database. The checked-in migrations use
 SQLite-specific SQL, and `private/init/init_sqlite.sql` is the authoritative
@@ -97,10 +105,21 @@ CLI workers, the web process, and the API agree. `AccessLevel` is persisted by
 its backing value and represents a user's authorization role. Missing or
 `NULL` database fields are passed as `null` during hydration, so constructors
 must accept null for fields that can be absent or nullable in the schema.
+`EntityAttributeProcessor` owns the single per-class reflection cache (table,
+id, property types, enum backing types, field names, and columns); entity
+mapping and query validation both reuse it instead of keeping local caches.
 
 `QueryCriteria` provides a small parameterized query interface. Typed helpers
 validate columns and operators against the entity metadata in `QueryBuilder`,
-so prefer them for simple predicates:
+so prefer them for simple predicates. Parameter names must be identifiers
+without the leading colon and values must be scalar or null.
+`withParameters()` and its explicit spelling `replaceParameters()` replace the
+whole parameter map; a second `select()`, `delete()`, or `update()` throws
+`InvalidStateException`. Limits use standard SQL `LIMIT <limit> OFFSET
+<offset>`; an offset without a limit emits `LIMIT -1 OFFSET <offset>` rather
+than a maximum-integer sentinel. The former `KEY_AND`/`KEY_OR` single-letter
+constants and condition shape were intentionally removed; `getWhereConditions()`
+is an internal builder view of the named `connector`/`type` entries:
 
 [source,php]
 ----
@@ -119,9 +138,10 @@ commit cannot invalidate the snapshot they would later try to write.
 comments for the measured query plans.
 
 Conditions combine in insertion order, and SQL's `AND` binds tighter than
-`OR`. Wrap alternatives in `andWhereGroup()` / `orWhereGroup()` to make the
-grouping explicit; the callback receives a fresh builder whose conditions are
-parenthesized:
+`OR`. Internally each condition names its connector and type (`column`, `raw`,
+or `group`) instead of using single-letter keys. Wrap alternatives in
+`andWhereGroup()` / `orWhereGroup()` to make the grouping explicit; the
+callback receives a fresh builder whose conditions are parenthesized:
 
 [source,php]
 ----

@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\DB;
 
+use BackedEnum;
 use InvalidArgumentException;
 use ReflectionClass;
+use ReflectionEnum;
 use ReflectionNamedType;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\Attribute\Entity;
@@ -14,12 +16,14 @@ class EntityAttributeProcessor
 {
     /**
      * Entity classes are immutable within a process, so reflection metadata is
-     * resolved once per class and reused for every mapped row and query.
+     * resolved once per class and reused for every mapped row and query. The
+     * cache is static so all processor instances share the same metadata.
      *
      * @var array<string, array{
      *     tableName: ?string,
      *     idFieldName: ?string,
      *     propertyTypes: array<string, ReflectionNamedType>,
+     *     enumBackingTypes: array<string, string>,
      *     fieldNames: array<int, string>,
      *     columns: array<int, string>
      * }>
@@ -55,6 +59,17 @@ class EntityAttributeProcessor
     }
 
     /**
+     * Backing type names (`int` or `string`) for enum-typed entity properties,
+     * keyed by property name.
+     *
+     * @return array<string, string>
+     */
+    public function getEntityEnumBackingTypes(string $entityClass): array
+    {
+        return $this->getMetadata($entityClass)['enumBackingTypes'];
+    }
+
+    /**
      * @return array<int, string>
      */
     public function getEntityFieldNames(string $entityClass): array
@@ -77,6 +92,7 @@ class EntityAttributeProcessor
      *     tableName: ?string,
      *     idFieldName: ?string,
      *     propertyTypes: array<string, ReflectionNamedType>,
+     *     enumBackingTypes: array<string, string>,
      *     fieldNames: array<int, string>,
      *     columns: array<int, string>
      * }
@@ -98,15 +114,24 @@ class EntityAttributeProcessor
 
         $idFieldName = null;
         $propertyTypes = [];
+        $enumBackingTypes = [];
         $fieldNames = [];
         $columns = [];
         foreach ($refEntity->getProperties() as $refProp) {
             $fieldName = $refProp->getName();
-            $propertyTypes[$fieldName] = $refProp->getType();
+            $propertyType = $refProp->getType();
+            $propertyTypes[$fieldName] = $propertyType;
             $fieldNames[] = $fieldName;
             $columns[] = $this->caseConverter->camelCaseToSnakeCase($fieldName);
             if ($idFieldName === null && $refProp->getAttributes(Id::class) !== []) {
                 $idFieldName = $fieldName;
+            }
+            if ($propertyType instanceof ReflectionNamedType
+                && is_a($propertyType->getName(), BackedEnum::class, true)) {
+                $backingType = (new ReflectionEnum($propertyType->getName()))->getBackingType();
+                if ($backingType !== null) {
+                    $enumBackingTypes[$fieldName] = $backingType->getName();
+                }
             }
         }
 
@@ -114,6 +139,7 @@ class EntityAttributeProcessor
             'tableName' => $tableName,
             'idFieldName' => $idFieldName,
             'propertyTypes' => $propertyTypes,
+            'enumBackingTypes' => $enumBackingTypes,
             'fieldNames' => $fieldNames,
             'columns' => $columns,
         ];

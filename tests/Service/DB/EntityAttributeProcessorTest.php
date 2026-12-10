@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
+use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
@@ -61,6 +62,29 @@ class EntityAttributeProcessorTest extends SimpleTestCase
         );
     }
 
+    public function testMetadataCacheIsSharedAcrossProcessorInstances(): void
+    {
+        $otherProcessor = new EntityAttributeProcessor(new CaseConverter());
+
+        self::assertSame(
+            $this->entityAttributeProcessor->getEntityPropertyTypes(TestClassWithEnum::class),
+            $otherProcessor->getEntityPropertyTypes(TestClassWithEnum::class),
+        );
+        self::assertSame(
+            $this->entityAttributeProcessor->getEntityColumns(TestClassWithEnum::class),
+            $otherProcessor->getEntityColumns(TestClassWithEnum::class),
+        );
+    }
+
+    public function testGetEntityEnumBackingTypes_returnsEnumPropertyBackingTypes(): void
+    {
+        self::assertSame(
+            ['accessLevel' => 'int'],
+            $this->entityAttributeProcessor->getEntityEnumBackingTypes(TestClassWithEnum::class),
+        );
+        self::assertSame([], $this->entityAttributeProcessor->getEntityEnumBackingTypes(TestClass::class));
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -76,6 +100,18 @@ class TestClass
     public function __construct(
         #[Id]
         private int $id
+    )
+    {
+    }
+}
+
+#[Entity('EnumTable')]
+class TestClassWithEnum
+{
+    public function __construct(
+        #[Id]
+        private ?int $id,
+        private AccessLevel $accessLevel,
     )
     {
     }

@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\DB;
 
-use RuntimeException;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\DB\QueryCriteria;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -42,12 +41,27 @@ class QueryCriteriaTest extends SimpleTestCase
 
     public function testSelect_typeAlreadySet_throwsException(): void
     {
-        $this->expectException(RuntimeException::class);
+        $this->expectException(InvalidStateException::class);
         $this->expectExceptionMessageIsOrContains('Query type is already set to: SELECT');
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(QueryCriteriaTestEntity::class)
             ->select(OtherQueryCriteriaTestEntity::class);
+    }
+
+    public function testEverySecondTypeSelection_throwsInvalidStateException(): void
+    {
+        foreach (['select', 'delete', 'update'] as $method) {
+            $queryCriteria = new QueryCriteria();
+            $queryCriteria->{$method}(QueryCriteriaTestEntity::class);
+
+            try {
+                $queryCriteria->{$method}(OtherQueryCriteriaTestEntity::class);
+                self::fail("Expected a second $method() call to be rejected.");
+            } catch (InvalidStateException $exception) {
+                self::assertStringContainsString('Query type is already set to', $exception->getMessage());
+            }
+        }
     }
 
     public function testAndWhereColumn_storesTypedShape(): void
@@ -60,12 +74,11 @@ class QueryCriteriaTest extends SimpleTestCase
         self::assertSame($result, $queryCriteria);
         self::assertSame(
             [[
-                QueryCriteria::KEY_AND => [
-                    'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
-                    'column' => 'id',
-                    'operator' => QueryCriteria::OPERATOR_EQUALS,
-                    'parameter' => 'id',
-                ],
+                'connector' => QueryCriteria::CONNECTOR_AND,
+                'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
+                'column' => 'id',
+                'operator' => QueryCriteria::OPERATOR_EQUALS,
+                'parameter' => 'id',
             ]],
             $queryCriteria->getWhereConditions()
         );
@@ -80,12 +93,11 @@ class QueryCriteriaTest extends SimpleTestCase
 
         self::assertSame(
             [[
-                QueryCriteria::KEY_AND => [
-                    'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
-                    'column' => 'name',
-                    'operator' => QueryCriteria::OPERATOR_LIKE,
-                    'parameter' => 'name',
-                ],
+                'connector' => QueryCriteria::CONNECTOR_AND,
+                'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
+                'column' => 'name',
+                'operator' => QueryCriteria::OPERATOR_LIKE,
+                'parameter' => 'name',
             ]],
             $queryCriteria->getWhereConditions()
         );
@@ -100,12 +112,11 @@ class QueryCriteriaTest extends SimpleTestCase
 
         self::assertSame(
             [[
-                QueryCriteria::KEY_AND => [
-                    'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
-                    'column' => 'deleted_at',
-                    'operator' => QueryCriteria::OPERATOR_IS_NULL,
-                    'parameter' => '',
-                ],
+                'connector' => QueryCriteria::CONNECTOR_AND,
+                'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
+                'column' => 'deleted_at',
+                'operator' => QueryCriteria::OPERATOR_IS_NULL,
+                'parameter' => '',
             ]],
             $queryCriteria->getWhereConditions()
         );
@@ -119,9 +130,24 @@ class QueryCriteriaTest extends SimpleTestCase
             ->andWhereRaw('id = :id');
 
         self::assertSame(
-            [[QueryCriteria::KEY_AND => 'id = :id']],
+            [[
+                'connector' => QueryCriteria::CONNECTOR_AND,
+                'type' => QueryCriteria::CONDITION_TYPE_RAW,
+                'sql' => 'id = :id',
+            ]],
             $queryCriteria->getWhereConditions()
         );
+    }
+
+    public function testAndWhereRaw_emptyCondition_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('A raw where condition must not be empty.');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereRaw('   ');
     }
 
     public function testOrWhereColumn_success(): void
@@ -135,20 +161,18 @@ class QueryCriteriaTest extends SimpleTestCase
         self::assertSame(
             [
                 [
-                    QueryCriteria::KEY_AND => [
-                        'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
-                        'column' => 'id',
-                        'operator' => QueryCriteria::OPERATOR_EQUALS,
-                        'parameter' => 'id',
-                    ],
+                    'connector' => QueryCriteria::CONNECTOR_AND,
+                    'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
+                    'column' => 'id',
+                    'operator' => QueryCriteria::OPERATOR_EQUALS,
+                    'parameter' => 'id',
                 ],
                 [
-                    QueryCriteria::KEY_OR => [
-                        'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
-                        'column' => 'name',
-                        'operator' => QueryCriteria::OPERATOR_EQUALS,
-                        'parameter' => 'name',
-                    ],
+                    'connector' => QueryCriteria::CONNECTOR_OR,
+                    'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
+                    'column' => 'name',
+                    'operator' => QueryCriteria::OPERATOR_EQUALS,
+                    'parameter' => 'name',
                 ],
             ],
             $queryCriteria->getWhereConditions()
@@ -167,18 +191,20 @@ class QueryCriteriaTest extends SimpleTestCase
 
         self::assertSame(
             [[
-                QueryCriteria::KEY_AND => [
-                    'type' => QueryCriteria::CONDITION_TYPE_GROUP,
-                    'conditions' => [
-                        [
-                            QueryCriteria::KEY_AND => [
-                                'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
-                                'column' => 'id',
-                                'operator' => QueryCriteria::OPERATOR_EQUALS,
-                                'parameter' => 'id',
-                            ],
-                        ],
-                        [QueryCriteria::KEY_OR => 'name = :name'],
+                'connector' => QueryCriteria::CONNECTOR_AND,
+                'type' => QueryCriteria::CONDITION_TYPE_GROUP,
+                'conditions' => [
+                    [
+                        'connector' => QueryCriteria::CONNECTOR_AND,
+                        'type' => QueryCriteria::CONDITION_TYPE_COLUMN,
+                        'column' => 'id',
+                        'operator' => QueryCriteria::OPERATOR_EQUALS,
+                        'parameter' => 'id',
+                    ],
+                    [
+                        'connector' => QueryCriteria::CONNECTOR_OR,
+                        'type' => QueryCriteria::CONDITION_TYPE_RAW,
+                        'sql' => 'name = :name',
                     ],
                 ],
             ]],
@@ -201,8 +227,8 @@ class QueryCriteriaTest extends SimpleTestCase
 
         $conditions = $queryCriteria->getWhereConditions();
         self::assertCount(1, $conditions);
-        self::assertSame(QueryCriteria::CONDITION_TYPE_GROUP, $conditions[0][QueryCriteria::KEY_AND]['type']);
-        self::assertCount(2, $conditions[0][QueryCriteria::KEY_AND]['conditions']);
+        self::assertSame(QueryCriteria::CONDITION_TYPE_GROUP, $conditions[0]['type']);
+        self::assertCount(2, $conditions[0]['conditions']);
     }
 
     public function testWhereGroup_emptyGroup_throwsException(): void
@@ -271,6 +297,33 @@ class QueryCriteriaTest extends SimpleTestCase
         self::assertSame(['name' => 'test'], $queryCriteria->getParameters());
     }
 
+    public function testReplaceParameters_overwritesPrevious_success(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria->replaceParameters(['id' => 1]);
+        $queryCriteria->replaceParameters(['name' => 'test']);
+
+        self::assertSame(['name' => 'test'], $queryCriteria->getParameters());
+    }
+
+    public function testWithParameters_invalidName_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Invalid query parameter name: :id');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria->withParameters([':id' => 1]);
+    }
+
+    public function testWithParameters_nonScalarValue_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Query parameter ids must be scalar or null.');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria->withParameters(['ids' => [1, 2]]);
+    }
+
     public function testMaxResults_success(): void
     {
         $queryCriteria = new QueryCriteria();
@@ -287,6 +340,24 @@ class QueryCriteriaTest extends SimpleTestCase
 
         self::assertSame($result, $queryCriteria);
         self::assertSame(5, $queryCriteria->getOffset());
+    }
+
+    public function testMaxResults_negative_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Result limit must be zero or greater.');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria->maxResults(-1);
+    }
+
+    public function testSkipResults_negative_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Result offset must be zero or greater.');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria->skipResults(-1);
     }
 
     public function testOrderByColumn_success(): void

@@ -18,7 +18,6 @@ use SmolCms\Service\DB\QueryCriteria;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
-use Throwable;
 
 class EntityServiceTest extends SimpleTestCase
 {
@@ -38,6 +37,18 @@ class EntityServiceTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        $metadataProcessor = new EntityAttributeProcessor(new CaseConverter());
+        $this->entityAttributeProcessor
+            ->method('getEntityPropertyTypes')
+            ->willReturnCallback(
+                static fn(string $entityClass): array => $metadataProcessor->getEntityPropertyTypes($entityClass)
+            );
+        $this->entityAttributeProcessor
+            ->method('getEntityEnumBackingTypes')
+            ->willReturnCallback(
+                static fn(string $entityClass): array => $metadataProcessor->getEntityEnumBackingTypes($entityClass)
+            );
 
         $this->entityService = new TestEntityService(
             $this->pdo,
@@ -563,31 +574,6 @@ class EntityServiceTest extends SimpleTestCase
         self::assertNull(TestEntityService::exposedParseNumericId('9223372036854775808'));
     }
 
-    public function testIsUniqueConstraintViolationSearchesTheExceptionChain(): void
-    {
-        $this->expectNoDatabaseAccess();
-        self::assertTrue(TestEntityService::exposedIsUniqueConstraintViolation(
-            new PersistenceException(
-                'Failed to save new entity',
-                new RuntimeException('UNIQUE constraint failed: tag.name'),
-            ),
-        ));
-        self::assertTrue(TestEntityService::exposedIsUniqueConstraintViolation(
-            new PersistenceException(
-                'Failed to save new entity',
-                new RuntimeException('Duplicate entry for key user.login_name'),
-            ),
-        ));
-        self::assertFalse(TestEntityService::exposedIsUniqueConstraintViolation(
-            new RuntimeException('database is locked'),
-        ));
-        self::assertFalse(TestEntityService::exposedIsUniqueConstraintViolation(
-            new PersistenceException(
-                'outer',
-                new PersistenceException('inner', new RuntimeException('connection lost')),
-            ),
-        ));
-    }
 }
 
 readonly class TestEntityService extends EntityService
@@ -600,11 +586,6 @@ readonly class TestEntityService extends EntityService
     public static function exposedParseNumericId(string $value): ?int
     {
         return parent::parseNumericId($value);
-    }
-
-    public static function exposedIsUniqueConstraintViolation(Throwable $throwable): bool
-    {
-        return parent::isUniqueConstraintViolation($throwable);
     }
 }
 

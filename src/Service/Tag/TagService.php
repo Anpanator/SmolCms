@@ -86,7 +86,7 @@ readonly class TagService extends EntityService
             try {
                 $this->saveAsNew(new TagEntity(null, $normalizedName, $category->getId()));
             } catch (PersistenceException $exception) {
-                if (self::isUniqueConstraintViolation($exception)) {
+                if (SqlHelper::isUniqueConstraintViolation($exception)) {
                     return null;
                 }
                 throw $exception;
@@ -115,7 +115,7 @@ readonly class TagService extends EntityService
             try {
                 $this->saveAsNew(new TagCategoryEntity(null, $normalizedName));
             } catch (PersistenceException $exception) {
-                if (self::isUniqueConstraintViolation($exception)) {
+                if (SqlHelper::isUniqueConstraintViolation($exception)) {
                     return null;
                 }
                 throw $exception;
@@ -148,7 +148,7 @@ readonly class TagService extends EntityService
             try {
                 $this->saveAsNew(new TagEntity(null, $normalizedName, $category->getId()));
             } catch (PersistenceException $exception) {
-                if (!self::isUniqueConstraintViolation($exception)) {
+                if (!SqlHelper::isUniqueConstraintViolation($exception)) {
                     throw $exception;
                 }
             }
@@ -181,7 +181,7 @@ readonly class TagService extends EntityService
             try {
                 $this->saveAsNew(new ImageTagEntity($imageId, $tagId));
             } catch (PersistenceException $exception) {
-                if (self::isUniqueConstraintViolation($exception)) {
+                if (SqlHelper::isUniqueConstraintViolation($exception)) {
                     return false;
                 }
                 throw $exception;

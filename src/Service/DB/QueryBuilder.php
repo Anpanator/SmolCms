@@ -7,10 +7,6 @@ use SmolCms\Exception\InvalidStateException;
 
 class QueryBuilder
 {
-    // Used when syntactically a limit is needed, but we don't want one
-    private const NO_LIMIT_NUM = PHP_INT_MAX;
-    private const PARAMETER_NAME_PATTERN = '/^[A-Za-z_][A-Za-z0-9_]*$/';
-
     public function __construct(
         private readonly EntityAttributeProcessor $entityAttributeProcessor
     )
@@ -54,12 +50,19 @@ class QueryBuilder
             $queryParts[] = implode(', ', $orderParts);
         }
 
-        if ($qc->getLimit() !== null || $qc->getOffset() !== null) {
+        $limit = $qc->getLimit();
+        $offset = $qc->getOffset();
+        if ($limit !== null) {
             $queryParts[] = 'LIMIT';
-            if ($qc->getOffset() !== null) {
-                $queryParts[] = $qc->getOffset() . ',';
+            $queryParts[] = (string)$limit;
+            if ($offset !== null) {
+                $queryParts[] = 'OFFSET';
+                $queryParts[] = (string)$offset;
             }
-            $queryParts[] = $qc->getLimit() ?? self::NO_LIMIT_NUM;
+        } elseif ($offset !== null) {
+            // SQLite requires a LIMIT before OFFSET; -1 means no limit.
+            $queryParts[] = 'LIMIT -1 OFFSET';
+            $queryParts[] = (string)$offset;
         }
 
         return implode(' ', $queryParts);
@@ -110,7 +113,7 @@ class QueryBuilder
      * sub-expressions. Top-level conditions include the leading connector
      * because the query starts with `WHERE 1`; a group omits it.
      *
-     * @param list<array<string, string|array<string, mixed>>> $conditions
+     * @param list<array<string, mixed>> $conditions
      * @return list<string>
      */
     private function buildConditionParts(
@@ -120,46 +123,50 @@ class QueryBuilder
     ): array {
         $parts = [];
         foreach ($conditions as $index => $condition) {
-            [$connector, $definition] = $this->resolveCondition($condition);
+            $connector = $this->resolveConnector($condition);
             if ($includeLeadingConnector || $index > 0) {
                 $parts[] = $connector;
             }
-            $parts[] = $this->buildConditionExpression($definition, $entityClass);
+            $parts[] = $this->buildConditionExpression($condition, $entityClass);
         }
         return $parts;
     }
 
     /**
-     * @param array<string, string|array<string, mixed>> $condition
-     * @return array{0: string, 1: string|array<string, mixed>}
+     * @param array<string, mixed> $condition
      */
-    private function resolveCondition(array $condition): array
+    private function resolveConnector(array $condition): string
     {
-        if (array_key_exists(QueryCriteria::KEY_AND, $condition)) {
-            return ['AND', $condition[QueryCriteria::KEY_AND]];
+        $connector = $condition['connector'] ?? null;
+        if ($connector !== QueryCriteria::CONNECTOR_AND && $connector !== QueryCriteria::CONNECTOR_OR) {
+            throw new InvalidStateException('Where condition is missing a valid AND/OR connector.');
         }
-        if (array_key_exists(QueryCriteria::KEY_OR, $condition)) {
-            return ['OR', $condition[QueryCriteria::KEY_OR]];
-        }
-        throw new InvalidStateException('Where condition is missing its AND/OR connector.');
+        return $connector;
     }
 
     /**
-     * @param string|array<string, mixed> $definition
+     * @param array<string, mixed> $condition
      */
-    private function buildConditionExpression(string|array $definition, string $entityClass): string
+    private function buildConditionExpression(array $condition, string $entityClass): string
     {
-        // Plain strings are the explicit raw-SQL escape hatch.
-        if (is_string($definition)) {
-            return $definition;
-        }
-
-        $type = $definition['type'] ?? null;
-        return match ($type) {
-            QueryCriteria::CONDITION_TYPE_COLUMN => $this->buildColumnCondition($definition, $entityClass),
-            QueryCriteria::CONDITION_TYPE_GROUP => $this->buildGroupCondition($definition, $entityClass),
+        return match ($condition['type'] ?? null) {
+            QueryCriteria::CONDITION_TYPE_COLUMN => $this->buildColumnCondition($condition, $entityClass),
+            QueryCriteria::CONDITION_TYPE_RAW => $this->buildRawCondition($condition),
+            QueryCriteria::CONDITION_TYPE_GROUP => $this->buildGroupCondition($condition, $entityClass),
             default => throw new InvalidStateException('Unknown where condition type.'),
         };
+    }
+
+    /**
+     * @param array<string, mixed> $condition
+     */
+    private function buildRawCondition(array $condition): string
+    {
+        $sql = $condition['sql'] ?? null;
+        if (!is_string($sql) || trim($sql) === '') {
+            throw new InvalidStateException('Invalid raw where condition.');
+        }
+        return $sql;
     }
 
     /**
@@ -185,7 +192,7 @@ class QueryBuilder
         if ($operator === QueryCriteria::OPERATOR_IS_NOT_NULL) {
             return "$column IS NOT NULL";
         }
-        if (preg_match(self::PARAMETER_NAME_PATTERN, $parameter) !== 1) {
+        if (preg_match(QueryCriteria::PARAMETER_NAME_PATTERN, $parameter) !== 1) {
             throw new InvalidStateException("Invalid query parameter name: $parameter");
         }
         if ($operator === QueryCriteria::OPERATOR_IN) {

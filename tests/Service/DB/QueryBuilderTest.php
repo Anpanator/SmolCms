@@ -48,7 +48,7 @@ class QueryBuilderTest extends SimpleTestCase
 
     public function testBuildQuery_successWithSelectQueryCriteria(): void
     {
-        $expectedQuery = 'select id, test_field from test_table where 1 and id = :id limit 33, 200';
+        $expectedQuery = 'select id, test_field from test_table where 1 and id = :id limit 200 offset 33';
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
@@ -62,7 +62,7 @@ class QueryBuilderTest extends SimpleTestCase
 
     public function testBuildQuery_successWithSelectQueryCriteriaMultipleConditions(): void
     {
-        $expectedQuery = 'select id, test_field from test_table where 1 and id > :id or id < :id limit 22, 111';
+        $expectedQuery = 'select id, test_field from test_table where 1 and id > :id or id < :id limit 111 offset 22';
         $queryCriteria = new QueryCriteria();
         $queryCriteria
             ->select(TestEntity::class)
@@ -172,6 +172,50 @@ class QueryBuilderTest extends SimpleTestCase
         $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
 
         self::assertSame($expectedQuery, strtolower($resultQuery));
+    }
+
+    public function testBuildSelectQuery_emitsOffsetWithoutLimitAsMinusOne(): void
+    {
+        $expectedQuery = 'select id, test_field from test_table order by test_field asc limit -1 offset 2';
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->orderByColumn('test_field')
+            ->skipResults(2);
+
+        $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame($expectedQuery, strtolower($resultQuery));
+        self::assertStringNotContainsString((string)PHP_INT_MAX, $resultQuery);
+    }
+
+    public function testBuildSelectQuery_includesExplicitZeroOffset(): void
+    {
+        $expectedQuery = 'select id, test_field from test_table limit 10 offset 0';
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->maxResults(10)
+            ->skipResults(0);
+
+        $resultQuery = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame($expectedQuery, strtolower($resultQuery));
+    }
+
+    public function testOffsetOnlyQueryExecutesAgainstSqlite(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->exec('CREATE TABLE test_table (id INTEGER PRIMARY KEY, test_field TEXT NOT NULL)');
+        $pdo->exec("INSERT INTO test_table (id, test_field) VALUES (1, 'a'), (2, 'b'), (3, 'c')");
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->orderByColumn('id')
+            ->skipResults(1);
+
+        self::assertSame([2, 3], $this->fetchIds($pdo, $queryCriteria));
     }
 
     public function testBuildUpdateQuery_success(): void
