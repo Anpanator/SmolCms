@@ -151,21 +151,30 @@ absent even though a key was sent.
 
 `POST /upload-image` supports cross-origin browser uploads authenticated by an
 API key. `OPTIONS /upload-image` answers a CORS preflight without authentication
-with `204 No Content` and these headers when `Origin` is present:
+with `204 No Content`. CORS trust is the configured `ALLOWED_ORIGINS` list:
+the `Access-Control-Allow-*` headers below appear only when the request `Origin`
+exactly matches one of its entries. Matching normalizes scheme/host case and
+default ports and accepts a trailing slash, but never matches substrings or
+prefixes; `*` is not supported.
 
 |===
 | Header | Value
 
-| `Access-Control-Allow-Origin` | `*`
+| `Access-Control-Allow-Origin` | The exact matching configured origin (never `*`)
 | `Access-Control-Allow-Methods` | `POST, OPTIONS`
 | `Access-Control-Allow-Headers` | `Authorization, Content-Type`
 | `Access-Control-Max-Age` | `86400`
+| `Vary` | `Origin`
 |===
 
-The actual `POST` response also carries `Access-Control-Allow-Origin: *`,
-including error responses. There is no `Access-Control-Allow-Credentials`, so a
-cross-origin browser client must send the Bearer key and must not send cookies;
-use `credentials: 'omit'`.
+The actual `POST` response carries the same exact `Access-Control-Allow-Origin`
+and `Vary: Origin`, including framework-generated error responses such as `403`
+and `500`. An untrusted or malformed `Origin` gets no
+`Access-Control-Allow-*` headers and keeps `Vary: Origin`; a missing `Origin`
+gets no CORS headers at all. A preflight from an untrusted origin still returns
+`204` with `Allow: POST, OPTIONS`, but without trust headers. There is no
+`Access-Control-Allow-Credentials`, so a cross-origin browser client must send
+the Bearer key and must not send cookies; use `credentials: 'omit'`.
 
 For `POST`, `PUT`, `PATCH`, and `DELETE`, a same-origin pre-controller check runs
 before authentication:
@@ -173,9 +182,9 @@ before authentication:
 * If `Sec-Fetch-Site` is present and does not equal `same-origin`
   (case-insensitive after trimming), the request is cross-origin.
 * Without `Sec-Fetch-Site`, an `Origin` (or `Referer` fallback) is compared
-  against the configured `ALLOWED_ORIGINS`; the client-supplied `Host` is never
-  used. With no configured origins, such a value is unverifiable and
-  cross-origin.
+  against the configured `ALLOWED_ORIGINS`; only an exact scheme/host/port match
+  counts, and the client-supplied `Host` is never used. With no configured
+  origins, such a value is unverifiable and cross-origin.
 * A cross-origin request is allowed only on a CORS-enabled, API-key-enabled
   handler when it carries a Bearer `Authorization` header and no session
   cookie. Every other cross-origin request is rejected with `403` before
@@ -328,7 +337,9 @@ A successful call returns `201 Created`, the header
 
 The response also carries `Cross-Origin-Resource-Policy: same-site` (emitted at
 application startup and repeated by the shipped nginx configuration) and, when
-the request has an `Origin` header, `Access-Control-Allow-Origin: *`. A request
+the request has an `Origin` header, `Vary: Origin`. Only an origin that exactly
+matches `ALLOWED_ORIGINS` also receives `Access-Control-Allow-Origin` with that
+exact origin. A request
 that presented no session cookie receives no `Set-Cookie` header; if a stale
 session cookie was discarded, the only cookie set is an expired `session` cookie
 that clears it. The response has no `WWW-Authenticate` or `Content-Disposition`
@@ -462,6 +473,9 @@ curl --silent --show-error --include \
   --header "Access-Control-Request-Method: POST" \
   --header "Access-Control-Request-Headers: authorization"
 ----
+
+The example origin `https://app.example` must be listed in `ALLOWED_ORIGINS`;
+otherwise the preflight still returns `204`, but without CORS trust headers.
 
 Server-to-server clients normally send neither `Origin` nor `Sec-Fetch-Site`.
 If such a client sends cross-origin headers, it must also send a Bearer key and

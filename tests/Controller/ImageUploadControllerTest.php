@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
+use PDO;
 use ReflectionProperty;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
@@ -17,6 +18,8 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
@@ -71,6 +74,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
     #[Autowire]
     private UserService $userService;
 
+    #[Autowire]
+    private PDO $pdo;
+
     /** @var array<string, mixed> */
     private array $originalCookie;
 
@@ -81,6 +87,13 @@ class ImageUploadControllerTest extends FunctionalTestCase
             new Service(
                 identifier: ImageUploadValidator::class,
                 class: TestImageUploadValidator::class,
+            ),
+            new Service(
+                identifier: CorsService::class,
+                parameters: [
+                    HandlerMetadata::class,
+                    ['https://app.example', 'https://localhost'],
+                ],
             ),
             // Upload fixtures live outside the production allowlist; the controller
             // still reads them through the real file service.
@@ -367,13 +380,56 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
         self::assertNull($response->getContent());
         $headers = $response->getHeaders();
-        self::assertSame('*', $headers[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value]);
+        self::assertSame('https://app.example', $headers[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value]);
         self::assertSame('POST, OPTIONS', $headers[HttpHeader::ACCESS_CONTROL_ALLOW_METHODS->value]);
         self::assertSame(
             'Authorization, Content-Type',
             $headers[HttpHeader::ACCESS_CONTROL_ALLOW_HEADERS->value],
         );
         self::assertSame('86400', $headers[HttpHeader::ACCESS_CONTROL_MAX_AGE->value]);
+        self::assertSame('Origin', $headers[HttpHeader::VARY->value]);
+        self::assertSame('POST, OPTIONS', $headers[HttpHeader::ALLOW->value]);
+    }
+
+    public function testOptionsActionReturnsNoCorsTrustHeadersForUntrustedOrigin(): void
+    {
+        $request = new Request(
+            url: $this->uploadUrl,
+            method: HttpMethod::OPTIONS,
+            headers: [
+                HttpHeader::ORIGIN->value => 'https://evil.example',
+                'Access-Control-Request-Method' => 'POST',
+                'Access-Control-Request-Headers' => 'authorization, content-type',
+                HttpHeader::SEC_FETCH_SITE->value => 'cross-site',
+            ],
+        );
+
+        $response = $this->simulateRequest($request);
+
+        self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        $headers = $response->getHeaders();
+        self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value, $headers);
+        self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_ALLOW_METHODS->value, $headers);
+        self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_ALLOW_HEADERS->value, $headers);
+        self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_MAX_AGE->value, $headers);
+        self::assertSame('Origin', $headers[HttpHeader::VARY->value]);
+        self::assertSame('POST, OPTIONS', $headers[HttpHeader::ALLOW->value]);
+    }
+
+    public function testOptionsActionReturnsNoCorsHeadersWithoutOrigin(): void
+    {
+        $request = new Request(
+            url: $this->uploadUrl,
+            method: HttpMethod::OPTIONS,
+            headers: ['Access-Control-Request-Method' => 'POST'],
+        );
+
+        $response = $this->simulateRequest($request);
+
+        self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        $headers = $response->getHeaders();
+        self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value, $headers);
+        self::assertArrayNotHasKey(HttpHeader::VARY->value, $headers);
         self::assertSame('POST, OPTIONS', $headers[HttpHeader::ALLOW->value]);
     }
 
@@ -417,8 +473,12 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::CREATED, $response->getStatus());
         self::assertSame(
-            '*',
+            'https://app.example',
             $response->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
+        );
+        self::assertSame(
+            'Origin',
+            $response->getHeaders()[HttpHeader::VARY->value],
         );
         self::assertSame(PHP_SESSION_NONE, session_status());
         $uploadedEntities = array_values(array_filter(
@@ -463,16 +523,107 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $response = $this->simulateRequest($request);
 
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
-        self::assertSame(
-            '*',
-            $response->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
+        self::assertArrayNotHasKey(
+            HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value,
+            $response->getHeaders(),
         );
+        self::assertSame('Origin', $response->getHeaders()[HttpHeader::VARY->value]);
         $uploadedEntities = array_filter(
             $this->imageEntityService->findByStatus(ImageStatus::PENDING),
             static fn($entity) => !in_array($entity->getId(), $existingImageIds, true),
         );
         self::assertCount(0, $uploadedEntities);
         self::assertSame(PHP_SESSION_NONE, session_status());
+    }
+
+    public function testPostActionReturnsExactAllowOriginOnTrustedFrameworkError(): void
+    {
+        $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
+
+        $request = new Request(
+            url: $this->uploadUrl,
+            method: HttpMethod::POST,
+            headers: [
+                HttpHeader::ORIGIN->value => 'https://app.example',
+                HttpHeader::SEC_FETCH_SITE->value => 'cross-site',
+            ],
+            files: [
+                'image' => [
+                    'name' => 'test.jpg',
+                    'tmp_name' => $tmpPath,
+                    'size' => 1024,
+                    'type' => 'image/jpeg',
+                    'error' => UPLOAD_ERR_OK,
+                ],
+            ],
+        );
+
+        $response = $this->simulateRequest($request);
+
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        self::assertSame(
+            'https://app.example',
+            $response->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
+        );
+        self::assertSame('Origin', $response->getHeaders()[HttpHeader::VARY->value]);
+        self::assertArrayNotHasKey(
+            HttpHeader::ACCESS_CONTROL_ALLOW_METHODS->value,
+            $response->getHeaders(),
+        );
+    }
+
+    public function testPostActionReturnsExactAllowOriginOnExceptionResponse(): void
+    {
+        $this->loginUserWithAccessLevel(
+            'api-upload-exception-' . bin2hex(random_bytes(5)),
+            'Exception API Uploader',
+            AccessLevel::WIZARD,
+        );
+        $userData = $this->sessionService->getUserData();
+        self::assertNotNull($userData);
+        $apiKey = $this->apiKeyService->generateForUser($userData->id);
+        $this->sessionService->destroySession();
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
+
+        try {
+            $request = new Request(
+                url: $this->uploadUrl,
+                method: HttpMethod::POST,
+                headers: [
+                    HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey,
+                    HttpHeader::ORIGIN->value => 'https://app.example',
+                    HttpHeader::SEC_FETCH_SITE->value => 'cross-site',
+                ],
+                files: [
+                    'image' => [
+                        'name' => 'test.jpg',
+                        'tmp_name' => ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg',
+                        'size' => 1024,
+                        'type' => 'image/jpeg',
+                        'error' => UPLOAD_ERR_OK,
+                    ],
+                ],
+            );
+
+            $response = $this->simulateRequest($request);
+        } finally {
+            $this->pdo->exec('DROP TRIGGER IF EXISTS fail_audit_insert');
+        }
+
+        self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
+        self::assertSame(
+            'https://app.example',
+            $response->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
+        );
+        self::assertSame('Origin', $response->getHeaders()[HttpHeader::VARY->value]);
+        self::assertArrayNotHasKey(
+            HttpHeader::ACCESS_CONTROL_MAX_AGE->value,
+            $response->getHeaders(),
+        );
+        self::assertSame([], $this->imageEntityService->findByStatus(ImageStatus::PENDING));
     }
 
     public function testPostActionRejectsCrossOriginSessionUploadEvenWithApiKeyHeader(): void

@@ -148,7 +148,7 @@ class CorsServiceTest extends SimpleTestCase
         ])));
     }
 
-    public function testAddResponseHeadersAddsPreflightHeadersOnlyForOptions(): void
+    public function testTrustedOriginGetsItsExactAllowOriginOnPreflightAndActualResponses(): void
     {
         $optionsResponse = new Response();
         $this->corsService->addResponseHeaders(
@@ -159,7 +159,7 @@ class CorsServiceTest extends SimpleTestCase
             $optionsResponse,
         );
         self::assertSame(
-            '*',
+            'https://app.example',
             $optionsResponse->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
         );
         self::assertSame(
@@ -174,6 +174,10 @@ class CorsServiceTest extends SimpleTestCase
             '86400',
             $optionsResponse->getHeaders()[HttpHeader::ACCESS_CONTROL_MAX_AGE->value],
         );
+        self::assertSame(
+            'Origin',
+            $optionsResponse->getHeaders()[HttpHeader::VARY->value],
+        );
 
         $postResponse = new Response();
         $this->corsService->addResponseHeaders(
@@ -181,17 +185,142 @@ class CorsServiceTest extends SimpleTestCase
             $postResponse,
         );
         self::assertSame(
-            '*',
+            'https://app.example',
             $postResponse->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
         );
         self::assertArrayNotHasKey(
             HttpHeader::ACCESS_CONTROL_ALLOW_METHODS->value,
             $postResponse->getHeaders(),
         );
+    }
 
-        $sameOriginResponse = new Response();
-        $this->corsService->addResponseHeaders($this->createRequest([]), $sameOriginResponse);
-        self::assertSame([], $sameOriginResponse->getHeaders());
+    public function testUntrustedOriginGetsNoCorsTrustHeadersButStillVariesOnOrigin(): void
+    {
+        foreach ([HttpMethod::OPTIONS, HttpMethod::POST] as $method) {
+            $response = new Response();
+            $this->corsService->addResponseHeaders(
+                $this->createRequest([HttpHeader::ORIGIN->value => 'https://evil.example'], $method),
+                $response,
+            );
+
+            $headers = $response->getHeaders();
+            self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value, $headers);
+            self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_ALLOW_METHODS->value, $headers);
+            self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_ALLOW_HEADERS->value, $headers);
+            self::assertArrayNotHasKey(HttpHeader::ACCESS_CONTROL_MAX_AGE->value, $headers);
+            self::assertSame('Origin', $headers[HttpHeader::VARY->value]);
+        }
+    }
+
+    public function testMissingOriginGetsNoCorsOrVaryHeaders(): void
+    {
+        $response = new Response();
+        $this->corsService->addResponseHeaders($this->createRequest([]), $response);
+
+        self::assertSame([], $response->getHeaders());
+    }
+
+    public function testConfiguredOriginMatchingNormalizesCaseDefaultPortsAndTrailingSlash(): void
+    {
+        foreach ([
+            'https://app.example',
+            'https://APP.EXAMPLE',
+            'https://app.example:443',
+            'https://APP.EXAMPLE:443/',
+        ] as $origin) {
+            $response = new Response();
+            $this->corsService->addResponseHeaders(
+                $this->createRequest([HttpHeader::ORIGIN->value => $origin]),
+                $response,
+            );
+
+            self::assertSame(
+                'https://app.example',
+                $response->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
+                $origin,
+            );
+        }
+    }
+
+    public function testOriginMatchingRejectsSubstringsPathsQueriesAndMalformedValues(): void
+    {
+        foreach ([
+            'https://app.example.evil',
+            'https://evil.example/app.example',
+            'https://app.example/path',
+            'https://app.example?query=1',
+            'https://app.example#fragment',
+            'not-an-origin',
+            'null',
+        ] as $origin) {
+            $response = new Response();
+            $this->corsService->addResponseHeaders(
+                $this->createRequest([HttpHeader::ORIGIN->value => $origin], HttpMethod::OPTIONS),
+                $response,
+            );
+
+            $headers = $response->getHeaders();
+            self::assertArrayNotHasKey(
+                HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value,
+                $headers,
+                $origin,
+            );
+            self::assertSame('Origin', $headers[HttpHeader::VARY->value], $origin);
+        }
+    }
+
+    public function testVaryIsMergedWithoutDuplicatingExistingValues(): void
+    {
+        $response = new Response(
+            headers: [
+                HttpHeader::VARY->value => 'Accept-Encoding, origin',
+                HttpHeader::CONTENT_TYPE->value => 'application/json',
+            ],
+        );
+        $this->corsService->addResponseHeaders(
+            $this->createRequest([HttpHeader::ORIGIN->value => 'https://app.example']),
+            $response,
+        );
+
+        self::assertSame('Accept-Encoding, origin', $response->getHeaders()[HttpHeader::VARY->value]);
+        self::assertSame('application/json', $response->getHeaders()[HttpHeader::CONTENT_TYPE->value]);
+
+        $wildcardResponse = new Response(headers: [HttpHeader::VARY->value => '*']);
+        $this->corsService->addResponseHeaders(
+            $this->createRequest([HttpHeader::ORIGIN->value => 'https://app.example']),
+            $wildcardResponse,
+        );
+        self::assertSame('*', $wildcardResponse->getHeaders()[HttpHeader::VARY->value]);
+    }
+
+    public function testWildcardAndInvalidConfiguredOriginsAreIgnored(): void
+    {
+        $corsService = new CorsService(new HandlerMetadata(), allowedOrigins: [
+            '*',
+            'https://*.example',
+            'https://path.example/origin',
+            'https://valid.example',
+        ]);
+
+        $untouchedResponse = new Response();
+        $corsService->addResponseHeaders(
+            $this->createRequest([HttpHeader::ORIGIN->value => 'https://app.example']),
+            $untouchedResponse,
+        );
+        self::assertArrayNotHasKey(
+            HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value,
+            $untouchedResponse->getHeaders(),
+        );
+
+        $validResponse = new Response();
+        $corsService->addResponseHeaders(
+            $this->createRequest([HttpHeader::ORIGIN->value => 'https://valid.example']),
+            $validResponse,
+        );
+        self::assertSame(
+            'https://valid.example',
+            $validResponse->getHeaders()[HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value],
+        );
     }
 
     public function testHandlerAttributesAreReadFromTheControllerMethod(): void

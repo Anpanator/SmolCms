@@ -17,7 +17,10 @@ request is accepted only for a CORS-enabled API-key handler with a Bearer header
 and no session cookie, which is how `POST /upload-image` supports cross-origin
 browser uploads. Session-authenticated unsafe requests without trusted
 same-origin metadata must also present the session's `X-CSRF-Token`; a presented
-token must always match. An action can stop the chain with a `Response`;
+token must always match. The same `ALLOWED_ORIGINS` list controls CORS response
+headers: a CORS-enabled handler reflects only an exact configured origin in
+`Access-Control-Allow-Origin`, never a wildcard, and adds `Vary: Origin` for
+origin-dependent responses. An action can stop the chain with a `Response`;
 otherwise the controller handler runs. Comments next to the action list in
 `CoreServiceConfiguration` and this list must be updated together when the order
 changes.

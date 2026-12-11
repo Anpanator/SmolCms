@@ -51,7 +51,7 @@ final readonly class CorsService
             return true;
         }
 
-        return !$this->matchesTrustedOrigin($source);
+        return !$this->matchesTrustedOrigin($source['value'], $source['allowPath']);
     }
 
     /**
@@ -73,7 +73,7 @@ final readonly class CorsService
             return false;
         }
 
-        return $this->matchesTrustedOrigin($origin);
+        return $this->matchesTrustedOrigin($origin, allowPath: false);
     }
 
     public function isCorsEnabled(object $controller, string $handler): bool
@@ -95,13 +95,33 @@ final readonly class CorsService
             && !$this->hasSessionCookie($request);
     }
 
+    /**
+     * Adds CORS headers only when the request Origin is an exact match for a
+     * configured ALLOWED_ORIGINS entry. The allowlist is the only source of
+     * trust: requests without an Origin, untrusted origins, and malformed
+     * origins get no Access-Control-Allow-* headers. The wildcard is not
+     * supported because configured origins are exact and responses never
+     * advertise credentials.
+     */
     public function addResponseHeaders(Request $request, Response $response): void
     {
-        if ($request->getHeader(HttpHeader::ORIGIN->value) === null) {
+        $originHeader = $request->getHeader(HttpHeader::ORIGIN->value);
+        if ($originHeader === null) {
             return;
         }
 
-        $response->addHeader(HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value, '*');
+        // The response now depends on the request Origin (trusted origins get
+        // an allow header, every other value does not). Cacheable responses
+        // must carry Vary so an origin-specific answer is not reused for a
+        // different origin.
+        $this->appendVary($response, HttpHeader::ORIGIN->value);
+
+        $allowedOrigin = $this->resolveAllowedOrigin($originHeader);
+        if ($allowedOrigin === null) {
+            return;
+        }
+
+        $response->addHeader(HttpHeader::ACCESS_CONTROL_ALLOW_ORIGIN->value, $allowedOrigin);
         if ($request->method !== HttpMethod::OPTIONS) {
             return;
         }
@@ -133,19 +153,33 @@ final readonly class CorsService
         return isset($_COOKIE[SessionService::SESSION_NAME]);
     }
 
-    private function getOriginSource(Request $request): ?string
+    /**
+     * @return array{value: string, allowPath: bool}|null
+     */
+    private function getOriginSource(Request $request): ?array
     {
-        return $request->getHeader(HttpHeader::ORIGIN->value)
-            ?? $request->getHeader(HttpHeader::REFERER->value);
+        $origin = $request->getHeader(HttpHeader::ORIGIN->value);
+        if ($origin !== null) {
+            // The Origin header must be a bare origin. Only Referer carries a
+            // path, which is why it gets the more permissive parser below.
+            return ['value' => $origin, 'allowPath' => false];
+        }
+
+        $referer = $request->getHeader(HttpHeader::REFERER->value);
+        if ($referer !== null) {
+            return ['value' => $referer, 'allowPath' => true];
+        }
+
+        return null;
     }
 
     /**
-     * Normalizes a full origin. Referer URLs are accepted too; the path is
+     * Normalizes an origin. Referer URLs additionally carry a path, which is
      * ignored because only scheme, host, and port identify the origin.
      *
      * @return array{scheme: string, host: string, port: int}|null
      */
-    private function parseOrigin(string $value): ?array
+    private function parseOrigin(string $value, bool $allowPath): ?array
     {
         $value = trim($value);
         if ($value === '') {
@@ -162,6 +196,15 @@ final readonly class CorsService
             || isset($parts['user'])
             || isset($parts['pass'])) {
             return null;
+        }
+
+        if (!$allowPath) {
+            $path = $parts['path'] ?? '';
+            if (($path !== '' && $path !== '/')
+                || isset($parts['query'])
+                || isset($parts['fragment'])) {
+                return null;
+            }
         }
 
         $scheme = strtolower($parts['scheme']);
@@ -191,7 +234,9 @@ final readonly class CorsService
             if (!is_string($origin)) {
                 continue;
             }
-            $parsed = $this->parseOrigin($origin);
+            // ALLOWED_ORIGINS entries are exact origins, never patterns or
+            // URLs with paths. A wildcard therefore cannot be configured.
+            $parsed = $this->parseOrigin($origin, allowPath: false);
             if ($parsed === null) {
                 continue;
             }
@@ -200,9 +245,9 @@ final readonly class CorsService
         return $normalized;
     }
 
-    private function matchesTrustedOrigin(string $value): bool
+    private function matchesTrustedOrigin(string $value, bool $allowPath): bool
     {
-        $origin = $this->parseOrigin($value);
+        $origin = $this->parseOrigin($value, $allowPath);
         if ($origin === null) {
             return false;
         }
@@ -211,6 +256,104 @@ final readonly class CorsService
             if ($trusted['scheme'] === $origin['scheme']
                 && $trusted['host'] === $origin['host']
                 && $trusted['port'] === $origin['port']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function resolveAllowedOrigin(string $value): ?string
+    {
+        $origin = $this->parseOrigin($value, allowPath: false);
+        if ($origin === null) {
+            return null;
+        }
+
+        foreach ($this->trustedOrigins as $trusted) {
+            if ($trusted['scheme'] === $origin['scheme']
+                && $trusted['host'] === $origin['host']
+                && $trusted['port'] === $origin['port']) {
+                return $this->formatOrigin($origin);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{scheme: string, host: string, port: int} $origin
+     */
+    private function formatOrigin(array $origin): string
+    {
+        $defaultPort = match ($origin['scheme']) {
+            'http' => 80,
+            'https' => 443,
+            default => null,
+        };
+
+        $formatted = $origin['scheme'] . '://' . $origin['host'];
+        if ($origin['port'] !== $defaultPort) {
+            $formatted .= ':' . $origin['port'];
+        }
+
+        return $formatted;
+    }
+
+    /**
+     * Merges values into an existing Vary header without duplicating tokens.
+     * An existing wildcard is preserved because it already covers everything.
+     */
+    private function appendVary(Response $response, string ...$values): void
+    {
+        $headers = $response->getHeaders();
+        /** @var list<string> $tokens */
+        $tokens = [];
+        $hasWildcard = false;
+        foreach ($headers as $name => $value) {
+            if (!is_string($name) || strcasecmp($name, HttpHeader::VARY->value) !== 0) {
+                continue;
+            }
+            unset($headers[$name]);
+            if (!is_string($value)) {
+                continue;
+            }
+            foreach (explode(',', $value) as $token) {
+                $token = trim($token);
+                if ($token === '') {
+                    continue;
+                }
+                if ($token === '*') {
+                    $hasWildcard = true;
+                    continue;
+                }
+                if (!$this->containsToken($tokens, $token)) {
+                    $tokens[] = $token;
+                }
+            }
+        }
+
+        if ($hasWildcard) {
+            $tokens = ['*'];
+        } else {
+            foreach ($values as $value) {
+                if (!$this->containsToken($tokens, $value)) {
+                    $tokens[] = $value;
+                }
+            }
+        }
+
+        $headers[HttpHeader::VARY->value] = implode(', ', $tokens);
+        $response->setHeaders($headers);
+    }
+
+    /**
+     * @param list<string> $tokens
+     */
+    private function containsToken(array $tokens, string $value): bool
+    {
+        foreach ($tokens as $token) {
+            if (strcasecmp($token, $value) === 0) {
                 return true;
             }
         }

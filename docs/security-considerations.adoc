@@ -41,7 +41,7 @@ these limitations before deploying it:
 * State-changing requests are protected in layers. The pre-controller check
   trusts browser `Sec-Fetch-Site`: `same-origin` is accepted and every other
   value is rejected. Clients that only send `Origin` or `Referer` are compared
-  against the optional `ALLOWED_ORIGINS` list of full origins; the
+  against the optional `ALLOWED_ORIGINS` list of exact origins; the
   client-supplied `Host` header is never used as the reference. An unverifiable
   `Origin`/`Referer` is rejected. Session-authenticated unsafe requests without
   trusted same-origin metadata must present the session's `X-CSRF-Token`, and a
@@ -49,9 +49,15 @@ these limitations before deploying it:
   token when the request is provably same-origin, so a stale page can always
   end or replace its session. CORS-enabled handlers with a Bearer key and no
   session cookie remain exempt, because a Bearer token is not ambient
-  authority. The upload endpoint returns `Access-Control-Allow-Origin: *`
-  without `Access-Control-Allow-Credentials`, so cross-origin session
-  authentication is not possible.
+  authority. The same `ALLOWED_ORIGINS` list controls the CORS response: an
+  `Origin` that exactly matches a configured entry (after scheme/host case and
+  default-port normalization) receives that exact origin in
+  `Access-Control-Allow-Origin`, while untrusted, malformed, or missing origins
+  receive no CORS allow headers, including on preflight and framework error
+  responses. Responses whose CORS headers depend on the request carry
+  `Vary: Origin`. Wildcards are not supported and there is no
+  `Access-Control-Allow-Credentials`, so cross-origin session authentication is
+  not possible.
 * Login, registration, upload, and API-key generation apply database-backed
   rate limits shared by all workers. Blocked requests return `429 Too Many
   Requests` with `Retry-After`, and the block is recorded in the audit log.
@@ -145,8 +151,11 @@ these limitations before deploying it:
   but it accepts arbitrary `Host` values only when they are listed. A
   deployment must add its public hostnames (a bare entry matches any port); an
   empty or invalid list aborts startup instead of disabling Host validation.
-  `ALLOWED_ORIGINS` is separate and only covers clients that do not send Fetch
-  Metadata. A TLS-terminating proxy must forward `X-Forwarded-Proto`, and its
+  `ALLOWED_ORIGINS` is separate and is both the fallback allowlist for clients
+  without Fetch Metadata and the CORS allowlist: exact entries control
+  `Access-Control-Allow-Origin` for actual and preflight responses, entries
+  never match by prefix or suffix, and no wildcard is supported. A
+  TLS-terminating proxy must forward `X-Forwarded-Proto`, and its
   address or CIDR range must be listed in `TRUSTED_PROXIES`; the right-most
   forwarded value is used only when `REMOTE_ADDR` is one of those proxies,
   while untrusted, missing, or malformed values fall back to `HTTPS` /

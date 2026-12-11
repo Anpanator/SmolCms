@@ -62,7 +62,7 @@ whose authorization attribute sets `apiEnabled: true` belong to that reference;
 currently this covers `POST /upload-image` and the project/task endpoints under
 `/api/projects`. The upload endpoint also answers
 `OPTIONS` preflight requests so cross-origin browser clients can upload with an
-API key.
+API key from an origin listed in `ALLOWED_ORIGINS`.
 
 The project management endpoints have a generated OpenAPI 3.0 document at
 `/public/openapi/projects.json`. It is derived from the
@@ -87,7 +87,8 @@ API-key generation are rate-limited in the database; clients receive `429` with
 described in <<_security_considerations>>.
 
 Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
-`ALLOWED_ORIGINS` (only for clients without Fetch Metadata), `TRUSTED_PROXIES`,
+`ALLOWED_ORIGINS` (exact trusted origins for same-origin fallback checks and
+CORS response headers), `TRUSTED_PROXIES`,
 the `FS_APP_LEVEL_WHITELIST`/`FS_CLI_LEVEL_WHITELIST` filesystem allowlists,
 upload limits, rate limits, and `APP_TIMEZONE` belong in the optional,
 git-ignored `config.local.php`; do not edit tracked configuration for one

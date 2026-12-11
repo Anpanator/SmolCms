@@ -37,7 +37,8 @@ in `config.local.php`, and remember that an empty or invalid list aborts
 startup. Because browser same-origin checks use the `Sec-Fetch-Site` signal
 rather than the forwarded `Host` port, port mappings need no application
 configuration for those clients. Session clients without Fetch Metadata rely
-on `ALLOWED_ORIGINS` or the CSRF token. When TLS terminates in front of the
+on `ALLOWED_ORIGINS` or the CSRF token; the same exact-origin list controls
+`Access-Control-Allow-Origin` for cross-origin API uploads. When TLS terminates in front of the
 container, forward `X-Forwarded-Proto` and add the proxy's address or CIDR
 range to `TRUSTED_PROXIES`; only that trusted peer's right-most forwarded
 scheme is used for secure-cookie decisions and generated request URLs. The

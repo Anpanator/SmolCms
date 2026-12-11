@@ -72,11 +72,15 @@ ConfigLoader::defineIfUndefined('MIGRATION_DIR', ROOT_DIR . '/private/sql');
 // arbitrary Host headers.
 ConfigLoader::defineIfUndefined('ALLOWED_HOSTS', ['localhost', '127.0.0.1', '[::1]']);
 
-// Trusted full origins for clients that do not send Fetch Metadata, compared
-// against Origin/Referer instead of the client-supplied Host header. Entries
-// include the scheme and omit default ports (`https://example.com`). Modern
-// browsers send Sec-Fetch-Site and do not need this list; leave it empty when
-// every unsafe request carries the session CSRF token.
+// Exact trusted origins (scheme://host[:port]) for same-origin fallback checks
+// and for CORS response headers. Entries are compared against Origin/Referer,
+// never the client-supplied Host header, and control Access-Control-Allow-Origin
+// on CORS-enabled handlers; untrusted origins get no CORS allow headers. Scheme
+// and host are case-insensitive, default ports are normalized, and a trailing
+// slash is accepted. Wildcards and paths are not supported. Modern browsers send
+// Sec-Fetch-Site and do not need this list for same-origin checks; leave it empty
+// when every unsafe request carries the session CSRF token and no cross-origin
+// browser client is allowed.
 ConfigLoader::defineIfUndefined('ALLOWED_ORIGINS', []);
 
 // Reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers may be
