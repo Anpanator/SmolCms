@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace SmolCms\TestUtils\TestServices;
 
-use GdImage;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageStorageService;
@@ -25,12 +24,13 @@ readonly class CleanupRaceImageStorageService extends ImageStorageService
     }
 
     public function storeOriginal(
-        string $content,
+        string    $content,
         ImageType $imageType,
-        GdImage $image,
-        ?string $checksum = null,
+        int       $width,
+        int       $height,
+        string    $checksum,
     ): StoredImage {
-        $stored = parent::storeOriginal($content, $imageType, $image, $checksum);
+        $stored = parent::storeOriginal($content, $imageType, $width, $height, $checksum);
         $this->hook->afterOriginalStored();
         return $stored;
     }

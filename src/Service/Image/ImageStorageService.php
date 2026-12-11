@@ -30,22 +30,23 @@ readonly class ImageStorageService
     }
 
     /**
-     * Stores the original uploaded bytes without re-encoding them. The decoded image
-     * is used only to capture its dimensions; the image processing worker performs
-     * any required re-encoding later. Callers that already hashed the content can
-     * pass the checksum so the bytes are not hashed a second time.
+     * Stores the original uploaded bytes without re-encoding them. The caller
+     * supplies the already validated dimensions and the checksum it computed, so
+     * the upload pipeline never decodes or hashes the same bytes a second time.
+     * The image processing worker performs any required re-encoding later.
      */
     public function storeOriginal(
-        string $content,
+        string    $content,
         ImageType $imageType,
-        GdImage $image,
-        ?string $checksum = null,
+        int       $width,
+        int       $height,
+        string    $checksum,
     ): StoredImage {
         return $this->storeContent(
             $content,
             $imageType,
-            imagesx($image),
-            imagesy($image),
+            $width,
+            $height,
             flat: true,
             checksum: $checksum,
         );

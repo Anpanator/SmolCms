@@ -42,6 +42,7 @@ class SchemaMigrationTest extends SimpleTestCase
         self::assertContains('idx_session_created', $indexes);
         self::assertContains('idx_image_status_upload_date', $indexes);
         self::assertContains('idx_image_user_upload_date', $indexes);
+        self::assertContains('idx_image_visible_upload_date', $indexes);
         self::assertContains('idx_image_sample_filename', $indexes);
         self::assertContains('idx_image_download_filename', $indexes);
         self::assertContains('idx_tag_category', $indexes);
@@ -232,6 +233,31 @@ class SchemaMigrationTest extends SimpleTestCase
         $acceptedPlanText = implode("\n", array_column($acceptedPlan, 'detail'));
         self::assertStringContainsString('idx_image_status_upload_date', $acceptedPlanText);
         self::assertStringNotContainsString('TEMP B-TREE', $acceptedPlanText);
+
+        // Merged accepted/pending page: one ordered index scan, no PHP merge and
+        // no temporary sort for either the per-viewer or the moderator variant.
+        $mergedPlans = [
+            "SELECT id, user_id FROM image WHERE deleted_at IS NULL "
+            . "AND (status = 'accepted' OR (status = 'pending_review' AND user_id = 5)) "
+            . 'ORDER BY upload_date DESC, id DESC LIMIT 20 OFFSET 400',
+            "SELECT id, user_id FROM image WHERE deleted_at IS NULL "
+            . "AND status IN ('accepted', 'pending_review') "
+            . 'ORDER BY upload_date DESC, id DESC LIMIT 20 OFFSET 400',
+        ];
+        foreach ($mergedPlans as $sql) {
+            $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
+            $planText = implode("\n", array_column($plan, 'detail'));
+            self::assertStringContainsString(
+                'idx_image_visible_upload_date',
+                $planText,
+                "Expected the merged page query to use its index:\n$sql\n$planText",
+            );
+            self::assertStringNotContainsString(
+                'TEMP B-TREE',
+                $planText,
+                "Merged page query must not sort in PHP or a temporary B-tree:\n$sql\n$planText",
+            );
+        }
 
         foreach ([
             "SELECT id, user_id FROM image WHERE status = 'accepted' AND deleted_at IS NULL "

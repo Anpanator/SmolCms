@@ -33,9 +33,11 @@ same database transaction as the audited row change, using the actor id supplied
 by the caller, so a rolled-back row change never leaves an audit entry behind.
 Actions without an authenticated actor store a null user; the admin audit listing
 includes them and the frontend labels them "Anonymous". Filesystem effects are
-not part of the SQLite transaction:
-failed-upload cleanup rechecks references and unlinks inside an immediate
-transaction. The worker encodes variants outside the lock, re-reads rows while
+not part of the SQLite transaction: upload originals are written inside the same
+immediate transaction as their rows, tag links, and audit entries so worker or
+delete cleanup blocks on the write lock instead of treating an in-flight upload
+as an orphan; failed-upload cleanup rechecks references and unlinks inside an
+immediate transaction. The worker encodes variants outside the lock, re-reads rows while
 moving the variants into place and recording their filenames in one immediate
 transaction, then removes originals in a separate immediate transaction after
 that commit; a row deleted or queued during encoding is preserved instead of
@@ -141,7 +143,20 @@ NORMAL`, and foreign-key enforcement. Write transactions start with `BEGIN
 IMMEDIATE`, taking the write lock before their first read so a concurrent
 commit cannot invalidate the snapshot they would later try to write.
 `session.created` and the gallery access paths are indexed; see the migration
-comments for the measured query plans.
+comments for the measured query plans. Image listing uses
+`idx_image_status_upload_date` for the accepted-only page,
+`idx_image_user_upload_date` for a single user's pending-review lookup, and
+`idx_image_visible_upload_date (deleted_at, upload_date DESC, id DESC)` for the
+merged accepted/visible-pending page. The merged page is one query that returns
+only the requested `LIMIT`/`OFFSET` window; SQLite scans the index in display
+order and filters the status/viewer predicate while scanning, so the service no
+longer fetches `limit + offset` rows per branch and merges them in PHP. SQLite
+still walks the index prefix for a deep `OFFSET`, but it no longer materializes
+those rows in PHP and the response stays bounded by the page size; keyset
+pagination is not used, so the page-number API is unchanged. The
+listing also trusts the committed `thumb_filename` instead of stat'ing each
+thumbnail, because the worker moves the file into place before committing the
+name.
 
 Conditions combine in insertion order, and SQL's `AND` binds tighter than
 `OR`. Internally each condition names its connector and type (`column`, `raw`,

@@ -80,7 +80,7 @@ class ImageStorageServiceTest extends SimpleTestCase
         self::assertTrue($success);
         self::assertIsString($content);
 
-        $stored = $this->testee->storeOriginal($content, ImageType::PNG, $image);
+        $stored = $this->testee->storeOriginal($content, ImageType::PNG, imagesx($image), imagesy($image), hash('sha256', $content));
 
         self::assertSame($stored->getFilename(), $stored->getRelativePath());
         self::assertFileExists(ROOT_DIR . self::TEST_STORAGE_DIR . '/' . $stored->getFilename());

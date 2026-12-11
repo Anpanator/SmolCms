@@ -211,6 +211,26 @@ class ImageEntityServiceTest extends FunctionalTestCase
         self::assertNull($this->imageEntityService->findOneByChecksum(hash('sha256', 'unknown')));
     }
 
+    public function testFindExistingChecksumsReturnsOnlyStoredChecksumsForOneBatch(): void
+    {
+        $storedChecksum = hash('sha256', 'stored-batch-checksum-' . bin2hex(random_bytes(8)));
+        $otherChecksum = hash('sha256', 'other-batch-checksum-' . bin2hex(random_bytes(8)));
+        $unknownChecksum = hash('sha256', 'unknown-batch-checksum-' . bin2hex(random_bytes(8)));
+        $this->imageEntityService->saveAsNew($this->makeEntity(checksum: $storedChecksum));
+        $this->imageEntityService->saveAsNew($this->makeEntity(checksum: $otherChecksum));
+
+        self::assertEqualsCanonicalizing(
+            [$storedChecksum, $otherChecksum],
+            $this->imageEntityService->findExistingChecksums([
+                $storedChecksum,
+                $unknownChecksum,
+                $otherChecksum,
+                $storedChecksum,
+            ]),
+        );
+        self::assertSame([], $this->imageEntityService->findExistingChecksums([]));
+    }
+
     public function testVisibleImagePageAndCountMatchViewerStatusFilterAndPagination(): void
     {
         $viewerId = 4321;

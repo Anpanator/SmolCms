@@ -87,7 +87,13 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         DateTime $uploadDate = new DateTime(),
     ): ImageEntity {
         $content = self::encodeImage($image, $type);
-        $stored = $this->originalStorage->storeOriginal($content, $type, $image);
+        $stored = $this->originalStorage->storeOriginal(
+            $content,
+            $type,
+            imagesx($image),
+            imagesy($image),
+            hash('sha256', $content),
+        );
         $entity = new ImageEntity(
             id: null,
             userId: $userId,

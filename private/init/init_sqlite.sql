@@ -66,6 +66,8 @@ CREATE INDEX IF NOT EXISTS idx_image_status_upload_date
     ON image (status, upload_date DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_image_user_upload_date
     ON image (user_id, upload_date DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_image_visible_upload_date
+    ON image (deleted_at, upload_date DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_image_sample_filename ON image (sample_filename);
 CREATE INDEX IF NOT EXISTS idx_image_download_filename ON image (download_filename);
 

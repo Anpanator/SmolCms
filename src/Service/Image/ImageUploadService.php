@@ -13,6 +13,7 @@ use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Upload\ImageUploadFailure;
 use SmolCms\Data\Upload\ImageUploadResult;
+use SmolCms\Data\Upload\PreparedImage;
 use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Exception\DuplicateImageException;
 use SmolCms\Exception\FileAccessException;
@@ -27,11 +28,13 @@ use SmolCms\Service\Validation\ImageUploadValidator;
 use Throwable;
 
 /**
- * Orchestrates synchronous image uploads: read the uploaded bytes, hash and
- * type-detect them once, enforce the duplicate policy and request byte budget,
- * store the original under IMAGE_STORAGE_DIR and create the pending database
- * record. The actor id is supplied by the caller; the audit entry is written
- * inside the same transaction as the image and tag association.
+ * Orchestrates synchronous image uploads in one pass: read each uploaded file
+ * once, hash it once, detect its type once, decode it once to capture
+ * dimensions, then store the original bytes and create the pending record.
+ * The checksum, type, and dimensions flow into storage so nothing is read,
+ * hashed, or decoded a second time. The actor id is supplied by the caller; the
+ * audit entry is written inside the same transaction as the image and tag
+ * association.
  *
  * HTTP controllers only map request files into UploadedFile values and map the
  * returned ImageUploadResult to a response. CLI and worker callers use the same
@@ -67,16 +70,21 @@ readonly class ImageUploadService
     {
         $this->assertUserId($userId);
         $checksum = hash('sha256', $imageData);
+        $this->assertNoDuplicateChecksums([$checksum]);
 
-        return $this->storeImage($imageData, $imageType, $userId, $checksum);
+        return $this->storePreparedImages(
+            [$this->prepareImage($imageData, $imageType, $checksum)],
+            $userId,
+            preflightDuplicates: false,
+        )[0];
     }
 
     /**
      * Validates and stores one multipart batch. Every file is read, hashed,
-     * type-detected, duplicate-checked and counted against the request byte
-     * budget before the first image is stored, so a rejected batch leaves no
-     * rows, files, or audit entries behind. Storage failures propagate as
-     * exceptions; only expected validation outcomes are returned as failures.
+     * type-detected and counted against the request byte budget before the
+     * first image is decoded or stored, so a rejected batch leaves no rows,
+     * files, or audit entries behind. Storage failures propagate as exceptions;
+     * only expected validation outcomes are returned as failures.
      *
      * @param list<UploadedFile> $files
      */
@@ -108,10 +116,9 @@ readonly class ImageUploadService
 
             // Hash the bytes once from the single read. The checksum flows into
             // storage below, so the upload does not read, hash, or decode the
-            // content a second time. SMC-37 may reduce duplicate detection cost
-            // further without changing this contract.
+            // content a second time.
             $checksum = hash('sha256', $content);
-            if (isset($checksums[$checksum]) || $this->hasDuplicateChecksum($checksum)) {
+            if (isset($checksums[$checksum])) {
                 return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
             }
             $checksums[$checksum] = true;
@@ -133,14 +140,28 @@ readonly class ImageUploadService
             ];
         }
 
+        // One lookup covers every checksum in the batch, before any image is
+        // decoded or written. The store rechecks under the write lock below.
+        if ($this->imageEntityService->findExistingChecksums(array_keys($checksums)) !== []) {
+            return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
+        }
+
         $images = [];
+        $preparedImages = [];
         foreach ($prepared as $upload) {
-            $images[] = $this->storeImage(
+            $preparedImages[] = $this->prepareImage(
                 $upload['content'],
                 $upload['imageType'],
-                $userId,
                 $upload['checksum'],
             );
+        }
+        try {
+            $storedImages = $this->storePreparedImages($preparedImages, $userId, preflightDuplicates: false);
+        } catch (DuplicateImageException) {
+            return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
+        }
+        foreach ($storedImages as $image) {
+            $images[] = $image;
         }
 
         return ImageUploadResult::uploaded($images);
@@ -154,70 +175,121 @@ readonly class ImageUploadService
     }
 
     /**
-     * Stores one already validated and hashed image. A final checksum lookup
-     * keeps the duplicate rejection race-safe, and the checksum is reused for
-     * storage so the bytes are not hashed again.
+     * Decodes one already detected image once to verify it and capture its
+     * dimensions, then frees the GD resource immediately. The returned value
+     * carries the original bytes, checksum, type, and dimensions into storage.
      */
-    private function storeImage(
-        string    $imageData,
-        ImageType $imageType,
-        int       $userId,
-        string    $checksum,
-    ): ImageEntity {
-        if ($this->hasDuplicateChecksum($checksum)) {
-            throw new DuplicateImageException('An image with this checksum has already been uploaded.');
+    private function prepareImage(string $content, ImageType $imageType, string $checksum): PreparedImage
+    {
+        $image = $this->imageProcessorFacade->sanitizeImage($content, $imageType);
+        try {
+            return new PreparedImage(
+                content: $content,
+                checksum: $checksum,
+                imageType: $imageType,
+                width: imagesx($image),
+                height: imagesy($image),
+            );
+        } finally {
+            // PHP 8 frees GD resources when the last reference goes away;
+            // imagedestroy() is deprecated and a no-op.
+            unset($image);
+        }
+    }
+
+    /**
+     * Stores the prepared images in one immediate transaction: duplicate
+     * recheck, row inserts, original writes, tag associations, and audit entries
+     * commit together. Original writes share the SQLite write lock with worker
+     * and delete cleanup, so an in-flight upload cannot be treated as an orphan.
+     * Any failure removes the originals written by this call after the rollback
+     * and reference recheck.
+     *
+     * @param list<PreparedImage> $uploads
+     * @return list<ImageEntity>
+     */
+    private function storePreparedImages(
+        array $uploads,
+        int   $userId,
+        bool  $preflightDuplicates = true,
+    ): array {
+        $checksums = array_map(
+            static fn(PreparedImage $upload): string => $upload->checksum,
+            $uploads,
+        );
+        if ($preflightDuplicates) {
+            $this->assertNoDuplicateChecksums($checksums);
         }
 
-        $image = $this->imageProcessorFacade->sanitizeImage($imageData, $imageType);
-        $originalWriteAttempted = false;
-
+        /** @var list<PreparedImage> $written */
+        $written = [];
         try {
-            // Row insertion, original write and audit entry share this immediate
-            // transaction; post-commit cleanup relies on that ordering.
             return $this->imageEntityService->runInTransaction(function () use (
-                $imageData,
-                $imageType,
-                $image,
-                $checksum,
+                $uploads,
                 $userId,
-                &$originalWriteAttempted,
-            ): ImageEntity {
-                $entity = new ImageEntity(
-                    id: null,
-                    userId: $userId,
-                    uploadDate: new DateTime(),
-                    status: ImageStatus::PENDING,
-                    checksum: $checksum,
-                    originalExtension: $imageType->getFileExtension(),
-                    thumbFilename: null,
-                    sampleFilename: null,
-                    downloadFilename: null,
-                    width: imagesx($image),
-                    height: imagesy($image),
-                    format: $imageType->getFileExtension(),
-                    fileSize: strlen($imageData),
-                );
-                $this->imageEntityService->saveAsNew($entity);
-                if ($entity->getId() === null) {
-                    throw new InvalidStateException('The uploaded image was saved without an ID.');
-                }
-                $originalWriteAttempted = true;
-                $this->imageStorageService->storeOriginal($imageData, $imageType, $image, $checksum);
-                $this->tagService->attachTagToImage($entity->getId(), 'tagme');
-                $context = 'image_id=' . $entity->getId();
-                if ($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API) === true) {
-                    $context .= ';via=api';
-                }
-                $this->auditLogService->record($userId, AuditActionType::IMAGE_UPLOADED, $context);
+                $checksums,
+                &$written,
+            ): array {
+                // Recheck under the write lock: a concurrent upload may have
+                // committed since the preflight.
+                $this->assertNoDuplicateChecksums($checksums);
 
-                return $entity;
+                $images = [];
+                foreach ($uploads as $upload) {
+                    $entity = new ImageEntity(
+                        id: null,
+                        userId: $userId,
+                        uploadDate: new DateTime(),
+                        status: ImageStatus::PENDING,
+                        checksum: $upload->checksum,
+                        originalExtension: $upload->imageType->getFileExtension(),
+                        thumbFilename: null,
+                        sampleFilename: null,
+                        downloadFilename: null,
+                        width: $upload->width,
+                        height: $upload->height,
+                        format: $upload->imageType->getFileExtension(),
+                        fileSize: strlen($upload->content),
+                    );
+                    $this->imageEntityService->saveAsNew($entity);
+                    $entityId = $entity->getId();
+                    if ($entityId === null) {
+                        throw new InvalidStateException('The uploaded image was saved without an ID.');
+                    }
+                    $this->imageStorageService->storeOriginal(
+                        $upload->content,
+                        $upload->imageType,
+                        $upload->width,
+                        $upload->height,
+                        $upload->checksum,
+                    );
+                    $written[] = $upload;
+                    $this->tagService->attachTagToImage($entityId, 'tagme');
+                    $context = 'image_id=' . $entityId;
+                    if ($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API) === true) {
+                        $context .= ';via=api';
+                    }
+                    $this->auditLogService->record($userId, AuditActionType::IMAGE_UPLOADED, $context);
+                    $images[] = $entity;
+                }
+
+                return $images;
             });
         } catch (Throwable $exception) {
-            if ($originalWriteAttempted) {
-                $this->deleteUnreferencedOriginal($checksum, $imageType);
+            foreach ($written as $upload) {
+                $this->deleteUnreferencedOriginal($upload->checksum, $upload->imageType);
             }
             throw $exception;
         }
+    }
+
+    /** @param list<string> $checksums */
+    private function assertNoDuplicateChecksums(array $checksums): void
+    {
+        if ($this->imageEntityService->findExistingChecksums($checksums) === []) {
+            return;
+        }
+        throw new DuplicateImageException('An image with this checksum has already been uploaded.');
     }
 
     /**
@@ -225,8 +297,9 @@ readonly class ImageUploadService
      * row now references it.
      *
      * The reference check and the unlink run inside one BEGIN IMMEDIATE
-     * transaction, the same write lock used by the upload path (row insert, file
-     * write, audit, commit). The two operations therefore serialize:
+     * transaction, the same write lock used by the upload path (duplicate
+     * recheck, row insert, audit, commit). The two operations therefore
+     * serialize:
      * - if the concurrent upload committed first, the recheck sees its row and
      *   skips the unlink;
      * - if this cleanup acquires the lock first, it unlinks and the waiting

@@ -1,0 +1,25 @@
+-- Migration: add the visibility/date index used by the merged gallery page query.
+-- effect: index:idx_image_visible_upload_date
+--
+-- ImageEntityService::findVisiblePage() used to fetch limit + offset rows from
+-- the accepted and pending-review status branches separately and merge them in
+-- PHP, because SQLite temp-sorted a single OR query:
+--
+--   SELECT id, user_id FROM image
+--    WHERE deleted_at IS NULL
+--      AND (status = 'accepted'
+--           OR (status = 'pending_review' AND user_id = :viewer))
+--    ORDER BY upload_date DESC, id DESC LIMIT 20 OFFSET 400;
+--   SEARCH image USING INDEX idx_image_deleted_at (deleted_at=?)
+--   USE TEMP B-TREE FOR ORDER BY
+--
+-- With a non-deleted prefix the index below yields the requested order directly,
+-- so one query returns only the requested page and the status/user predicate is
+-- applied while scanning:
+--
+--   SEARCH image USING INDEX idx_image_visible_upload_date (deleted_at=?)
+--
+-- The accepted-only page keeps using idx_image_status_upload_date, and the
+-- per-viewer pending branch keeps using idx_image_user_upload_date.
+CREATE INDEX IF NOT EXISTS idx_image_visible_upload_date
+    ON image (deleted_at, upload_date DESC, id DESC);

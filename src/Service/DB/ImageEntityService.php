@@ -158,6 +158,43 @@ readonly class ImageEntityService extends EntityService
     }
 
     /**
+     * Checksums from the given list that already exist in the image table.
+     * One query covers a whole upload batch.
+     *
+     * @param list<string> $checksums
+     * @return list<string>
+     */
+    public function findExistingChecksums(array $checksums): array
+    {
+        $checksums = array_values(array_unique(array_filter(
+            $checksums,
+            static fn(string $checksum): bool => $checksum !== '',
+        )));
+        if ($checksums === []) {
+            return [];
+        }
+
+        $placeholders = [];
+        $parameters = [];
+        foreach ($checksums as $index => $checksum) {
+            $parameterName = 'checksum_' . $index;
+            $placeholders[] = ':' . $parameterName;
+            $parameters[$parameterName] = $checksum;
+        }
+
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class)
+            ->andWhereRaw('checksum IN (' . implode(', ', $placeholders) . ')')
+            ->withParameters($parameters);
+        $existing = $this->execute($qc) ?? [];
+
+        return array_map(
+            static fn(ImageEntity $entity): string => $entity->getChecksum(),
+            $existing,
+        );
+    }
+
+    /**
      * Page of accepted images, newest first. Optionally restricted to images that
      * carry every requested tag.
      *
@@ -181,9 +218,10 @@ readonly class ImageEntityService extends EntityService
      * newest first. MOD+ viewers can include all pending-review images; other
      * viewers can include only their own.
      *
-     * The two status branches are queried separately so SQLite can use the
-     * status and user indexes without a temporary ORDER BY sort, then merged in
-     * PHP. A single OR predicate still temp-sorted on the live schema.
+     * The accepted-only case reuses the status/date index. When pending-review
+     * rows join the page, one ordered query uses idx_image_visible_upload_date
+     * and returns only the requested page; the status/user predicate is applied
+     * while the index order is scanned, so no rows are merged or sorted in PHP.
      *
      * @param list<string> $tagNames
      * @return array<ImageEntity>
@@ -198,43 +236,19 @@ readonly class ImageEntityService extends EntityService
         if ($limit < 1 || $offset > PHP_INT_MAX - $limit) {
             return [];
         }
-
-        // Any globally visible row within the requested page is within the same
-        // prefix of its own status branch, so fetch limit + offset per branch.
-        $branchLimit = $limit + $offset;
-
-        $acceptedCriteria = new QueryCriteria();
-        $acceptedCriteria->select(ImageEntity::class)
-            ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
-            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
-            ->maxResults($branchLimit);
-        self::applyAcceptedFilter($acceptedCriteria, $tagNames);
-
-        $visible = $this->execute($acceptedCriteria) ?? [];
-
-        if ($includeAllPending || $viewerId !== null) {
-            $pendingCriteria = new QueryCriteria();
-            $pendingCriteria->select(ImageEntity::class)
-                ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
-                ->orderByColumn('id', QueryCriteria::ORDER_DESC)
-                ->maxResults($branchLimit);
-            self::applyPendingFilter(
-                $pendingCriteria,
-                $tagNames,
-                $includeAllPending ? null : $viewerId,
-            );
-            $visible = array_merge($visible, $this->execute($pendingCriteria) ?? []);
+        if (!$includeAllPending && $viewerId === null) {
+            return $this->findAcceptedPage($limit, $offset, $tagNames);
         }
 
-        usort($visible, static function (ImageEntity $left, ImageEntity $right): int {
-            $dateComparison = $right->getUploadDate() <=> $left->getUploadDate();
-            if ($dateComparison !== 0) {
-                return $dateComparison;
-            }
-            return ($right->getId() ?? 0) <=> ($left->getId() ?? 0);
-        });
-
-        return array_slice($visible, $offset, $limit);
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class)
+            ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
+            ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
+            ->maxResults($limit)
+            ->skipResults($offset);
+        self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending);
+        return $this->execute($qc) ?? [];
     }
 
     /**
@@ -503,6 +517,40 @@ readonly class ImageEntityService extends EntityService
                 ->withParameters(['id' => $id]);
             $this->execute($qc);
         });
+    }
+
+    /**
+     * Visibility predicate for the merged page query: accepted rows, plus either
+     * all pending-review rows or only the viewer's own pending-review rows.
+     *
+     * @param list<string> $tagNames
+     */
+    private static function applyVisibleFilter(
+        QueryCriteria $qc,
+        array $tagNames,
+        ?int $viewerId,
+        bool $includeAllPending,
+    ): void {
+        $parameters = [
+            'accepted_status' => ImageStatus::ACCEPTED->value,
+            'pending_status' => ImageStatus::PENDING_REVIEW->value,
+        ];
+        $qc->andWhereGroup(static function (QueryCriteria $group) use ($includeAllPending): void {
+            $group->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'accepted_status');
+            if ($includeAllPending) {
+                $group->orWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_status');
+                return;
+            }
+            $group->orWhereGroup(static function (QueryCriteria $pending): void {
+                $pending->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_status')
+                    ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'viewer_id');
+            });
+        });
+        if (!$includeAllPending) {
+            $parameters['viewer_id'] = $viewerId;
+        }
+        self::applyTagFilter($qc, $tagNames, $parameters);
+        $qc->withParameters($parameters);
     }
 
     private static function applyAcceptedFilter(QueryCriteria $qc, array $tagNames): void

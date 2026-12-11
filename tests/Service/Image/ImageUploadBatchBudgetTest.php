@@ -10,11 +10,23 @@ use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\AvifImageTypeDetector;
+use SmolCms\Service\Image\GdImageProcessor;
+use SmolCms\Service\Image\ImageProcessorFacade;
+use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
+use SmolCms\Service\Image\JpegImageTypeDetector;
+use SmolCms\Service\Image\PngImageTypeDetector;
+use SmolCms\Service\Image\WebpImageTypeDetector;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\TestServices\CountingFileSystemAccessService;
+use SmolCms\TestUtils\TestServices\CountingImageProcessorFacade;
+use SmolCms\TestUtils\TestServices\CountingImageTypeDetectionFacade;
+use SmolCms\TestUtils\TestServices\FileSystemCallCounter;
+use SmolCms\TestUtils\TestServices\ImagePipelineCallCounter;
 use SmolCms\TestUtils\TestServices\UploadAllowingImageUploadValidator;
 
 /**
@@ -35,6 +47,12 @@ class ImageUploadBatchBudgetTest extends FunctionalTestCase
     #[Autowire]
     private SessionService $sessionService;
 
+    #[Autowire]
+    private FileSystemCallCounter $fileSystemCallCounter;
+
+    #[Autowire]
+    private ImagePipelineCallCounter $imagePipelineCallCounter;
+
     private int $userId;
 
     public static function setUpBeforeClass(): void
@@ -47,8 +65,37 @@ class ImageUploadBatchBudgetTest extends FunctionalTestCase
                 parameters: [1],
             ),
             new Service(
+                identifier: FileSystemCallCounter::class,
+            ),
+            new Service(
                 identifier: FileSystemAccessService::class,
-                parameters: [...FS_APP_LEVEL_WHITELIST, self::TEST_FILES],
+                class: CountingFileSystemAccessService::class,
+                parameters: [FileSystemCallCounter::class, ...FS_APP_LEVEL_WHITELIST, self::TEST_FILES],
+            ),
+            new Service(
+                identifier: ImagePipelineCallCounter::class,
+            ),
+            new Service(
+                identifier: ImageTypeDetectionFacade::class,
+                class: CountingImageTypeDetectionFacade::class,
+                parameters: [
+                    ImagePipelineCallCounter::class,
+                    PngImageTypeDetector::class,
+                    JpegImageTypeDetector::class,
+                    AvifImageTypeDetector::class,
+                    WebpImageTypeDetector::class,
+                ],
+            ),
+            new Service(
+                identifier: ImageProcessorFacade::class,
+                class: CountingImageProcessorFacade::class,
+                parameters: [
+                    ImagePipelineCallCounter::class,
+                    GdImageProcessor::class . '.png',
+                    GdImageProcessor::class . '.jpeg',
+                    GdImageProcessor::class . '.avif',
+                    GdImageProcessor::class . '.webp',
+                ],
             ),
         );
     }
@@ -61,6 +108,8 @@ class ImageUploadBatchBudgetTest extends FunctionalTestCase
         self::assertNotNull($userData);
         $this->userId = $userData->id;
         ImageTestUtils::cleanImageDirs();
+        $this->fileSystemCallCounter->reset();
+        $this->imagePipelineCallCounter->reset();
     }
 
     protected function tearDown(): void
@@ -79,6 +128,9 @@ class ImageUploadBatchBudgetTest extends FunctionalTestCase
 
         self::assertSame(ImageUploadFailure::TOO_LARGE, $result->failure);
         self::assertSame([], $result->images);
+        self::assertSame(1, $this->fileSystemCallCounter->readFileCalls);
+        self::assertSame(0, $this->imagePipelineCallCounter->typeDetections);
+        self::assertSame(0, $this->imagePipelineCallCounter->decodes);
         self::assertSame([], $this->imageEntityService->findByStatus(ImageStatus::PENDING));
         self::assertFileDoesNotExist(
             IMAGE_STORAGE_DIR . '/' . hash('sha256', (string)file_get_contents($path)) . '.jpeg',
@@ -98,6 +150,9 @@ class ImageUploadBatchBudgetTest extends FunctionalTestCase
 
         self::assertSame(ImageUploadFailure::UNREADABLE, $result->failure);
         self::assertSame([], $result->images);
+        self::assertSame(1, $this->fileSystemCallCounter->readFileCalls);
+        self::assertSame(0, $this->imagePipelineCallCounter->typeDetections);
+        self::assertSame(0, $this->imagePipelineCallCounter->decodes);
         self::assertSame([], $this->imageEntityService->findByStatus(ImageStatus::PENDING));
     }
 }

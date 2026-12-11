@@ -8,10 +8,8 @@ use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
-use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Tag\TagService;
 
 /**
@@ -23,10 +21,9 @@ readonly class ImageQueryService
     public const int IMAGES_PER_PAGE = 20;
 
     public function __construct(
-        private ImageEntityService      $imageEntityService,
-        private UserService             $userService,
-        private TagService              $tagService,
-        private FileSystemAccessService $fileSystemAccessService,
+        private ImageEntityService $imageEntityService,
+        private UserService        $userService,
+        private TagService         $tagService,
     )
     {
     }
@@ -170,12 +167,25 @@ readonly class ImageQueryService
     }
 
     /**
-     * Public URL of an available image thumbnail (a static file served by nginx),
-     * or null while the image has not been processed or its file is unavailable.
+     * Public URL of a processed image thumbnail (a static file served by nginx),
+     * or null while the image has not been processed. The processing worker moves
+     * the file into its content-addressed path before committing the filename, so
+     * listings trust the stored name instead of stat'ing every image; a file that
+     * disappeared externally yields a 404 and is restored by reprocessing.
      */
     public function getThumbSrc(ImageEntity $entity): ?string
     {
-        return $this->buildStaticThumbUrl($entity->getThumbFilename());
+        $thumbFilename = $entity->getThumbFilename();
+        if ($thumbFilename === null) {
+            return null;
+        }
+        try {
+            $relativePath = ImagePathLayout::relativePathForFileName($thumbFilename);
+        } catch (InvalidArgumentException) {
+            // A malformed stored filename cannot be turned into a safe static URL.
+            return null;
+        }
+        return '/public/img/thumb/' . $relativePath;
     }
 
     /**
@@ -200,24 +210,5 @@ readonly class ImageQueryService
             return null;
         }
         return RouteEnum::API_IMAGE_DOWNLOAD->path() . '?name=' . rawurlencode($entity->getDownloadFilename());
-    }
-
-    private function buildStaticThumbUrl(?string $thumbFilename): ?string
-    {
-        if ($thumbFilename === null) {
-            return null;
-        }
-
-        $relativePath = ImagePathLayout::relativePathForFileName($thumbFilename);
-        // nginx serves this URL directly, so only expose an existing allowed file.
-        try {
-            if (!$this->fileSystemAccessService->fileExists(IMAGE_THUMB_DIR . '/' . $relativePath)) {
-                return null;
-            }
-        } catch (FileAccessException) {
-            return null;
-        }
-
-        return '/public/img/thumb/' . $relativePath;
     }
 }

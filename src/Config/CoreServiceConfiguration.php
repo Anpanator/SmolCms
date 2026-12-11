@@ -305,7 +305,6 @@ class CoreServiceConfiguration
                     ImageEntityService::class,
                     UserService::class,
                     TagService::class,
-                    FileSystemAccessService::class,
                 ]
             ),
             new Service(

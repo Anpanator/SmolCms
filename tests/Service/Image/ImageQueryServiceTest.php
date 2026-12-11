@@ -133,29 +133,28 @@ class ImageQueryServiceTest extends FunctionalTestCase
         self::assertNull($this->imageQueryService->getThumbSrc($this->imageWithoutThumb()));
     }
 
-    public function testThumbSrcIsNullWhenTheFileIsMissing(): void
+    public function testThumbSrcTrustsTheStoredFilenameEvenWhenTheFileIsMissing(): void
     {
-        $image = ImageTestUtils::createImageEntity(
-            $this->imageEntityService,
-            userId: 1,
-            thumbFilename: ImageTestUtils::storedFileName('missing-thumb'),
-        );
-
-        self::assertNull($this->imageQueryService->getThumbSrc($image));
-    }
-
-    public function testThumbSrcIsNullWhenTheFileResolvesOutsideTheWhitelist(): void
-    {
-        $thumbFilename = ImageTestUtils::storedFileName('external-thumb');
+        $thumbFilename = ImageTestUtils::storedFileName('missing-thumb');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
             thumbFilename: $thumbFilename,
         );
-        $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
-        ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
-        self::assertTrue(unlink($thumbPath));
-        self::assertTrue(symlink('/etc/passwd', $thumbPath));
+
+        self::assertSame(
+            '/public/img/thumb/' . ImagePathLayout::relativePathForFileName($thumbFilename),
+            $this->imageQueryService->getThumbSrc($image),
+        );
+    }
+
+    public function testThumbSrcIsNullWhenTheStoredFilenameIsNotABasename(): void
+    {
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            thumbFilename: '../escape.avif',
+        );
 
         self::assertNull($this->imageQueryService->getThumbSrc($image));
     }
