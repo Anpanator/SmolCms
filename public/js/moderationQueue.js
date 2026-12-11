@@ -207,7 +207,8 @@ export function createModerationQueue({
             render(nextIndex);
         } catch (error) {
             onActionError(error, action, item);
-            if ((error?.status ?? 0) !== 403) {
+            const status = error?.status ?? 0;
+            if (status !== 401 && status !== 403) {
                 await load();
             }
         } finally {

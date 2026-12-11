@@ -94,7 +94,8 @@ export async function testFailedLoginShowsErrorMessage() {
 
         const message = view.querySelector('.form-message');
         assertTrue(!message.hidden, 'an error message should be visible');
-        assertTrue(message.textContent.length > 0, 'error message should have text');
+        assertEqual(message.textContent, 'Incorrect login name or password.',
+            'a rejected login should name the credential failure');
         assertEqual(navigateCalls.length, 0, 'failed login must not navigate');
     } finally {
         restore();

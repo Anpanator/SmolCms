@@ -37,9 +37,10 @@ The session layer owns authentication failure handling. `api.js` notifies
 `session.js` about a 401, the session clears its cached user and CSRF token
 once, and `main.js` performs the single navigation to the login page. Views
 must not redirect on 401 themselves; they may still show a context-specific
-message before the global navigation replaces them. A 401 from the login
-endpoint is a rejected credential, not a stale session, so it does not clear or
-redirect the current session. Response-body and network failures are converted
+message before the global navigation replaces them. The global redirect also
+closes every open modal, so a dialog from the abandoned page cannot survive on
+top of the login view. A 401 from the login endpoint is a rejected credential,
+not a stale session, so it does not clear or redirect the current session. Response-body and network failures are converted
 to `ApiError` inside `api.js`; views never receive an unhandled rejection from
 the request wrappers.
 

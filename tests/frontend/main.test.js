@@ -1,5 +1,7 @@
-import {assertEqual, assertTrue} from './assert.js';
+import {assertEqual, assertTrue, settle} from './assert.js';
+import {setUnauthorizedHandler} from '../../public/js/api.js';
 import {
+    bootstrap,
     createErrorBoundary,
     createErrorPanel,
     createRouteMap,
@@ -8,7 +10,9 @@ import {
     ROUTE_TITLES,
     syncHeaderHeight,
 } from '../../public/js/main.js';
+import {closeAllModals} from '../../public/js/modal.js';
 import {RoutePath} from '../../public/js/routes.js';
+import {mockFetch, sessionResponse, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 
 export function testMainRouteRegistryCoversEveryClientPage() {
     const routes = createRouteMap({session: {}, navigate: () => {}});
@@ -148,6 +152,73 @@ export function testGlobalErrorHandlersAreIdempotent() {
         uninstall();
     }
     assertEqual(listeners.size, 0);
+}
+
+export async function testBootstrapGlobal401ClosesUserEditModalAndNavigatesOnce(fixture) {
+    const users = [{
+        id: 2,
+        loginName: 'amy',
+        displayName: 'Amy Adams',
+        accessLevel: 400,
+        registerDate: '2026-10-12 09:30:00',
+    }];
+    let updateCalls = 0;
+    const fetchMock = mockFetch((url, options = {}) => {
+        if (url === RoutePath.API_SESSION) {
+            return sessionResponse(testUser({accessLevel: 500}));
+        }
+        if (url === `${RoutePath.API_USERS_UPDATE}?id=2` && options.method === 'POST') {
+            updateCalls++;
+            return {status: 401, body: null};
+        }
+        if (url.startsWith(`${RoutePath.API_USERS}?`)) {
+            return {status: 200, body: {users, page: 1, perPage: 30, total: users.length}};
+        }
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const appRoot = document.createElement('div');
+    appRoot.id = 'app';
+    fixture.append(appRoot);
+
+    try {
+        await withHistoryStub(async (history) => {
+            const app = await bootstrap({appRoot, installErrorHandlers: false});
+            try {
+                assertTrue(app.session.getUser() !== null, 'bootstrap should load the authenticated session');
+
+                app.router.navigate(RoutePath.USER_MANAGEMENT);
+                await settle();
+                const editButton = appRoot.querySelector('.users-edit-button');
+                assertTrue(editButton !== null, 'the user list should render an edit action');
+                editButton.click();
+                await settle();
+                assertTrue(document.querySelector('.modal-backdrop') !== null,
+                    'editing a user should open a modal');
+
+                await submitForm(document.querySelector('.user-edit-form'));
+
+                assertEqual(updateCalls, 1, 'the save should reach the update endpoint once');
+                assertEqual(document.querySelector('.modal-backdrop'), null,
+                    'the global 401 handler must close the abandoned user-edit modal');
+                assertEqual(app.session.getUser(), null, 'the global 401 handler must clear the cached user');
+                assertEqual(app.router.getPath(), RoutePath.LOGIN,
+                    'the global 401 handler must render the login page');
+                assertEqual(
+                    history.push.filter((call) => call.url === RoutePath.LOGIN).length,
+                    1,
+                    'exactly one login navigation should be recorded',
+                );
+            } finally {
+                app.destroy();
+            }
+        });
+    } finally {
+        setUnauthorizedHandler(null);
+        closeAllModals();
+        restoreFetch();
+        appRoot.remove();
+    }
 }
 
 export function testMainTracksWrappedHeaderHeight(fixture) {

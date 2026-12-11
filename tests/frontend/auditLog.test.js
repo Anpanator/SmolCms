@@ -56,14 +56,12 @@ async function createLoadedView(handler = () => undefined, {accessLevel = 500, q
     const restore = useFetch(fetchMock);
     const session = createSession();
     await session.load();
-    const navigateCalls = [];
     const view = createAuditLogView({
         session,
-        navigate: (path) => navigateCalls.push(path),
         query: new URLSearchParams(query),
     });
     await settle();
-    return {view, fetchMock, navigateCalls, restore};
+    return {view, fetchMock, restore};
 }
 
 function defaultResponse(url, options = {}) {
@@ -95,7 +93,7 @@ function queryParams(call) {
 
 export async function testAuditLogIsDeniedBelowModeratorAccess() {
     for (const accessLevel of [null, 100, 400]) {
-        const {view, fetchMock, navigateCalls, restore} = await createLoadedView((url) => {
+        const {view, fetchMock, restore} = await createLoadedView((url) => {
             if (url.startsWith('/api/audit-log')) {
                 throw new Error('the audit log endpoint must not be fetched without moderator access');
             }
@@ -107,7 +105,6 @@ export async function testAuditLogIsDeniedBelowModeratorAccess() {
             assertTrue(denied.textContent.includes('permission'));
             assertEqual(view.querySelector('.page-title'), null, 'the internal page should have no page title');
             assertEqual(auditLogCalls(fetchMock).length, 0, 'denied audit pages must not call the API');
-            assertEqual(JSON.stringify(navigateCalls), JSON.stringify([]));
         } finally {
             restore();
         }

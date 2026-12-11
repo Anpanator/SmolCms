@@ -7,6 +7,7 @@ import {createRouter} from './router.js';
 import {createSession} from './session.js';
 import {el} from './dom.js';
 import {createHotkeyHandler} from './hotkeys.js';
+import {closeAllModals} from './modal.js';
 import {RoutePath} from './routes.js';
 import {createHomeView} from './views/home.js';
 import {createImageView} from './views/image.js';
@@ -193,13 +194,43 @@ export function syncHeaderHeight(header, root = document.documentElement) {
     };
 }
 
-async function bootstrap() {
-    const appRoot = document.getElementById('app');
+/**
+ * Builds the single global 401 handler. Open modals belong to the page that is
+ * being abandoned, so they are closed before the login view replaces it.
+ *
+ * @param {{navigate: (path: string) => void, getPath?: () => string|null,
+ *   closeModals?: () => void}} options
+ * @returns {() => void}
+ */
+export function createUnauthorizedRedirect({
+    navigate,
+    getPath = () => null,
+    closeModals = closeAllModals,
+}) {
+    return () => {
+        closeModals();
+        if (getPath() !== RoutePath.LOGIN) {
+            navigate(RoutePath.LOGIN);
+        }
+    };
+}
+
+/**
+ * Starts the SPA. Exported with injectable seams so the shell wiring and global
+ * 401 path can be exercised directly by the frontend tests.
+ *
+ * @param {{appRoot?: HTMLElement|null, installErrorHandlers?: boolean}} [options]
+ * @returns {Promise<{session: *, router: *, headerNav: *, destroy: () => void}|null>}
+ */
+export async function bootstrap({
+    appRoot = document.getElementById('app'),
+    installErrorHandlers = true,
+} = {}) {
     if (!appRoot) {
-        return;
+        return null;
     }
     appRoot.tabIndex = -1;
-    installGlobalErrorHandlers();
+    const uninstallErrorHandlers = installErrorHandlers ? installGlobalErrorHandlers() : () => {};
 
     let router = null;
 
@@ -209,11 +240,10 @@ async function bootstrap() {
     }
 
     const session = createSession({
-        onUnauthorized: () => {
-            if (router?.getPath() !== RoutePath.LOGIN) {
-                navigate(RoutePath.LOGIN);
-            }
-        },
+        onUnauthorized: createUnauthorizedRedirect({
+            navigate,
+            getPath: () => router?.getPath() ?? null,
+        }),
     });
     await session.load();
 
@@ -240,9 +270,24 @@ async function bootstrap() {
 
     const header = el('header', { className: 'site-header', children: headerNav.element });
     appRoot.append(header, viewContainer);
-    createHotkeyHandler(appRoot, () => viewContainer.firstElementChild);
-    syncHeaderHeight(header);
+    const hotkeyHandler = createHotkeyHandler(appRoot, () => viewContainer.firstElementChild);
+    const headerHeight = syncHeaderHeight(header);
     router.start();
+
+    return {
+        session,
+        router,
+        headerNav,
+        destroy() {
+            router.stop();
+            headerNav.destroy();
+            hotkeyHandler.destroy();
+            headerHeight.disconnect();
+            uninstallErrorHandlers();
+            header.remove();
+            viewContainer.remove();
+        },
+    };
 }
 
 bootstrap().catch((error) => {

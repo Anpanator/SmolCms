@@ -22,7 +22,6 @@ function createQueue({fetchQueue, fetchDetails, submitAction, callbacks = {}, op
         onDetailsError: callbacks.onDetailsError,
         onActionSuccess: callbacks.onActionSuccess,
         onActionError: callbacks.onActionError,
-        onUnauthorized: callbacks.onUnauthorized,
         onEmpty: callbacks.onEmpty,
         setActionsDisabled: callbacks.setActionsDisabled,
         shouldEvictDetails: options.shouldEvictDetails,
@@ -79,22 +78,24 @@ export async function testModerationQueueKeyboardSelectionAndActionsShareState()
     assertTrue(disabledStates.includes(true));
 }
 
-export async function testModerationQueueActionErrorsRefreshUnlessForbidden() {
-    let queueLoads = 0;
-    const errorMessages = [];
-    const {queue} = createQueue({
-        fetchQueue: async () => {
-            queueLoads++;
-            return [{id: 7}];
-        },
-        fetchDetails: async () => null,
-        submitAction: async () => {
-            throw new ApiError(403, null);
-        },
-        callbacks: {onActionError: (error) => errorMessages.push(error.status)},
-    });
-    await queue.load();
-    await queue.act('approve');
-    assertEqual(queueLoads, 1, '403 should not reload the queue');
-    assertEqual(errorMessages[0], 403);
+export async function testModerationQueueActionErrorsRefreshUnlessForbiddenOrUnauthenticated() {
+    for (const status of [401, 403]) {
+        let queueLoads = 0;
+        const errorMessages = [];
+        const {queue} = createQueue({
+            fetchQueue: async () => {
+                queueLoads++;
+                return [{id: 7}];
+            },
+            fetchDetails: async () => null,
+            submitAction: async () => {
+                throw new ApiError(status, null);
+            },
+            callbacks: {onActionError: (error) => errorMessages.push(error.status)},
+        });
+        await queue.load();
+        await queue.act('approve');
+        assertEqual(queueLoads, 1, `${status} should not reload the queue`);
+        assertEqual(errorMessages[0], status);
+    }
 }

@@ -47,11 +47,10 @@ export function auditActionLabel(actionType) {
 }
 
 /**
- * @param {{session: *, navigate?: (path: string) => void, query?: URLSearchParams|string}} [context]
+ * @param {{session: *, query?: URLSearchParams|string}} [context]
  */
 export function createAuditLogView({
     session,
-    navigate = () => {},
     query = new URLSearchParams(window.location.search),
 } = {}) {
     if (!hasAccessLevel(session?.getUser?.(), AccessLevel.MOD)) {
@@ -154,7 +153,6 @@ export function createAuditLogView({
         defaultPerPage: PER_PAGE,
         initialPage,
         initialQuery,
-        navigate,
     });
     paginatedTable.load();
     return page;

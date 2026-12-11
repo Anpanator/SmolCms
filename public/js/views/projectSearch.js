@@ -43,13 +43,11 @@ const FILTER_KEYS = [
 /**
  * @param {{
  *   session?: *,
- *   navigate?: (path: string) => void,
  *   query?: URLSearchParams|string,
  * }} [context]
  */
 export function createProjectSearchView({
     session,
-    navigate = () => {},
     query = new URLSearchParams(window.location.search),
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);

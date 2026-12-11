@@ -48,7 +48,6 @@ async function createView(handler = () => undefined, query = '') {
     await session.load();
     const view = createProjectSearchView({
         session,
-        navigate: (path) => navigateCalls.push(path),
         query: new URLSearchParams(query),
     });
     await flush();
