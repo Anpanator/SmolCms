@@ -16,8 +16,10 @@ use SmolCms\Exception\PayloadTooLargeException;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Factory\RequestFactory;
 use SmolCms\Service\Factory\UrlFactory;
+use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestServices\TestServiceResolver;
 
 class RequestFactoryTest extends SimpleTestCase
 {
@@ -293,6 +295,64 @@ protected function tearDown(): void
         $this->expectExceptionMessage('Host is not allowed.');
 
         $requestFactory->buildRequestFromGlobals();
+    }
+
+    public function testBuildRequestFromGlobals_acceptsBracketedIpv6LoopbackHostEndToEnd(): void
+    {
+        $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+        $requestFactory = new RequestFactory(
+            new UrlFactory(new Validator(new TestServiceResolver())),
+        );
+        $requestFactory->setHeaderReader(fn(): array => $this->headers);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = '[::1]:8080';
+        $_SERVER['REQUEST_URI'] = '/healthz';
+
+        $request = $requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('[::1]', $request->url->host);
+        self::assertSame(8080, $request->url->port);
+        self::assertSame('http://[::1]:8080/healthz', (string)$request->url);
+    }
+
+    /**
+     * nginx normalizes the Host header before PHP sees it, so these values
+     * exercise the raw application-level check directly.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function hostileHostHeaderProvider(): array
+    {
+        return [
+            'port suffix' => ['localhost:8080.evil.example', 'Invalid Host header.'],
+            'slash' => ['localhost:8080/evil', 'Invalid Host header.'],
+            'percent-encoded colon' => ['localhost%3A8080', 'Invalid Host header.'],
+            'empty' => ['', 'Invalid Host header.'],
+            'duplicate comma' => ['localhost,localhost', 'Invalid Host header.'],
+            'comma suffix' => ['localhost:8080, evil.example', 'Invalid Host header.'],
+            'extra colon' => ['localhost:8080:90', 'Invalid Host header.'],
+            'query' => ['localhost:8080?x=1', 'Invalid Host header.'],
+            'fragment' => ['localhost#frag', 'Invalid Host header.'],
+            'unbracketed ipv6' => ['::1', 'Invalid Host header.'],
+            'open bracket' => ['[::1', 'Invalid Host header.'],
+            'subdomain suffix' => ['example.com.evil.example', 'Host is not allowed.'],
+            'hyphen suffix' => ['evil-example.com', 'Host is not allowed.'],
+        ];
+    }
+
+    #[DataProvider('hostileHostHeaderProvider')]
+    public function testBuildRequestFromGlobals_rejectsHostileHostValues(
+        string $hostHeader,
+        string $expectedMessage,
+    ): void {
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = $hostHeader;
+        $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $this->requestFactory->buildRequestFromGlobals();
     }
 
     public function testBuildRequestFromGlobals_mapsQueryPostHeadersAndFiles(): void

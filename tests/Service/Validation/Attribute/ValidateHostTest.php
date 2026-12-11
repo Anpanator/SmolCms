@@ -20,6 +20,17 @@ class ValidateHostTest extends PropertyValidationAttributeTestCase
         self::assertTrue($this->validate($validateHost, '::1'));
     }
 
+    public function testValidate_acceptsBracketedIpv6LiteralsFromUrlParsing(): void
+    {
+        $validateHost = new ValidateHost(ValidateHost::IPV4 | ValidateHost::IPV6 | ValidateHost::DOMAIN);
+
+        self::assertTrue($this->validate($validateHost, '[::1]'));
+        self::assertTrue($this->validate($validateHost, '[2001:db8::1]'));
+        self::assertFalse($this->validate($validateHost, '[bad host]'));
+        self::assertFalse($this->validate($validateHost, '[::1'));
+        self::assertFalse($this->validate($validateHost, '::1]'));
+    }
+
     public function testValidate_successDomainAllowAll()
     {
         $validateHost = new ValidateHost(ValidateHost::ALLOW_ALL);

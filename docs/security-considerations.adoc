@@ -87,7 +87,11 @@ these limitations before deploying it:
   it delivers itself, including static files and its own error pages. It does
   not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP
   to HTTPS, and add HSTS there. Treat `/src/` as deployment guidance: do not
-  expose it as static content through another server configuration.
+  expose it as static content through another server configuration. The
+  shipped nginx FastCGI configuration passes nginx's normalized `$host` as
+  `HTTP_HOST`, so some malformed suffixes are normalized before PHP sees them;
+  `RequestFactory` still validates the raw `Host` value it receives and rejects
+  malformed or unlisted hosts.
 * The same five headers are defined once for nginx
   (`docker/nginx-security-headers.conf`, included at server level and in
   `/public/`) and once for PHP (`SetSecurityHeadersStartupAction`, which also

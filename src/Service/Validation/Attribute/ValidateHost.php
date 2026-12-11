@@ -37,6 +37,16 @@ readonly class ValidateHost implements PropertyValidationAttribute
             return true;
         }
 
+        if (!is_string($value)) {
+            return false;
+        }
+
+        // parse_url() returns IPv6 literals in URL form (`[::1]`); accept that
+        // form as well as the bare address.
+        if (str_starts_with($value, '[') && str_ends_with($value, ']')) {
+            $value = substr($value, 1, -1);
+        }
+
         $isValid = false;
         if (($this->type & self::IPV4) === self::IPV4) {
             $isValid = $isValid || filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4);
@@ -49,7 +59,7 @@ readonly class ValidateHost implements PropertyValidationAttribute
         if (($this->type & self::DOMAIN) === self::DOMAIN) {
             $isValid = $isValid || filter_var($value, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME);
         }
-        return $isValid;
+        return (bool)$isValid;
     }
 
     public function getErrorMessage(): string

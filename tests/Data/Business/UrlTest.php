@@ -46,6 +46,14 @@ class UrlTest extends SimpleTestCase
                 new Url(protocol: 'https', host: 'example.com', query: '0'),
                 'https://example.com/?0',
             ],
+            'bare IPv6 host is bracketed' => [
+                new Url(protocol: 'http', host: '::1', port: 8080, path: '/healthz'),
+                'http://[::1]:8080/healthz',
+            ],
+            'URL-form IPv6 host is not double bracketed' => [
+                new Url(protocol: 'http', host: '[::1]', path: '/healthz'),
+                'http://[::1]/healthz',
+            ],
         ];
     }
 

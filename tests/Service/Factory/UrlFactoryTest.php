@@ -36,6 +36,22 @@ class UrlFactoryTest extends SimpleTestCase
         self::assertSame($urlString, (string)$url);
     }
 
+    public function testCreateUrlFromUrlString_acceptsAndRoundTripsABracketedIpv6Literal(): void
+    {
+        $this->validator->expects(self::never())->method('validate')->seal();
+        $urlString = 'http://[::1]:8080/healthz?probe=1';
+
+        $url = (new UrlFactory(new Validator(new TestServiceResolver())))
+            ->createUrlFromUrlString($urlString);
+
+        self::assertSame('http', $url->protocol);
+        self::assertSame('[::1]', $url->host);
+        self::assertSame(8080, $url->port);
+        self::assertSame('/healthz', $url->path);
+        self::assertSame('probe=1', $url->query);
+        self::assertSame($urlString, (string)$url);
+    }
+
     public function testCreateUrlFromUrlString_failureValidationThrowsInvalidArgumentException()
     {
         $this->expectException(InvalidArgumentException::class);

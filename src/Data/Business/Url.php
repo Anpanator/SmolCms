@@ -27,7 +27,13 @@ class Url
     public function __toString(): string
     {
         $url = $this->protocol ? "{$this->protocol}://" : '';
-        $url .= $this->host ?: '';
+        $host = $this->host ?: '';
+        if ($host !== ''
+            && !str_starts_with($host, '[')
+            && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            $host = "[$host]";
+        }
+        $url .= $host;
         $url .= $this->port ? ":{$this->port}" : '';
         $url .= $this->path ?: '/';
         $url .= $this->query !== null && $this->query !== '' ? "?$this->query" : '';
