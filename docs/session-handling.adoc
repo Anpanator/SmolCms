@@ -24,6 +24,15 @@ adds that five-minute interval as tolerance, so an idle session is not deleted
 before its cookie lifetime has elapsed even when its stored timestamp lags the
 last request. Unchanged session data is not rewritten.
 
+Sessions live in the same SQLite database as the rest of the application data.
+The server-side garbage-collection lifetime matches the cookie's 24 hours
+instead of PHP's 24-minute default, so an active session is not discarded by
+garbage collection. In the Docker setup the database directory is bind-mounted
+from the host and startup runs `--init-db` without `--reset`, which leaves an
+existing database untouched, so replacing the container preserves sessions.
+Removing the database directory or running `--init-db --reset` still destroys
+them.
+
 An absolute 30-day lifetime is stored inside the session data. Once it has
 elapsed, the session is destroyed even if it was active recently; the sliding
 cookie therefore acts as an idle timeout, not as an unlimited extension.
