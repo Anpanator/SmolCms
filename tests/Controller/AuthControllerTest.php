@@ -14,6 +14,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
+use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
@@ -267,11 +268,10 @@ class AuthControllerTest extends FunctionalTestCase
         self::assertSame(PHP_SESSION_NONE, session_status());
     }
 
-    public function testPostAction_BlocksRepeatFailuresWithRetryAfterAndAuditEntry(): void
+    public function testPostAction_BlocksRepeatedFailedLoginsForTheSameNameWithRetryAfterAndAuditEntry(): void
     {
         $loginName = 'rate-limited-login-' . bin2hex(random_bytes(4));
         $password = 'secure-password-123';
-        $clientAddress = '203.0.113.' . random_int(10, 250);
         $user = new UserEntity(
             id: null,
             loginName: $loginName,
@@ -284,62 +284,75 @@ class AuthControllerTest extends FunctionalTestCase
         );
         $this->userService->saveAsNew($user);
 
+        // Every failure uses a different client address, so only the per-name
+        // bucket can reach the threshold and the per-client buckets stay low.
         for ($attempt = 0; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES; $attempt++) {
-            $this->rateLimitService->recordFailure(
-                'login:name:' . $loginName,
-                RATE_LIMIT_LOGIN_MAX_FAILURES,
-                RATE_LIMIT_WINDOW_SECONDS,
-                RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
-                RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+            $response = $this->login($loginName, 'incorrect-password-456', '203.0.113.' . (10 + $attempt));
+            self::assertSame(
+                HttpStatus::UNAUTHORIZED,
+                $response->getStatus(),
+                'a failed login up to the threshold must still be processed',
             );
         }
 
-        $response = $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
-            method: HttpMethod::POST,
-            postParams: ['loginName' => $loginName, 'password' => $password],
-            clientAddress: $clientAddress,
-        ));
-
-        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
-        self::assertNull($response->getContent());
-        $retryAfter = $response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        $blocked = $this->login($loginName, $password, '203.0.113.20');
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $blocked->getStatus());
+        self::assertNull($blocked->getContent());
+        $retryAfter = $blocked->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
         self::assertIsString($retryAfter);
         self::assertGreaterThan(0, (int)$retryAfter);
         self::assertLessThanOrEqual(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS, (int)$retryAfter);
 
-        $entries = $this->auditLogService->getRecentEntriesForUser(null, 10);
-        $rateLimited = array_values(array_filter(
-            $entries,
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
-        ));
-        self::assertNotEmpty($rateLimited);
+        $otherName = $this->login('another-login-name', $password, '203.0.113.20');
+        self::assertSame(
+            HttpStatus::UNAUTHORIZED,
+            $otherName->getStatus(),
+            'a blocked login name must not block another name from the same client',
+        );
+
+        $rateLimited = $this->rateLimitedLoginEntries();
+        self::assertCount(1, $rateLimited);
         self::assertStringContainsString('login_name=' . $loginName, $rateLimited[0]['context']);
+        self::assertStringContainsString('client=203.0.113.20', $rateLimited[0]['context']);
         self::assertStringContainsString('limit=login', $rateLimited[0]['context']);
+        self::assertStringContainsString('retry_after=' . $retryAfter, $rateLimited[0]['context']);
     }
 
-    public function testPostAction_BlocksALoginNameFromABlockedClientAddress(): void
+    public function testPostAction_BlocksARepeatedlyFailingClientAddressAcrossLoginNames(): void
     {
         $clientAddress = '198.18.' . random_int(0, 255) . '.' . random_int(1, 250);
+
+        // Every failure uses a different login name, so only the per-client
+        // bucket can reach the threshold and the per-name buckets stay low.
         for ($attempt = 0; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES; $attempt++) {
-            $this->rateLimitService->recordFailure(
-                'login:client:' . $clientAddress,
-                RATE_LIMIT_LOGIN_MAX_FAILURES,
-                RATE_LIMIT_WINDOW_SECONDS,
-                RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
-                RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+            $response = $this->login(
+                'unknown-login-' . bin2hex(random_bytes(4)),
+                'whatever-password',
+                $clientAddress,
             );
+            self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
         }
 
-        $response = $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
-            method: HttpMethod::POST,
-            postParams: ['loginName' => 'another-login-name', 'password' => 'whatever-password'],
-            clientAddress: $clientAddress,
-        ));
+        $blockedName = 'blocked-by-client-' . bin2hex(random_bytes(4));
+        $blocked = $this->login($blockedName, 'whatever-password', $clientAddress);
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $blocked->getStatus());
+        self::assertNull($blocked->getContent());
+        $retryAfter = $blocked->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS, (int)$retryAfter);
 
-        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
-        self::assertIsString($response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null);
+        $otherClient = $this->login($blockedName, 'whatever-password', '198.19.100.1');
+        self::assertSame(
+            HttpStatus::UNAUTHORIZED,
+            $otherClient->getStatus(),
+            'one blocked client address must not block another client',
+        );
+
+        $rateLimited = $this->rateLimitedLoginEntries();
+        self::assertCount(1, $rateLimited);
+        self::assertStringContainsString('login_name=' . $blockedName, $rateLimited[0]['context']);
+        self::assertStringContainsString('client=' . $clientAddress, $rateLimited[0]['context']);
     }
 
     public function testPostAction_SuccessfulLoginClearsRateLimitCounters(): void
@@ -361,35 +374,29 @@ class AuthControllerTest extends FunctionalTestCase
         $keys = ['login:name:' . $loginName, 'login:client:' . $clientAddress];
 
         for ($attempt = 0; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES - 1; $attempt++) {
-            foreach ($keys as $key) {
-                $this->rateLimitService->recordFailure(
-                    $key,
-                    RATE_LIMIT_LOGIN_MAX_FAILURES,
-                    RATE_LIMIT_WINDOW_SECONDS,
-                    RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
-                    RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
-                );
-            }
+            $failed = $this->login($loginName, 'wrong-password-123', $clientAddress);
+            self::assertSame(HttpStatus::UNAUTHORIZED, $failed->getStatus());
         }
+        self::assertSame(
+            RATE_LIMIT_LOGIN_MAX_FAILURES - 1,
+            $this->rateLimitService->getCounter($keys[0]),
+        );
+        self::assertSame(
+            RATE_LIMIT_LOGIN_MAX_FAILURES - 1,
+            $this->rateLimitService->getCounter($keys[1]),
+        );
 
-        $login = $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
-            method: HttpMethod::POST,
-            postParams: ['loginName' => $loginName, 'password' => $password],
-            clientAddress: $clientAddress,
-        ));
+        $login = $this->login($loginName, $password, $clientAddress);
         self::assertSame(HttpStatus::OK, $login->getStatus());
 
         self::assertSame(0, $this->rateLimitService->getCounter($keys[0]));
         self::assertSame(0, $this->rateLimitService->getCounter($keys[1]));
 
-        $failedAgain = $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
-            method: HttpMethod::POST,
-            postParams: ['loginName' => $loginName, 'password' => 'wrong-password-123'],
-            clientAddress: $clientAddress,
-        ));
-        self::assertSame(HttpStatus::UNAUTHORIZED, $failedAgain->getStatus());
+        // Without the reset these two failures would exceed the threshold.
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $failedAgain = $this->login($loginName, 'wrong-password-123', $clientAddress);
+            self::assertSame(HttpStatus::UNAUTHORIZED, $failedAgain->getStatus());
+        }
     }
 
     public function testSessionCsrfTokenIsRequiredWithoutFetchMetadataAndAcceptedWhenPresent(): void
@@ -861,5 +868,24 @@ class AuthControllerTest extends FunctionalTestCase
             headers: [HttpHeader::ORIGIN->value => 'https://evil.example'],
         ));
         self::assertSame(HttpStatus::FORBIDDEN, $originResponse->getStatus());
+    }
+
+    private function login(string $loginName, string $password, ?string $clientAddress = null): Response
+    {
+        return $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            postParams: ['loginName' => $loginName, 'password' => $password],
+            clientAddress: $clientAddress,
+        ));
+    }
+
+    /** @return list<array{id: int, actionType: int, context: string, time: string}> */
+    private function rateLimitedLoginEntries(): array
+    {
+        return array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser(null, 20),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
+        ));
     }
 }

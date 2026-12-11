@@ -13,8 +13,8 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
+use SmolCms\Data\Response\Response;
 use SmolCms\Service\DB\AuditLogQueryService;
-use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -23,9 +23,6 @@ class RegisterControllerTest extends FunctionalTestCase
 {
     #[Autowire]
     private UserService $userService;
-
-    #[Autowire]
-    private RateLimitService $rateLimitService;
 
     #[Autowire]
     private AuditLogQueryService $auditLogService;
@@ -207,31 +204,44 @@ class RegisterControllerTest extends FunctionalTestCase
         self::assertNotNull($this->userService->findOneByLoginName($loginName));
     }
 
-    public function testPostAction_ReturnsTooManyRequestsAndAuditEntryWhenAddressIsBlocked(): void
+    public function testPostAction_ReturnsTooManyRequestsAndAuditEntryAfterTheClientLimitIsExceeded(): void
     {
         $clientAddress = '192.0.2.' . random_int(10, 250);
-        for ($attempt = 0; $attempt < RATE_LIMIT_REGISTER_MAX_ATTEMPTS + 1; $attempt++) {
-            $this->rateLimitService->consume(
-                'register:client:' . $clientAddress,
-                RATE_LIMIT_REGISTER_MAX_ATTEMPTS,
-                RATE_LIMIT_REGISTER_WINDOW_SECONDS,
-                RATE_LIMIT_REGISTER_COOLDOWN_SECONDS,
-            );
-        }
+        $loginName = 'taken-login-' . bin2hex(random_bytes(4));
+        $this->userService->saveAsNew(new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: $this->hashTestPassword('long-enough-password'),
+            displayName: 'Existing Register User',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        ));
 
-        $request = new Request(
+        // A duplicate login name passes request validation, so every request
+        // reaches the controller and is counted against the client limit.
+        $register = fn(string $address): Response => $this->simulateRequest(new Request(
             url: $this->url,
             method: HttpMethod::POST,
             postParams: [
                 'password' => 'long-enough-password',
                 'passwordRepeat' => 'long-enough-password',
                 'displayName' => 'Rate Limited Register',
-                'loginName' => 'rate-limited-register-' . bin2hex(random_bytes(4)),
+                'loginName' => $loginName,
             ],
-            clientAddress: $clientAddress,
-        );
+            clientAddress: $address,
+        ));
 
-        $response = $this->simulateRequest($request);
+        for ($attempt = 0; $attempt < RATE_LIMIT_REGISTER_MAX_ATTEMPTS; $attempt++) {
+            self::assertSame(
+                HttpStatus::CONFLICT,
+                $register($clientAddress)->getStatus(),
+                'requests up to the threshold must reach the controller',
+            );
+        }
+
+        $response = $register($clientAddress);
 
         self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
         self::assertNull($response->getContent());
@@ -240,13 +250,20 @@ class RegisterControllerTest extends FunctionalTestCase
         self::assertGreaterThan(0, (int)$retryAfter);
         self::assertLessThanOrEqual(RATE_LIMIT_REGISTER_COOLDOWN_SECONDS, (int)$retryAfter);
 
+        self::assertSame(
+            HttpStatus::CONFLICT,
+            $register('198.51.100.77')->getStatus(),
+            'another client address must keep its own registration bucket',
+        );
+
         $entries = array_values(array_filter(
             $this->auditLogService->getRecentEntriesForUser(null, 10),
             static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
         ));
-        self::assertNotEmpty($entries);
+        self::assertCount(1, $entries);
         self::assertStringContainsString('endpoint=register', $entries[0]['context']);
         self::assertStringContainsString('client=' . $clientAddress, $entries[0]['context']);
+        self::assertStringContainsString('retry_after=' . $retryAfter, $entries[0]['context']);
     }
 
     public function testPostAction_RejectsPasswordRepeatOverByteLimit(): void

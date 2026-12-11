@@ -75,7 +75,10 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
             'proxy-client-' . bin2hex(random_bytes(4)),
         );
         self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $blocked->getStatus());
-        self::assertIsString($blocked->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null);
+        $retryAfter = $blocked->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS, (int)$retryAfter);
 
         $otherClient = $this->loginThroughFactory(
             self::TRUSTED_PROXY,
@@ -87,6 +90,10 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
             $otherClient->getStatus(),
             'one client exhausting its bucket must not block another client',
         );
+
+        $rateLimited = $this->auditEntries(AuditActionType::RATE_LIMITED);
+        self::assertNotEmpty($rateLimited);
+        self::assertStringContainsString('client=203.0.113.10', $rateLimited[0]['context']);
 
         $failedEntries = $this->failedLoginEntries();
         self::assertTrue(
@@ -129,6 +136,10 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
             $blocked->getStatus(),
             'the peer address, not the spoofed header, must identify the bucket',
         );
+        $retryAfter = $blocked->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS, (int)$retryAfter);
 
         $otherPeer = $this->loginThroughFactory(
             '198.51.100.21',
@@ -208,14 +219,22 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
     }
 
     /**
-     * @return list<array{id: int, actionType: string, context: string, time: string}>
+     * @return list<array{id: int, actionType: int, context: string, time: string}>
      */
     private function failedLoginEntries(): array
+    {
+        return $this->auditEntries(AuditActionType::LOGIN_FAILED);
+    }
+
+    /**
+     * @return list<array{id: int, actionType: int, context: string, time: string}>
+     */
+    private function auditEntries(AuditActionType $actionType): array
     {
         $entries = $this->auditLogService->getRecentEntriesForUser(null, 20);
         return array_values(array_filter(
             $entries,
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_FAILED->value,
+            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
         ));
     }
 }

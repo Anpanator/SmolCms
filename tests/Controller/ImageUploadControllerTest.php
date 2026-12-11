@@ -16,13 +16,13 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
+use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
-use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -64,9 +64,6 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionHandler $sessionHandler;
-
-    #[Autowire]
-    private RateLimitService $rateLimitService;
 
     #[Autowire]
     private SessionEntityService $sessionEntityService;
@@ -136,7 +133,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $this->assertNull($response->getContent());
     }
 
-    public function testPostActionReturnsTooManyRequestsAndAuditEntryWhenUserIsBlocked(): void
+    public function testPostActionReturnsTooManyRequestsAndAuditEntryAfterTheUserLimitIsExceeded(): void
     {
         $this->loginUser(
             'upload-rate-limited-' . bin2hex(random_bytes(5)),
@@ -144,17 +141,57 @@ class ImageUploadControllerTest extends FunctionalTestCase
         );
         $userId = $this->sessionService->getUserData()?->id;
         self::assertNotNull($userId);
+        $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/forbidden.txt';
 
-        for ($attempt = 0; $attempt < RATE_LIMIT_UPLOAD_MAX_ATTEMPTS + 1; $attempt++) {
-            $this->rateLimitService->consume(
-                'upload:user:' . $userId,
-                RATE_LIMIT_UPLOAD_MAX_ATTEMPTS,
-                RATE_LIMIT_WINDOW_SECONDS,
-                RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS,
+        // A text file passes the (stubbed) request validation but fails image
+        // type detection after the controller counted the request.
+        $failingUpload = fn(): Response => $this->simulateRequest(new Request(
+            url: $this->uploadUrl,
+            method: HttpMethod::POST,
+            files: [
+                'image' => [
+                    'name' => 'notes.txt',
+                    'tmp_name' => $tmpPath,
+                    'size' => (int)filesize($tmpPath),
+                    'type' => 'text/plain',
+                    'error' => UPLOAD_ERR_OK,
+                ],
+            ],
+        ));
+
+        for ($attempt = 0; $attempt < RATE_LIMIT_UPLOAD_MAX_ATTEMPTS; $attempt++) {
+            self::assertSame(
+                HttpStatus::BAD_REQUEST,
+                $failingUpload()->getStatus(),
+                'requests up to the threshold must reach upload validation',
             );
         }
 
-        $response = $this->simulateRequest(new Request(
+        $response = $failingUpload();
+
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
+        self::assertNull($response->getContent());
+        $retryAfter = $response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS, (int)$retryAfter);
+
+        $entries = array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser($userId, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
+        ));
+        self::assertCount(1, $entries);
+        self::assertSame('endpoint=upload;retry_after=' . $retryAfter, $entries[0]['context']);
+
+        $this->loginUser(
+            'upload-rate-limit-other-' . bin2hex(random_bytes(5)),
+            'Other Uploader',
+        );
+        $otherUserId = $this->sessionService->getUserData()?->id;
+        self::assertNotNull($otherUserId);
+        self::assertNotSame($userId, $otherUserId);
+
+        $otherResponse = $this->simulateRequest(new Request(
             url: $this->uploadUrl,
             method: HttpMethod::POST,
             files: [
@@ -167,17 +204,11 @@ class ImageUploadControllerTest extends FunctionalTestCase
                 ],
             ],
         ));
-
-        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
-        self::assertNull($response->getContent());
-        $retryAfter = $response->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
-        self::assertIsString($retryAfter);
-        self::assertGreaterThan(0, (int)$retryAfter);
-        self::assertLessThanOrEqual(RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS, (int)$retryAfter);
-
-        $entries = $this->auditLogService->getRecentEntriesForUser($userId, 5);
-        self::assertSame(AuditActionType::RATE_LIMITED->value, $entries[0]['actionType']);
-        self::assertStringContainsString('endpoint=upload', $entries[0]['context']);
+        self::assertSame(
+            HttpStatus::CREATED,
+            $otherResponse->getStatus(),
+            'another user must not inherit the upload block',
+        );
     }
 
     public function testPostActionAcceptsApiKeyWithoutSessionCookieAndAuditsUploadAsApi(): void
