@@ -5,10 +5,14 @@
  * every change. Factories only: importing this module has no side effects.
  */
 import { get, setCsrfToken, setUnauthorizedHandler } from './api.js';
+import { RoutePath } from './routes.js';
 
-const SESSION_URL = '/api/session';
+const SESSION_URL = RoutePath.API_SESSION;
 
 /**
+ * @param {{onUnauthorized?: ((url: string) => void)|null}} [options]
+ *   `onUnauthorized` owns application-wide navigation after a 401 invalidates
+ *   an authenticated session. It is invoked once per stale session.
  * @returns {{
  *   load: (options?: { force?: boolean }) => Promise<*>,
  *   refresh: () => Promise<*>,
@@ -21,7 +25,7 @@ const SESSION_URL = '/api/session';
  *   subscribe: (listener: (user: *) => void) => () => void,
  * }}
  */
-export function createSession() {
+export function createSession({ onUnauthorized = null } = {}) {
     let user = null;
     let quickTagsEnabled = false;
     let csrfToken = null;
@@ -55,9 +59,11 @@ export function createSession() {
 
     // A 401 means the request had no valid identity. Drop the cached user so
     // the navigation and views stop acting on a session the server no longer
-    // knows about. A rejected login attempt is not a stale session.
+    // knows about, then let the application perform the single login redirect.
+    // A rejected login attempt is not a stale session, and once the user is
+    // cleared later concurrent 401s must not redirect again.
     setUnauthorizedHandler((url) => {
-        if (user === null || String(url).startsWith('/login')) {
+        if (user === null || String(url).startsWith(RoutePath.LOGIN)) {
             return;
         }
         user = null;
@@ -65,6 +71,7 @@ export function createSession() {
         setToken(null);
         loaded = true;
         notify();
+        onUnauthorized?.(url);
     });
 
     return {

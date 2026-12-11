@@ -1030,7 +1030,7 @@ export async function testDecisionResolutionMapsMissingCommentError() {
     }
 }
 
-export async function testPanelRedirectsOnUnauthorizedMutations() {
+export async function testPanelShowsAuthMessageWithoutCompetingNavigation() {
     const navigateCalls = [];
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const parsed = new URL(url, 'http://localhost');
@@ -1042,7 +1042,12 @@ export async function testPanelRedirectsOnUnauthorizedMutations() {
     try {
         const form = panel.element.querySelector('.project-task-edit-form');
         await submitForm(form);
-        assertEqual(navigateCalls.join('|'), '/login', 'a 401 on a mutation should navigate to login');
+        assertEqual(navigateCalls.join('|'), '', 'the panel must not compete with the global 401 redirect');
+        assertEqual(
+            panel.element.querySelector('.form-message')?.textContent,
+            'Please log in to continue.',
+            'the panel should keep its context-specific authentication message',
+        );
     } finally {
         restore();
     }

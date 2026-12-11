@@ -58,6 +58,46 @@ export async function testNetworkFailureThrowsApiError() {
     }
 }
 
+export async function testResponseBodyReadFailureThrowsApiError() {
+    const restore = useFetch(() => ({
+        ok: true,
+        status: 200,
+        text: async () => {
+            throw new TypeError('body stream failed');
+        },
+    }));
+    try {
+        const error = await assertRejects(() => get('/api/images'));
+        assertTrue(error instanceof ApiError, 'a body read failure must reject with an ApiError');
+        assertEqual(error.status, 0);
+        assertEqual(error.body, null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testErrorBodyReadFailurePreservesTheStatusCode() {
+    const seen = [];
+    setUnauthorizedHandler((url) => seen.push(url));
+    const restore = useFetch(() => ({
+        ok: false,
+        status: 401,
+        text: async () => {
+            throw new TypeError('body stream failed');
+        },
+    }));
+    try {
+        const error = await assertRejects(() => get('/api/images'));
+        assertTrue(error instanceof ApiError, 'a failed error-body read must reject with an ApiError');
+        assertEqual(error.status, 401);
+        assertEqual(error.body, null);
+        assertDeepEqual(seen, ['/api/images'], 'the 401 handler should still run when its body cannot be read');
+    } finally {
+        setUnauthorizedHandler(null);
+        restore();
+    }
+}
+
 export async function testEmptyBody204ResolvesToNull() {
     const fetchMock = mockFetch(() => ({ status: 204, body: null }));
     const restore = useFetch(fetchMock);

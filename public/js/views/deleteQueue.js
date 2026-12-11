@@ -22,7 +22,7 @@ const RESTORE_URL = RoutePath.API_DELETE_QUEUE_RESTORE;
 const DELETE_URL = RoutePath.API_DELETE_QUEUE_DELETE;
 const DELETE_ALL_URL = RoutePath.API_DELETE_QUEUE_DELETE_ALL;
 
-export function createDeleteQueueView({session, navigate = () => {}} = {}) {
+export function createDeleteQueueView({session} = {}) {
     if (!hasAccessLevel(session.getUser(), AccessLevel.MOD)) {
         return el('section', {
             className: 'page review-page review-denied-page',
@@ -62,6 +62,7 @@ export function createDeleteQueueView({session, navigate = () => {}} = {}) {
         children: 'Delete All',
     });
     let deleteAllPending = false;
+    let singleDeletePending = false;
 
     const page = el('section', {
         className: 'review-page',
@@ -216,7 +217,25 @@ export function createDeleteQueueView({session, navigate = () => {}} = {}) {
             imageViewer.showStatus('Full-size image could not be loaded.');
             showMessage(status, messageForStatus(error?.status ?? 0));
         },
-        onUnauthorized: () => navigate(RoutePath.LOGIN),
+        async confirmAction(action, image) {
+            if (action !== 'delete') {
+                return true;
+            }
+            if (singleDeletePending) {
+                return false;
+            }
+            singleDeletePending = true;
+            try {
+                const dialog = createConfirmDialog({
+                    message: `Permanently delete image #${image.id}? This cannot be undone.`,
+                    confirmLabel: 'Delete permanently',
+                    cancelLabel: 'Cancel',
+                });
+                return await dialog.result;
+            } finally {
+                singleDeletePending = false;
+            }
+        },
         onClearStatus: () => clearMessage(status),
         onActionSuccess(action, image) {
             showMessage(status, action === 'restore'
@@ -258,10 +277,6 @@ export function createDeleteQueueView({session, navigate = () => {}} = {}) {
                 ? 'No images were waiting for deletion.'
                 : `${deletedCount} image${deletedCount === 1 ? '' : 's'} deleted permanently.`, 'success');
         } catch (error) {
-            if ((error?.status ?? 0) === 401) {
-                navigate(RoutePath.LOGIN);
-                return;
-            }
             showMessage(status, messageForStatus(error?.status ?? 0));
             if ((error?.status ?? 0) !== 403) {
                 await deleteQueue.load();
@@ -278,7 +293,7 @@ export function createDeleteQueueView({session, navigate = () => {}} = {}) {
         }
     });
     deleteButton.addEventListener('click', () => {
-        if (!deleteAllPending) {
+        if (!deleteAllPending && !singleDeletePending) {
             void deleteQueue.act('delete');
         }
     });
@@ -286,7 +301,7 @@ export function createDeleteQueueView({session, navigate = () => {}} = {}) {
         void deleteAllQueued();
     });
     const handleKeyboard = (event) => {
-        if (!deleteAllPending) {
+        if (!deleteAllPending && !singleDeletePending) {
             deleteQueue.handleKeyboard(event);
         }
     };

@@ -1,5 +1,5 @@
 /** Shared page/query state and asynchronous rendering for paginated tables. */
-import {clearMessage, isAuthError, messageForStatus, showMessage} from './forms.js';
+import {clearMessage, messageForStatus, showMessage} from './forms.js';
 
 /**
  * Parse a positive safe integer or return the supplied fallback. Digit-only
@@ -30,7 +30,6 @@ export function parsePositiveInteger(value, fallback) {
  *   initialPage?: number,
  *   initialQuery?: string,
  *   onItems?: (items: Array<*>, data: object) => void,
- *   navigate?: (path: string) => void,
  * }} options
  */
 export function createPaginatedTable({
@@ -46,7 +45,6 @@ export function createPaginatedTable({
     initialPage = 1,
     initialQuery = '',
     onItems = () => {},
-    navigate = () => {},
 }) {
     let currentPage = parsePositiveInteger(initialPage, 1);
     let currentQuery = String(initialQuery ?? '').trim();
@@ -103,10 +101,6 @@ export function createPaginatedTable({
             tableBody.replaceChildren(...items.map(renderRow));
         } catch (error) {
             if (request !== requestId) {
-                return;
-            }
-            if (isAuthError(error)) {
-                navigate('/login');
                 return;
             }
             showMessage(listMessage, messageForStatus(error?.status ?? 0));

@@ -4,8 +4,10 @@
  * the exact field casing and of flat versus nested detail payloads.
  * Importing this module has no side effects.
  */
-import {isAuthError, messageForStatus, showMessage} from '../forms.js';
-import {RoutePath} from '../routes.js';
+import {messageForStatus, showMessage} from '../forms.js';
+
+/** Operation-specific fallback for project conflicts, which have no typed body. */
+export const PROJECT_CONFLICT_MESSAGE = 'This change conflicts with the current project data.';
 
 const MANDATORY_STATE_KINDS = new Set(['todo', 'wip', 'done', 'rejected']);
 
@@ -196,15 +198,9 @@ export function parseEntityId(value) {
 }
 
 /**
- * Shows an API failure in `messageBox`; 401 redirects to the login page.
- *
- * @returns {boolean} true when the error was an authentication failure.
+ * Shows an API failure in `messageBox`. The session layer owns 401 redirects;
+ * project callers pass an operation-specific conflict message for 409s.
  */
-export function handleApiError(error, messageBox, navigate, conflictMessage = undefined) {
-    if (isAuthError(error)) {
-        navigate(RoutePath.LOGIN);
-        return true;
-    }
+export function handleApiError(error, messageBox, conflictMessage = PROJECT_CONFLICT_MESSAGE) {
     showMessage(messageBox, messageForStatus(error?.status ?? 0, conflictMessage));
-    return false;
 }

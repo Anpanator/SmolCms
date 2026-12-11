@@ -4,9 +4,10 @@
  */
 import {get} from './api.js';
 import {el} from './dom.js';
+import {RoutePath} from './routes.js';
 import {createSearchForm} from './searchForm.js';
 
-const TAG_SUGGESTIONS_URL = '/api/tags/suggest';
+const TAG_SUGGESTIONS_URL = RoutePath.API_TAG_SUGGEST;
 const DEBOUNCE_MS = 250;
 const MAX_SUGGESTIONS = 15;
 

@@ -1382,8 +1382,8 @@ export async function testBoardErrorsUseUserFacingMessages() {
     }
 }
 
-export async function testUnauthorizedBoardRedirectsToLogin() {
-    const {navigateCalls, restore} = await mountBoard((url) => {
+export async function testUnauthorizedBoardLeavesRedirectToTheSessionLayer() {
+    const {view, navigateCalls, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects') {
             return projectListResponse();
@@ -1394,7 +1394,11 @@ export async function testUnauthorizedBoardRedirectsToLogin() {
         return {status: 204};
     });
     try {
-        assertEqual(navigateCalls.join('|'), '/login', 'a 401 should navigate to the login page');
+        assertEqual(navigateCalls.join('|'), '', 'the board must not compete with the global 401 redirect');
+        assertTrue(
+            view.querySelector('.form-message')?.textContent.includes('log in'),
+            'the board should keep a context-specific authentication message',
+        );
     } finally {
         restore();
     }

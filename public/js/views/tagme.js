@@ -4,16 +4,17 @@
  */
 import {get} from '../api.js';
 import {el} from '../dom.js';
-import {clearMessage, createMessageBox, isAuthError, messageForStatus, showMessage} from '../forms.js';
+import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
 import {createImageDetails} from '../imageDetails.js';
 import {createQuickTagsToggle, createQuickTagsView} from '../quickTags.js';
+import {RoutePath} from '../routes.js';
 import {createTagList} from '../tagList.js';
 
-const RANDOM_IMAGE_URL = '/api/tagme/random';
+const RANDOM_IMAGE_URL = RoutePath.API_TAGME_RANDOM;
 const EMPTY_QUEUE_MESSAGE = 'No images are waiting for tags right now. Try again later.';
 
-/** @param {{session?: *, navigate?: (path: string) => void, query?: URLSearchParams}} [context] */
-export function createTagmeView({session, navigate = () => {}, query: _query} = {}) {
+/** @param {{session?: *, query?: URLSearchParams}} [context] */
+export function createTagmeView({session, query: _query} = {}) {
     const status = createMessageBox();
     const imageDetails = createImageDetails();
     const nextButton = el('button', {
@@ -25,14 +26,12 @@ export function createTagmeView({session, navigate = () => {}, query: _query} = 
     let quickTags = null;
     const tagList = createTagList({
         session,
-        navigate,
         status,
         onRefresh: loadRandomImage,
         onChange: (imageId, tags) => quickTags?.updateImage(imageId, tags),
     });
     quickTags = createQuickTagsView({
         status,
-        navigate,
         onTagAdded: (tagName) => tagList.addTag(tagName),
         onTagRemoved: (tagName) => tagList.removeTag(tagName),
     });
@@ -42,7 +41,6 @@ export function createTagmeView({session, navigate = () => {}, query: _query} = 
         quickTags,
         layout: view,
         status,
-        navigate,
         defaultEnabled: true,
     });
     const sidebar = el('aside', {
@@ -94,10 +92,6 @@ export function createTagmeView({session, navigate = () => {}, query: _query} = 
             imageDetails.update(image);
             tagList.update(image);
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return;
-            }
             if (error?.status === 404) {
                 imageDetails.update(null);
                 tagList.update(null);

@@ -19,9 +19,9 @@ import {registerViewHotkeys} from '../hotkeys.js';
 
 export {formatFileSize};
 
-const DETAIL_URL = '/api/image/detail';
-const NEIGHBOR_URL = '/api/image/neighbor';
-const DELETE_URL = '/api/image/delete';
+const DETAIL_URL = RoutePath.API_IMAGE_DETAIL;
+const NEIGHBOR_URL = RoutePath.API_IMAGE_NEIGHBOR;
+const DELETE_URL = RoutePath.API_IMAGE_DELETE;
 const NOT_FOUND_MESSAGE = 'Image not found.';
 const FORBIDDEN_MESSAGE = 'You do not have permission to view this image.';
 const NO_PREVIOUS_MESSAGE = 'There is no previous image.';
@@ -37,14 +37,12 @@ export function createImageView({session, navigate = () => {}, query = new URLSe
     let quickTags = null;
     const tagList = createTagList({
         session,
-        navigate,
         status,
         onRefresh: () => loadImage(imageId, state, applyImage),
         onChange: (currentId, tags) => quickTags?.updateImage(currentId, tags),
     });
     quickTags = createQuickTagsView({
         status,
-        navigate,
         onTagAdded: (tagName) => tagList.addTag(tagName),
         onTagRemoved: (tagName) => tagList.removeTag(tagName),
     });
@@ -77,7 +75,7 @@ export function createImageView({session, navigate = () => {}, query = new URLSe
         className: 'layout image-layout',
         attributes: {tabindex: '-1', 'aria-label': 'Image view'},
     });
-    const quickTagsToggle = createQuickTagsToggle({session, quickTags, layout: page, status, navigate});
+    const quickTagsToggle = createQuickTagsToggle({session, quickTags, layout: page, status});
 
     const sidebar = el('aside', {
         className: 'sidebar image-sidebar',
@@ -262,8 +260,8 @@ function parseNeighborId(data) {
 function buildHomePath(tags) {
     const normalizedTags = normalizeTags(tags);
     return normalizedTags === ''
-        ? '/'
-        : `/?${new URLSearchParams({tags: normalizedTags})}`;
+        ? RoutePath.START_PAGE
+        : `${RoutePath.START_PAGE}?${new URLSearchParams({tags: normalizedTags})}`;
 }
 
 async function loadImage(id, {imageDetails, tagList, status}, onImage) {

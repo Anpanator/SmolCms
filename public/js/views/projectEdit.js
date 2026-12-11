@@ -42,13 +42,11 @@ const FIELD_TYPE_LABELS = Object.freeze({
 /**
  * @param {{
  *   session?: *,
- *   navigate?: (path: string) => void,
  *   query?: URLSearchParams|string,
  * }} [context]
  */
 export function createProjectEditView({
     session,
-    navigate = () => {},
     query = new URLSearchParams(window.location.search),
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
@@ -321,9 +319,7 @@ export function createProjectEditView({
             sidebar.setProjects(owned, assigned);
             sidebar.setActive(projectId);
         } catch (error) {
-            if (handleApiError(error, pageMessage, navigate)) {
-                return;
-            }
+            handleApiError(error, pageMessage);
         }
     }
 
@@ -353,9 +349,7 @@ export function createProjectEditView({
             loadingStatus.hidden = true;
             content.hidden = false;
         } catch (error) {
-            if (handleApiError(error, pageMessage, navigate)) {
-                return;
-            }
+            handleApiError(error, pageMessage);
             if (initial || detail === null) {
                 loadingStatus.textContent = 'Could not load this project.';
                 loadingStatus.hidden = false;
@@ -411,7 +405,7 @@ export function createProjectEditView({
             await refreshAfterChange();
             showMessage(renameMessage, `Project renamed to "${name}".`, 'success');
         } catch (error) {
-            handleApiError(error, renameMessage, navigate);
+            handleApiError(error, renameMessage);
         } finally {
             renameButton.disabled = false;
         }
@@ -479,7 +473,7 @@ export function createProjectEditView({
             if (error?.status === 404) {
                 showMessage(memberMessage, 'No user with that ID exists.');
             } else {
-                handleApiError(error, memberMessage, navigate, 'That user is already a member.');
+                handleApiError(error, memberMessage, 'That user is already a member.');
             }
         } finally {
             memberButton.disabled = false;
@@ -501,7 +495,7 @@ export function createProjectEditView({
             await refreshAfterChange();
             showMessage(memberMessage, `User #${userId} removed from the project.`, 'success');
         } catch (error) {
-            handleApiError(error, memberMessage, navigate);
+            handleApiError(error, memberMessage);
             button.disabled = false;
         }
     }
@@ -542,7 +536,7 @@ export function createProjectEditView({
             await refreshAfterChange();
             showMessage(pageMessage, `Ownership transferred to user #${ownerId}.`, 'success');
         } catch (error) {
-            handleApiError(error, transferMessage, navigate, 'That user cannot become the owner.');
+            handleApiError(error, transferMessage, 'That user cannot become the owner.');
         } finally {
             transferPending = false;
             transferButton.disabled = false;
@@ -649,7 +643,7 @@ export function createProjectEditView({
             }
             showMessage(stateMessage, `State "${name}" added.`, 'success');
         } catch (error) {
-            handleApiError(error, stateMessage, navigate, 'A state with that name already exists.');
+            handleApiError(error, stateMessage, 'A state with that name already exists.');
         } finally {
             stateButton.disabled = false;
         }
@@ -682,7 +676,6 @@ export function createProjectEditView({
             handleApiError(
                 error,
                 stateMessage,
-                navigate,
                 'That state cannot be removed. Choose another replacement state.',
             );
             button.disabled = false;
@@ -842,7 +835,7 @@ export function createProjectEditView({
             }
             showMessage(fieldsMessage, `Field "${name}" added.`, 'success');
         } catch (error) {
-            handleApiError(error, fieldsMessage, navigate, 'A field with that name already exists.');
+            handleApiError(error, fieldsMessage, 'A field with that name already exists.');
         } finally {
             fieldButton.disabled = false;
         }
@@ -890,7 +883,7 @@ export function createProjectEditView({
                 'success',
             );
         } catch (error) {
-            handleApiError(error, fieldsMessage, navigate, 'That field name is already taken.');
+            handleApiError(error, fieldsMessage, 'That field name is already taken.');
         } finally {
             button.disabled = false;
         }
@@ -913,7 +906,7 @@ export function createProjectEditView({
             }
             showMessage(fieldsMessage, `Field "${fieldName}" removed.`, 'success');
         } catch (error) {
-            handleApiError(error, fieldsMessage, navigate);
+            handleApiError(error, fieldsMessage);
             button.disabled = false;
         }
     }

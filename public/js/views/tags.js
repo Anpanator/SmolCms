@@ -16,24 +16,23 @@ import {
     createControlField,
     createField,
     createMessageBox,
-    isAuthError,
     messageForStatus,
     setFieldErrors,
     showMessage,
 } from '../forms.js';
+import {RoutePath} from '../routes.js';
 import {normalizeTagName, validateTagCategoryName, validateTagName} from '../validation.js';
 
-const TAGS_URL = '/api/tags';
-const CATEGORIES_URL = '/api/tag-categories';
-const DELETE_TAG_URL = '/api/tags/delete';
+const TAGS_URL = RoutePath.API_TAGS;
+const CATEGORIES_URL = RoutePath.API_TAG_CATEGORIES;
+const DELETE_TAG_URL = RoutePath.API_TAG_DELETE;
 const PER_PAGE = 25;
 
 /**
- * @param {{ session: *, navigate?: (path: string) => void, query?: URLSearchParams|string }} [context]
+ * @param {{ session: *, query?: URLSearchParams|string }} [context]
  */
 export function createTagsView({
     session,
-    navigate = () => {},
     query = new URLSearchParams(window.location.search),
 } = {}) {
     if (!hasAccessLevel(session?.getUser?.(), AccessLevel.MOD)) {
@@ -221,7 +220,6 @@ export function createTagsView({
         defaultPerPage: PER_PAGE,
         initialPage,
         initialQuery,
-        navigate,
     });
 
     refreshCategories();
@@ -242,10 +240,6 @@ export function createTagsView({
             clearMessage(categoryLoadMessage);
         } catch (error) {
             if (requestId !== categoryRequestId) {
-                return;
-            }
-            if (isAuthError(error)) {
-                navigate('/login');
                 return;
             }
             showMessage(categoryLoadMessage, messageForStatus(error?.status ?? 0));
@@ -310,10 +304,6 @@ export function createTagsView({
             showMessage(tagMessage, `Tag "${createdName}" created.`, 'success');
             await paginatedTable.reload();
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return;
-            }
             showMessage(tagMessage, messageForStatus(
                 error?.status ?? 0,
                 'A tag with that name already exists.',
@@ -347,10 +337,6 @@ export function createTagsView({
             showMessage(categoryMessage, `Category "${createdCategory}" created.`, 'success');
             await refreshCategories(createdCategory);
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return;
-            }
             showMessage(categoryMessage, messageForStatus(
                 error?.status ?? 0,
                 'A category with that name already exists.',
@@ -380,10 +366,6 @@ export function createTagsView({
             await paginatedTable.reload();
             showMessage(listMessage, `Tag "${tagName}" deleted.`, 'success');
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return;
-            }
             await paginatedTable.reload().catch(() => {
             });
             showMessage(listMessage, messageForStatus(

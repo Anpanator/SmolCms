@@ -1,7 +1,7 @@
 /**
  * Profile view: prefills the current display name from the session and
- * POSTs JSON to /settings. On 401 the user is sent to the login view.
- * Importing this module has no side effects.
+ * POSTs JSON to the settings endpoint. The global session handler owns the
+ * 401 redirect. Importing this module has no side effects.
  */
 import {get, postJson, request} from '../api.js';
 import {el} from '../dom.js';
@@ -12,7 +12,6 @@ import {
     createControlField,
     createField,
     createMessageBox,
-    isAuthError,
     messageForStatus,
     setFieldErrors,
     showMessage,
@@ -25,7 +24,7 @@ const API_KEY_STATE_UNKNOWN = 'unknown';
 const API_KEY_STATE_NONE = 'none';
 const API_KEY_STATE_PRESENT = 'present';
 
-export function createProfileView({session, navigate}) {
+export function createProfileView({session}) {
     const user = session.getUser();
     const fields = {
         displayName: createField({
@@ -44,12 +43,12 @@ export function createProfileView({session, navigate}) {
         : null;
     const recentUploadsSection = user ? createRecentUploadsSection() : null;
     const apiKeySection = hasAccessLevel(user, AccessLevel.WIZARD)
-        ? createApiKeySection({navigate, reloadProfile: loadProfileData})
+        ? createApiKeySection({reloadProfile: loadProfileData})
         : null;
 
     const form = el('form', {
         className: 'form',
-        attributes: {action: '/settings', method: 'post', novalidate: 'novalidate'},
+        attributes: {action: RoutePath.SETTINGS_POST, method: 'post', novalidate: 'novalidate'},
         children: [fields.displayName.wrapper, accessLevelField, approvedTagSuggestionsField, message, submit],
     });
 
@@ -59,7 +58,7 @@ export function createProfileView({session, navigate}) {
             className: 'notice notice--warning',
             children: [
                 'You are not logged in. ',
-                el('a', {className: 'notice-link', attributes: {href: '/login'}, children: 'Log in'}),
+                el('a', {className: 'notice-link', attributes: {href: RoutePath.LOGIN}, children: 'Log in'}),
                 ' to view your profile.',
             ],
         }));
@@ -75,7 +74,7 @@ export function createProfileView({session, navigate}) {
     const approvedTagSuggestionsInput = approvedTagSuggestionsField?.querySelector('input') ?? null;
 
     function loadProfileData() {
-        return get('/api/profile')
+        return get(RoutePath.API_PROFILE)
             .then((data) => {
                 const count = data?.approvedTagSuggestions;
                 if (approvedTagSuggestionsInput !== null) {
@@ -120,14 +119,10 @@ export function createProfileView({session, navigate}) {
         }
 
         try {
-            const data = await postJson('/settings', {displayName});
+            const data = await postJson(RoutePath.SETTINGS_POST, {displayName});
             session.setUser(data?.user ?? user);
             showMessage(message, 'Display name updated.', 'success');
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return;
-            }
             showMessage(message, messageForStatus(error?.status ?? 0));
         }
     });
@@ -135,7 +130,7 @@ export function createProfileView({session, navigate}) {
     return el('section', {className: 'page profile-page', children});
 }
 
-function createApiKeySection({navigate, reloadProfile}) {
+function createApiKeySection({reloadProfile}) {
     const message = createMessageBox();
     const key = el('code', {className: 'profile-api-key-value'});
     const keyOutput = el('p', {
@@ -241,10 +236,6 @@ function createApiKeySection({navigate, reloadProfile}) {
                 ? 'API key rotated. Copy the new key now; it will only be shown once.'
                 : 'API key generated. Copy it now; it will only be shown once.', 'success');
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return;
-            }
             showMessage(message, messageForStatus(error?.status ?? 0));
         } finally {
             renderApiKeyState();
@@ -272,10 +263,6 @@ function createApiKeySection({navigate, reloadProfile}) {
             resetApiKey();
             showMessage(message, 'API key deleted.', 'success');
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return;
-            }
             if (error?.status === 404) {
                 resetApiKey();
                 showMessage(message, 'API key deleted.', 'success');
@@ -378,7 +365,7 @@ function createRecentUploadTile(image) {
     return el('a', {
         className: `tile tile--link${image.status === 'pending_review' ? ' tile-unapproved' : ''}`,
         attributes: {
-            href: `/image?id=${image.id}`,
+            href: `${RoutePath.IMAGE_DISPLAY}?id=${image.id}`,
             'data-image-id': image.id,
             'aria-label': `View image ${image.id}`,
         },

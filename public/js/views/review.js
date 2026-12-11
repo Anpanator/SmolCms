@@ -10,15 +10,15 @@ import {el} from '../dom.js';
 import {createImageViewer} from '../imageViewer.js';
 import {createModerationQueue} from '../moderationQueue.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
-import {userProfileHref} from '../routes.js';
+import {RoutePath, userProfileHref} from '../routes.js';
 import {registerViewHotkeys} from '../hotkeys.js';
 
-const QUEUE_URL = '/api/review/queue';
-const IMAGE_DETAIL_URL = '/api/image/detail';
-const APPROVE_URL = '/api/review/approve';
-const REJECT_URL = '/api/review/reject';
+const QUEUE_URL = RoutePath.API_REVIEW_QUEUE;
+const IMAGE_DETAIL_URL = RoutePath.API_IMAGE_DETAIL;
+const APPROVE_URL = RoutePath.API_REVIEW_APPROVE;
+const REJECT_URL = RoutePath.API_REVIEW_REJECT;
 
-export function createReviewView({ session, navigate }) {
+export function createReviewView({ session }) {
     if (!hasAccessLevel(session.getUser(), AccessLevel.MOD)) {
         return el('section', {
             className: 'page review-page review-denied-page',
@@ -202,7 +202,6 @@ export function createReviewView({ session, navigate }) {
             imageViewer.showStatus('Full-size image could not be loaded.');
             showMessage(status, messageForStatus(error?.status ?? 0));
         },
-        onUnauthorized: () => navigate('/login'),
         onClearStatus: () => clearMessage(status),
         onActionSuccess(action, image) {
             showMessage(status, action === 'approve'

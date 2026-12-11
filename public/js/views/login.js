@@ -1,12 +1,15 @@
 /**
- * Login view: validates credentials client-side, POSTs JSON to /login,
- * refreshes the session and navigates home on success.
+ * Login view: validates credentials client-side, POSTs JSON to the login
+ * endpoint, refreshes the session and navigates home on success.
  * Importing this module has no side effects.
  */
 import { postJson } from '../api.js';
 import { el } from '../dom.js';
 import { clearMessage, createField, createMessageBox, messageForStatus, setFieldErrors, showMessage } from '../forms.js';
+import { RoutePath } from '../routes.js';
 import { validateLoginName, validatePassword } from '../validation.js';
+
+const INVALID_CREDENTIALS_MESSAGE = 'Incorrect login name or password.';
 
 export function createLoginView({ session, navigate, query = new URLSearchParams(window.location.search) }) {
     const noticeText = query.get('registered');
@@ -23,7 +26,7 @@ export function createLoginView({ session, navigate, query = new URLSearchParams
 
     const form = el('form', {
         className: 'form',
-        attributes: { action: '/login', method: 'post', novalidate: 'novalidate' },
+        attributes: { action: RoutePath.LOGIN_POST, method: 'post', novalidate: 'novalidate' },
         children: [
             fields.loginName.wrapper,
             fields.password.wrapper,
@@ -45,14 +48,16 @@ export function createLoginView({ session, navigate, query = new URLSearchParams
         }
 
         try {
-            await postJson('/login', {
+            await postJson(RoutePath.LOGIN_POST, {
                 loginName: fields.loginName.input.value.trim(),
                 password: fields.password.input.value,
             });
             await session.refresh();
-            navigate('/');
+            navigate(RoutePath.START_PAGE);
         } catch (error) {
-            showMessage(message, messageForStatus(error?.status ?? 0));
+            showMessage(message, error?.status === 401
+                ? INVALID_CREDENTIALS_MESSAGE
+                : messageForStatus(error?.status ?? 0));
         }
     });
 

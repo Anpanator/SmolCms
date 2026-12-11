@@ -126,14 +126,15 @@ export async function testMemberHelpersAndIdParsing() {
     assertEqual(parseEntityId(-1), null);
 }
 
-export async function testHandleApiErrorRedirectsAndMapsStatuses() {
+export async function testHandleApiErrorMapsStatusesWithoutOwningNavigation() {
     const box = createMessageBox();
-    const navigations = [];
-    assertTrue(handleApiError(new ApiError(401, null), box, (path) => navigations.push(path)));
-    assertEqual(navigations.join(','), '/login');
+    handleApiError(new ApiError(401, null), box);
+    assertEqual(box.textContent, 'Please log in to continue.');
 
-    const handled = handleApiError(new ApiError(409, null), box, (path) => navigations.push(path), 'Slug taken.');
-    assertTrue(!handled);
+    handleApiError(new ApiError(409, null), box, 'Slug taken.');
     assertEqual(box.textContent, 'Slug taken.');
     assertEqual(box.className.includes('form-message--error'), true);
+
+    handleApiError(new ApiError(409, null), box);
+    assertTrue(box.textContent.includes('conflicts'), 'the project fallback should not assume a login-name conflict');
 }

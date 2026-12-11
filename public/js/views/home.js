@@ -8,10 +8,11 @@ import {el} from '../dom.js';
 import {createPagination} from '../pagination.js';
 import {createSearchView, normalizeTags} from '../search.js';
 import {messageForStatus} from '../forms.js';
+import {RoutePath} from '../routes.js';
 import {createTagLinkList, normalizeActiveTags} from '../tagLinks.js';
 import {registerViewHotkeys} from '../hotkeys.js';
 
-const IMAGES_URL = '/api/images';
+const IMAGES_URL = RoutePath.API_IMAGES;
 const DEFAULT_PER_PAGE = 20;
 const LOADING_TILE_COUNT = 6;
 
@@ -40,7 +41,7 @@ export function createTagView(tags = [], activeTags = []) {
         children: [
             active.size > 0 ? el('a', {
                 className: 'tags-clear',
-                attributes: { href: '/' },
+                attributes: { href: RoutePath.START_PAGE },
                 children: 'Clear filters',
             }) : null,
             createTagList(tags, active),
@@ -194,7 +195,7 @@ function buildHomePath(page, tags) {
         params.set('tags', normalizedTags);
     }
     const query = params.toString();
-    return query === '' ? '/' : `/?${query}`;
+    return query === '' ? RoutePath.START_PAGE : `${RoutePath.START_PAGE}?${query}`;
 }
 
 function parsePositiveInteger(value, fallback) {
@@ -218,7 +219,7 @@ function createTile(image) {
         : el('span', { className: 'tile-placeholder', children: 'No preview' });
     return el('a', {
         className: `tile tile--link${image.status === 'pending_review' ? ' tile-unapproved' : ''}`,
-        attributes: {href: `/image?id=${image.id}`, 'data-image-id': image.id},
+        attributes: {href: `${RoutePath.IMAGE_DISPLAY}?id=${image.id}`, 'data-image-id': image.id},
         children: child,
     });
 }

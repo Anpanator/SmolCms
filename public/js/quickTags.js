@@ -4,7 +4,7 @@
  */
 import {get, postJson} from './api.js';
 import {el} from './dom.js';
-import {clearMessage, createMessageBox, isAuthError, messageForStatus, showMessage} from './forms.js';
+import {clearMessage, createMessageBox, messageForStatus, showMessage} from './forms.js';
 import {RoutePath} from './routes.js';
 import {uniqueTagNames} from './tagNames.js';
 
@@ -18,7 +18,6 @@ let nextQuickTagsId = 1;
 /**
  * @param {{
  *   status?: HTMLParagraphElement,
- *   navigate?: (path: string) => void,
  *   onTagAdded?: (tagName: string) => void,
  *   onTagRemoved?: (tagName: string) => void,
  * }} [options]
@@ -26,7 +25,6 @@ let nextQuickTagsId = 1;
  */
 export function createQuickTagsView({
     status = createMessageBox(),
-    navigate = () => {},
     onTagAdded = () => {},
     onTagRemoved = () => {},
 } = {}) {
@@ -79,9 +77,6 @@ export function createQuickTagsView({
             lists = {global: [], userMostUsed: [], userRecent: []};
             loading = false;
             render();
-            if (isAuthError(error)) {
-                navigate(RoutePath.LOGIN);
-            }
             showMessage(status, messageForStatus(error?.status ?? 0));
         }
     }
@@ -249,9 +244,6 @@ export function createQuickTagsView({
             renderButtons();
             await refreshLists();
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate(RoutePath.LOGIN);
-            }
             showMessage(status, messageForStatus(error?.status ?? 0));
         } finally {
             pending = false;
@@ -266,7 +258,6 @@ export function createQuickTagsView({
  *   quickTags: ReturnType<typeof createQuickTagsView>,
  *   layout: HTMLElement,
  *   status?: HTMLParagraphElement,
- *   navigate?: (path: string) => void,
  *   defaultEnabled?: boolean,
  * }} options
  */
@@ -275,7 +266,6 @@ export function createQuickTagsToggle({
     quickTags,
     layout,
     status = createMessageBox(),
-    navigate = () => {},
     defaultEnabled = false,
 }) {
     if (!session?.getUser?.()) {
@@ -320,9 +310,6 @@ export function createQuickTagsToggle({
                 await quickTags.load();
             }
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate(RoutePath.LOGIN);
-            }
             showMessage(status, messageForStatus(error?.status ?? 0));
         } finally {
             pending = false;

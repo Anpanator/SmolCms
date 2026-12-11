@@ -267,7 +267,7 @@ export function createProjectSearchView({
                 }
             }
         } catch (error) {
-            handleApiError(error, searchMessage, navigate);
+            handleApiError(error, searchMessage);
         }
     }
 
@@ -319,7 +319,7 @@ export function createProjectSearchView({
                 return;
             }
             clearCustomFields();
-            handleApiError(error, searchMessage, navigate);
+            handleApiError(error, searchMessage);
         }
     }
 
@@ -492,7 +492,7 @@ export function createProjectSearchView({
             if (request !== requestId) {
                 return;
             }
-            handleApiError(error, searchMessage, navigate);
+            handleApiError(error, searchMessage);
             tableBody.replaceChildren(createStatusRow('Could not search tasks.'));
             pagination.element.hidden = true;
         } finally {
@@ -539,7 +539,6 @@ export function createProjectSearchView({
         const panel = createTaskPanel({
             taskId: task.id,
             projectId: currentFilters?.projectId ?? null,
-            navigate,
             onClose: () => {
                 closePanel();
                 if (row.isConnected) {

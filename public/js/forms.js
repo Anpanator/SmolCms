@@ -5,11 +5,20 @@
 import {ApiError} from './api.js';
 import {el} from './dom.js';
 
+/** Generic fallback for conflicts without a more specific operation message. */
+export const DEFAULT_CONFLICT_MESSAGE = 'This change conflicts with existing data.';
+
+/** Registration and user-management conflict for a duplicate login name. */
+export const LOGIN_NAME_TAKEN_MESSAGE = 'This login name is already taken.';
+
 /**
  * Maps an API error status code to a user-facing message
  * (error responses have empty bodies, the frontend owns the wording).
+ *
+ * 409 responses carry no machine-readable conflict type, so callers that know
+ * the operation must pass an operation-specific `conflictMessage`.
  */
-export function messageForStatus(status, conflictMessage = 'This login name is already taken.') {
+export function messageForStatus(status, conflictMessage = DEFAULT_CONFLICT_MESSAGE) {
     switch (status) {
         case 400:
             return 'Please check your input.';

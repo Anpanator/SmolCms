@@ -4,7 +4,9 @@ import {
     createControlField,
     createField,
     createMessageBox,
+    DEFAULT_CONFLICT_MESSAGE,
     isAuthError,
+    LOGIN_NAME_TAKEN_MESSAGE,
     messageForStatus,
     setFieldErrors,
     showMessage,
@@ -16,8 +18,11 @@ export function testMessageForStatusMapping() {
     assertEqual(messageForStatus(401), 'Please log in to continue.');
     assertEqual(messageForStatus(403), 'You do not have permission to do that.');
     assertEqual(messageForStatus(404), 'This item no longer exists.');
-    assertEqual(messageForStatus(409), 'This login name is already taken.');
+    assertEqual(messageForStatus(409), DEFAULT_CONFLICT_MESSAGE);
+    assertTrue(!messageForStatus(409).includes('login name'), '409 must not assume a login-name conflict');
     assertEqual(messageForStatus(409, 'This tag already exists.'), 'This tag already exists.');
+    assertEqual(messageForStatus(409, LOGIN_NAME_TAKEN_MESSAGE), 'This login name is already taken.');
+    assertEqual(messageForStatus(409, 'This image has already been uploaded.'), 'This image has already been uploaded.');
     assertEqual(messageForStatus(413), 'The request is too large. Uploads are limited to 100 MB total per request, and each image is limited to 100 MB.');
     assertEqual(messageForStatus(500), 'Something went wrong on the server. Please try again later.');
     assertEqual(messageForStatus(503), 'Something went wrong. Please try again.');

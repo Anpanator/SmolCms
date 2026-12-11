@@ -177,12 +177,13 @@ export async function testAnonymousSessionLoadClearsAPreviousCsrfToken() {
 
 export async function testUnauthorizedResponseClearsTheCachedSession() {
     let authenticated = true;
+    const navigations = [];
     const fetchMock = mockFetch(() => authenticated
         ? sessionResponse(testUser(), true, 'session-csrf-token')
         : {status: 401, body: null});
     const restore = useFetch(fetchMock);
     try {
-        const session = createSession();
+        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
         await session.load();
         assertTrue(session.getUser() !== null, 'session should start authenticated');
 
@@ -192,18 +193,62 @@ export async function testUnauthorizedResponseClearsTheCachedSession() {
         assertEqual(session.getUser(), null, 'a 401 must drop the cached user');
         assertEqual(session.getCsrfToken(), null, 'a 401 must drop the cached CSRF token');
         assertEqual(session.getQuickTagsEnabled(), false, 'a 401 must clear session-scoped settings');
+        assertEqual(JSON.stringify(navigations), JSON.stringify(['/api/images']),
+            'the global handler should navigate once for the request that invalidated the session');
+    } finally {
+        restore();
+    }
+}
+
+export async function testConcurrentUnauthorizedResponsesOnlyRedirectOnce() {
+    let authenticated = true;
+    const navigations = [];
+    const fetchMock = mockFetch(() => authenticated
+        ? sessionResponse(testUser())
+        : {status: 401, body: null});
+    const restore = useFetch(fetchMock);
+    try {
+        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
+        await session.load();
+
+        authenticated = false;
+        await assertRejects(() => get('/api/images'));
+        await assertRejects(() => get('/api/projects'));
+        await assertRejects(() => get('/api/tags'));
+
+        assertEqual(navigations.length, 1, 'later 401s must not compete with the first redirect');
+        assertEqual(JSON.stringify(navigations), JSON.stringify(['/api/images']));
+    } finally {
+        restore();
+    }
+}
+
+export async function testAnonymousUnauthorizedResponsesDoNotRedirect() {
+    const navigations = [];
+    const fetchMock = mockFetch((url) => url === '/api/session'
+        ? sessionResponse(null)
+        : {status: 401, body: null});
+    const restore = useFetch(fetchMock);
+    try {
+        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
+        await session.load();
+        await assertRejects(() => get('/api/images'));
+
+        assertEqual(session.getUser(), null);
+        assertEqual(navigations.length, 0, 'anonymous requests have no stale session to invalidate');
     } finally {
         restore();
     }
 }
 
 export async function testRejectedLoginDoesNotClearTheCachedSession() {
+    const navigations = [];
     const fetchMock = mockFetch((url) => url === '/login'
         ? {status: 401, body: null}
         : sessionResponse(testUser(), false, 'session-csrf-token'));
     const restore = useFetch(fetchMock);
     try {
-        const session = createSession();
+        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
         await session.load();
         assertTrue(session.getUser() !== null, 'session should start authenticated');
 
@@ -211,6 +256,7 @@ export async function testRejectedLoginDoesNotClearTheCachedSession() {
 
         assertTrue(session.getUser() !== null, 'a failed login attempt must not log the current user out');
         assertEqual(session.getCsrfToken(), 'session-csrf-token');
+        assertEqual(navigations.length, 0, 'a rejected login must not trigger the global redirect');
     } finally {
         restore();
     }

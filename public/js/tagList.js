@@ -5,15 +5,16 @@
 import {postJson} from './api.js';
 import {AccessLevel, hasAccessLevel} from './accessLevel.js';
 import {el} from './dom.js';
-import {clearMessage, createMessageBox, isAuthError, messageForStatus, showMessage} from './forms.js';
+import {clearMessage, createMessageBox, messageForStatus, showMessage} from './forms.js';
 import {createConfirmDialog} from './modal.js';
+import {RoutePath} from './routes.js';
 import {attachTagSuggestions} from './search.js';
 import {sortedUniqueTags, uniqueTagNames} from './tagNames.js';
 import {createTagLinkList} from './tagLinks.js';
 
-const ADD_TAGS_URL = '/api/image/tags';
-const REMOVE_TAG_URL = '/api/image/tags/remove';
-const SUGGEST_TAGS_URL = '/api/tag-suggestions';
+const ADD_TAGS_URL = RoutePath.API_IMAGE_TAGS;
+const REMOVE_TAG_URL = RoutePath.API_IMAGE_TAGS_REMOVE;
+const SUGGEST_TAGS_URL = RoutePath.API_TAG_SUGGESTIONS;
 const TAGME_CONFLICT_MESSAGE = "The 'tagme' tag can only be removed when the image has at least 10 other tags.";
 const REMOVE_NOT_FOUND_MESSAGE = 'The image or tag attachment was not found. Image details were refreshed.';
 
@@ -22,7 +23,6 @@ let nextTagListId = 1;
 /**
  * @param {{
  *   session?: *,
- *   navigate?: (path: string) => void,
  *   status?: HTMLParagraphElement,
  *   onRefresh?: () => (void|Promise<void>),
  *   onChange?: (imageId: number|null, tags: string[]) => void,
@@ -38,7 +38,6 @@ let nextTagListId = 1;
  */
 export function createTagList({
     session,
-    navigate = () => {},
     status = createMessageBox(),
     onRefresh = () => {},
     onChange = () => {},
@@ -275,9 +274,6 @@ export function createTagList({
     }
 
     function showApiError(error) {
-        if (isAuthError(error)) {
-            navigate('/login');
-        }
         showMessage(status, error?.status === 404 ? 'Image not found.' : messageForStatus(error?.status ?? 0));
     }
 
@@ -297,5 +293,5 @@ function parseImageId(value) {
 }
 
 function buildHomePath(tag) {
-    return `/?${new URLSearchParams({tags: tag})}`;
+    return `${RoutePath.START_PAGE}?${new URLSearchParams({tags: tag})}`;
 }

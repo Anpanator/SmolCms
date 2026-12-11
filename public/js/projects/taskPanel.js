@@ -10,7 +10,6 @@ import {
     createControlField,
     createField,
     createMessageBox,
-    isAuthError,
     messageForStatus,
     setFieldErrors,
     showMessage,
@@ -456,7 +455,6 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  * @param {{
  *   taskId?: number|string|null,
  *   projectId?: number|string|null,
- *   navigate?: (path: string) => void,
  *   onOpenTask?: ((task: {taskId: *, projectId: *}) => void)|null,
  *   onClose?: () => void,
  *   onChanged?: () => void,
@@ -466,7 +464,6 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
 export function createTaskPanel({
     taskId = null,
     projectId = null,
-    navigate = () => {},
     onOpenTask = null,
     onClose = () => {},
     onChanged = () => {},
@@ -512,11 +509,7 @@ export function createTaskPanel({
         onClose();
     }
 
-    function handleError(error, conflictMessage = undefined) {
-        if (isAuthError(error)) {
-            navigate(RoutePath.LOGIN);
-            return false;
-        }
+    function handleError(error, conflictMessage = 'This change conflicts with the task\u2019s current state.') {
         showMessage(message, messageForStatus(error?.status ?? 0, conflictMessage));
         return true;
     }
@@ -1263,10 +1256,6 @@ export function createTaskPanel({
             renderComments(elements);
         } catch (error) {
             if (closed || currentRequest !== commentsRequestId || commentsElements !== elements) {
-                return;
-            }
-            if (isAuthError(error)) {
-                navigate(RoutePath.LOGIN);
                 return;
             }
             elements.list.hidden = true;

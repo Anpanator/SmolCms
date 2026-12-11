@@ -18,9 +18,7 @@ import {
     normalizeProjectList,
     projectIdOf,
 } from '../projects/adminProjects.js';
-import {projectBoardHref, projectEditHref, RoutePath} from '../routes.js';
-
-const OPENAPI_SPEC_HREF = '/public/openapi/projects.json';
+import {PROJECT_API_SPEC_HREF, projectBoardHref, projectEditHref, RoutePath} from '../routes.js';
 
 /**
  * @param {{session?: *, navigate?: (path: string) => void}} [context]
@@ -92,7 +90,7 @@ export function createProjectsView({navigate = () => {}} = {}) {
                                         }),
                                         el('a', {
                                             className: 'projects-area-link',
-                                            attributes: {href: OPENAPI_SPEC_HREF},
+                                            attributes: {href: PROJECT_API_SPEC_HREF},
                                             children: 'Project API (OpenAPI)',
                                         }),
                                     ],
@@ -131,9 +129,7 @@ export function createProjectsView({navigate = () => {}} = {}) {
             loadingStatus.hidden = true;
         } catch (error) {
             loadingStatus.hidden = true;
-            if (handleApiError(error, listMessage, navigate)) {
-                return;
-            }
+            handleApiError(error, listMessage);
             groups.hidden = true;
         }
     }
@@ -242,7 +238,6 @@ export function createProjectsView({navigate = () => {}} = {}) {
             handleApiError(
                 error,
                 createMessage,
-                navigate,
                 'That slug is already taken. Choose another slug.',
             );
         } finally {

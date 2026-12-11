@@ -128,8 +128,19 @@ export async function request(url, { method = 'GET', body = null, headers = {} }
         throw networkError();
     }
 
-    const text = await response.text();
-    const decoded = decodeResponseBody(text);
+    // Reading the body belongs to the failure-conversion boundary too: a
+    // stream/network failure while reading must reject with ApiError instead of
+    // escaping as an unhandled rejection.
+    let decoded;
+    try {
+        decoded = decodeResponseBody(await response.text());
+    } catch {
+        if (!response.ok) {
+            notifyUnauthorized(response.status, url);
+            throw new ApiError(response.status, null);
+        }
+        throw networkError();
+    }
 
     if (!response.ok) {
         notifyUnauthorized(response.status, url);

@@ -28,10 +28,32 @@ session state. The SPA uses same-origin requests and the browser's HttpOnly
 session cookie for authentication; `ApiError.status` carries HTTP failures to
 views, which map status codes to user-facing messages. Page modules live in
 `views/`; shared helpers include `paginatedTable.js`, `moderationQueue.js`,
-`imageMetadata.js`, `tagLinks.js`, and `searchForm.js`. `accessLevel.js` exports
-`hasAccessLevel()`, and `validation.js` repeats the backend field rules for
-faster feedback using the limits of the generated `validationContract.js` (see
-<<_validation>>).
+`imageMetadata.js`, `tagLinks.js`, `tagNames.js`, and `searchForm.js`.
+`accessLevel.js` exports `hasAccessLevel()`, and `validation.js` repeats the
+backend field rules for faster feedback using the limits of the generated
+`validationContract.js` (see <<_validation>>).
+
+The session layer owns authentication failure handling. `api.js` notifies
+`session.js` about a 401, the session clears its cached user and CSRF token
+once, and `main.js` performs the single navigation to the login page. Views
+must not redirect on 401 themselves; they may still show a context-specific
+message before the global navigation replaces them. A 401 from the login
+endpoint is a rejected credential, not a stale session, so it does not clear or
+redirect the current session. Response-body and network failures are converted
+to `ApiError` inside `api.js`; views never receive an unhandled rejection from
+the request wrappers.
+
+Framework error responses have empty bodies, so a 409 has no machine-readable
+conflict type. `forms.js` therefore requires the operation that knows the
+conflict context to pass an operation-specific message to `messageForStatus()`;
+the default is intentionally generic and must not assume a login-name conflict.
+Registration and user management pass the login-name message, uploads pass the
+duplicate-image message, and project/task callers pass their own conflict
+wording.
+
+Navigation and API paths come from `routes.js`; do not write path literals in
+views. Shared tag-list deduplication also lives in `tagNames.js` and is imported
+by both quick tags and the regular tag editor.
 
 === Upload and moderation behavior
 
@@ -52,6 +74,8 @@ the image to the Delete Queue immediately, without a confirmation dialog; a
 successful delete opens the previous visible neighbor with history replacement,
 or the home page when no previous image exists. The Delete Queue page uses the
 same layout as the Mod Queue and offers Restore and permanent Delete actions.
+Both single and bulk permanent deletion ask for confirmation with the same
+cannot-be-undone warning; canceling either dialog makes no API request.
 
 === Quick tags and layout
 

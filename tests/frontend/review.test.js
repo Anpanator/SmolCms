@@ -62,16 +62,17 @@ async function createViewWith(accessLevel, handler = () => undefined) {
         return response === undefined ? defaultResponse(url) : response;
     });
     const restoreFetch = useFetch(fetchMock);
-    const session = createSession();
-    await session.load();
     const navigateCalls = [];
-    const view = createReviewView({ session, navigate: (path) => navigateCalls.push(path) });
+    const session = createSession({onUnauthorized: () => navigateCalls.push('/login')});
+    await session.load();
+    const view = createReviewView({ session });
     const hotkeyHandler = attachHotkeyHandler(view);
     await settle();
     return {
         view,
         fetchMock,
         navigateCalls,
+        session,
         restore() {
             hotkeyHandler.destroy();
             restoreFetch();

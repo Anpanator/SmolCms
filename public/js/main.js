@@ -201,13 +201,21 @@ async function bootstrap() {
     appRoot.tabIndex = -1;
     installGlobalErrorHandlers();
 
-    const session = createSession();
-    await session.load();
+    let router = null;
 
-    /** Hoisted so nav and route factories can reference it before router creation. */
+    /** Hoisted so nav, route factories and the 401 handler can reference it. */
     function navigate(path, options) {
-        router.navigate(path, options);
+        router?.navigate(path, options);
     }
+
+    const session = createSession({
+        onUnauthorized: () => {
+            if (router?.getPath() !== RoutePath.LOGIN) {
+                navigate(RoutePath.LOGIN);
+            }
+        },
+    });
+    await session.load();
 
     const headerNav = createHeaderNav({ session, navigate });
 
@@ -215,7 +223,7 @@ async function bootstrap() {
     const errorBoundary = createErrorBoundary();
     const routes = errorBoundary.guardRoutes(createRouteMap({session, navigate}));
 
-    const router = createRouter({
+    router = createRouter({
         container: viewContainer,
         routes,
         notFound: errorBoundary.guard(() => createNotFoundView()),

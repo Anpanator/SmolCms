@@ -14,16 +14,16 @@ import {
     createControlField,
     createField,
     createMessageBox,
-    isAuthError,
+    LOGIN_NAME_TAKEN_MESSAGE,
     messageForStatus,
     setFieldErrors,
     showMessage,
 } from '../forms.js';
 import {validateDisplayName, validateLoginName} from '../validation.js';
-import {userProfileHref} from '../routes.js';
+import {RoutePath, userProfileHref} from '../routes.js';
 
-const USERS_URL = '/api/users';
-const UPDATE_USER_URL = '/api/users/update';
+const USERS_URL = RoutePath.API_USERS;
+const UPDATE_USER_URL = RoutePath.API_USERS_UPDATE;
 const PER_PAGE = 30;
 const ACCESS_LEVELS = [
     AccessLevel.NOVICE,
@@ -35,11 +35,10 @@ const ACCESS_LEVELS = [
 ];
 
 /**
- * @param {{session: *, navigate?: (path: string) => void, query?: URLSearchParams|string}} [context]
+ * @param {{session: *, query?: URLSearchParams|string}} [context]
  */
 export function createUsersView({
     session,
-    navigate = () => {},
     query = new URLSearchParams(window.location.search),
 } = {}) {
     const currentUser = session?.getUser?.() ?? null;
@@ -151,7 +150,6 @@ export function createUsersView({
         onItems: (loadedUsers) => {
             users = loadedUsers;
         },
-        navigate,
     });
     paginatedTable.load();
     return page;
@@ -302,13 +300,8 @@ export function createUsersView({
                 showMessage(listMessage, `User #${user.id} updated.`, 'success');
                 modal.close();
             } catch (error) {
-                if (isAuthError(error)) {
-                    modal.close();
-                    navigate('/login');
-                    return;
-                }
                 if (error?.status === 409) {
-                    showMessage(modalMessage, 'This login name is already taken.');
+                    showMessage(modalMessage, messageForStatus(409, LOGIN_NAME_TAKEN_MESSAGE));
                     return;
                 }
                 if (error?.status === 400) {

@@ -1,9 +1,9 @@
 /**
  * Upload view: each selected image is sent sequentially as its own multipart
- * request (field "image[]"). On 401 the user is sent to login. Other failures
- * do not stop the batch; every failed file is kept in a persistent error list
- * so later status updates cannot hide which uploads failed and why.
- * Importing this module has no side effects.
+ * request (field "image[]"). A 401 stops the batch; the global session handler
+ * owns the login redirect. Other failures do not stop the batch; every failed
+ * file is kept in a persistent error list so later status updates cannot hide
+ * which uploads failed and why. Importing this module has no side effects.
  */
 import {postFormWithProgress} from '../api.js';
 import {el} from '../dom.js';
@@ -16,6 +16,7 @@ import {
     setFieldErrors,
     showMessage,
 } from '../forms.js';
+import {RoutePath} from '../routes.js';
 
 const FILE_COUNT_PROGRESS_ID = 'upload-file-count-progress';
 const FILE_BYTE_PROGRESS_ID = 'upload-file-byte-progress';
@@ -80,7 +81,7 @@ function completeByteProgress(progress, status, file) {
     status.textContent = `${file.name}: upload complete (${file.size} image bytes).`;
 }
 
-export function createUploadView({ navigate }) {
+export function createUploadView() {
     const fields = {
         image: createField({
             label: 'Images',
@@ -171,7 +172,7 @@ export function createUploadView({ navigate }) {
 
     const form = el('form', {
         className: 'form',
-        attributes: { action: '/upload-image', method: 'post' },
+        attributes: { action: RoutePath.UPLOAD_IMAGE_POST, method: 'post' },
         children: [fields.image.wrapper, message, progress, submit],
     });
 
@@ -211,7 +212,7 @@ export function createUploadView({ navigate }) {
                 try {
                     const formData = new FormData();
                     formData.append('image[]', file);
-                    await postFormWithProgress('/upload-image', formData, (uploadEvent) => {
+                    await postFormWithProgress(RoutePath.UPLOAD_IMAGE_POST, formData, (uploadEvent) => {
                         updateByteProgress(fileByteProgress, currentByteStatus, file, uploadEvent);
                     });
 
@@ -221,7 +222,7 @@ export function createUploadView({ navigate }) {
                     currentFileStatus.textContent = `${file.name} uploaded.`;
                 } catch (error) {
                     if (isAuthError(error)) {
-                        navigate('/login');
+                        showErrors(`${file.name}: ${messageForStatus(401)}`);
                         return;
                     }
 

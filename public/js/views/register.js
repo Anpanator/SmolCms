@@ -1,11 +1,21 @@
 /**
  * Register view: validates the registration form client-side, POSTs JSON to
- * /register and navigates to the login view with a success notice on 201.
+ * the registration endpoint and navigates to the login view with a success
+ * notice on 201.
  * Importing this module has no side effects.
  */
 import { postJson } from '../api.js';
 import { el } from '../dom.js';
-import { clearMessage, createField, createMessageBox, messageForStatus, setFieldErrors, showMessage } from '../forms.js';
+import {
+    clearMessage,
+    createField,
+    createMessageBox,
+    LOGIN_NAME_TAKEN_MESSAGE,
+    messageForStatus,
+    setFieldErrors,
+    showMessage,
+} from '../forms.js';
+import { RoutePath } from '../routes.js';
 import {
     validateDisplayName,
     validateLoginName,
@@ -25,7 +35,7 @@ export function createRegisterView({ navigate }) {
 
     const form = el('form', {
         className: 'form',
-        attributes: { action: '/register', method: 'post', novalidate: 'novalidate' },
+        attributes: { action: RoutePath.REGISTER_POST, method: 'post', novalidate: 'novalidate' },
         children: [
             fields.loginName.wrapper,
             fields.displayName.wrapper,
@@ -56,10 +66,10 @@ export function createRegisterView({ navigate }) {
         }
 
         try {
-            await postJson('/register', { ...values, passwordRepeat: fields.passwordRepeat.input.value });
-            navigate('/login?registered=1');
+            await postJson(RoutePath.REGISTER_POST, { ...values, passwordRepeat: fields.passwordRepeat.input.value });
+            navigate(`${RoutePath.LOGIN}?registered=1`);
         } catch (error) {
-            showMessage(message, messageForStatus(error?.status ?? 0));
+            showMessage(message, messageForStatus(error?.status ?? 0, LOGIN_NAME_TAKEN_MESSAGE));
         }
     });
 

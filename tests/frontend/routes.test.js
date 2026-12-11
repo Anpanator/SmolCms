@@ -53,6 +53,45 @@ export async function testQuickTagsUsesSharedRouteConstants() {
     assertDeepEqual(urlLiterals, [], 'quickTags must not contain hard-coded client URLs');
 }
 
+export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
+    const sources = [
+        'session.js',
+        'search.js',
+        'quickTags.js',
+        'tagList.js',
+        'views/auditLog.js',
+        'views/deleteQueue.js',
+        'views/home.js',
+        'views/image.js',
+        'views/login.js',
+        'views/profile.js',
+        'views/projectBoard.js',
+        'views/projectEdit.js',
+        'views/projectSearch.js',
+        'views/projects.js',
+        'views/register.js',
+        'views/review.js',
+        'views/tagQueue.js',
+        'views/tagme.js',
+        'views/tags.js',
+        'views/upload.js',
+        'views/users.js',
+        'projects/taskPanel.js',
+    ];
+
+    for (const relativePath of sources) {
+        const source = await readSource(`../../public/js/${relativePath}`);
+        assertTrue(
+            source.includes("from './routes.js'") || source.includes("from '../routes.js'"),
+            `${relativePath} must import the shared route table`,
+        );
+        const urlLiterals = [...source.matchAll(
+            /(['"`])(\/(?:api|login|logout|register|settings|user|upload-image|image|review|tags|tag-queue|delete-queue|tagme|users|audit-log|projects)(?:[^'"`]*))\1/g,
+        )].map((match) => match[2]);
+        assertDeepEqual(urlLiterals, [], `${relativePath} must not contain hard-coded route strings`);
+    }
+}
+
 export function testProjectTaskHrefTargetsTheBoardAndTask() {
     assertEqual(projectTaskHref(1, 2), '/projects/board?project=1&task=2');
     assertEqual(projectTaskHref('3', '4'), '/projects/board?project=3&task=4');

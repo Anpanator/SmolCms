@@ -61,19 +61,17 @@ async function createViewWith(accessLevel, handler = () => undefined) {
         return response === undefined ? defaultResponse(url) : response;
     });
     const restoreFetch = useFetch(fetchMock);
-    const session = createSession();
-    await session.load();
     const navigateCalls = [];
-    const view = createDeleteQueueView({
-        session,
-        navigate: (path) => navigateCalls.push(path),
-    });
+    const session = createSession({onUnauthorized: () => navigateCalls.push('/login')});
+    await session.load();
+    const view = createDeleteQueueView({session});
     const hotkeyHandler = attachHotkeyHandler(view);
     await settle();
     return {
         view,
         fetchMock,
         navigateCalls,
+        session,
         restore() {
             hotkeyHandler.destroy();
             restoreFetch();
@@ -195,7 +193,7 @@ export async function testRestorePostsForActiveImageAndRemovesItFromTheQueue() {
     }
 }
 
-export async function testDeletePermanentlyPostsForSelectedImageAndRemovesIt() {
+export async function testDeletePermanentlyConfirmsThenPostsForSelectedImageAndRemovesIt() {
     const {view, fetchMock, restore} = await createViewWith(500, (url) => (
         url === `${DELETE_URL}?id=3` ? {status: 204, body: null} : undefined
     ));
@@ -206,6 +204,20 @@ export async function testDeletePermanentlyPostsForSelectedImageAndRemovesIt() {
         await settle();
         view.querySelector('.review-actions button[data-action="delete"]')
             .dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null, 'single permanent delete should ask for confirmation');
+        assertTrue(
+            dialog.querySelector('.modal-message')?.textContent.includes('Permanently delete image #3')
+                && dialog.querySelector('.modal-message')?.textContent.includes('cannot be undone'),
+            'the single-delete confirmation should warn that the action is permanent',
+        );
+        assertTrue(
+            !fetchMock.calls.some((call) => call.url.startsWith(DELETE_URL)),
+            'the delete request should wait for confirmation',
+        );
+
+        dialog.querySelector('.modal-actions .button--primary').click();
         await settle();
 
         const actionCall = fetchMock.calls.find((call) => call.url.startsWith(DELETE_URL));
@@ -214,6 +226,29 @@ export async function testDeletePermanentlyPostsForSelectedImageAndRemovesIt() {
         assertEqual(view.querySelectorAll('.review-item').length, 1);
         assertTrue(view.querySelector('.review-select[data-image-id="7"]') !== null);
         assertTrue(view.querySelector('.form-message').textContent.includes('deleted permanently'));
+    } finally {
+        restore();
+    }
+}
+
+export async function testCancelingSingleDeleteLeavesTheQueueUntouched() {
+    const {view, fetchMock, restore} = await createViewWith(500);
+    try {
+        view.querySelector('.review-actions button[data-action="delete"]')
+            .dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null, 'single permanent delete should ask for confirmation');
+
+        dialog.querySelector('.modal-cancel').click();
+        await settle();
+
+        assertTrue(
+            !fetchMock.calls.some((call) => call.url.startsWith(DELETE_URL)),
+            'canceling the single delete should not call its endpoint',
+        );
+        assertEqual(view.querySelectorAll('.review-item').length, 2, 'canceling should leave every queued image visible');
+        assertEqual(view.querySelector('.review-actions [data-action="delete"]').disabled, false,
+            'Delete permanently should stay enabled after canceling');
     } finally {
         restore();
     }
@@ -305,7 +340,14 @@ export async function testEnterRestoresAndDeleteKeyPermanentlyDeletes() {
         pressKey(view, 'ArrowRight');
         await settle();
         const deleteKey = pressKey(view, 'Delete');
-        assertTrue(deleteKey.defaultPrevented, 'Delete should permanently delete the active image');
+        assertTrue(deleteKey.defaultPrevented, 'Delete should start the permanent delete flow');
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null, 'the Delete key should ask for confirmation too');
+        assertTrue(
+            !fetchMock.calls.some((call) => call.url === `${DELETE_URL}?id=3`),
+            'the Delete key must wait for confirmation',
+        );
+        dialog.querySelector('.modal-actions .button--primary').click();
         await settle();
         assertTrue(fetchMock.calls.some((call) => call.url === `${DELETE_URL}?id=3`));
         assertTrue(view.querySelector('.review-empty') !== null, 'the emptied queue should show its empty state');

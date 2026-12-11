@@ -1,5 +1,4 @@
 /** Shared queue selection, detail-loading, keyboard, and moderation actions. */
-import {isAuthError} from './forms.js';
 
 /**
  * @param {{
@@ -18,7 +17,7 @@ import {isAuthError} from './forms.js';
  *   onDetailsLoaded?: (item: *, details: object) => void,
  *   onDetailsUnavailable?: (item: *) => void,
  *   onDetailsError?: (error: *, item: *) => void,
- *   onUnauthorized?: (error: *) => void,
+ *   confirmAction?: (action: string, item: *) => Promise<boolean>,
  *   onClearStatus?: () => void,
  *   onActionSuccess?: (action: string, item: *) => void,
  *   onActionError?: (error: *, action: string, item: *) => void,
@@ -43,7 +42,7 @@ export function createModerationQueue({
     onDetailsLoaded = () => {},
     onDetailsUnavailable = () => {},
     onDetailsError = () => {},
-    onUnauthorized = () => {},
+    confirmAction = async () => true,
     onClearStatus = () => {},
     onActionSuccess = () => {},
     onActionError = () => {},
@@ -85,10 +84,6 @@ export function createModerationQueue({
             render();
         } catch (error) {
             if (request !== queueRequestId) {
-                return;
-            }
-            if (isAuthError(error)) {
-                onUnauthorized(error);
                 return;
             }
             onQueueError(error);
@@ -166,10 +161,6 @@ export function createModerationQueue({
                 return;
             }
             loadingImageId = null;
-            if (isAuthError(error)) {
-                onUnauthorized(error);
-                return;
-            }
             onDetailsError(error, item);
         }
     }
@@ -184,6 +175,9 @@ export function createModerationQueue({
     async function act(action) {
         const item = activeItem;
         if (!item || actionPending) {
+            return;
+        }
+        if (!(await confirmAction(action, item))) {
             return;
         }
 
@@ -212,10 +206,6 @@ export function createModerationQueue({
             onActionSuccess(action, item);
             render(nextIndex);
         } catch (error) {
-            if (isAuthError(error)) {
-                onUnauthorized(error);
-                return;
-            }
             onActionError(error, action, item);
             if ((error?.status ?? 0) !== 403) {
                 await load();

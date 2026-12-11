@@ -203,16 +203,16 @@ export async function testBothProgressBarsUpdateDuringUpload() {
     }
 }
 
-export async function testUnauthorizedNavigatesToLogin() {
+export async function testUnauthorizedStopsTheBatchWithoutViewNavigation() {
     const xhrMock = mockXhr(() => ({status: 401, body: null}));
     const restore = useXhr(xhrMock);
     try {
-        const navigateCalls = [];
-        const view = createUploadView({navigate: (path) => navigateCalls.push(path)});
-        chooseFile(view);
+        const view = createUploadView();
+        chooseFiles(view, ['cat.png', 'dog.png']);
         await submitForm(view.querySelector('form'));
-        assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/login']), '401 should navigate to login');
         assertTrue(!view.querySelector('.form-message--success'), '401 must not show upload success');
+        assertTrue(errorMessage(view).textContent.includes('log in'), '401 should still explain what happened');
+        assertEqual(xhrMock.calls.length, 1, 'a 401 should stop the remaining uploads');
     } finally {
         restore();
     }

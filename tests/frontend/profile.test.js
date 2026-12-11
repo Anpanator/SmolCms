@@ -553,7 +553,7 @@ export async function testProfileDeleteApiKeyTreatsNotFoundAsNoKey() {
     }
 }
 
-export async function testUnauthorizedApiKeyDeletionNavigatesToLogin() {
+export async function testUnauthorizedApiKeyDeletionClearsTheSessionWithoutViewNavigation() {
     const profileResponse = {
         status: 200,
         body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true},
@@ -572,7 +572,8 @@ export async function testUnauthorizedApiKeyDeletionNavigatesToLogin() {
         document.querySelector('.modal-backdrop .modal-actions .button--primary').click();
         await settle();
 
-        assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/login']));
+        assertEqual(navigateCalls.length, 0, 'the view must not perform its own login navigation');
+        assertEqual(session.getUser(), null, 'the global session handler clears the stale user');
         assertEqual(view.querySelector('.profile-api-key-generate-button')?.textContent, 'Rotate API key');
         assertTrue(!view.querySelector('.profile-api-key-delete-button')?.hidden);
     } finally {
@@ -723,7 +724,7 @@ export async function testValidProfileSubmitUpdatesSession() {
     }
 }
 
-export async function testUnauthorizedProfileUpdateNavigatesToLogin() {
+export async function testUnauthorizedProfileUpdateClearsTheSessionWithoutViewNavigation() {
     const {session, restore} = await createLoggedInSession();
     try {
         const navigateCalls = [];
@@ -738,7 +739,8 @@ export async function testUnauthorizedProfileUpdateNavigatesToLogin() {
             const view = createProfileView({session, navigate: (path) => navigateCalls.push(path)});
             view.querySelector('input[name="displayName"]').value = 'New Name';
             await submitForm(view.querySelector('form'));
-            assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/login']), '401 should navigate to the login view');
+            assertEqual(navigateCalls.length, 0, 'the view must not perform its own login navigation');
+            assertEqual(session.getUser(), null, 'the global session handler clears the stale user');
         } finally {
             restoreProfilePost();
         }

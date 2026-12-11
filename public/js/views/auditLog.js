@@ -9,9 +9,9 @@ import {createPagination} from '../pagination.js';
 import {createPaginatedTable, parsePositiveInteger} from '../paginatedTable.js';
 import {createSearchBox} from '../searchBox.js';
 import {createMessageBox} from '../forms.js';
-import {userProfileHref} from '../routes.js';
+import {RoutePath, userProfileHref} from '../routes.js';
 
-const AUDIT_LOG_URL = '/api/audit-log';
+const AUDIT_LOG_URL = RoutePath.API_AUDIT_LOG;
 const PER_PAGE = 30;
 
 // Keep in sync with src/Data/Constant/AuditActionType.php. The PHP contract

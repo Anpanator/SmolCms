@@ -5,7 +5,7 @@
  */
 import {get, postJson} from '../api.js';
 import {el} from '../dom.js';
-import {isAuthError, messageForStatus} from '../forms.js';
+import {messageForStatus} from '../forms.js';
 import {projectApiPath, projectBoardHref, projectTaskHref, RoutePath} from '../routes.js';
 import {createProjectBoard, DONE_PAGE_SIZE} from '../projects/board.js';
 import {createProjectsSidebar} from '../projects/sidebar.js';
@@ -53,7 +53,6 @@ export function createProjectBoardView({
     const initialTaskId = parseProjectId(params.get('task'));
     let panel = null;
     let activeTaskId = null;
-    let authRedirected = false;
     let filters = {q: ''};
     let resetScrollOnLoad = false;
     let autoRefreshEnabled = false;
@@ -123,19 +122,7 @@ export function createProjectBoardView({
         }
     }
 
-    function redirectToLogin() {
-        if (authRedirected) {
-            return;
-        }
-        authRedirected = true;
-        navigate(RoutePath.LOGIN);
-    }
-
     function showError(error, conflictMessage = undefined) {
-        if (isAuthError(error)) {
-            redirectToLogin();
-            return;
-        }
         board.setMessage(messageForStatus(error?.status ?? 0, conflictMessage));
     }
 
@@ -243,10 +230,6 @@ export function createProjectBoardView({
             }
             return true;
         } catch (error) {
-            if (isAuthError(error)) {
-                navigate('/login');
-                return false;
-            }
             board.setMessage(messageForStatus(
                 error?.status ?? 0,
                 'This transition is blocked by unfinished dependencies.',
@@ -272,7 +255,6 @@ export function createProjectBoardView({
         const newPanel = createTaskPanel({
             taskId: parsedTaskId,
             projectId,
-            navigate,
             onOpenTask: openRelatedTask,
             onClose: () => {
                 if (panel !== newPanel) {

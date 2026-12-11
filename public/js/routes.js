@@ -1,3 +1,6 @@
+/** Static project API description served from public/. */
+export const PROJECT_API_SPEC_HREF = '/public/openapi/projects.json';
+
 /** Client-side mirror of the paths in src/Data/Constant/RouteEnum.php. */
 export const RoutePath = Object.freeze({
     START_PAGE: '/',

@@ -64,16 +64,15 @@ async function createView(handler = () => undefined, detail = defaultDetail()) {
         return {status: 200, body: null};
     });
     const restore = useFetch(fetchMock);
-    const session = createSession();
-    await session.load();
     const navigateCalls = [];
+    const session = createSession({onUnauthorized: () => navigateCalls.push('/login')});
+    await session.load();
     const view = createProjectEditView({
         session,
-        navigate: (path) => navigateCalls.push(path),
         query: new URLSearchParams('project=7'),
     });
     await flush();
-    return {view, fetchMock, navigateCalls, restore};
+    return {view, fetchMock, navigateCalls, session, restore};
 }
 
 function detailCalls(fetchMock) {
