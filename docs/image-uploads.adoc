@@ -31,7 +31,10 @@ and dimensions flow into storage, which writes originals as
 `<sha-256>.<extension>` without re-reading, re-hashing, or re-decoding them. The
 original write shares one immediate transaction with the row insert, tag
 association, and `IMAGE_UPLOADED` audit entry, so an in-flight upload is never
-mistaken for an orphan. Generated variants remain content-addressed in sharded
+mistaken for an orphan. If storage fails after writing an original, the
+transaction rolls back the row, tag link, and audit entry, and the cleanup
+removes every original whose write was attempted after rechecking references.
+Generated variants remain content-addressed in sharded
 directories. A new image starts pending and is tagged `tagme`. Per-user upload
 requests are rate-limited with `429` and `Retry-After` responses; the limits
 live in `config.php`. Uploads can also authenticate with an API key for browser

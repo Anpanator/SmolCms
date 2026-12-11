@@ -202,8 +202,8 @@ readonly class ImageUploadService
      * recheck, row inserts, original writes, tag associations, and audit entries
      * commit together. Original writes share the SQLite write lock with worker
      * and delete cleanup, so an in-flight upload cannot be treated as an orphan.
-     * Any failure removes the originals written by this call after the rollback
-     * and reference recheck.
+     * Any failure removes every original whose write was attempted by this call
+     * after the rollback and reference recheck.
      *
      * @param list<PreparedImage> $uploads
      * @return list<ImageEntity>
@@ -256,6 +256,11 @@ readonly class ImageUploadService
                     if ($entityId === null) {
                         throw new InvalidStateException('The uploaded image was saved without an ID.');
                     }
+                    // Track the write attempt before touching the filesystem:
+                    // storage may write the content-addressed file and then throw,
+                    // and the catch below must still remove that original after
+                    // the transaction rolls back.
+                    $written[] = $upload;
                     $this->imageStorageService->storeOriginal(
                         $upload->content,
                         $upload->imageType,
@@ -263,7 +268,6 @@ readonly class ImageUploadService
                         $upload->height,
                         $upload->checksum,
                     );
-                    $written[] = $upload;
                     $this->tagService->attachTagToImage($entityId, 'tagme');
                     $context = 'image_id=' . $entityId;
                     if ($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API) === true) {
