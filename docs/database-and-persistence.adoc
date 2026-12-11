@@ -13,9 +13,11 @@ queued image keeps its row and generated variant files so it can be restored;
 the processing worker may already have removed the original bytes. Permanent
 deletion commits the row deletion and audit entry first, then rechecks
 references and removes unreferenced files in a separate immediate transaction.
-Review reject/delete looks up the row, collects its current files, and deletes
-the row in one immediate transaction, so a worker cannot add a file between
-collection and deletion.
+Review rejection permanently deletes only a pending-review image that is not
+queued: it looks up the row, verifies the status, collects its current files,
+and deletes the row in one immediate transaction, so a worker cannot add a file
+between collection and deletion. Other statuses stay untouched and are removed
+through the guarded delete queue instead.
 That cleanup takes the same SQLite write lock as uploads and the image worker,
 so a concurrent writer either commits before the recheck and keeps the file, or
 writes it again after cleanup; file deletion itself remains best-effort.

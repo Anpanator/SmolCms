@@ -68,6 +68,15 @@ class ImageReviewControllerTest extends FunctionalTestCase
         ];
     }
 
+    /** @return iterable<string, array{ImageStatus, bool}> */
+    public static function nonRejectableImageProvider(): iterable
+    {
+        yield 'pending' => [ImageStatus::PENDING, false];
+        yield 'accepted' => [ImageStatus::ACCEPTED, false];
+        yield 'rejected' => [ImageStatus::REJECTED, false];
+        yield 'queued pending review' => [ImageStatus::PENDING_REVIEW, true];
+    }
+
     public function testQueueAction_Anonymous_ReturnsUnauthorized(): void
     {
         $response = $this->simulateQueueRequest();
@@ -387,6 +396,53 @@ class ImageReviewControllerTest extends FunctionalTestCase
 
         $this->assertSame(HttpStatus::NOT_FOUND, $response->getStatus());
         $this->assertNull($response->getContent());
+    }
+
+    #[DataProvider('nonRejectableImageProvider')]
+    public function testRejectAction_NonRejectableImage_ReturnsNotFoundAndKeepsImage(
+        ImageStatus $status,
+        bool $queued,
+    ): void {
+        $this->loginUserWithAccessLevel('mod-user', 'Mod User', AccessLevel::MOD);
+        $checksum = ImageTestUtils::randomChecksum();
+        $thumbFilename = ImageTestUtils::randomChecksum() . '.avif';
+        $sampleFilename = ImageTestUtils::randomChecksum() . '.webp';
+        $downloadFilename = ImageTestUtils::randomChecksum() . '.jpeg';
+        $entity = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: $status,
+            checksum: $checksum,
+            thumbFilename: $thumbFilename,
+            sampleFilename: $sampleFilename,
+            downloadFilename: $downloadFilename,
+            deletedAt: $queued ? new DateTime('2026-10-20 09:00:00') : null,
+        );
+        $files = [
+            ImageTestUtils::imageFilePath(IMAGE_STORAGE_DIR, "$checksum.jpeg"),
+            ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename),
+            ImageTestUtils::imageFilePath(IMAGE_SAMPLE_DIR, $sampleFilename),
+            ImageTestUtils::imageFilePath(IMAGE_DOWNLOAD_DIR, $downloadFilename),
+        ];
+        foreach ($files as $path) {
+            $pathDir = dirname($path);
+            if (!is_dir($pathDir)) {
+                mkdir($pathDir, 0777, true);
+            }
+            file_put_contents($path, 'dummy');
+        }
+
+        $response = $this->simulateReviewPostRequest('/api/review/reject', (string)$entity->getId());
+
+        $this->assertSame(HttpStatus::NOT_FOUND, $response->getStatus());
+        $this->assertNull($response->getContent());
+        $storedEntity = $this->imageEntityService->findOneById($entity->getId());
+        $this->assertNotNull($storedEntity);
+        $this->assertSame($status, $storedEntity->getStatus());
+        $this->assertSame($queued, $storedEntity->isDeleted());
+        foreach ($files as $path) {
+            $this->assertFileExists($path);
+        }
     }
 
     #[DataProvider('malformedIdProvider')]

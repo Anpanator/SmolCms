@@ -109,9 +109,12 @@ these limitations before deploying it:
   Filesystem cleanup is not transactional: failed-upload cleanup rechecks
   references and unlinks inside an immediate write transaction, and permanent
   image deletion removes files only after the row deletion and audit entry
-  commit. Review reject/delete looks up the row, collects its current files,
-  and deletes the row in one immediate transaction, so the collected list
-  cannot miss a worker save. The worker encodes variants outside the lock,
+  commit. Review rejection permanently deletes only an unqueued pending-review
+  image: it looks up the row, verifies the status inside the transaction,
+  collects its current files, and deletes the row in one immediate transaction,
+  so the collected list cannot miss a worker save. Every other status is left
+  untouched and removed through the recoverable delete queue. The worker
+  encodes variants outside the lock,
   re-reads rows while moving them into place and saving their filenames under
   it, then rechecks and removes originals in a separate immediate transaction.
   Post-commit deletion cleanup uses the same immediate transaction for its

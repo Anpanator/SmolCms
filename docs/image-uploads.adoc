@@ -98,12 +98,15 @@ uses the same detail rule. The sample and download endpoints are
 through `X-Accel-Redirect`, with downloads sent as an attachment built from the
 database-stored file name. Moderators use `GET /api/review/queue`,
 `POST /api/review/approve`, and `POST /api/review/reject`. Approval moves a
-pending-review image to accepted. Rejection deletes its row and attempts to
-delete unreferenced files instead of assigning a rejected status; a
-content-addressed file is retained while another image record references it.
-The row lookup, file collection, and row deletion share one immediate
-transaction, so a worker save cannot add a variant between collection and
-deletion.
+pending-review image to accepted. Rejection permanently deletes only a
+pending-review image that is not in the delete queue; its row and unreferenced
+files are removed instead of assigning a rejected status. An unknown id, any
+other status, and an already queued image return `404` and keep the row and
+files untouched; accepted and queued images are removed through the delete
+queue described below. A content-addressed file is retained while another
+image record references it. The row lookup, status check, file collection, and
+row deletion share one immediate transaction, so a worker save cannot add a
+variant between collection and deletion.
 The review and delete queues return at most 200 entries per request.
 
 Moderators can also move an image to the delete queue with

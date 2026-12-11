@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Image;
 use DateTime;
 use PDO;
 use PDOException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
@@ -188,7 +189,10 @@ class ImageReviewServiceTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: 1,
             status: ImageStatus::ACCEPTED,
+            checksum: ImageTestUtils::randomChecksum(),
+            thumbFilename: ImageTestUtils::randomChecksum() . '.avif',
         );
+        $activeFiles = $this->writeImageFiles($active);
         $queued = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -198,10 +202,70 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
         self::assertFalse($this->imageReviewService->deleteQueued($active->getId()));
         self::assertNotNull($this->imageEntityService->findOneById($active->getId()));
+        foreach ($activeFiles as $file) {
+            self::assertFileExists($file, 'The delete queue must not remove files of a non-queued image.');
+        }
 
         self::assertFalse($this->imageReviewService->deleteQueued(PHP_INT_MAX));
         self::assertTrue($this->imageReviewService->deleteQueued($queued->getId()));
         self::assertNull($this->imageEntityService->findOneById($queued->getId()));
+    }
+
+    /** @return iterable<string, array{ImageStatus, bool}> */
+    public static function nonRejectableImageProvider(): iterable
+    {
+        yield 'pending' => [ImageStatus::PENDING, false];
+        yield 'accepted' => [ImageStatus::ACCEPTED, false];
+        yield 'rejected' => [ImageStatus::REJECTED, false];
+        yield 'queued pending review' => [ImageStatus::PENDING_REVIEW, true];
+    }
+
+    #[DataProvider('nonRejectableImageProvider')]
+    public function testRejectLeavesNonRejectableImagesUntouched(ImageStatus $status, bool $queued): void
+    {
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: $status,
+            checksum: ImageTestUtils::randomChecksum(),
+            thumbFilename: ImageTestUtils::randomChecksum() . '.avif',
+            sampleFilename: ImageTestUtils::randomChecksum() . '.webp',
+            downloadFilename: ImageTestUtils::randomChecksum() . '.jpeg',
+            deletedAt: $queued ? new DateTime('2026-10-20 09:00:00') : null,
+        );
+        $files = $this->writeImageFiles($image);
+
+        self::assertFalse($this->imageReviewService->reject($image->getId()));
+
+        $stored = $this->imageEntityService->findOneById($image->getId());
+        self::assertNotNull($stored);
+        self::assertSame($status, $stored->getStatus());
+        self::assertSame($queued, $stored->isDeleted());
+        foreach ($files as $file) {
+            self::assertFileExists($file, 'A rejected non-pending image must keep its files.');
+        }
+    }
+
+    public function testRejectDeletesOnlyPendingReviewImageAndItsFiles(): void
+    {
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::PENDING_REVIEW,
+            checksum: ImageTestUtils::randomChecksum(),
+            thumbFilename: ImageTestUtils::randomChecksum() . '.avif',
+            sampleFilename: ImageTestUtils::randomChecksum() . '.webp',
+            downloadFilename: ImageTestUtils::randomChecksum() . '.jpeg',
+        );
+        $files = $this->writeImageFiles($image);
+
+        self::assertTrue($this->imageReviewService->reject($image->getId()));
+        self::assertNull($this->imageEntityService->findOneById($image->getId()));
+        self::assertFalse($this->imageReviewService->reject($image->getId()));
+        self::assertFalse($this->imageReviewService->reject(PHP_INT_MAX));
+        foreach ($files as $file) {
+            self::assertFileDoesNotExist($file);
+        }
     }
 
     public function testDeleteAllQueuedOnlyRemovesImagesInTheDeleteQueue(): void

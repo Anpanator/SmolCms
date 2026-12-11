@@ -22,12 +22,14 @@ use Throwable;
  * delete queue (soft-deleted images) with restore and permanent deletion.
  *
  * approve() is idempotent: approving an image that is not PENDING_REVIEW anymore
- * (e.g. already ACCEPTED) is a no-op success. reject() deletes the database row
- * and all related image files; file deletion is best-effort — missing or
- * undeletable files never abort the row deletion and are logged instead.
+ * (e.g. already ACCEPTED) is a no-op success. reject() permanently deletes only
+ * an unqueued PENDING_REVIEW image; every other status is left untouched and
+ * reported as not found. File deletion is best-effort — missing or undeletable
+ * files never abort the row deletion and are logged instead.
  *
  * queueForDeletion() hides an image from every regular view while keeping its
- * row and files so it can be restored; delete() removes it for real.
+ * row and files so it can be restored; deleteQueued() removes it for real and
+ * requires the deletion marker.
  */
 readonly class ImageReviewService
 {
@@ -134,14 +136,32 @@ readonly class ImageReviewService
     }
 
     /**
-     * Rejects an image: deletes the database row and all related image files
-     * (original, thumb, sample, download). Returns false only for an unknown id.
-     * File collection and row deletion share one transaction, so a worker save
-     * cannot add a variant to the row between them.
+     * Rejects a pending-review image: deletes the database row and all related
+     * image files (original, thumb, sample, download). Returns false for an
+     * unknown id, for any other status, and for an image already waiting in the
+     * delete queue; those images are not modified. File collection and row
+     * deletion share one transaction, so a worker save cannot add a variant to
+     * the row between them.
      */
     public function reject(int $id): bool
     {
-        return $this->delete($id);
+        $files = $this->imageEntityService->runInTransaction(function () use ($id): ?array {
+            $entity = $this->imageEntityService->findOneById($id);
+            if ($entity === null
+                || $entity->getStatus() !== ImageStatus::PENDING_REVIEW
+                || $entity->isDeleted()
+            ) {
+                return null;
+            }
+            $files = $this->collectImageFilesForDeletion($entity);
+            $this->imageEntityService->deleteById($id);
+            return $files;
+        });
+        if ($files === null) {
+            return false;
+        }
+        $this->deleteImageFilesAfterCommit($files);
+        return true;
     }
 
     /**
@@ -206,29 +226,6 @@ readonly class ImageReviewService
 
         $this->deleteImageFilesAfterCommit($result['files']);
         return $result['ids'];
-    }
-
-    /**
-     * Deletes an image of any status: deletes the database row and all related
-     * image files (original, thumb, sample, download). Returns false only for
-     * an unknown id. File collection and row deletion share one transaction.
-     */
-    public function delete(int $id): bool
-    {
-        $files = $this->imageEntityService->runInTransaction(function () use ($id): ?array {
-            $entity = $this->imageEntityService->findOneById($id);
-            if ($entity === null) {
-                return null;
-            }
-            $files = $this->collectImageFilesForDeletion($entity);
-            $this->imageEntityService->deleteById($id);
-            return $files;
-        });
-        if ($files === null) {
-            return false;
-        }
-        $this->deleteImageFilesAfterCommit($files);
-        return true;
     }
 
     /**
