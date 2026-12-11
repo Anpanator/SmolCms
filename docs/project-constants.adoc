@@ -8,8 +8,10 @@ the request scheme), the application timezone (`APP_TIMEZONE`, UTC by default;
 persisted and API date-times use it), the Host allowlist (`ALLOWED_HOSTS`;
 empty disables Host validation), the trusted-origin list for clients without
 Fetch Metadata
-(`ALLOWED_ORIGINS`; full origins such as `https://example.com`), the
-database-backed rate-limit windows and cooldowns, the JSON request-body limit
+(`ALLOWED_ORIGINS`; full origins such as `https://example.com`), the trusted
+reverse-proxy list (`TRUSTED_PROXIES`; IP addresses or CIDR ranges whose
+`X-Forwarded-For` header may supply the client address), the database-backed
+rate-limit windows and cooldowns, the JSON request-body limit
 (`JSON_REQUEST_MAX_BYTES`, 64 KiB by default), the upload byte budget, and the
 migration, image-storage, processing-lock, application-log, and `APP_DEBUG`
 settings. `APP_DEBUG` defaults to `false`; the entry point uses it to decide
@@ -22,8 +24,9 @@ The tracked defaults are guarded `define()` calls. An optional, git-ignored
 defines wins; tracked defaults only fill in values that are not already set.
 This is the place for deployment-specific security values such as
 `SESSION_COOKIE_SECURE`, narrower filesystem allowlists, upload limits, the
-JSON request-body limit, allowed Host headers, trusted origins, rate limits,
-and the application timezone. A bare `ALLOWED_HOSTS` entry matches any port,
+JSON request-body limit, allowed Host headers, trusted origins, trusted
+proxies, rate limits, and the application timezone. A bare `ALLOWED_HOSTS`
+entry matches any port,
 so changing an exposed port does not require editing the list; default
 HTTP/HTTPS ports are implicit in `ALLOWED_ORIGINS` as well. Do not edit `config.php` for a deployment and do
 not commit `config.local.php`. Tests intentionally load only the tracked

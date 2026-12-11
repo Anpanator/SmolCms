@@ -56,6 +56,9 @@ class AppConfigTest extends SimpleTestCase
         self::assertTrue(defined('ALLOWED_HOSTS'));
         self::assertSame([], ALLOWED_HOSTS, 'Host validation stays opt-in for existing deployments');
 
+        self::assertTrue(defined('TRUSTED_PROXIES'));
+        self::assertSame([], TRUSTED_PROXIES, 'no proxy is trusted unless the deployment opts in');
+
         foreach ([
             RATE_LIMIT_WINDOW_SECONDS,
             RATE_LIMIT_LOGIN_MAX_FAILURES,

@@ -87,12 +87,14 @@ API-key generation are rate-limited in the database; clients receive `429` with
 described in <<_security_considerations>>.
 
 Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
-`ALLOWED_ORIGINS` (only for clients without Fetch Metadata), the
-`FS_APP_LEVEL_WHITELIST`/`FS_CLI_LEVEL_WHITELIST` filesystem allowlists, upload
-limits, rate limits, and `APP_TIMEZONE` belong in the optional, git-ignored
-`config.local.php`; do not edit tracked configuration for one deployment.
-Date-times are stored and returned in UTC by default. A TLS-terminating proxy
-should forward `X-Forwarded-Proto`.
+`ALLOWED_ORIGINS` (only for clients without Fetch Metadata), `TRUSTED_PROXIES`,
+the `FS_APP_LEVEL_WHITELIST`/`FS_CLI_LEVEL_WHITELIST` filesystem allowlists,
+upload limits, rate limits, and `APP_TIMEZONE` belong in the optional,
+git-ignored `config.local.php`; do not edit tracked configuration for one
+deployment. Date-times are stored and returned in UTC by default. A
+TLS-terminating proxy should forward `X-Forwarded-Proto`; add its address or
+CIDR range to `TRUSTED_PROXIES` so login rate limits and audit contexts use the
+right-most `X-Forwarded-For` value as the client address.
 `GET /healthz` reports readiness. Take a backup before schema changes with
 `php src/app.php --backup`, restore with `--restore <file>`, and use the
 `smolcms:dev-previous` image tag left by `deploy.sh` if a deployment must be

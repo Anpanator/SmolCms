@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Request;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\PayloadTooLargeException;
+use SmolCms\Service\Core\ClientAddressResolver;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use ValueError;
 
@@ -30,6 +31,8 @@ class RequestFactory
 
     private RequestSchemeResolver $schemeResolver;
 
+    private ClientAddressResolver $clientAddressResolver;
+
 
     /**
      * RequestFactory constructor.
@@ -40,6 +43,12 @@ class RequestFactory
     )
     {
         $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
+        $configuredTrustedProxies = defined('TRUSTED_PROXIES') ? constant('TRUSTED_PROXIES') : [];
+        $this->clientAddressResolver = new ClientAddressResolver(
+            is_array($configuredTrustedProxies) || is_string($configuredTrustedProxies)
+                ? $configuredTrustedProxies
+                : [],
+        );
         // php://input is a request stream, not a filesystem path, so the file
         // access whitelist does not apply here.
         $this->bodyReader = static fn(string $stream, int $length): string|false =>
@@ -86,6 +95,19 @@ class RequestFactory
         $this->allowedHosts = array_values(array_filter($allowedHosts, 'is_string'));
     }
 
+    /**
+     * Overrides the configured trusted proxies, primarily for tests that must
+     * exercise forwarded-address handling without redefining the configuration
+     * constant. Entries are IP addresses or CIDR ranges, comma-separated when
+     * passed as a string.
+     *
+     * @param list<string>|string $trustedProxies
+     */
+    public function setTrustedProxies(array|string $trustedProxies): void
+    {
+        $this->clientAddressResolver = new ClientAddressResolver($trustedProxies);
+    }
+
     public function buildRequestFromGlobals(): Request
     {
         $scheme = $this->schemeResolver->getScheme();
@@ -102,18 +124,26 @@ class RequestFactory
             ? $this->decodeJsonBody($headers, $rawBody)
             : ($_POST ?: null);
         $files = $_FILES ?: null;
-        $clientAddress = $_SERVER['REMOTE_ADDR'] ?? null;
+        $remoteAddress = isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR'])
+            ? $_SERVER['REMOTE_ADDR']
+            : null;
+        $forwardedFor = Request::findHeader($headers ?? [], 'X-Forwarded-For');
+        if ($forwardedFor === null && isset($_SERVER['HTTP_X_FORWARDED_FOR'])
+            && is_string($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+            $forwardedFor = $_SERVER['HTTP_X_FORWARDED_FOR'];
+        }
+        $clientAddress = $this->clientAddressResolver->resolve($remoteAddress, $forwardedFor);
         return new Request(
             url: $url,
             method: $this->resolveMethod($_SERVER['REQUEST_METHOD'] ?? 'GET'),
-            headers: $headers,
+            headers: $headers ?? [],
             postParams: $postParams,
             getParams: $_GET ?: null,
             files: $files,
             contentType: $contentType,
             bodyPresent: $this->hasRequestBody($headers, $postParams, $files)
                 || ($rawBody !== null && $rawBody !== ''),
-            clientAddress: is_string($clientAddress) && $clientAddress !== '' ? $clientAddress : null,
+            clientAddress: $clientAddress,
         );
     }
 

@@ -76,6 +76,13 @@ ConfigLoader::defineIfUndefined('ALLOWED_HOSTS', []);
 // every unsafe request carries the session CSRF token.
 ConfigLoader::defineIfUndefined('ALLOWED_ORIGINS', []);
 
+// Reverse proxies whose X-Forwarded-For header may supply the client address
+// used for rate limits and audit contexts. Entries are IPv4/IPv6 addresses or
+// CIDR ranges, and may be comma-separated. Empty trusts no peer, so
+// X-Forwarded-For is ignored and REMOTE_ADDR remains authoritative. Set this to
+// the deployment's proxy addresses in config.local.php, not here.
+ConfigLoader::defineIfUndefined('TRUSTED_PROXIES', []);
+
 // Database-backed abuse limits. Windows and cooldowns are in seconds. Login
 // failures block after LOGIN_MAX_FAILURES and double the cooldown per further
 // failure up to the cap. Register/upload/API-key limits count requests.

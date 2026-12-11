@@ -13,8 +13,9 @@ namespace SmolCms\Service\Core;
  * behaviour that RequestFactory, SessionService, and the security-header
  * action had before this resolver existed. Deployments must therefore keep
  * PHP-FPM behind the proxy rather than reachable directly by clients.
- * SMC-18 owns adding configurable trusted-proxy support; until then this
- * resolver deliberately does not widen or narrow that trust.
+ * TRUSTED_PROXIES currently governs only the client-address resolution in
+ * ClientAddressResolver; SMC-18 owns applying the same trust boundary to this
+ * scheme resolver.
  *
  * RequestFactory previously ignored SERVER_PORT while the session cookie and
  * HSTS decisions used it. All three now share this resolver, so a direct TLS

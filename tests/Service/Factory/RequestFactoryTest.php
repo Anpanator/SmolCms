@@ -267,6 +267,78 @@ protected function tearDown(): void
         self::assertNull($request->clientAddress);
     }
 
+    public function testBuildRequestFromGlobals_ignoresForwardedAddressFromAnUntrustedPeer(): void
+    {
+        $this->setRequestGlobals(headers: ['X-Forwarded-For' => '203.0.113.9'], clientAddress: '198.51.100.10');
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('198.51.100.10', $request->clientAddress);
+    }
+
+    public function testBuildRequestFromGlobals_usesTheRightmostForwardedAddressBehindATrustedProxy(): void
+    {
+        $this->requestFactory->setTrustedProxies(['10.0.0.1']);
+        $this->setRequestGlobals(
+            headers: ['X-Forwarded-For' => '198.51.100.7, 203.0.113.9'],
+            clientAddress: '10.0.0.1',
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('203.0.113.9', $request->clientAddress);
+    }
+
+    public function testBuildRequestFromGlobals_matchesIpv4TrustedProxyCidrRanges(): void
+    {
+        $this->requestFactory->setTrustedProxies('10.0.0.0/8, 2001:db8::/32');
+        $this->setRequestGlobals(headers: ['X-Forwarded-For' => '203.0.113.9'], clientAddress: '10.1.2.3');
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('203.0.113.9', $request->clientAddress);
+    }
+
+    public function testBuildRequestFromGlobals_matchesIpv6TrustedProxyCidrRanges(): void
+    {
+        $this->requestFactory->setTrustedProxies('10.0.0.0/8, 2001:db8::/32');
+        $this->setRequestGlobals(
+            headers: ['X-Forwarded-For' => '2001:db8:aaaa::1, 2001:db8:ffff::42'],
+            clientAddress: '2001:db8::1',
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('2001:db8:ffff::42', $request->clientAddress);
+    }
+
+    public function testBuildRequestFromGlobals_fallsBackToTheTrustedProxyForMalformedForwardedValues(): void
+    {
+        $this->requestFactory->setTrustedProxies(['10.0.0.1']);
+        $this->setRequestGlobals(headers: ['X-Forwarded-For' => '198.51.100.7, not-an-ip'], clientAddress: '10.0.0.1');
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('10.0.0.1', $request->clientAddress);
+    }
+
+    public function testBuildRequestFromGlobals_readsForwardedAddressFromTheServerVariableWhenHeadersOmitIt(): void
+    {
+        $this->requestFactory->setTrustedProxies(['10.0.0.1']);
+        $this->setRequestGlobals(headers: [], clientAddress: '10.0.0.1');
+        $_SERVER['HTTP_X_FORWARDED_FOR'] = '203.0.113.9';
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame('203.0.113.9', $request->clientAddress);
+    }
+
     public function testBuildRequestFromGlobals_mapsAuthorizationWithoutInventingCookieHeader(): void
     {
         $_COOKIE[SessionService::SESSION_NAME] = 'cookie-that-must-not-become-a-header';
