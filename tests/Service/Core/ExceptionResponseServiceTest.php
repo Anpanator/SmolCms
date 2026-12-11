@@ -17,6 +17,7 @@ use SmolCms\Exception\HttpException;
 use SmolCms\Exception\PayloadTooLargeException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Exception\UserUpdateForbiddenException;
+use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\ExceptionResponseService;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\TestUtils\Attributes\Mock;
@@ -268,7 +269,11 @@ class ExceptionResponseServiceTest extends SimpleTestCase
     {
         $infoLogPath = TestLogFiles::createLogFilePath('exception-logging-info');
         $errorLogPath = TestLogFiles::createLogFilePath('exception-logging-error');
-        return [new LoggingService($infoLogPath, $errorLogPath), $infoLogPath, $errorLogPath];
+        return [
+            new LoggingService($infoLogPath, $errorLogPath, new ContextService()),
+            $infoLogPath,
+            $errorLogPath,
+        ];
     }
 
     /** @return list<string> */

@@ -61,7 +61,7 @@ class ResourceAuthorizationPreControllerActionTest extends SimpleTestCase
             $this->sessionService,
             $this->userService,
             $this->requestIdentityService,
-            new CorsService(),
+            new CorsService(new HandlerMetadata(), allowedOrigins: []),
             new HandlerMetadata(),
             $this->serviceBuilder,
         );

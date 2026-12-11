@@ -11,7 +11,6 @@ use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
-use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Authentication\SessionAuthenticationService;
@@ -26,8 +25,6 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
 {
     private const string ACTIVE_USER_STATE = UserState::ACTIVE->value;
 
-    private HandlerMetadata $handlerMetadata;
-
     public function __construct(
         private SessionAuthenticationService $sessionAuthenticationService,
         private ApiKeyAuthenticationService $apiKeyAuthenticationService,
@@ -35,11 +32,10 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         private UserService $userService,
         private RequestIdentityService $requestIdentityService,
         private CorsService $corsService,
-        ?HandlerMetadata $handlerMetadata = null,
-        private ?ServiceBuilder $serviceBuilder = null,
+        private HandlerMetadata $handlerMetadata,
+        private ServiceBuilder $serviceBuilder,
     )
     {
-        $this->handlerMetadata = $handlerMetadata ?? new HandlerMetadata();
     }
 
     public function appliesTo(Request $request, object $controller, string $handler): bool
@@ -182,9 +178,6 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
             return null;
         }
 
-        if ($this->serviceBuilder === null) {
-            throw new InvalidStateException('Resource authorization requires the service builder.');
-        }
         $policy = $this->serviceBuilder->getService($authorizedResource->policy);
         if (!$policy instanceof ResourcePolicy) {
             throw new InvalidArgumentException(

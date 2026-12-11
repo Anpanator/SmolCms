@@ -21,6 +21,8 @@ use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\HandlerMetadata;
+use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
@@ -49,6 +51,9 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
     #[Stub(Request::class)]
     private Request|MockObject $request;
 
+    #[Mock(ServiceBuilder::class)]
+    private ServiceBuilder|MockObject $serviceBuilder;
+
     private ContextService $contextService;
     private RequestIdentityService $requestIdentityService;
 
@@ -57,13 +62,19 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
         parent::setUp();
         $this->contextService = new ContextService();
         $this->requestIdentityService = new RequestIdentityService($this->contextService);
+        $this->serviceBuilder
+            ->expects(self::never())
+            ->method('getService')
+            ->seal();
         $this->action = new AuthorizationPreControllerAction(
             $this->sessionAuthenticationService,
             $this->apiKeyAuthenticationService,
             $this->sessionService,
             $this->userService,
             $this->requestIdentityService,
-            new CorsService(),
+            new CorsService(new HandlerMetadata(), allowedOrigins: []),
+            new HandlerMetadata(),
+            $this->serviceBuilder,
         );
     }
 

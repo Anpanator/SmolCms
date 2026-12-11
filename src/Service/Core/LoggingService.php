@@ -33,7 +33,7 @@ class LoggingService
     public function __construct(
         private string $infoLogFilePath,
         private string $errorLogFilePath,
-        private ?ContextService $contextService = null,
+        private ContextService $contextService,
     )
     {
     }
@@ -135,7 +135,7 @@ class LoggingService
 
     private function getRequestId(): string
     {
-        $requestId = $this->contextService?->getContext(ContextKey::REQUEST_ID);
+        $requestId = $this->contextService->getContext(ContextKey::REQUEST_ID);
         return is_string($requestId) && $requestId !== '' ? $requestId : '-';
     }
 

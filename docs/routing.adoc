@@ -31,5 +31,6 @@ returns `200` or `503`.
 When adding a page, register its `RouteEnum` case and server route, then update
 the client path map and view wiring (and navigation when needed); see
 <<_frontend_single_page_application>>. The route test suite verifies that route
-keys are enum cases, `(method, path)` pairs are unique, every handler method
-exists, and every enum case matches `public/js/routes.js`.
+keys are enum cases, every enum case has a route, `(method, path)` pairs are
+unique, every handler method exists, and every enum case matches
+`public/js/routes.js`.

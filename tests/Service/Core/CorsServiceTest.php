@@ -13,6 +13,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -26,7 +27,10 @@ class CorsServiceTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->corsService = new CorsService(allowedOrigins: ['https://localhost', 'https://app.example']);
+        $this->corsService = new CorsService(
+            new HandlerMetadata(),
+            allowedOrigins: ['https://localhost', 'https://app.example'],
+        );
         $this->originalCookie = $_COOKIE;
         $_COOKIE = [];
     }
@@ -116,7 +120,7 @@ class CorsServiceTest extends SimpleTestCase
 
     public function testIsCrossOriginRejectsUnverifiableOriginsWhenNoOriginsAreConfigured(): void
     {
-        $corsService = new CorsService(allowedOrigins: []);
+        $corsService = new CorsService(new HandlerMetadata(), allowedOrigins: []);
 
         self::assertTrue($corsService->isCrossOrigin($this->createRequest([
             HttpHeader::ORIGIN->value => 'https://evil.example',
@@ -129,7 +133,7 @@ class CorsServiceTest extends SimpleTestCase
 
     public function testConfiguredOriginMatchingNormalizesDefaultPortsAndRejectsInvalidEntries(): void
     {
-        $corsService = new CorsService(allowedOrigins: [
+        $corsService = new CorsService(new HandlerMetadata(), allowedOrigins: [
             'not-a-url',
             'ftp://example.com',
             'https://app.example:443',

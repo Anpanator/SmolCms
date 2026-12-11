@@ -22,14 +22,11 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
         HttpMethod::DELETE,
     ];
 
-    private SessionService $sessionService;
-
     public function __construct(
         private CorsService    $corsService,
-        ?SessionService        $sessionService = null,
+        private SessionService $sessionService,
     )
     {
-        $this->sessionService = $sessionService ?? new SessionService();
     }
 
     public function appliesTo(Request $request, object $controller, string $handler): bool

@@ -26,11 +26,3 @@ $applicationCore = $serviceBuilder->getService(ApplicationCore::class);
 $applicationCore->init();
 $applicationCore->runCli();
 $applicationCore->runCgi();
-/*$response = $applicationCore->simulateRequest(
-    new Request(
-        url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
-        method: HttpMethod::POST,
-        postParams: ['loginName' => 'admin', 'password' => 'admin123'],
-    )
-);
-var_dump($response);*/

@@ -571,7 +571,7 @@ class ProfileControllerTest extends FunctionalTestCase
     ): \SmolCms\Data\Response\Response
     {
         return $this->simulateRequest(new Request(
-            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_PROFILE_API_KEY->path()),
+            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_PROFILE_API_KEY_POST->path()),
             method: $method,
             headers: $headers,
             postParams: [],

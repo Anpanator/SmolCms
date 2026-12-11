@@ -235,6 +235,11 @@ class CoreServiceConfiguration
                 parameters: [ImageType::AVIF],
             ),
             new Service(
+                identifier: GdImageProcessor::class . '.webp',
+                class: GdImageProcessor::class,
+                parameters: [ImageType::WEBP],
+            ),
+            new Service(
                 identifier: ImageTypeDetectionFacade::class,
                 parameters: [
                     PngImageTypeDetector::class,
@@ -251,6 +256,9 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: AvifImageTypeDetector::class,
+            ),
+            new Service(
+                identifier: WebpImageTypeDetector::class,
             ),
             new Service(
                 identifier: ImageProcessorFacade::class,
@@ -286,15 +294,6 @@ class CoreServiceConfiguration
                     FileSystemAccessService::class,
                     AuditLogService::class,
                 ]
-            ),
-            // --- Image processing pipeline (added at the end to ease parallel merges) ---
-            new Service(
-                identifier: WebpImageTypeDetector::class,
-            ),
-            new Service(
-                identifier: GdImageProcessor::class . '.webp',
-                class: GdImageProcessor::class,
-                parameters: [ImageType::WEBP],
             ),
             new Service(
                 class: ImageStorageService::class,

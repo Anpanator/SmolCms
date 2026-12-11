@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core;
 
+use ArgumentCountError;
 use PDO;
 use SmolCms\Config\CoreServiceConfiguration;
+use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Exception\ServiceConflictException;
+use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogService;
@@ -53,6 +57,56 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
 
         $this->expectException(ServiceConflictException::class);
         $serviceRegistry->addService('late-service', new \stdClass());
+    }
+
+    public function testWarmUpBuildsEveryRouteController(): void
+    {
+        $serviceConfiguration = new CoreServiceConfiguration();
+        $serviceConfiguration->addService(
+            new Service(
+                identifier: PDO::class,
+                class: null,
+                parameters: ['dsn' => 'sqlite::memory:'],
+            ),
+            true,
+        );
+        $serviceRegistry = new ServiceRegistry();
+        $serviceBuilder = new ServiceBuilder($serviceConfiguration, $serviceRegistry);
+        $router = new Router(new RoutingConfiguration());
+
+        $serviceBuilder->warmUp($router->getControllerIdentifiers());
+
+        self::assertTrue($serviceRegistry->isFrozen());
+        foreach ($router->getControllerIdentifiers() as $controllerIdentifier) {
+            self::assertSame(
+                $serviceBuilder->getService($controllerIdentifier),
+                $serviceBuilder->getService($controllerIdentifier),
+            );
+        }
+    }
+
+    public function testWarmUpFailsWhenARequiredServiceDependencyIsNotConfigured(): void
+    {
+        $serviceConfiguration = new CoreServiceConfiguration();
+        $serviceConfiguration->addService(
+            new Service(
+                identifier: PDO::class,
+                class: null,
+                parameters: ['dsn' => 'sqlite::memory:'],
+            ),
+            true,
+        );
+        // CorsService needs the ALLOWED_ORIGINS array, which cannot be
+        // autowired. Dropping that wiring must fail during warm-up instead of
+        // silently falling back to an implicit origin list.
+        $serviceConfiguration->addService(
+            new Service(identifier: CorsService::class),
+            true,
+        );
+        $serviceBuilder = new ServiceBuilder($serviceConfiguration, new ServiceRegistry());
+
+        $this->expectException(ArgumentCountError::class);
+        $serviceBuilder->warmUp();
     }
 
     public function testCoreConfigurationRegistersSecurityHeadersAndSessionCookiePolicy(): void

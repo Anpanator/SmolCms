@@ -16,6 +16,7 @@ use SmolCms\Service\Core\Action\SameOriginPreControllerAction;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -33,7 +34,7 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
     {
         parent::setUp();
         $this->action = new SameOriginPreControllerAction(
-            new CorsService(allowedOrigins: ['https://localhost']),
+            new CorsService(new HandlerMetadata(), allowedOrigins: ['https://localhost']),
             $this->sessionService,
         );
     }

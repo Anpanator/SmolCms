@@ -35,6 +35,19 @@ class RoutingConfigurationTest extends SimpleTestCase
         }
     }
 
+    public function testEveryRouteEnumCaseIsRegistered(): void
+    {
+        $routeKeys = array_keys($this->routingConfiguration->getRoutes());
+
+        foreach (RouteEnum::cases() as $route) {
+            self::assertContains(
+                $route->name,
+                $routeKeys,
+                "RouteEnum::{$route->name} has no RoutingConfiguration entry.",
+            );
+        }
+    }
+
     public function testRouteTableHasNoDuplicateMethodAndPathPairs(): void
     {
         $pairs = [];

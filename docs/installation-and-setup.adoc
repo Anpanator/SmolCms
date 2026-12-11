@@ -7,6 +7,9 @@ Install the Composer dependencies from the repository root:
 composer install
 ----
 
+`composer.lock` is tracked; `composer install` installs the locked versions.
+Run `composer update` only when intentionally changing a dependency.
+
 === Manual-host setup
 
 This section covers a direct host install. For the container workflow, see

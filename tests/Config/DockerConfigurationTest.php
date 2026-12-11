@@ -22,6 +22,13 @@ class DockerConfigurationTest extends SimpleTestCase
         return $script;
     }
 
+    private function dockerfile(): string
+    {
+        $dockerfile = file_get_contents(dirname(__DIR__, 2) . '/docker/Dockerfile');
+        self::assertIsString($dockerfile);
+        return $dockerfile;
+    }
+
     public function testComposeUsesDedicatedHostGroupInsteadOfGidZero(): void
     {
         $compose = $this->compose();
@@ -81,5 +88,61 @@ class DockerConfigurationTest extends SimpleTestCase
             $dockerfile,
         );
         self::assertStringContainsString('!docker/nginx-security-headers.conf', $dockerignore);
+    }
+
+    public function testComposerDependenciesArePinnedInsideTheImageBuild(): void
+    {
+        $root = dirname(__DIR__, 2);
+        self::assertStringContainsString(
+            'COPY composer.json composer.lock ./',
+            $this->dockerfile(),
+        );
+
+        foreach (['/docker/Dockerfile.dockerignore', '/.dockerignore'] as $ignoreFile) {
+            $dockerignore = file_get_contents($root . $ignoreFile);
+            self::assertIsString($dockerignore);
+            self::assertStringNotContainsString(
+                'composer.lock',
+                $dockerignore,
+                "$ignoreFile must not exclude the tracked lock file.",
+            );
+        }
+    }
+
+    public function testOnlyTheDevelopmentImageTargetIsShipped(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $dockerfile = $this->dockerfile();
+        self::assertStringContainsString('FROM app-base AS dev', $dockerfile);
+        self::assertStringNotContainsString('AS prod', $dockerfile);
+        self::assertStringContainsString('target: dev', $this->compose());
+        self::assertFileDoesNotExist($root . '/docker/php-prod.ini');
+
+        $dockerignore = file_get_contents($root . '/docker/Dockerfile.dockerignore');
+        self::assertIsString($dockerignore);
+        self::assertStringNotContainsString('php-prod.ini', $dockerignore);
+    }
+
+    public function testDockerIgnoreHasNoStaleEntrypointReference(): void
+    {
+        $dockerignore = file_get_contents(dirname(__DIR__, 2) . '/.dockerignore');
+        self::assertIsString($dockerignore);
+        self::assertStringNotContainsString('docker/init-db.php', $dockerignore);
+        self::assertFileDoesNotExist(dirname(__DIR__, 2) . '/docker/init-db.php');
+    }
+
+    public function testPhpIniLeavesDisplayErrorsToTheApplicationDebugFlag(): void
+    {
+        $ini = file_get_contents(dirname(__DIR__, 2) . '/docker/php-dev.ini');
+        self::assertIsString($ini);
+        self::assertDoesNotMatchRegularExpression(
+            '/^display_errors\s*=/m',
+            $ini,
+            'display_errors is derived from APP_DEBUG in src/app.php, not from the ini file.',
+        );
+
+        $entrypoint = file_get_contents(dirname(__DIR__, 2) . '/src/app.php');
+        self::assertIsString($entrypoint);
+        self::assertStringContainsString("ini_set('display_errors', APP_DEBUG ? '1' : '0');", $entrypoint);
     }
 }

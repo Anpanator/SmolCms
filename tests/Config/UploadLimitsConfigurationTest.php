@@ -10,15 +10,14 @@ class UploadLimitsConfigurationTest extends SimpleTestCase
 {
     public function testPhpUploadLimitsMatchTheTenFileRequestBudget(): void
     {
-        foreach (['php-dev.ini', 'php-prod.ini'] as $filename) {
-            $configuration = file_get_contents(dirname(__DIR__, 2) . '/docker/' . $filename);
-            self::assertIsString($configuration);
+        $filename = 'php-dev.ini';
+        $configuration = file_get_contents(dirname(__DIR__, 2) . '/docker/' . $filename);
+        self::assertIsString($configuration);
 
-            self::assertStringContainsString('upload_max_filesize = 25M', $configuration, $filename);
-            self::assertStringContainsString('post_max_size = 105M', $configuration, $filename);
-            self::assertStringContainsString('MAX_FILES = 10', $configuration, $filename);
-            self::assertStringContainsString('100 MiB', $configuration, $filename);
-        }
+        self::assertStringContainsString('upload_max_filesize = 25M', $configuration, $filename);
+        self::assertStringContainsString('post_max_size = 105M', $configuration, $filename);
+        self::assertStringContainsString('MAX_FILES = 10', $configuration, $filename);
+        self::assertStringContainsString('100 MiB', $configuration, $filename);
     }
 
     public function testNginxBodyLimitLeavesRoomForMultipartOverhead(): void

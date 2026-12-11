@@ -18,19 +18,16 @@ readonly class UserService extends EntityService
 {
     public const int SEARCH_PER_PAGE = 30;
 
-    private UserManagementPolicy $userManagementPolicy;
-
     public function __construct(
         PDO $pdo,
         CaseConverter $caseConverter,
         QueryBuilder $queryBuilder,
         EntityAttributeProcessor $entityAttributeProcessor,
         private AuditLogService $auditLogService,
-        ?UserManagementPolicy $userManagementPolicy = null,
+        private UserManagementPolicy $userManagementPolicy,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
-        $this->userManagementPolicy = $userManagementPolicy ?? new UserManagementPolicy();
     }
 
     public function findOneById(int $id): ?UserEntity

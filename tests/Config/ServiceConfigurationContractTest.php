@@ -9,7 +9,13 @@ use ReflectionNamedType;
 use ReflectionParameter;
 use ReflectionUnionType;
 use SmolCms\Config\CoreServiceConfiguration;
+use SmolCms\Controller\UserManagementController;
 use SmolCms\Data\Business\Service;
+use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
+use SmolCms\Service\Core\Action\SameOriginPreControllerAction;
+use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\SimpleTestCase;
 
 /**
@@ -19,6 +25,33 @@ use SmolCms\TestUtils\SimpleTestCase;
  */
 class ServiceConfigurationContractTest extends SimpleTestCase
 {
+    public function testContainerSuppliedDependenciesHaveNoOptionalFallbacks(): void
+    {
+        $classes = [
+            AuthorizationPreControllerAction::class,
+            SameOriginPreControllerAction::class,
+            CorsService::class,
+            LoggingService::class,
+            UserManagementController::class,
+            UserService::class,
+        ];
+
+        foreach ($classes as $class) {
+            $constructor = (new ReflectionClass($class))->getConstructor();
+            self::assertNotNull($constructor, "$class needs a constructor.");
+            foreach ($constructor->getParameters() as $parameter) {
+                self::assertFalse(
+                    $parameter->isOptional(),
+                    "$class::\${$parameter->getName()} must be required; the container always supplies it.",
+                );
+                self::assertFalse(
+                    $parameter->getType()?->allowsNull() ?? true,
+                    "$class::\${$parameter->getName()} must not accept null.",
+                );
+            }
+        }
+    }
+
     public function testEveryConfiguredServiceMatchesItsConstructor(): void
     {
         $configuration = new CoreServiceConfiguration();

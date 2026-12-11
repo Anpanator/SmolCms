@@ -295,7 +295,7 @@ all-or-nothing: if any single file fails, no file from the request is stored.
 === Deployment body-size limits
 
 The shipped deployment accepts an upload budget of 100 MiB per request across
-at most 10 files. `docker/php-dev.ini` and `docker/php-prod.ini` set
+at most 10 files. `docker/php-dev.ini` sets
 `upload_max_filesize = 25M` and `post_max_size = 105M`, and
 `docker/nginx.conf` sets `client_max_body_size 105m`; the extra 5 MiB covers
 multipart framing without letting the body arrive as empty `$_FILES`. These are

@@ -18,19 +18,14 @@ final readonly class CorsService
     private const string MAX_AGE_SECONDS = '86400';
     private const string BEARER_PATTERN = '/^Bearer\s+\S+$/i';
 
-    private HandlerMetadata $handlerMetadata;
-
     /** @var list<array{scheme: string, host: string, port: int}> */
     private array $trustedOrigins;
 
-    public function __construct(?HandlerMetadata $handlerMetadata = null, ?array $allowedOrigins = null)
-    {
-        $this->handlerMetadata = $handlerMetadata ?? new HandlerMetadata();
-        $configuredOrigins = $allowedOrigins
-            ?? (defined('ALLOWED_ORIGINS') ? constant('ALLOWED_ORIGINS') : []);
-        $this->trustedOrigins = $this->normalizeTrustedOrigins(
-            is_array($configuredOrigins) ? $configuredOrigins : [],
-        );
+    public function __construct(
+        private HandlerMetadata $handlerMetadata,
+        array $allowedOrigins,
+    ) {
+        $this->trustedOrigins = $this->normalizeTrustedOrigins($allowedOrigins);
     }
 
     public function isCrossOrigin(Request $request): bool

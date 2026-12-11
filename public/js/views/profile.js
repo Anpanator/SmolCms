@@ -227,7 +227,7 @@ function createApiKeySection({navigate, reloadProfile}) {
             clearMessage(message);
             key.textContent = '';
             keyOutput.hidden = true;
-            const data = await postJson(RoutePath.API_PROFILE_API_KEY, {});
+            const data = await postJson(RoutePath.API_PROFILE_API_KEY_POST, {});
             if (typeof data?.apiKey !== 'string' || data.apiKey === '') {
                 showMessage(message, isRotation
                     ? 'Could not rotate the API key.'
@@ -268,7 +268,7 @@ function createApiKeySection({navigate, reloadProfile}) {
             }
 
             clearMessage(message);
-            await request(RoutePath.API_PROFILE_API_KEY, {method: 'DELETE'});
+            await request(RoutePath.API_PROFILE_API_KEY_DELETE, {method: 'DELETE'});
             resetApiKey();
             showMessage(message, 'API key deleted.', 'success');
         } catch (error) {

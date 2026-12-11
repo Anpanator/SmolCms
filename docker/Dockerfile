@@ -35,7 +35,7 @@ RUN groupadd --gid "${APP_GID}" smolcms \
         --shell /usr/sbin/nologin \
         smolcms
 
-COPY composer.json ./
+COPY composer.json composer.lock ./
 RUN composer install \
     --no-dev \
     --no-interaction \
@@ -91,8 +91,3 @@ ENTRYPOINT ["/usr/local/bin/smolcms-entrypoint"]
 
 FROM app-base AS dev
 COPY --chown=10001:10001 docker/php-dev.ini /usr/local/etc/php/conf.d/zz-smolcms.ini
-ENV APP_ENV=development
-
-FROM app-base AS prod
-COPY --chown=10001:10001 docker/php-prod.ini /usr/local/etc/php/conf.d/zz-smolcms.ini
-ENV APP_ENV=production

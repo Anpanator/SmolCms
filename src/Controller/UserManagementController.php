@@ -18,15 +18,12 @@ use SmolCms\Service\User\UserManagementPolicy;
 
 readonly class UserManagementController
 {
-    private UserManagementPolicy $userManagementPolicy;
-
     public function __construct(
         private UserService             $userService,
         private RequestIdentityService  $requestIdentityService,
-        ?UserManagementPolicy           $userManagementPolicy = null,
+        private UserManagementPolicy    $userManagementPolicy,
     )
     {
-        $this->userManagementPolicy = $userManagementPolicy ?? new UserManagementPolicy();
     }
 
     #[Authenticated(AccessLevel::MOD)]

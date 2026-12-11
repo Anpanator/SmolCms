@@ -63,6 +63,10 @@ readonly class ApplicationCore
         $this->output($response);
     }
 
+    /**
+     * Test seam used by FunctionalTestCase; production requests enter through
+     * runCgi() and are dispatched by handleRequest().
+     */
     public function simulateRequest(Request $request): Response
     {
         return $this->handleRequest($request);
