@@ -2,7 +2,10 @@
 
 The entry point first loads `constants.php`, the optional `config.local.php`,
 `config.php`, and Composer's autoloader. It then builds the service container
-and resolves `ApplicationCore`. `ApplicationCore::init()` first resolves the
+and resolves `ApplicationCore`. `ApplicationCore::init()` first resolves and
+validates the metadata of every registered route handler, rejecting a missing
+controller, missing or non-public method, or unreadable attributes with
+`InvalidStateException` before any traffic is served. It then resolves the
 whole configured service graph plus every route controller and freezes the
 registry; only after that do the startup actions run in order.
 

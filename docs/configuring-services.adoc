@@ -42,9 +42,10 @@ therefore fails during warm-up with `AutowireException` or
 support standalone construction, such as `SessionService` and
 `RequestFactory`, keep their optional seams.
 
-At start-up `ServiceBuilder::warmUp()` resolves every configured service and
-every route controller once, then freezes the registry. Request handling only
-looks up already-built instances; a late `addService()` fails with
+At start-up `ApplicationCore::init()` validates every route handler's metadata,
+then `ServiceBuilder::warmUp()` resolves every configured service and every
+route controller once, then freezes the registry. Request handling only looks
+up already-built instances; a late `addService()` fails with
 `ServiceConflictException`. Constructor reflection metadata is cached per class,
 so repeated resolution does not reflect again. Tests build a fresh container
 before `ApplicationCore::init()`, which keeps reconfiguration working.

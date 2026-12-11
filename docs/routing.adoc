@@ -23,6 +23,16 @@ serve the SPA shell; API handlers usually return `JsonResponse`. Protected
 sample and download routes instead return a plain `Response` with
 `X-Accel-Redirect` for Nginx file delivery.
 
+At startup `ApplicationCore::init()` resolves the metadata of every route
+handler before building the service graph. A route that points at an unknown
+controller, a missing or non-public method, or unreadable handler attributes
+aborts startup with `InvalidStateException` naming the route, controller, and
+handler. Resolution failures never fall back to public/no-CORS metadata, so a
+misspelled handler cannot silently become an unauthenticated route. A handler
+is public only when it genuinely lacks `#[Authenticated]`; `#[CorsEnabled]`,
+`#[AuthorizedResource]`, and access-level attributes are read from the method
+itself.
+
 An unmatched path returns `404`. If the path exists for another method, the
 router answers `405 Method Not Allowed` with an `Allow` header instead. The
 public `GET /healthz` readiness route checks the database connection and

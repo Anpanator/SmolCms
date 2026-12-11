@@ -41,6 +41,14 @@ class Router
         return array_values($controllerIdentifiers);
     }
 
+    /**
+     * @return array<string, Route>
+     */
+    public function getRoutes(): array
+    {
+        return $this->routingConfiguration->getRoutes();
+    }
+
     public function getRouteByUrlAndMethod(Url $url, HttpMethod $method): ?Route
     {
         if (!$url->path) {

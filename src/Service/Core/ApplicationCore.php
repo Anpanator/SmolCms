@@ -22,6 +22,7 @@ readonly class ApplicationCore
         private ServiceBuilder            $serviceBuilder,
         private ApplicationStartupHandler $startupHandler,
         private Router                    $router,
+        private HandlerMetadata           $handlerMetadata,
         private RequestFactory            $requestFactory,
         private PathParamMappingService   $pathParamMappingService,
         private PreControllerActionFacade $preControllerActionFacade,
@@ -35,11 +36,26 @@ readonly class ApplicationCore
 
     public function init(): void
     {
+        // Validate the controller handlers before building the graph: a route
+        // pointing at a removed or misspelled method must fail here, not fall
+        // back to public metadata at request time.
+        $this->validateRouteHandlers();
         // Resolve the configured graph and every route controller once, then
         // freeze the registry. Startup actions and request handling therefore
         // only look up already-built instances.
         $this->serviceBuilder->warmUp($this->router->getControllerIdentifiers());
         $this->startupHandler->runActions();
+    }
+
+    private function validateRouteHandlers(): void
+    {
+        foreach ($this->router->getRoutes() as $routeName => $route) {
+            $this->handlerMetadata->validateRoute(
+                $routeName,
+                $route->controller,
+                $route->getHandlerOrDefault(),
+            );
+        }
     }
 
     public function runCli(): void

@@ -46,7 +46,11 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
                 url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
                 method: $method,
             );
-            self::assertTrue($this->action->appliesTo($request, new \stdClass(), 'handler'));
+            self::assertTrue($this->action->appliesTo(
+                $request,
+                new SameOriginPreControllerActionTest_PlainController(),
+                'handler',
+            ));
         }
 
         foreach ([HttpMethod::GET, HttpMethod::HEAD, HttpMethod::OPTIONS] as $method) {
@@ -54,7 +58,11 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
                 url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
                 method: $method,
             );
-            self::assertFalse($this->action->appliesTo($request, new \stdClass(), 'handler'));
+            self::assertFalse($this->action->appliesTo(
+                $request,
+                new SameOriginPreControllerActionTest_PlainController(),
+                'handler',
+            ));
         }
     }
 
@@ -215,7 +223,12 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         $handlerArguments = [];
 
         self::assertNull(
-            $this->action->process($request, new \stdClass(), 'logoutAction', $handlerArguments),
+            $this->action->process(
+                $request,
+                new SameOriginPreControllerActionTest_PlainController(),
+                'logoutAction',
+                $handlerArguments,
+            ),
             'changing the exposed port must not invalidate browser same-origin metadata',
         );
     }
@@ -239,7 +252,12 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         );
         $handlerArguments = [];
 
-        self::assertNull($this->action->process($request, new \stdClass(), 'handler', $handlerArguments));
+        self::assertNull($this->action->process(
+            $request,
+            new SameOriginPreControllerActionTest_PlainController(),
+            'handler',
+            $handlerArguments,
+        ));
     }
 
     public function testProcessAllowsApiKeyRequestWithoutBrowserSignals(): void
@@ -308,7 +326,7 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
 
         $response = $this->processRequest(
             [HttpHeader::AUTHORIZATION->value => 'Bearer ' . str_repeat('a', 64)],
-            new \stdClass(),
+            new SameOriginPreControllerActionTest_PlainController(),
         );
 
         self::assertNotNull($response);
@@ -347,7 +365,23 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
             headers: $headers,
         );
         $handlerArguments = [];
-        return $this->action->process($request, $controller ?? new \stdClass(), $handler, $handlerArguments);
+        return $this->action->process(
+            $request,
+            $controller ?? new SameOriginPreControllerActionTest_PlainController(),
+            $handler,
+            $handlerArguments,
+        );
+    }
+}
+
+class SameOriginPreControllerActionTest_PlainController
+{
+    public function handler(): void
+    {
+    }
+
+    public function logoutAction(): void
+    {
     }
 }
 

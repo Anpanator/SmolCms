@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core;
 
+use SmolCms\Config\RoutingConfiguration;
+use SmolCms\Controller\HealthController;
+use SmolCms\Controller\ImageApiController;
+use SmolCms\Controller\ImageUploadController;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\AuthorizedResource;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
@@ -69,15 +74,79 @@ class HandlerMetadataTest extends SimpleTestCase
         self::assertSame($first, $second);
     }
 
-    public function testReturnsEmptyMetadataForPlainAndMissingHandlers(): void
+    public function testReturnsEmptyMetadataForPlainHandlers(): void
     {
         $controller = new HandlerMetadataTest_Controller();
 
         self::assertNull($this->handlerMetadata->getAuthenticated($controller, 'plainAction'));
         self::assertFalse($this->handlerMetadata->isApiEnabled($controller, 'plainAction'));
         self::assertFalse($this->handlerMetadata->isCorsEnabled($controller, 'plainAction'));
-        self::assertNull($this->handlerMetadata->getAuthenticated($controller, 'missingAction'));
-        self::assertFalse($this->handlerMetadata->isCorsEnabled($controller, 'missingAction'));
+    }
+
+    public function testMissingHandlerThrowsInsteadOfDefaultingToPublic(): void
+    {
+        $controller = new HandlerMetadataTest_Controller();
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessage(HandlerMetadataTest_Controller::class . '::missingAction()');
+        $this->handlerMetadata->getAuthenticated($controller, 'missingAction');
+    }
+
+    public function testUnknownControllerClassThrows(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessage('UnknownHandlerMetadataController::getAction()');
+        $this->handlerMetadata->getAuthenticated(
+            'SmolCms\\Test\\Service\\Core\\UnknownHandlerMetadataController',
+            'getAction',
+        );
+    }
+
+    public function testNonPublicHandlerThrows(): void
+    {
+        $controller = new HandlerMetadataTest_Controller();
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessage('the handler must be public');
+        $this->handlerMetadata->getAuthenticated($controller, 'privateAction');
+    }
+
+    public function testValidateRouteNamesTheBrokenRouteInTheMessage(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessage("Route 'BROKEN_ROUTE': handler");
+        $this->expectExceptionMessage(HandlerMetadataTest_Controller::class . '::missingAction()');
+        $this->handlerMetadata->validateRoute(
+            'BROKEN_ROUTE',
+            HandlerMetadataTest_Controller::class,
+            'missingAction',
+        );
+    }
+
+    public function testValidateRouteAcceptsEveryConfiguredRoute(): void
+    {
+        $routingConfiguration = new RoutingConfiguration();
+        foreach ($routingConfiguration->getRoutes() as $routeName => $route) {
+            $this->handlerMetadata->validateRoute(
+                $routeName,
+                $route->controller,
+                $route->getHandlerOrDefault(),
+            );
+        }
+
+        self::assertNull($this->handlerMetadata->getAuthenticated(HealthController::class, 'getAction'));
+        self::assertFalse($this->handlerMetadata->isCorsEnabled(HealthController::class, 'getAction'));
+        $authenticated = $this->handlerMetadata->getAuthenticated(ImageUploadController::class, 'postAction');
+        self::assertInstanceOf(Authenticated::class, $authenticated);
+        self::assertSame(AccessLevel::NOVICE, $authenticated->accessLevel);
+        self::assertTrue($authenticated->apiEnabled);
+        self::assertTrue($this->handlerMetadata->isCorsEnabled(ImageUploadController::class, 'postAction'));
+        $authorizedResource = $this->handlerMetadata->getAuthorizedResource(
+            ImageApiController::class,
+            'getImageDetailAction',
+        );
+        self::assertInstanceOf(AuthorizedResource::class, $authorizedResource);
+        self::assertSame('id', $authorizedResource->resourceIdParam);
     }
 }
 
@@ -100,6 +169,10 @@ class HandlerMetadataTest_Controller
 
     #[AuthorizedResource(resourceIdParam: 'id', policy: HandlerMetadataTestPolicy::class)]
     public function resourceAction(): void
+    {
+    }
+
+    private function privateAction(): void
     {
     }
 }

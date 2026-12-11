@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\CorsService;
@@ -201,7 +202,15 @@ class CorsServiceTest extends SimpleTestCase
         self::assertTrue($this->corsService->isApiEnabled($controller, 'upload'));
         self::assertFalse($this->corsService->isCorsEnabled($controller, 'plain'));
         self::assertFalse($this->corsService->isApiEnabled($controller, 'plain'));
-        self::assertFalse($this->corsService->isCorsEnabled($controller, 'missing'));
+    }
+
+    public function testMissingHandlerThrowsInsteadOfSilentlyDisablingCors(): void
+    {
+        $controller = new CorsServiceTest_Controller();
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessage(CorsServiceTest_Controller::class . '::missing()');
+        $this->corsService->isCorsEnabled($controller, 'missing');
     }
 
     public function testCrossOriginApiKeyRequestRequiresCorsApiEnabledBearerAndNoSessionCookie(): void
