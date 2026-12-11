@@ -58,12 +58,28 @@ readonly class ApplicationCore
         }
     }
 
-    public function runCli(): void
+    /**
+     * Runs a CLI command when the process is in CLI mode.
+     *
+     * Returns the process exit code for a handled command, or null when the
+     * request must continue to CGI handling. The entrypoint owns process
+     * termination so command handling can be exercised in-process.
+     *
+     * Command handlers report executor failures to the operator and rethrow.
+     * Translate that failure into a non-zero status without terminating the
+     * process here.
+     */
+    public function runCli(): ?int
     {
-        $ran = $this->cliCommandHandler->runCommand();
-        if ($ran) {
-            exit(0);
+        try {
+            if (!$this->cliCommandHandler->runCommand()) {
+                return null;
+            }
+        } catch (Throwable) {
+            return 1;
         }
+
+        return 0;
     }
 
     public function runCgi(): void
@@ -90,7 +106,9 @@ readonly class ApplicationCore
 
     private function handleRequest(Request $request): Response
     {
-        $this->setRequestId();
+        // Startup code may already have logged under the same request; reuse
+        // that ID so startup and handling share one correlation value.
+        $this->ensureRequestId();
         $route = $this->router->getRouteByUrlAndMethod($request->url, $request->method);
         if (!$route) {
             $response = $this->generateMissingRouteResponse($request);
@@ -145,16 +163,15 @@ readonly class ApplicationCore
         return new Response(HttpStatus::NOT_FOUND);
     }
 
+    /**
+     * Generates the request ID at most once. runCgi() calls this before request
+     * construction so startup failures are logged with the same ID as handling.
+     */
     private function ensureRequestId(): void
     {
         if ($this->contextService->getContext(ContextKey::REQUEST_ID) === null) {
-            $this->setRequestId();
+            $this->contextService->setContext(ContextKey::REQUEST_ID, bin2hex(random_bytes(16)));
         }
-    }
-
-    private function setRequestId(): void
-    {
-        $this->contextService->setContext(ContextKey::REQUEST_ID, bin2hex(random_bytes(16)));
     }
 
     private function output(Response $response): void

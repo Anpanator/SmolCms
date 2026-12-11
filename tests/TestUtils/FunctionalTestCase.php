@@ -13,6 +13,7 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
@@ -163,6 +164,11 @@ class FunctionalTestCase extends SimpleTestCase
         self::$contextService->setIsCliMode($isCliMode);
     }
 
+    protected static function testContextService(): TestContextService
+    {
+        return self::$contextService;
+    }
+
     /**
      * Dispatches an already-parsed request through ApplicationCore.
      *
@@ -180,6 +186,10 @@ class FunctionalTestCase extends SimpleTestCase
     {
         $request = $this->addBrowserSignals($request, $withBrowserSignals);
         self::setCliModeTest(false);
+        // A simulated request starts a new request boundary. Production gets an
+        // empty context per CGI request; in-process tests reuse one context, so
+        // clear the previous ID to let the core generate exactly one new ID.
+        self::$contextService->setContext(ContextKey::REQUEST_ID, null);
         $response = self::$applicationCore->simulateRequest($request);
         if (in_array($response->getStatus(), [
             HttpStatus::BAD_REQUEST,

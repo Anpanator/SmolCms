@@ -92,7 +92,9 @@ php src/app.php --migrations --noconfirm
 Add external backup locations to `FS_CLI_LEVEL_WHITELIST` in
 `config.local.php` (and keep them covered by `FS_DIRECTORY_WHITELIST`).
 
-In CLI mode, the application exits with status 0 after a command handler
-returns normally, including when it prints the command list. An executor
-exception escapes and exits non-zero so a failed migration or restore fails
-container start-up loudly.
+In CLI mode, `ApplicationCore::runCli()` returns the command status instead of
+terminating the process, and the `src/app.php` entrypoint exits with it. A
+handled command returns 0, including when it prints the command list. An
+executor exception is reported and returns 1, so a failed migration, restore,
+or migration-file write fails container start-up loudly while command handling
+stays testable in-process.

@@ -81,7 +81,8 @@ abstract readonly class EntityService
      * @return void
      *
      * Currently requires getters and setters for all entity fields.
-     * TODO: Handle values set by database. Refresh if attribute for that is set on any property of entity class?
+     * Only the generated integer id is written back; values produced by database
+     * defaults or triggers are not refreshed (deferred work tracked in SMC-62).
      */
     public function saveAsNew(object $entity): void
     {
@@ -157,7 +158,7 @@ abstract readonly class EntityService
             $stmt = $this->pdo->prepare($query);
             self::bindParameters($stmt, $qc->getParameters());
             $stmt->execute();
-            // TODO: potential re-sync with db for db-generated values?
+            // DB-generated values are not refreshed here; see SMC-62.
         } catch (Throwable $t) {
             throw new PersistenceException('Failed to update entity: ' . $entity::class, $t);
         }

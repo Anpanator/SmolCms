@@ -55,6 +55,9 @@ final readonly class GenerateMigrationExecutor implements CliCommandExecutor
             echo "Created migration: $filename\n";
         } catch (FileAccessException $e) {
             echo "Failed to create migration file: " . $e->getMessage() . "\n";
+            // Keep the failure visible to the CLI handler so the process exits
+            // non-zero instead of reporting a successful command.
+            throw $e;
         }
     }
 }

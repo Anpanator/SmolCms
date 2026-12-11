@@ -150,7 +150,7 @@ class GenerateMigrationExecutorTest extends SimpleTestCase
         );
     }
 
-    public function testExecute_whenFileAccessFails_outputsFailure(): void
+    public function testExecute_whenFileAccessFails_outputsFailureAndRethrows(): void
     {
         $this->fileSystemAccessService
             ->expects($this->once())
@@ -158,7 +158,15 @@ class GenerateMigrationExecutorTest extends SimpleTestCase
             ->willThrowException(new FileAccessException('write failed'))
             ->seal();
 
-        $this->expectOutputString("Failed to create migration file: write failed\n");
-        $this->generateMigrationExecutor->execute(['valid-description']);
+        ob_start();
+        try {
+            $this->generateMigrationExecutor->execute(['valid-description']);
+            self::fail('The file access failure must be rethrown so the CLI exits non-zero.');
+        } catch (FileAccessException $exception) {
+            self::assertSame('write failed', $exception->getMessage());
+        }
+        $output = ob_get_clean();
+
+        self::assertSame("Failed to create migration file: write failed\n", $output);
     }
 }

@@ -62,6 +62,10 @@ configured service) so warm-up builds them before the registry is frozen.
 
 The content-type check rejects a non-JSON body on an API route with `415`
 before mapping runs. Request mapping supplies either the original `Request` or
-a readonly `ValidatedRequest`; validation then checks its property attributes.
-Mapping or validation failures become `400` responses. Error bodies are always
-empty and diagnostics stay in the log (see <<_error_handling_and_responses>>).
+a readonly `ValidatedRequest`. Constructor parameters prefer POST values over
+query values; `#[FromQuery]` restricts a parameter to the query string and
+`#[FromFiles]` maps the parsed upload array. A parameter named `files` is not
+special on its own. Validation then checks the mapped object's property
+attributes. Mapping or validation failures become `400` responses. Error bodies
+are always empty and diagnostics stay in the log (see
+<<_error_handling_and_responses>>).

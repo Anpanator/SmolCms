@@ -33,7 +33,9 @@ setting; it does not add debug data to responses.
 The SPA uses status codes for user-facing errors. Validation details and other
 diagnostics stay in the log. Every log line carries a per-request
 `request_id=<hex>` correlation value (or `request_id=-` for CLI work), so an
-error entry can be matched to the surrounding request log lines.
+error entry can be matched to the surrounding request log lines. The ID is
+generated once before request construction and reused through handling, so
+startup and request log entries share it.
 
 For `application/json` requests, `RequestFactory` reads at most
 `JSON_REQUEST_MAX_BYTES` plus one byte from `php://input` (64 KiB by default)

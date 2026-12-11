@@ -5,8 +5,11 @@
 . `ApplicationCore::init()` restricts PHP file access, registers the
   database-backed session handler, resumes a valid session, and sets the
   security headers.
-. CLI invocations run the selected command. HTTP requests are built from the
-  request environment and matched to a route by both path and HTTP method.
+. CLI invocations run the selected command and return an exit code to the
+  entrypoint (`0` for a handled command, `1` when an executor fails). HTTP
+  requests get one correlation ID before request construction and reuse it for
+  handling and log lines, then are matched to a route by both path and HTTP
+  method.
 . Before a handler runs, the pre-controller chain checks request origin and
   media type, authorization, request mapping, and validation. The handler then
   produces a response.

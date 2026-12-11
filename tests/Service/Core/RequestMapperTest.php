@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Core;
 use RuntimeException;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpMethod;
+use SmolCms\Data\Request\Attribute\FromFiles;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\Request;
@@ -99,6 +100,46 @@ class RequestMapperTest extends SimpleTestCase
 
         self::assertInstanceOf(FilesTestRequest::class, $result);
         self::assertSame($files, $result->files);
+    }
+
+    public function testMapRequest_mapsFromFilesRegardlessOfParameterName(): void
+    {
+        $files = ['image' => ['name' => 'image.jpg', 'tmp_name' => '/tmp/image.jpg']];
+        $request = $this->createRequest(files: $files);
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'multipleFilesAction');
+
+        self::assertInstanceOf(MultipleFilesTestRequest::class, $result);
+        self::assertSame($files, $result->files);
+        self::assertSame($files, $result->attachments);
+    }
+
+    public function testMapRequest_mapsNullFilesWhenRequestHasNoUploads(): void
+    {
+        $request = $this->createRequest();
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'filesAction');
+
+        self::assertInstanceOf(FilesTestRequest::class, $result);
+        self::assertNull($result->files);
+    }
+
+    public function testMapRequest_doesNotMapFilesToAnUnmarkedParameterNamedFiles(): void
+    {
+        $request = $this->createRequest(files: ['image' => ['name' => 'image.jpg']]);
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'unmarkedFilesAction');
+
+        self::assertInstanceOf(UnmarkedFilesTestRequest::class, $result);
+        self::assertNull($result->files);
+    }
+
+    public function testMapRequest_throwsBadRequestExceptionWhenFromFilesParameterHasTheWrongType(): void
+    {
+        $request = $this->createRequest(files: ['image' => ['name' => 'image.jpg']]);
+
+        $this->expectException(BadRequestException::class);
+        $this->requestMapper->mapRequest($request, new TestController(), 'wrongFilesTypeAction');
     }
 
     public function testMapRequest_mapsQueryOnlyParameterFromQueryString(): void
@@ -215,9 +256,44 @@ readonly class FilesTestRequest extends ValidatedRequest
 {
     public function __construct(
         Request      $rawRequest,
-        public array $files,
+        #[FromFiles]
+        public ?array $files,
     )
     {
+        parent::__construct($rawRequest);
+    }
+}
+
+readonly class MultipleFilesTestRequest extends ValidatedRequest
+{
+    public function __construct(
+        Request $rawRequest,
+        #[FromFiles]
+        public ?array $files,
+        #[FromFiles]
+        public ?array $attachments,
+    ) {
+        parent::__construct($rawRequest);
+    }
+}
+
+readonly class UnmarkedFilesTestRequest extends ValidatedRequest
+{
+    public function __construct(
+        Request $rawRequest,
+        public ?array $files = null,
+    ) {
+        parent::__construct($rawRequest);
+    }
+}
+
+readonly class WrongFilesTypeTestRequest extends ValidatedRequest
+{
+    public function __construct(
+        Request $rawRequest,
+        #[FromFiles]
+        public string $files,
+    ) {
         parent::__construct($rawRequest);
     }
 }
@@ -256,6 +332,18 @@ class TestController
     }
 
     public function filesAction(FilesTestRequest $request): void
+    {
+    }
+
+    public function multipleFilesAction(MultipleFilesTestRequest $request): void
+    {
+    }
+
+    public function unmarkedFilesAction(UnmarkedFilesTestRequest $request): void
+    {
+    }
+
+    public function wrongFilesTypeAction(WrongFilesTypeTestRequest $request): void
     {
     }
 

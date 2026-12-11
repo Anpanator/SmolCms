@@ -24,5 +24,12 @@ $serviceBuilder = new ServiceBuilder(
 /** @var ApplicationCore $applicationCore */
 $applicationCore = $serviceBuilder->getService(ApplicationCore::class);
 $applicationCore->init();
-$applicationCore->runCli();
+
+// A CLI command owns the response; exit here with its status instead of
+// terminating inside the core so the command path stays testable. A null code
+// means this is a CGI request that must continue to runCgi().
+$cliExitCode = $applicationCore->runCli();
+if ($cliExitCode !== null) {
+    exit($cliExitCode);
+}
 $applicationCore->runCgi();

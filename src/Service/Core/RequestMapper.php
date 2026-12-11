@@ -7,6 +7,7 @@ use ReflectionClass;
 use ReflectionException;
 use ReflectionNamedType;
 use RuntimeException;
+use SmolCms\Data\Request\Attribute\FromFiles;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\ValidatedRequest;
@@ -33,6 +34,7 @@ readonly class RequestMapper
      * of the same name into it.
      *
      * POST parameters have priority over GET parameters unless a constructor parameter uses #[FromQuery].
+     * Uploaded files are mapped only to constructor parameters marked #[FromFiles].
      *
      * If the handler method has a parameter of the type Request (which contains raw data), it will not map anything
      * and instead return the unmapped request object that was passed to it.
@@ -75,7 +77,7 @@ readonly class RequestMapper
             if ($name === self::RAW_REQUEST_PARAM_NAME) {
                 continue;
             }
-            if ($name === 'files') {
+            if ($paramToMap->getAttributes(FromFiles::class) !== []) {
                 $mappedParams[$name] = $request->files;
                 continue;
             }
