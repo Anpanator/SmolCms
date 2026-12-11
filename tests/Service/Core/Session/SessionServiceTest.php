@@ -8,7 +8,9 @@ use PHPUnit\Framework\MockObject\Stub;
 use ReflectionClass;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -43,7 +45,12 @@ class SessionServiceTest extends SimpleTestCase
         $this->closeActiveSession();
         $_COOKIE = [];
         $_SESSION = [];
-        unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO'], $_SERVER['SERVER_PORT']);
+        unset(
+            $_SERVER['HTTPS'],
+            $_SERVER['HTTP_X_FORWARDED_PROTO'],
+            $_SERVER['REMOTE_ADDR'],
+            $_SERVER['SERVER_PORT'],
+        );
 
         $this->sessionService = new SessionService();
     }
@@ -379,14 +386,45 @@ class SessionServiceTest extends SimpleTestCase
         unset($_SERVER['HTTPS']);
         self::assertFalse($this->resumeAndGetEmittedSecure(new SessionService(null)));
 
-        unset($_SERVER['HTTP_X_FORWARDED_PROTO']);
         $_SERVER['SERVER_PORT'] = '443';
         self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
 
-        $_SERVER['SERVER_PORT'] = '80';
+        unset($_SERVER['SERVER_PORT']);
+        $_SERVER['REMOTE_ADDR'] = '198.51.100.10';
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+        self::assertFalse(
+            $this->resumeAndGetEmittedSecure(new SessionService(null)),
+            'an untrusted peer must not force the Secure flag',
+        );
+
+        $_SERVER['HTTPS'] = 'on';
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'http';
+        self::assertTrue(
+            $this->resumeAndGetEmittedSecure(new SessionService(null)),
+            'an untrusted forwarded value must not disable the actual HTTPS scheme',
+        );
         unset($_SERVER['HTTPS']);
+
+        $trustedResolver = new RequestSchemeResolver(new TrustedProxyMatcher(['10.0.0.1']));
+        $_SERVER['REMOTE_ADDR'] = '10.0.0.1';
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'http, https';
+        self::assertTrue(
+            $this->resumeAndGetEmittedSecure(new SessionService(null, schemeResolver: $trustedResolver)),
+            'a trusted proxy forward of HTTPS must set the Secure flag',
+        );
+
         $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
-        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
+        self::assertFalse(
+            $this->resumeAndGetEmittedSecure(new SessionService(null, schemeResolver: $trustedResolver)),
+            'the right-most forwarded value from the nearest trusted proxy wins',
+        );
+
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'ftp';
+        $_SERVER['HTTPS'] = 'on';
+        self::assertTrue(
+            $this->resumeAndGetEmittedSecure(new SessionService(null, schemeResolver: $trustedResolver)),
+            'a malformed forwarded value falls back to the actual HTTPS scheme',
+        );
     }
 
     public function testSessionCookieSecureFlagIsNotHardcodedInTheSharedOptions(): void

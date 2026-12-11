@@ -58,16 +58,19 @@ ConfigLoader::defineIfUndefined('FS_CLI_LEVEL_WHITELIST', [
 ]);
 
 // Session cookie Secure flag. true forces it, false disables it, and null derives it from
-// the request scheme (HTTPS or a trusted X-Forwarded-Proto header).
+// the request scheme. X-Forwarded-Proto is only honoured when REMOTE_ADDR is trusted.
 ConfigLoader::defineIfUndefined('SESSION_COOKIE_SECURE', null);
 
 ConfigLoader::defineIfUndefined('MIGRATION_DIR', ROOT_DIR . '/private/sql');
 
-// Accept only these Host header values when the array is non-empty. Entries are
-// hostnames or IP addresses, optionally with a port (`example.com:8443`); an
-// entry without a port matches any port. Leave empty to skip Host validation,
-// for example when a trusted reverse proxy already rejects unknown hosts.
-ConfigLoader::defineIfUndefined('ALLOWED_HOSTS', []);
+// Accept only these Host header values. Entries are hostnames or IP
+// addresses, optionally with a port (`example.com:8443`); an entry without a
+// port matches any port, and IPv6 literals are bracketed (`[::1]`). The
+// loopback default keeps local/plain-HTTP development working; a deployment
+// must add its public hostnames in config.local.php. The list must not be
+// empty: an empty or invalid list aborts startup instead of accepting
+// arbitrary Host headers.
+ConfigLoader::defineIfUndefined('ALLOWED_HOSTS', ['localhost', '127.0.0.1', '[::1]']);
 
 // Trusted full origins for clients that do not send Fetch Metadata, compared
 // against Origin/Referer instead of the client-supplied Host header. Entries
@@ -76,11 +79,13 @@ ConfigLoader::defineIfUndefined('ALLOWED_HOSTS', []);
 // every unsafe request carries the session CSRF token.
 ConfigLoader::defineIfUndefined('ALLOWED_ORIGINS', []);
 
-// Reverse proxies whose X-Forwarded-For header may supply the client address
-// used for rate limits and audit contexts. Entries are IPv4/IPv6 addresses or
-// CIDR ranges, and may be comma-separated. Empty trusts no peer, so
-// X-Forwarded-For is ignored and REMOTE_ADDR remains authoritative. Set this to
-// the deployment's proxy addresses in config.local.php, not here.
+// Reverse proxies whose X-Forwarded-For and X-Forwarded-Proto headers may be
+// trusted. Entries are IPv4/IPv6 addresses or CIDR ranges, and may be
+// comma-separated. Empty trusts no peer, so both forwarded headers are ignored
+// and REMOTE_ADDR / the actual connection scheme remain authoritative. The
+// forwarded client address and scheme use the right-most header value, which
+// the nearest trusted proxy appends. Set this to the deployment's proxy
+// addresses in config.local.php, not here.
 ConfigLoader::defineIfUndefined('TRUSTED_PROXIES', []);
 
 // Database-backed abuse limits. Windows and cooldowns are in seconds. Login

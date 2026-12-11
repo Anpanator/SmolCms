@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\Factory;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use InvalidArgumentException;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
@@ -45,6 +46,7 @@ protected function setUp(): void
     $this->originalCookie = $_COOKIE;
     $this->headers = [];
     $this->requestFactory = new RequestFactory($this->urlFactory);
+    $this->requestFactory->setAllowedHosts(['example.com']);
     $this->requestFactory->setHeaderReader(fn(): array => $this->headers);
 }
 
@@ -88,9 +90,10 @@ protected function tearDown(): void
         self::assertSame($url, $request->url);
     }
 
-    public function testBuildRequestFromGlobals_usesForwardedProtoWhenTlsTerminatesAtAProxy(): void
+    public function testBuildRequestFromGlobals_usesForwardedProtoWhenTlsTerminatesAtATrustedProxy(): void
     {
-        $this->setRequestGlobals();
+        $this->requestFactory->setTrustedProxies(['10.0.0.1']);
+        $this->setRequestGlobals(clientAddress: '10.0.0.1');
         $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
         $url = $this->expectUrl('https://example.com/resource?from=uri');
 
@@ -99,10 +102,46 @@ protected function tearDown(): void
         self::assertSame($url, $request->url);
     }
 
-    public function testBuildRequestFromGlobals_usesTheFirstForwardedProtoValue(): void
+    public function testBuildRequestFromGlobals_usesTheRightmostForwardedProtoValue(): void
     {
-        $this->setRequestGlobals();
+        $this->requestFactory->setTrustedProxies(['10.0.0.1']);
+        $this->setRequestGlobals(clientAddress: '10.0.0.1');
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'http, https';
+        $url = $this->expectUrl('https://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_ignoresForwardedProtoFromAnUntrustedPeer(): void
+    {
+        $this->setRequestGlobals(clientAddress: '198.51.100.10');
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+        $url = $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_ignoresTheClientControlledLeftmostForwardedProto(): void
+    {
+        $this->requestFactory->setTrustedProxies(['10.0.0.1']);
+        $this->setRequestGlobals(clientAddress: '10.0.0.1');
         $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
+        $url = $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_fallsBackToTheConnectionSchemeForMalformedForwardedProto(): void
+    {
+        $this->requestFactory->setTrustedProxies(['10.0.0.1']);
+        $this->setRequestGlobals(https: 'on', clientAddress: '10.0.0.1');
+        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'ftp';
         $url = $this->expectUrl('https://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -209,16 +248,51 @@ protected function tearDown(): void
         $this->requestFactory->buildRequestFromGlobals();
     }
 
-    public function testBuildRequestFromGlobals_skipsHostValidationWhenAllowlistIsEmpty(): void
+    public function testBuildRequestFromGlobals_rejectsAnEmptyAllowlistInsteadOfDisablingValidation(): void
     {
-        $this->requestFactory->setAllowedHosts([]);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = 'unknown.example:9000';
-        $url = $this->expectUrl('http://unknown.example:9000/resource?from=uri');
+        $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
 
-        $request = $this->requestFactory->buildRequestFromGlobals();
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->requestFactory->setAllowedHosts([]);
+    }
+
+    public function testBuildRequestFromGlobals_acceptsTheDefaultLoopbackHosts(): void
+    {
+        $requestFactory = new RequestFactory($this->urlFactory);
+        $requestFactory->setHeaderReader(fn(): array => $this->headers);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = 'localhost:8080';
+        $url = new Url(
+            protocol: 'https',
+            host: 'localhost',
+            path: '/resource',
+            query: 'from=uri',
+        );
+        $this->urlFactory
+            ->expects(self::once())
+            ->method('createUrlFromUrlString')
+            ->with('http://localhost:8080/resource?from=uri')
+            ->willReturn($url)
+            ->seal();
+
+        $request = $requestFactory->buildRequestFromGlobals();
 
         self::assertSame($url, $request->url);
+    }
+
+    public function testBuildRequestFromGlobals_rejectsAnArbitraryHostWithTheDefaultAllowlist(): void
+    {
+        $requestFactory = new RequestFactory($this->urlFactory);
+        $requestFactory->setHeaderReader(fn(): array => $this->headers);
+        $this->setRequestGlobals();
+        $_SERVER['HTTP_HOST'] = 'attacker.example';
+        $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
+
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage('Host is not allowed.');
+
+        $requestFactory->buildRequestFromGlobals();
     }
 
     public function testBuildRequestFromGlobals_mapsQueryPostHeadersAndFiles(): void

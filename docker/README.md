@@ -30,12 +30,21 @@ The script selects the `rootless` Docker context when available (unless
 `DOCKER_CONTEXT` or `DOCKER_HOST` is set), prepares writable host state
 directories, then uses Compose to build the `dev` target and start
 `smolcms-dev` at <http://localhost:8080>. The port binds to localhost only;
-set `SMOLCMS_DEV_PORT` to change it. Because browser same-origin checks use the
-`Sec-Fetch-Site` signal rather than the forwarded `Host` port, port mappings need
-no application configuration for those clients. Session clients without Fetch
-Metadata rely on `ALLOWED_ORIGINS` or the CSRF token. When TLS terminates in
-front of the container, forward `X-Forwarded-Proto` so secure-cookie decisions
-and generated request URLs use the public scheme.
+set `SMOLCMS_DEV_PORT` to change it. The default `ALLOWED_HOSTS` covers
+`localhost`, `127.0.0.1`, and `[::1]`, so local development and the Compose
+healthcheck work unchanged; add any other public hostname to `ALLOWED_HOSTS`
+in `config.local.php`, and remember that an empty or invalid list aborts
+startup. Because browser same-origin checks use the `Sec-Fetch-Site` signal
+rather than the forwarded `Host` port, port mappings need no application
+configuration for those clients. Session clients without Fetch Metadata rely
+on `ALLOWED_ORIGINS` or the CSRF token. When TLS terminates in front of the
+container, forward `X-Forwarded-Proto` and add the proxy's address or CIDR
+range to `TRUSTED_PROXIES`; only that trusted peer's right-most forwarded
+scheme is used for secure-cookie decisions and generated request URLs. The
+same list gates the right-most `X-Forwarded-For` value used for client
+addresses. List the external proxy as PHP sees it in `REMOTE_ADDR`, and make
+sure it overwrites or appends the forwarded headers instead of passing
+client-supplied values through unchanged.
 
 SQLite data, uploads, generated images, and logs persist below `~/SmolCms`
 (`db`, `upload`, `img`, `public-img`, and `logs`). User accounts and sessions

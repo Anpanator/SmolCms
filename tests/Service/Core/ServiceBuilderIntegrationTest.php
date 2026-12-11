@@ -11,10 +11,13 @@ use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Exception\ServiceConflictException;
+use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
@@ -114,7 +117,10 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
         $serviceConfiguration = new CoreServiceConfiguration();
         $headersService = $serviceConfiguration->getServiceByIdentifier(SetSecurityHeadersStartupAction::class);
         self::assertNotNull($headersService);
-        self::assertSame([], $headersService->getParameters());
+        self::assertSame(
+            ['schemeResolver' => RequestSchemeResolver::class],
+            $headersService->getParameters(),
+        );
 
         $sessionService = $serviceConfiguration->getServiceByIdentifier(SessionService::class);
         self::assertNotNull($sessionService);
@@ -123,8 +129,22 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
                 'cookieSecure' => SESSION_COOKIE_SECURE,
                 'auditLogService' => AuditLogService::class,
                 'sessionEntityService' => SessionEntityService::class,
+                'schemeResolver' => RequestSchemeResolver::class,
             ],
             $sessionService->getParameters(),
+        );
+
+        self::assertSame(
+            [TrustedProxyMatcher::class],
+            $serviceConfiguration->getServiceByIdentifier(RequestSchemeResolver::class)?->getParameters(),
+        );
+        self::assertSame(
+            [TRUSTED_PROXIES],
+            $serviceConfiguration->getServiceByIdentifier(TrustedProxyMatcher::class)?->getParameters(),
+        );
+        self::assertSame(
+            [ALLOWED_HOSTS],
+            $serviceConfiguration->getServiceByIdentifier(AllowedHosts::class)?->getParameters(),
         );
     }
 }

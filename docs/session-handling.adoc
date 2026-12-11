@@ -3,7 +3,10 @@
 Session data is stored in the database through PHP's session handler. The
 session cookie lasts 24 hours and is `HttpOnly` and `SameSite=Strict`; its
 `Secure` flag comes from the `SESSION_COOKIE_SECURE` constant and, when that
-constant is `null`, from the request scheme. The identifier is regenerated on
+constant is `null`, from the request scheme. The scheme is derived from the
+actual connection (`HTTPS` or `SERVER_PORT=443`) unless `REMOTE_ADDR` is listed
+in `TRUSTED_PROXIES`, in which case the right-most `X-Forwarded-Proto` value is
+used. The identifier is regenerated on
 login and whenever the stored role changes, so a fixated identifier cannot
 survive authentication. A random 256-bit synchronizer CSRF token is stored in
 the same session and rotates when the identifier is regenerated on login. The

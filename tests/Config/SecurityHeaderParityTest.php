@@ -56,7 +56,7 @@ class SecurityHeaderParityTest extends SimpleTestCase
     {
         $emittedHeaders = [];
         $action = new SetSecurityHeadersStartupAction(
-            static function (string $header) use (&$emittedHeaders): void {
+            headerEmitter: static function (string $header) use (&$emittedHeaders): void {
                 $emittedHeaders[] = $header;
             },
         );

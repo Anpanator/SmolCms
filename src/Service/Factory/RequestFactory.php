@@ -12,8 +12,10 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Request;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\PayloadTooLargeException;
+use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\ClientAddressResolver;
 use SmolCms\Service\Core\RequestSchemeResolver;
+use SmolCms\Service\Core\TrustedProxyMatcher;
 use ValueError;
 
 class RequestFactory
@@ -24,8 +26,7 @@ class RequestFactory
     /** @var Closure(): array<string, mixed> */
     private Closure $headerReader;
 
-    /** @var list<string> */
-    private array $allowedHosts;
+    private AllowedHosts $allowedHosts;
 
     private int $jsonRequestMaxBytes;
 
@@ -35,30 +36,31 @@ class RequestFactory
 
 
     /**
-     * RequestFactory constructor.
+     * RequestFactory constructor. The container injects the shared scheme
+     * resolver, trusted-proxy matcher, and parsed host allowlist; direct
+     * constructions fall back to the configured constants.
      */
     public function __construct(
         private UrlFactory $urlFactory,
         ?RequestSchemeResolver $schemeResolver = null,
+        ?AllowedHosts $allowedHosts = null,
+        ?TrustedProxyMatcher $trustedProxyMatcher = null,
     )
     {
-        $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
-        $configuredTrustedProxies = defined('TRUSTED_PROXIES') ? constant('TRUSTED_PROXIES') : [];
-        $this->clientAddressResolver = new ClientAddressResolver(
-            is_array($configuredTrustedProxies) || is_string($configuredTrustedProxies)
-                ? $configuredTrustedProxies
-                : [],
+        $trustedProxyMatcher ??= new TrustedProxyMatcher(
+            defined('TRUSTED_PROXIES') ? constant('TRUSTED_PROXIES') : [],
         );
+        $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver($trustedProxyMatcher);
+        $this->clientAddressResolver = new ClientAddressResolver($trustedProxyMatcher);
         // php://input is a request stream, not a filesystem path, so the file
         // access whitelist does not apply here.
         $this->bodyReader = static fn(string $stream, int $length): string|false =>
             file_get_contents($stream, length: $length);
         $this->headerReader = static fn(): array =>
             function_exists('getallheaders') ? (getallheaders() ?: []) : [];
-        $configuredHosts = defined('ALLOWED_HOSTS') ? constant('ALLOWED_HOSTS') : [];
-        $this->allowedHosts = is_array($configuredHosts)
-            ? array_values(array_filter($configuredHosts, 'is_string'))
-            : [];
+        $this->allowedHosts = $allowedHosts ?? new AllowedHosts(
+            defined('ALLOWED_HOSTS') ? constant('ALLOWED_HOSTS') : null,
+        );
         $this->jsonRequestMaxBytes = JSON_REQUEST_MAX_BYTES;
     }
 
@@ -84,28 +86,32 @@ class RequestFactory
     }
 
     /**
-     * Overrides the configured host allowlist. An empty list disables Host
-     * validation; this exists so tests can exercise the allowlist without
-     * redefining the application constants.
+     * Overrides the configured host allowlist, primarily for tests that must
+     * exercise forwarded-address handling without redefining the configuration
+     * constant. The list must not be empty: an empty allowlist is a startup
+     * error, not a way to disable Host validation.
      *
      * @param list<string> $allowedHosts
      */
     public function setAllowedHosts(array $allowedHosts): void
     {
-        $this->allowedHosts = array_values(array_filter($allowedHosts, 'is_string'));
+        $this->allowedHosts = new AllowedHosts($allowedHosts);
     }
 
     /**
      * Overrides the configured trusted proxies, primarily for tests that must
-     * exercise forwarded-address handling without redefining the configuration
-     * constant. Entries are IP addresses or CIDR ranges, comma-separated when
-     * passed as a string.
+     * exercise forwarded-address and forwarded-scheme handling without
+     * redefining the configuration constant. Entries are IP addresses or CIDR
+     * ranges, comma-separated when passed as a string. The same matcher feeds
+     * both the client-address and scheme resolvers.
      *
      * @param list<string>|string $trustedProxies
      */
     public function setTrustedProxies(array|string $trustedProxies): void
     {
-        $this->clientAddressResolver = new ClientAddressResolver($trustedProxies);
+        $trustedProxyMatcher = new TrustedProxyMatcher($trustedProxies);
+        $this->clientAddressResolver = new ClientAddressResolver($trustedProxyMatcher);
+        $this->schemeResolver = new RequestSchemeResolver($trustedProxyMatcher);
     }
 
     public function buildRequestFromGlobals(): Request
@@ -163,75 +169,14 @@ class RequestFactory
      */
     private function validateHostHeader(string $host, bool $isHttps): void
     {
-        if ($this->allowedHosts === []) {
-            return;
-        }
-
-        $requestHost = $this->parseHostValue($host, $isHttps);
+        $requestHost = AllowedHosts::parseHostValue($host, $isHttps);
         if ($requestHost === null) {
             throw new BadRequestException('Invalid Host header.');
         }
 
-        foreach ($this->allowedHosts as $allowedHost) {
-            $parsedAllowedHost = $this->parseHostValue($allowedHost, $isHttps);
-            if ($parsedAllowedHost === null || $parsedAllowedHost['host'] !== $requestHost['host']) {
-                continue;
-            }
-            if ($parsedAllowedHost['explicitPort'] && $parsedAllowedHost['port'] !== $requestHost['port']) {
-                continue;
-            }
-            return;
+        if (!$this->allowedHosts->allows($requestHost)) {
+            throw new BadRequestException('Host is not allowed.');
         }
-
-        throw new BadRequestException('Host is not allowed.');
-    }
-
-    /**
-     * @return array{host: string, port: int, explicitPort: bool}|null
-     */
-    private function parseHostValue(string $value, bool $isHttps): ?array
-    {
-        $value = trim($value);
-        if ($value === '' || preg_match('/[\s\/\\\\@?#]/', $value) === 1) {
-            return null;
-        }
-
-        try {
-            $parts = parse_url(($isHttps ? 'https' : 'http') . '://' . $value);
-        } catch (ValueError) {
-            return null;
-        }
-        if ($parts === false
-            || !isset($parts['host'])
-            || $parts['host'] === ''
-            || isset($parts['user'])
-            || isset($parts['pass'])
-            || isset($parts['path'])
-            || isset($parts['query'])
-            || isset($parts['fragment'])) {
-            return null;
-        }
-
-        $host = strtolower($parts['host']);
-        $hostForValidation = $host;
-        if (str_starts_with($hostForValidation, '[') && str_ends_with($hostForValidation, ']')) {
-            $hostForValidation = substr($hostForValidation, 1, -1);
-        }
-        $isValidHost = filter_var($hostForValidation, FILTER_VALIDATE_IP) !== false
-            || filter_var($hostForValidation, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
-        if (!$isValidHost) {
-            return null;
-        }
-
-        $explicitPort = $parts['port'] ?? null;
-        if ($explicitPort !== null && ($explicitPort < 1 || $explicitPort > 65535)) {
-            return null;
-        }
-        return [
-            'host' => $host,
-            'port' => $explicitPort ?? ($isHttps ? 443 : 80),
-            'explicitPort' => $explicitPort !== null,
-        ];
     }
 
     private function resolveMethod(string $method): HttpMethod

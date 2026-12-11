@@ -91,10 +91,15 @@ Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
 the `FS_APP_LEVEL_WHITELIST`/`FS_CLI_LEVEL_WHITELIST` filesystem allowlists,
 upload limits, rate limits, and `APP_TIMEZONE` belong in the optional,
 git-ignored `config.local.php`; do not edit tracked configuration for one
-deployment. Date-times are stored and returned in UTC by default. A
-TLS-terminating proxy should forward `X-Forwarded-Proto`; add its address or
-CIDR range to `TRUSTED_PROXIES` so login rate limits and audit contexts use the
-right-most `X-Forwarded-For` value as the client address.
+deployment. Date-times are stored and returned in UTC by default.
+`ALLOWED_HOSTS` defaults to the loopback names used by local development and
+must list a deployment's public hostnames; an empty or invalid list aborts
+startup. A TLS-terminating proxy should forward `X-Forwarded-Proto`, and its
+address or CIDR range must be in `TRUSTED_PROXIES`. That list gates both
+forwarded headers: the right-most `X-Forwarded-For` value becomes the client
+address for rate limits and audit contexts, and the right-most
+`X-Forwarded-Proto` value decides the request scheme. Untrusted peers cannot
+set either value.
 `GET /healthz` reports readiness. Take a backup before schema changes with
 `php src/app.php --backup`, restore with `--restore <file>`, and use the
 `smolcms:dev-previous` image tag left by `deploy.sh` if a deployment must be

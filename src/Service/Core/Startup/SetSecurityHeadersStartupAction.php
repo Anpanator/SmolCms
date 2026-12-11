@@ -30,8 +30,8 @@ readonly class SetSecurityHeadersStartupAction implements StartupAction
     ];
 
     public function __construct(
-        private ?Closure $headerEmitter = null,
         private ?RequestSchemeResolver $schemeResolver = null,
+        private ?Closure $headerEmitter = null,
     )
     {
     }

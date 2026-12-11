@@ -10,6 +10,9 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Asset\JavaScriptIntegrityService;
+use SmolCms\Service\Core\AllowedHosts;
+use SmolCms\Service\Core\RequestSchemeResolver;
+use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
 use SmolCms\Service\Core\Action\ContentTypePreControllerAction;
 use SmolCms\Service\Core\CliCommand\BackupDatabaseExecutor;
@@ -104,8 +107,31 @@ class CoreServiceConfiguration
                     ...FS_DIRECTORY_WHITELIST
                 ]
             ),
+            // One trust boundary and one parsed allowlist feed the request URL,
+            // session cookie, and security headers.
+            new Service(
+                identifier: TrustedProxyMatcher::class,
+                parameters: [
+                    TRUSTED_PROXIES,
+                ]
+            ),
+            new Service(
+                identifier: RequestSchemeResolver::class,
+                parameters: [
+                    TrustedProxyMatcher::class,
+                ]
+            ),
+            new Service(
+                identifier: AllowedHosts::class,
+                parameters: [
+                    ALLOWED_HOSTS,
+                ]
+            ),
             new Service(
                 identifier: SetSecurityHeadersStartupAction::class,
+                parameters: [
+                    'schemeResolver' => RequestSchemeResolver::class,
+                ]
             ),
             new Service(
                 identifier: SessionService::class,
@@ -113,6 +139,7 @@ class CoreServiceConfiguration
                     'cookieSecure' => SESSION_COOKIE_SECURE,
                     'auditLogService' => AuditLogService::class,
                     'sessionEntityService' => SessionEntityService::class,
+                    'schemeResolver' => RequestSchemeResolver::class,
                 ]
             ),
             new Service(

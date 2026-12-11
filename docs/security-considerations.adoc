@@ -4,7 +4,8 @@ SmolCms is a learning project, not a production-hardened application. Review
 these limitations before deploying it:
 
 * Session cookies are `HttpOnly` and `SameSite=Strict`; `Secure` is controlled by
-  `SESSION_COOKIE_SECURE` (null derives it from the request scheme). Session IDs
+  `SESSION_COOKIE_SECURE` (null derives it from the request scheme, honouring
+  `X-Forwarded-Proto` only from a trusted proxy). Session IDs
   are regenerated on login and role changes, and a server-side absolute lifetime
   caps sessions even when they stay active (<<_session_handling>>).
 * Protected handlers enforce a minimum `AccessLevel`, and every request with a
@@ -59,7 +60,8 @@ these limitations before deploying it:
   The client address is `REMOTE_ADDR` unless that peer is listed in
   `TRUSTED_PROXIES`, in which case the right-most `X-Forwarded-For` entry is
   used; forwarded values from any other peer are ignored, and missing or
-  malformed values fall back to `REMOTE_ADDR`. Anonymous image listing is
+  malformed values fall back to `REMOTE_ADDR`. The same trust list gates
+  `X-Forwarded-Proto` for the request scheme. Anonymous image listing is
   intentionally not throttled.
 * Image uploads use signature detection, GD decode validation, and limits of
   16,384 pixels per side and 20 million total pixels. A request may contain at
@@ -134,17 +136,24 @@ these limitations before deploying it:
   `config.local.php` (loaded before the tracked defaults): for example
   `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`,
   `TRUSTED_PROXIES`, rate limits, narrower filesystem allowlists, and upload
-  limits. Do not edit tracked configuration for one deployment. A
-  TLS-terminating proxy must forward `X-Forwarded-Proto` so the application
-  derives the public scheme; port mappings stay internal, and default public
-  ports need no configuration. One resolver reads `HTTPS`, the first
-  `X-Forwarded-Proto` value, and `SERVER_PORT=443`. It currently trusts the
-  forwarded header from any peer, so PHP-FPM must not be reachable directly by
-  clients; applying `TRUSTED_PROXIES` to the scheme resolver is tracked
-  separately (SMC-18). `TRUSTED_PROXIES` now bounds client-address resolution
-  for rate limits and audit contexts: add only the deployment's proxy
-  addresses or CIDR ranges, keep the list narrow, and still prevent direct
-  access to PHP-FPM.
+  limits. Do not edit tracked configuration for one deployment. `ALLOWED_HOSTS`
+  defaults to `localhost`, `127.0.0.1`, and `[::1]` so local development works,
+  but it accepts arbitrary `Host` values only when they are listed. A
+  deployment must add its public hostnames (a bare entry matches any port); an
+  empty or invalid list aborts startup instead of disabling Host validation.
+  `ALLOWED_ORIGINS` is separate and only covers clients that do not send Fetch
+  Metadata. A TLS-terminating proxy must forward `X-Forwarded-Proto`, and its
+  address or CIDR range must be listed in `TRUSTED_PROXIES`; the right-most
+  forwarded value is used only when `REMOTE_ADDR` is one of those proxies,
+  while untrusted, missing, or malformed values fall back to `HTTPS` /
+  `SERVER_PORT`. The same list bounds the right-most `X-Forwarded-For` value
+  used for rate limits and audit contexts. Only list a proxy that overwrites or
+  appends these headers: a trusted peer that forwards client-supplied values
+  unchanged leaves the right-most entry under client control. List the
+  external proxy as PHP sees it in `REMOTE_ADDR`, not an internal nginx or
+  PHP-FPM hop. Add only the deployment's proxy addresses, keep the list narrow,
+  and still prevent direct access to PHP-FPM; port mappings stay internal, and
+  default public ports need no configuration.
 * The shell's generated SRI hash pins its `main.js` entry script; imported
   modules are not individually pinned. Regenerate it whenever `public/js`
   changes; the Docker build does so automatically, while a manual deployment

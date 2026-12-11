@@ -54,7 +54,11 @@ class AppConfigTest extends SimpleTestCase
     public function testAbuseProtectionConfigurationDefaultsAreSafe(): void
     {
         self::assertTrue(defined('ALLOWED_HOSTS'));
-        self::assertSame([], ALLOWED_HOSTS, 'Host validation stays opt-in for existing deployments');
+        self::assertSame(
+            ['localhost', '127.0.0.1', '[::1]'],
+            ALLOWED_HOSTS,
+            'Host validation defaults to loopback so local development works and arbitrary hosts are rejected',
+        );
 
         self::assertTrue(defined('TRUSTED_PROXIES'));
         self::assertSame([], TRUSTED_PROXIES, 'no proxy is trusted unless the deployment opts in');
