@@ -264,6 +264,10 @@ with `400`.
 
 Every file in the batch must satisfy all of the following. Validation is
 all-or-nothing: if any single file fails, no file from the request is stored.
+`ImageUploadService::uploadBatch()` owns the checks, reads, checksum, type
+detection, duplicate lookup, and byte-budget accounting; the controller only
+maps request files to `UploadedFile` values and maps the result failure to the
+statuses below.
 
 |===
 | Check | Rule | Failure

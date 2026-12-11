@@ -10,13 +10,11 @@ use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
-use SmolCms\Exception\FileAccessException;
+use SmolCms\Data\Upload\ImageUploadFailure;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\RateLimitService;
-use SmolCms\Service\File\FileSystemAccessService;
-use SmolCms\Service\Image\ImageTypeDetectionFacade;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 
@@ -24,11 +22,9 @@ readonly class ImageUploadController
 {
     public function __construct(
         private ImageUploadValidator     $imageUploadValidator,
-        private ImageTypeDetectionFacade $imageTypeDetectionFacade,
         private ImageUploadService       $imageUploadService,
         private RequestIdentityService   $requestIdentityService,
         private RateLimitService         $rateLimitService,
-        private FileSystemAccessService  $fileSystemAccessService,
     )
     {
     }
@@ -46,10 +42,7 @@ readonly class ImageUploadController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function postAction(ImageUploadRequest $request): Response
     {
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
         $retryAfter = $this->rateLimitService->consume(
             'upload:user:' . $user->id,
             RATE_LIMIT_UPLOAD_MAX_ATTEMPTS,
@@ -65,46 +58,19 @@ readonly class ImageUploadController
             );
         }
 
-        $validationStatus = $this->imageUploadValidator->getStatus($request);
-        if ($validationStatus !== HttpStatus::OK) {
-            return new Response($validationStatus);
+        $files = $this->imageUploadValidator->getUploadedFiles($request);
+        if ($files === null) {
+            return new Response(HttpStatus::BAD_REQUEST);
         }
 
-        // Validate every file's readability, type, and uniqueness before storing any
-        // of the batch. Each file is hashed from the temp file and loaded into memory
-        // only once; the accumulated bytes stay within the per-request total budget.
-        $uploads = [];
-        $checksums = [];
-        $totalBytes = 0;
-        $maxTotalBytes = $this->imageUploadValidator->getMaxTotalBytes();
-        foreach ($this->imageUploadValidator->getFiles($request) as $file) {
-            $tmpPath = $file['tmp_name'];
-            try {
-                $checksum = $this->fileSystemAccessService->hashFile($tmpPath);
-                if (isset($checksums[$checksum]) || $this->imageUploadService->hasDuplicateChecksum($checksum)) {
-                    return new Response(HttpStatus::CONFLICT);
-                }
-                $checksums[$checksum] = true;
-
-                $fileContent = $this->fileSystemAccessService->readFile($tmpPath);
-            } catch (FileAccessException) {
-                return new Response(HttpStatus::INTERNAL_SERVER_ERROR);
-            }
-            $totalBytes += strlen($fileContent);
-            if ($totalBytes > $maxTotalBytes) {
-                return new Response(HttpStatus::PAYLOAD_TOO_LARGE);
-            }
-
-            $imageType = $this->imageTypeDetectionFacade->getImageType($fileContent);
-            if ($imageType === null) {
-                return new Response(HttpStatus::BAD_REQUEST);
-            }
-
-            $uploads[] = ['content' => $fileContent, 'imageType' => $imageType];
-        }
-
-        foreach ($uploads as $upload) {
-            $this->imageUploadService->upload($upload['content'], $upload['imageType'], $user->id);
+        $result = $this->imageUploadService->uploadBatch($files, $user->id);
+        if ($result->failure !== null) {
+            return new Response(match ($result->failure) {
+                ImageUploadFailure::INVALID_FILE => HttpStatus::BAD_REQUEST,
+                ImageUploadFailure::DUPLICATE => HttpStatus::CONFLICT,
+                ImageUploadFailure::TOO_LARGE => HttpStatus::PAYLOAD_TOO_LARGE,
+                ImageUploadFailure::UNREADABLE => HttpStatus::INTERNAL_SERVER_ERROR,
+            });
         }
 
         return new JsonResponse(

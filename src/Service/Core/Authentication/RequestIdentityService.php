@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core\Authentication;
 
+use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\DTO\SessionUserData;
@@ -54,6 +55,19 @@ readonly class RequestIdentityService
         $userData = $this->contextService->getContext(ContextKey::REQUEST_USER);
 
         return $userData instanceof SessionUserData ? $userData : null;
+    }
+
+    /**
+     * Identity for handlers guarded by #[Authenticated]. The authorization
+     * pre-controller action rejects anonymous requests before the handler runs,
+     * so a missing identity is a programming error rather than a client error.
+     *
+     * @throws LogicException when the handler invariant is broken.
+     */
+    public function requireUserData(): SessionUserData
+    {
+        return $this->getUserData()
+            ?? throw new LogicException('An authenticated handler ran without a request identity.');
     }
 
     public function getUserEntity(): ?UserEntity

@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
+use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Service\Image\ImageDimensions;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -164,6 +165,48 @@ class ImageUploadValidatorTest extends SimpleTestCase
 
         self::assertSame([$files['image']], $this->validator->getFiles($request));
         self::assertSame(HttpStatus::OK, $this->validator->getStatus($request));
+    }
+
+    public function testGetUploadedFiles_mapsNormalizedRequestEntries(): void
+    {
+        $request = $this->createUploadRequest([
+            'tmp_name' => self::VALID_IMAGE_PATH,
+            'size' => 123,
+        ]);
+
+        $files = $this->validator->getUploadedFiles($request);
+
+        self::assertNotNull($files);
+        self::assertCount(1, $files);
+        self::assertSame('test.jpg', $files[0]->clientName);
+        self::assertSame(self::VALID_IMAGE_PATH, $files[0]->tempPath);
+        self::assertSame(123, $files[0]->size);
+        self::assertSame(UPLOAD_ERR_OK, $files[0]->errorCode);
+    }
+
+    public function testGetUploadedFiles_returnsNullWhenATemporaryPathIsMissing(): void
+    {
+        $request = new Request(
+            url: $this->createUploadUrl(),
+            method: HttpMethod::POST,
+            files: ['image' => ['name' => 'test.jpg', 'error' => UPLOAD_ERR_OK]],
+        );
+
+        self::assertNull($this->validator->getUploadedFiles($request));
+    }
+
+    public function testGetStatusForFiles_validatesAlreadyMappedUploadsAtTheServiceBoundary(): void
+    {
+        $this->validator = new ImageUploadValidatorWithPredicate(
+            static fn(string $path): bool => $path === self::VALID_IMAGE_PATH,
+        );
+
+        self::assertSame(HttpStatus::OK, $this->validator->getStatusForFiles([
+            new UploadedFile('test.png', self::VALID_IMAGE_PATH, 100, UPLOAD_ERR_OK),
+        ]));
+        self::assertSame(HttpStatus::BAD_REQUEST, $this->validator->getStatusForFiles([
+            new UploadedFile('test.png', self::VALID_IMAGE_PATH, 100, UPLOAD_ERR_PARTIAL),
+        ]));
     }
 
     public function testGetStatus_validMultipleUploads_returnsOk(): void

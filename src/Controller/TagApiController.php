@@ -45,10 +45,7 @@ readonly class TagApiController
     #[Authenticated(AccessLevel::NOVICE)]
     public function getQuickTagsAction(EmptyRequest $request): Response
     {
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
 
         return new JsonResponse($this->userTagUsageService->getQuickTags($user->id));
     }

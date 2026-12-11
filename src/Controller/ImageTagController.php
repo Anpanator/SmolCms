@@ -34,10 +34,7 @@ readonly class ImageTagController
     {
         $imageId = $request->imageId;
         $tagNames = TagName::split($request->tags);
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
         $image = $this->imageAccessPolicy->findImage($imageId);
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);
@@ -62,10 +59,7 @@ readonly class ImageTagController
     {
         $imageId = $request->imageId;
         $tagName = $request->tag;
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
         $image = $this->imageAccessPolicy->findImage($imageId);
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);

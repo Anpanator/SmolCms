@@ -32,10 +32,7 @@ readonly class TagSuggestionController
     {
         $imageId = $request->imageId;
         $tagNames = TagName::split($request->tags);
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
         $image = $this->imageAccessPolicy->findImage($imageId);
         if ($image === null) {
             return new Response(HttpStatus::NOT_FOUND);

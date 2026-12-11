@@ -32,11 +32,23 @@ readonly class ImageStorageService
     /**
      * Stores the original uploaded bytes without re-encoding them. The decoded image
      * is used only to capture its dimensions; the image processing worker performs
-     * any required re-encoding later.
+     * any required re-encoding later. Callers that already hashed the content can
+     * pass the checksum so the bytes are not hashed a second time.
      */
-    public function storeOriginal(string $content, ImageType $imageType, GdImage $image): StoredImage
-    {
-        return $this->storeContent($content, $imageType, imagesx($image), imagesy($image), true);
+    public function storeOriginal(
+        string $content,
+        ImageType $imageType,
+        GdImage $image,
+        ?string $checksum = null,
+    ): StoredImage {
+        return $this->storeContent(
+            $content,
+            $imageType,
+            imagesx($image),
+            imagesy($image),
+            flat: true,
+            checksum: $checksum,
+        );
     }
 
     private function storeContent(
@@ -45,9 +57,10 @@ readonly class ImageStorageService
         int $width,
         int $height,
         bool $flat = false,
+        ?string $checksum = null,
     ): StoredImage
     {
-        $checksum = hash('sha256', $content);
+        $checksum ??= hash('sha256', $content);
         $extension = $imageType->getFileExtension();
         $relativePath = $flat
             ? ImagePathLayout::originalRelativePath($checksum, $extension)

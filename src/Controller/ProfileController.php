@@ -40,10 +40,7 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::NOVICE)]
     public function getAction(EmptyRequest $request): Response
     {
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
         return new JsonResponse([
             'approvedTagSuggestions' => $this->tagApprovalService->countForUser($user->id),
             'recentUploads' => $this->imageQueryService->getRecentUploadsForUser($user->id, self::RECENT_UPLOADS_LIMIT),
@@ -54,10 +51,7 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::WIZARD)]
     public function generateApiKeyAction(EmptyRequest $request): Response
     {
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
         $retryAfter = $this->rateLimitService->consume(
             'api-key:user:' . $user->id,
             RATE_LIMIT_API_KEY_MAX_ATTEMPTS,
@@ -78,10 +72,7 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::WIZARD)]
     public function deleteApiKeyAction(EmptyRequest $request): Response
     {
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $user = $this->requestIdentityService->requireUserData();
         return ActionResultResponse::fromResult($this->apiKeyService->deleteForUser($user->id));
     }
 

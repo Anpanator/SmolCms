@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller\Project;
 
-use LogicException;
 use SmolCms\Controller\ActionResultResponse;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
@@ -278,8 +277,7 @@ readonly class ProjectController
 
     private function actorId(): int
     {
-        return $this->requestIdentityService->getUserId()
-            ?? throw new LogicException('An authenticated project handler ran without a request identity.');
+        return $this->requestIdentityService->requireUserData()->id;
     }
 
     private static function parseId(string $value): ?int

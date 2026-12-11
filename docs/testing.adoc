@@ -38,8 +38,10 @@ tests that intentionally bypass the services. `RequestFactory` provides
 function shims such as `getallheaders()`.
 
 Keep test-created files under `private/init`, `private/sql`, or `private/upload`;
-upload tests stub `ImageUploadValidator` because `is_uploaded_file()` cannot
-pass in in-process requests. `TestLogFiles` owns a per-run scratch directory
+upload tests stub `ImageUploadValidator::getStatusForFiles()` at the upload
+service boundary because `is_uploaded_file()` cannot pass in in-process
+requests. Controller tests then exercise only request mapping and status
+mapping. `TestLogFiles` owns a per-run scratch directory
 below `private/init/test-logs/` and a `FunctionalTestCase` override points
 `LoggingService` at it, so test output never appends to the production
 `private/logs/info.log` or `error.log` files. The scratch logs are emptied

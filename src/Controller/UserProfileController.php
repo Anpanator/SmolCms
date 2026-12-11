@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller;
 
+use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
@@ -27,15 +28,10 @@ readonly class UserProfileController
     #[Authenticated(AccessLevel::NOVICE)]
     public function postAction(UserSettingsUpdateRequest $request): Response
     {
-        $userData = $this->requestIdentityService->getUserData();
-        if ($userData === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $userData = $this->requestIdentityService->requireUserData();
         $user = $this->requestIdentityService->getUserEntity()
-            ?? $this->userService->findOneById($userData->id);
-        if ($user === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+            ?? $this->userService->findOneById($userData->id)
+            ?? throw new LogicException('The authenticated user row disappeared during the request.');
         $userId = $user->getId() ?? $userData->id;
         if (!$this->userService->updateDisplayName(
             $userId,

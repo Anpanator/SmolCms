@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Authentication;
 
+use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\DTO\SessionUserData;
@@ -32,6 +33,22 @@ class RequestIdentityServiceTest extends SimpleTestCase
         self::assertNull($this->requestIdentityService->getUserId());
         self::assertNull($this->requestIdentityService->getAccessLevel());
         self::assertFalse($this->requestIdentityService->isAuthenticatedViaApi());
+    }
+
+    public function testRequireUserDataThrowsWhenTheAuthenticatedHandlerInvariantIsBroken(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessageIsOrContains('authenticated handler ran without a request identity');
+
+        $this->requestIdentityService->requireUserData();
+    }
+
+    public function testRequireUserDataReturnsTheIdentityForAuthenticatedHandlers(): void
+    {
+        $userData = new SessionUserData(7, 'Session User', AccessLevel::FELLOW);
+        $this->requestIdentityService->setSessionUser($userData);
+
+        self::assertSame($userData, $this->requestIdentityService->requireUserData());
     }
 
     public function testSetSessionUserExposesTheRequestIdentityWithoutTheApiFlag(): void

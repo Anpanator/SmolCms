@@ -6,35 +6,50 @@ namespace SmolCms\Service\Image;
 use DateTime;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ContextKey;
+use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
+use SmolCms\Data\Upload\ImageUploadFailure;
+use SmolCms\Data\Upload\ImageUploadResult;
+use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Exception\DuplicateImageException;
+use SmolCms\Exception\FileAccessException;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Validation\ImageUploadValidator;
 use Throwable;
 
 /**
- * Orchestrates a single synchronous image upload: validate the image, store the
- * original bytes under IMAGE_STORAGE_DIR and create its pending database record.
- * The actor id is supplied by the caller; the audit entry is written inside the
- * same transaction as the image and tag association.
+ * Orchestrates synchronous image uploads: read the uploaded bytes, hash and
+ * type-detect them once, enforce the duplicate policy and request byte budget,
+ * store the original under IMAGE_STORAGE_DIR and create the pending database
+ * record. The actor id is supplied by the caller; the audit entry is written
+ * inside the same transaction as the image and tag association.
+ *
+ * HTTP controllers only map request files into UploadedFile values and map the
+ * returned ImageUploadResult to a response. CLI and worker callers use the same
+ * entry points directly.
  */
 readonly class ImageUploadService
 {
     public function __construct(
-        private ImageProcessorFacade $imageProcessorFacade,
-        private ImageStorageService  $imageStorageService,
-        private ImageEntityService   $imageEntityService,
-        private TagService           $tagService,
-        private AuditLogService      $auditLogService,
-        private ContextService       $contextService,
-        private LoggingService       $loggingService,
+        private ImageProcessorFacade     $imageProcessorFacade,
+        private ImageStorageService      $imageStorageService,
+        private ImageEntityService       $imageEntityService,
+        private TagService               $tagService,
+        private AuditLogService          $auditLogService,
+        private ContextService           $contextService,
+        private LoggingService           $loggingService,
+        private ImageUploadValidator     $imageUploadValidator,
+        private ImageTypeDetectionFacade $imageTypeDetectionFacade,
+        private FileSystemAccessService  $fileSystemAccessService,
     )
     {
     }
@@ -50,11 +65,105 @@ readonly class ImageUploadService
 
     public function upload(string $imageData, ImageType $imageType, int $userId): ImageEntity
     {
+        $this->assertUserId($userId);
+        $checksum = hash('sha256', $imageData);
+
+        return $this->storeImage($imageData, $imageType, $userId, $checksum);
+    }
+
+    /**
+     * Validates and stores one multipart batch. Every file is read, hashed,
+     * type-detected, duplicate-checked and counted against the request byte
+     * budget before the first image is stored, so a rejected batch leaves no
+     * rows, files, or audit entries behind. Storage failures propagate as
+     * exceptions; only expected validation outcomes are returned as failures.
+     *
+     * @param list<UploadedFile> $files
+     */
+    public function uploadBatch(array $files, int $userId): ImageUploadResult
+    {
+        $this->assertUserId($userId);
+
+        $status = $this->imageUploadValidator->getStatusForFiles($files);
+        if ($status !== HttpStatus::OK) {
+            return ImageUploadResult::failed(match ($status) {
+                HttpStatus::PAYLOAD_TOO_LARGE => ImageUploadFailure::TOO_LARGE,
+                HttpStatus::INTERNAL_SERVER_ERROR => ImageUploadFailure::UNREADABLE,
+                default => ImageUploadFailure::INVALID_FILE,
+            });
+        }
+
+        /** @var list<array{content: string, checksum: string, imageType: ImageType}> $prepared */
+        $prepared = [];
+        $checksums = [];
+        $totalBytes = 0;
+        $maxTotalBytes = $this->imageUploadValidator->getMaxTotalBytes();
+
+        foreach ($files as $file) {
+            try {
+                $content = $this->fileSystemAccessService->readFile($file->tempPath);
+            } catch (FileAccessException) {
+                return ImageUploadResult::failed(ImageUploadFailure::UNREADABLE);
+            }
+
+            // Hash the bytes once from the single read. The checksum flows into
+            // storage below, so the upload does not read, hash, or decode the
+            // content a second time. SMC-37 may reduce duplicate detection cost
+            // further without changing this contract.
+            $checksum = hash('sha256', $content);
+            if (isset($checksums[$checksum]) || $this->hasDuplicateChecksum($checksum)) {
+                return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
+            }
+            $checksums[$checksum] = true;
+
+            $totalBytes += strlen($content);
+            if ($totalBytes > $maxTotalBytes) {
+                return ImageUploadResult::failed(ImageUploadFailure::TOO_LARGE);
+            }
+
+            $imageType = $this->imageTypeDetectionFacade->getImageType($content);
+            if ($imageType === null) {
+                return ImageUploadResult::failed(ImageUploadFailure::INVALID_FILE);
+            }
+
+            $prepared[] = [
+                'content' => $content,
+                'checksum' => $checksum,
+                'imageType' => $imageType,
+            ];
+        }
+
+        $images = [];
+        foreach ($prepared as $upload) {
+            $images[] = $this->storeImage(
+                $upload['content'],
+                $upload['imageType'],
+                $userId,
+                $upload['checksum'],
+            );
+        }
+
+        return ImageUploadResult::uploaded($images);
+    }
+
+    private function assertUserId(int $userId): void
+    {
         if ($userId < 1) {
             throw new InvalidStateException('Cannot upload an image without an authenticated user.');
         }
+    }
 
-        $checksum = hash('sha256', $imageData);
+    /**
+     * Stores one already validated and hashed image. A final checksum lookup
+     * keeps the duplicate rejection race-safe, and the checksum is reused for
+     * storage so the bytes are not hashed again.
+     */
+    private function storeImage(
+        string    $imageData,
+        ImageType $imageType,
+        int       $userId,
+        string    $checksum,
+    ): ImageEntity {
         if ($this->hasDuplicateChecksum($checksum)) {
             throw new DuplicateImageException('An image with this checksum has already been uploaded.');
         }
@@ -93,7 +202,7 @@ readonly class ImageUploadService
                     throw new InvalidStateException('The uploaded image was saved without an ID.');
                 }
                 $originalWriteAttempted = true;
-                $this->imageStorageService->storeOriginal($imageData, $imageType, $image);
+                $this->imageStorageService->storeOriginal($imageData, $imageType, $image, $checksum);
                 $this->tagService->attachTagToImage($entity->getId(), 'tagme');
                 $context = 'image_id=' . $entity->getId();
                 if ($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API) === true) {

@@ -24,9 +24,13 @@ readonly class CleanupRaceImageStorageService extends ImageStorageService
         parent::__construct($storagePath, $fileSystemAccessService);
     }
 
-    public function storeOriginal(string $content, ImageType $imageType, GdImage $image): StoredImage
-    {
-        $stored = parent::storeOriginal($content, $imageType, $image);
+    public function storeOriginal(
+        string $content,
+        ImageType $imageType,
+        GdImage $image,
+        ?string $checksum = null,
+    ): StoredImage {
+        $stored = parent::storeOriginal($content, $imageType, $image, $checksum);
         $this->hook->afterOriginalStored();
         return $stored;
     }

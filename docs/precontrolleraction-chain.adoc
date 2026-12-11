@@ -31,6 +31,11 @@ the handler uses session authentication (see <<_security_considerations>>).
 Anonymous requests receive `401`, and authenticated users below the required
 level receive `403`. Requirements vary by feature: some routes require
 `FELLOW` or `MOD`, and permitted users can manage roles through the UI.
+Handlers guarded by `#[Authenticated]` read the actor through
+`RequestIdentityService::requireUserData()`; because the pipeline rejects
+anonymous callers first, those handlers carry no handler-level anonymous
+branch. Public and optional-auth handlers keep using `getUserData()` and test
+for `null` themselves.
 
 The resolved actor is stored in `RequestIdentityService` for controllers and
 resource policies, together with the freshly loaded user row used for the role

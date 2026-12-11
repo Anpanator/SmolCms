@@ -15,7 +15,6 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
-use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\CorsService;
@@ -38,7 +37,7 @@ use SmolCms\TestUtils\LoginWithAccessLevel;
 
 readonly class TestImageUploadValidator extends ImageUploadValidator
 {
-    public function getStatus(Request|ImageUploadRequest $request): HttpStatus
+    public function getStatusForFiles(array $files): HttpStatus
     {
         return HttpStatus::OK;
     }

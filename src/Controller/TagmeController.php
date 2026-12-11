@@ -34,9 +34,8 @@ readonly class TagmeController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        $user = $this->requestIdentityService->getUserData();
-        if ($user === null
-            || !$this->imageAccessPolicy->canViewSampleForTagme($image, $user->accessLevel, $user->id)) {
+        $user = $this->requestIdentityService->requireUserData();
+        if (!$this->imageAccessPolicy->canViewSampleForTagme($image, $user->accessLevel, $user->id)) {
             return new Response(HttpStatus::NOT_FOUND);
         }
 

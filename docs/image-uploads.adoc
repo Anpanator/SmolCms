@@ -11,6 +11,15 @@ or `413` respectively. The Docker PHP/Nginx configuration allows up to 100 MB
 per file and request; manual hosts must set compatible PHP and web-server
 limits.
 
+Upload orchestration lives in `ImageUploadService`, not in the controller. The
+HTTP handler only maps the request's `UploadedFile` values and maps the returned
+`ImageUploadResult` failure to a status code; CLI, worker, and direct callers use
+`uploadBatch()` with the same input values. The service validates every file
+through `ImageUploadValidator`, reads each temporary file once, hashes the bytes
+once, detects the type once, checks duplicates (including within the batch), and
+enforces the actual-byte budget before storing anything. The checksum is passed
+to storage so the original bytes are not read, hashed, or decoded a second time.
+
 Upload validation probes the image before decoding to enforce the limits, then
 decodes it once to confirm it is readable and capture its dimensions; a second
 dimension check on the decoded pixels guards the same limits without probing the
@@ -21,7 +30,9 @@ is stored; the client-supplied name and extension do not affect the match.
 Original files are stored flat as `<sha-256>.<extension>`; generated variants
 remain content-addressed in sharded directories. A new image starts pending and
 is tagged `tagme`; each successful upload is recorded as an `IMAGE_UPLOADED`
-audit action. Per-user upload requests are rate-limited with `429` and
+audit action written by the service inside the same transaction as the row and
+tag association, so a direct service call produces the same audit entry as the
+HTTP path. Per-user upload requests are rate-limited with `429` and
 `Retry-After` responses; the limits live in `config.php`. Uploads can also
 authenticate with an API key for browser code (including cross-origin clients
 using the endpoint's CORS preflight) and server-to-server clients; see

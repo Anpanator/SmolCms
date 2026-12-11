@@ -56,10 +56,7 @@ readonly class UserManagementController
         if ($target === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        $actor = $this->requestIdentityService->getUserData();
-        if ($actor === null) {
-            return new Response(HttpStatus::UNAUTHORIZED);
-        }
+        $actor = $this->requestIdentityService->requireUserData();
         if (!$this->userManagementPolicy->canUpdate(
             $actor->id,
             $actor->accessLevel,

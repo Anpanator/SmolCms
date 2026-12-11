@@ -7,6 +7,7 @@ namespace SmolCms\Service\Validation;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\ImageUploadRequest;
 use SmolCms\Data\Request\Request;
+use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Service\Image\ImageDimensions;
 
 readonly class ImageUploadValidator
@@ -14,25 +15,39 @@ readonly class ImageUploadValidator
     private const MAX_FILES = 10;
 
     /**
-     * Validates the uploaded files and returns the response status for the outcome:
-     * OK when the upload can be processed, otherwise the most specific error status.
+     * Validates an HTTP upload request by mapping its files and delegating to
+     * getStatusForFiles(). Kept for callers that still hold the raw request.
+     */
+    public function getStatus(Request|ImageUploadRequest $request): HttpStatus
+    {
+        $files = $this->getUploadedFiles($request);
+
+        return $files === null ? HttpStatus::BAD_REQUEST : $this->getStatusForFiles($files);
+    }
+
+    /**
+     * Validates already-mapped upload files and returns the status for the outcome:
+     * OK when the batch can be processed, otherwise the most specific error status.
      * The PHP upload `error` code decides over generic structural failures, so an
      * oversized upload surfaces as PAYLOAD_TOO_LARGE instead of an anonymous BAD_REQUEST.
      * The total size of every file in one request is capped by
      * IMAGE_UPLOAD_MAX_TOTAL_BYTES; exceeding it is PAYLOAD_TOO_LARGE (413).
+     *
+     * This is the boundary the upload service uses, so functional tests stub the
+     * validator here instead of going through a controller.
+     *
+     * @param list<UploadedFile> $files
      */
-    public function getStatus(Request|ImageUploadRequest $request): HttpStatus
+    public function getStatusForFiles(array $files): HttpStatus
     {
-        $files = $this->getFiles($request);
         if ($files === [] || count($files) > self::MAX_FILES) {
             return HttpStatus::BAD_REQUEST;
         }
 
         $totalBytes = 0;
         foreach ($files as $file) {
-            $size = $file['size'] ?? null;
-            if (is_int($size) && $size > 0) {
-                $totalBytes += $size;
+            if ($file->size !== null && $file->size > 0) {
+                $totalBytes += $file->size;
             }
         }
         if ($totalBytes > $this->getMaxTotalBytes()) {
@@ -40,15 +55,7 @@ readonly class ImageUploadValidator
         }
 
         foreach ($files as $file) {
-            if (!isset($file['tmp_name'], $file['name'])
-                || !is_string($file['tmp_name'])
-                || !is_string($file['name'])
-            ) {
-                return HttpStatus::BAD_REQUEST;
-            }
-
-            $uploadError = is_int($file['error'] ?? null) ? $file['error'] : null;
-            $status = match ($uploadError) {
+            $status = match ($file->errorCode) {
                 UPLOAD_ERR_OK => HttpStatus::OK,
                 UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => HttpStatus::PAYLOAD_TOO_LARGE,
                 UPLOAD_ERR_NO_FILE, UPLOAD_ERR_PARTIAL => HttpStatus::BAD_REQUEST,
@@ -60,18 +67,38 @@ readonly class ImageUploadValidator
             }
 
             // Only accept files that were actually uploaded through the SAPI
-            if (!$this->isUploadedFile($file['tmp_name'])) {
+            if (!$this->isUploadedFile($file->tempPath)) {
                 return HttpStatus::BAD_REQUEST;
             }
             // Header-only probe of the SAPI-provided upload temp file. The
-            // controller later hashes and reads the same path through
+            // upload service later reads the same path through
             // FileSystemAccessService, which enforces the allowlist.
-            if (ImageDimensions::fromFile($file['tmp_name']) === null) {
+            if (ImageDimensions::fromFile($file->tempPath) === null) {
                 return HttpStatus::BAD_REQUEST;
             }
         }
 
         return HttpStatus::OK;
+    }
+
+    /**
+     * Maps the normalized request files to upload value objects. Returns null
+     * when an entry lacks the SAPI-provided name or temporary path.
+     *
+     * @return list<UploadedFile>|null
+     */
+    public function getUploadedFiles(Request|ImageUploadRequest $request): ?array
+    {
+        $files = [];
+        foreach ($this->getFiles($request) as $file) {
+            $uploadedFile = UploadedFile::fromArray($file);
+            if ($uploadedFile === null) {
+                return null;
+            }
+            $files[] = $uploadedFile;
+        }
+
+        return $files;
     }
 
     /**
