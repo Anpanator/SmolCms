@@ -519,6 +519,90 @@ class ImageReviewServiceTest extends FunctionalTestCase
         }
     }
 
+    public function testApproveRecordsExactlyOneAuditEntryForTheModerator(): void
+    {
+        $actor = $this->createUserFixture('image-approve-audit-' . bin2hex(random_bytes(4)), 'Approve Moderator');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+
+        self::assertTrue($this->imageReviewService->approve($image->getId(), $actor->getId()));
+        self::assertTrue($this->imageReviewService->approve($image->getId(), $actor->getId()));
+
+        $entries = $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_APPROVED);
+        self::assertCount(1, $entries);
+        self::assertSame('image_id=' . $image->getId(), $entries[0]['context']);
+    }
+
+    public function testApproveRollsBackTheStatusWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUserFixture('image-approve-rollback-' . bin2hex(random_bytes(4)), 'Approve Rollback');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $this->failAuditWrites();
+
+        try {
+            $this->imageReviewService->approve($image->getId(), $actor->getId());
+            self::fail('Approval must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the approval transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertSame(ImageStatus::PENDING_REVIEW, $this->imageEntityService->findOneById($image->getId())?->getStatus());
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_APPROVED));
+    }
+
+    public function testRejectRecordsExactlyOneAuditEntryForTheModerator(): void
+    {
+        $actor = $this->createUserFixture('image-reject-audit-' . bin2hex(random_bytes(4)), 'Reject Moderator');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+
+        self::assertTrue($this->imageReviewService->reject($image->getId(), $actor->getId()));
+        self::assertFalse($this->imageReviewService->reject($image->getId(), $actor->getId()));
+
+        $entries = $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_REJECTED);
+        self::assertCount(1, $entries);
+        self::assertSame('image_id=' . $image->getId(), $entries[0]['context']);
+    }
+
+    public function testRejectRollsBackTheRowWhenAuditWriteFails(): void
+    {
+        $actor = $this->createUserFixture('image-reject-rollback-' . bin2hex(random_bytes(4)), 'Reject Rollback');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $files = $this->writeImageFiles($image);
+        $this->failAuditWrites();
+
+        try {
+            $this->imageReviewService->reject($image->getId(), $actor->getId());
+            self::fail('Rejection must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the delete transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertNotNull($this->imageEntityService->findOneById($image->getId()));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_REJECTED));
+        foreach ($files as $file) {
+            self::assertFileExists($file, 'A failed rejection must not remove image files.');
+        }
+    }
+
     public function testDeleteAllQueuedRecordsOneAuditEntryPerDeletedImage(): void
     {
         $actor = $this->createUserFixture('image-delete-all-audit-' . bin2hex(random_bytes(4)), 'Delete All Moderator');

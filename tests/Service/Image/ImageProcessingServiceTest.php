@@ -9,9 +9,11 @@ use GdImage;
 use InvalidArgumentException;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -39,6 +41,8 @@ class ImageProcessingServiceTest extends FunctionalTestCase
     private UserService $userService;
     #[Autowire]
     private ImageStorageService $originalStorage;
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     public static function setUpBeforeClass(): void
     {
@@ -329,6 +333,16 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertStringContainsString('[WARNING]', $newLogEntries);
         self::assertStringContainsString('duplicate image records', $newLogEntries);
         self::assertStringContainsString('discarding image(s) ' . $second->getId(), $newLogEntries);
+
+        $auditEntries = array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser(null, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DUPLICATE_DELETED->value,
+        ));
+        self::assertCount(1, $auditEntries);
+        self::assertSame(
+            sprintf('image_id=%d;duplicate_of=%d', $second->getId(), $first->getId()),
+            $auditEntries[0]['context'],
+        );
     }
 
     public function testProcessBatch_pendingDuplicateOfProcessedImageIsDiscardedWithoutReprocessing(): void

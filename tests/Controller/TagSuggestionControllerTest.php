@@ -6,6 +6,7 @@ namespace SmolCms\Test\Controller;
 
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
@@ -13,6 +14,7 @@ use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\Tag\TagService;
@@ -40,6 +42,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     public function testCreateSuggestionsRequiresFellowNormalizesAndSkipsDuplicatesAndRealTags(): void
     {
@@ -247,6 +252,7 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             'Approve Mod',
             AccessLevel::MOD,
         );
+        $moderatorId = $this->sessionService->getUserData()->id;
         $response = $this->simulateSuggestionAction('/api/tag-suggestions/approve', (string)$suggestionId);
         self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
         self::assertNull($response->getContent());
@@ -259,6 +265,16 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/approve', 'x')->getStatus());
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateSuggestionAction('/api/tag-suggestions/approve', '999999')->getStatus());
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/approve', null)->getStatus());
+
+        $auditEntries = array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser($moderatorId, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_SUGGESTION_APPROVED->value,
+        ));
+        self::assertCount(1, $auditEntries);
+        self::assertSame(
+            sprintf('suggestion_id=%d;image_id=%d;tag=%s', $suggestionId, $image->getId(), $tagName),
+            $auditEntries[0]['context'],
+        );
     }
 
     public function testRejectRequiresModAndDeletesSuggestionWithoutCreatingApproval(): void
@@ -286,6 +302,7 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             'Reject Mod',
             AccessLevel::MOD,
         );
+        $moderatorId = $this->sessionService->getUserData()->id;
         $response = $this->simulateSuggestionAction('/api/tag-suggestions/reject', (string)$suggestionId);
         self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
         self::assertNull($response->getContent());
@@ -295,6 +312,16 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateSuggestionAction('/api/tag-suggestions/reject', '999999')->getStatus());
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/reject', 'bad')->getStatus());
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/reject', null)->getStatus());
+
+        $auditEntries = array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser($moderatorId, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_SUGGESTION_REJECTED->value,
+        ));
+        self::assertCount(1, $auditEntries);
+        self::assertSame(
+            sprintf('suggestion_id=%d;image_id=%d;tag=%s', $suggestionId, $image->getId(), $tagName),
+            $auditEntries[0]['context'],
+        );
     }
 
     private function simulateSuggestionPost(string $path, ?array $postParams): Response

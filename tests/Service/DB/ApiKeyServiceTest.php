@@ -6,7 +6,9 @@ namespace SmolCms\Test\Service\DB;
 
 use DateTime;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Service\DB\ApiKeyService;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -21,6 +23,9 @@ class ApiKeyServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     public function testGenerateStoresOnlyAHashAndKeyLookupReturnsFreshOwnerData(): void
     {
@@ -177,6 +182,39 @@ class ApiKeyServiceTest extends FunctionalTestCase
         self::assertSame($userId, $userData->id);
         self::assertSame('', $userData->displayName);
         self::assertSame(AccessLevel::NOVICE, $userData->accessLevel);
+    }
+
+    public function testGenerateAndDeleteRecordOneAuditEntryPerAction(): void
+    {
+        $user = $this->createUserFixture('api-key-audit-' . bin2hex(random_bytes(4)), 'API Key Audit User');
+        $userId = $user->getId();
+
+        $this->apiKeyService->generateForUser($userId);
+        $this->apiKeyService->generateForUser($userId);
+
+        $generated = $this->auditEntriesFor($userId, AuditActionType::API_KEY_GENERATED);
+        self::assertCount(2, $generated);
+        self::assertSame(
+            ['user_id=' . $userId . ';replaced=true', 'user_id=' . $userId],
+            array_column($generated, 'context'),
+        );
+        self::assertSame([], $this->auditEntriesFor($userId, AuditActionType::API_KEY_DELETED));
+
+        self::assertTrue($this->apiKeyService->deleteForUser($userId));
+        self::assertFalse($this->apiKeyService->deleteForUser($userId));
+
+        $deleted = $this->auditEntriesFor($userId, AuditActionType::API_KEY_DELETED);
+        self::assertCount(1, $deleted);
+        self::assertSame('user_id=' . $userId, $deleted[0]['context']);
+    }
+
+    /** @return list<array{id: int, actionType: int, context: string, time: string}> */
+    private function auditEntriesFor(int $userId, AuditActionType $actionType): array
+    {
+        return array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
+            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
+        ));
     }
 
     /** @return array{id: int, displayName: string, accessLevel: AccessLevel}|null */

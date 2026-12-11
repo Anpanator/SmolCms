@@ -179,6 +179,8 @@ class ImageReviewControllerTest extends FunctionalTestCase
     public function testApproveAction_PendingReviewImage_SetsStatusAccepted(): void
     {
         $this->loginUserWithAccessLevel('mod-user', 'Mod User', AccessLevel::MOD);
+        $actorId = $this->sessionService->getUserData()?->id;
+        $this->assertNotNull($actorId);
         $entity = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -192,6 +194,12 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $storedEntity = $this->imageEntityService->findOneById($entity->getId());
         $this->assertNotNull($storedEntity);
         $this->assertSame(ImageStatus::ACCEPTED, $storedEntity->getStatus());
+        $auditEntries = array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser($actorId, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_APPROVED->value,
+        ));
+        $this->assertCount(1, $auditEntries);
+        $this->assertSame('image_id=' . $entity->getId(), $auditEntries[0]['context']);
     }
 
     public function testApproveAction_AlreadyAcceptedImage_IsIdempotentNoOp(): void
@@ -252,6 +260,8 @@ class ImageReviewControllerTest extends FunctionalTestCase
     public function testRejectAction_PendingReviewImage_DeletesRowAndAllFiles(): void
     {
         $this->loginUserWithAccessLevel('mod-user', 'Mod User', AccessLevel::MOD);
+        $actorId = $this->sessionService->getUserData()?->id;
+        $this->assertNotNull($actorId);
         $checksum = ImageTestUtils::randomChecksum();
         $thumbFilename = ImageTestUtils::randomChecksum() . '.avif';
         $sampleFilename = ImageTestUtils::randomChecksum() . '.webp';
@@ -287,6 +297,12 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $this->assertFileDoesNotExist($thumbPath);
         $this->assertFileDoesNotExist($samplePath);
         $this->assertFileDoesNotExist($downloadPath);
+        $auditEntries = array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser($actorId, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_REJECTED->value,
+        ));
+        $this->assertCount(1, $auditEntries);
+        $this->assertSame('image_id=' . $entity->getId(), $auditEntries[0]['context']);
     }
 
     public function testRejectAction_ToleratesAlreadyMissingFiles(): void

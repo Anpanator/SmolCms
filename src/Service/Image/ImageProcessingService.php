@@ -9,12 +9,14 @@ use GdImage;
 use InvalidArgumentException;
 use RuntimeException;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -68,6 +70,7 @@ class ImageProcessingService
         private string $originalStoragePath,
         private LoggingService $loggingService,
         private FileSystemAccessService $fileSystemAccessService,
+        private AuditLogService $auditLogService,
     ) {
     }
 
@@ -575,15 +578,31 @@ class ImageProcessingService
         }
 
         $canonical = $activeEntities[0];
+        $canonicalId = (int)$canonical->getId();
         $discardedIds = [];
-        foreach (array_slice($activeEntities, 1) as $duplicate) {
-            $duplicateId = $duplicate->getId();
-            if ($duplicateId === null) {
-                continue;
+        $this->imageEntityService->runInTransaction(function () use (
+            $activeEntities,
+            $canonicalId,
+            &$discardedIds,
+        ): void {
+            $contexts = [];
+            foreach (array_slice($activeEntities, 1) as $duplicate) {
+                $duplicateId = $duplicate->getId();
+                if ($duplicateId === null) {
+                    continue;
+                }
+                $this->imageEntityService->deleteById($duplicateId);
+                $discardedIds[] = $duplicateId;
+                $contexts[] = sprintf('image_id=%d;duplicate_of=%d', $duplicateId, $canonicalId);
             }
-            $this->imageEntityService->deleteById($duplicateId);
-            $discardedIds[] = $duplicateId;
-        }
+            if ($contexts !== []) {
+                $this->auditLogService->recordMany(
+                    null,
+                    AuditActionType::IMAGE_DUPLICATE_DELETED,
+                    $contexts,
+                );
+            }
+        });
         if ($discardedIds === []) {
             return $entities;
         }

@@ -65,6 +65,45 @@ class AuditLogControllerTest extends FunctionalTestCase
         }
     }
 
+    public function testAuditLogShowsAnonymousEntriesAlongsideAuthenticatedOnes(): void
+    {
+        $token = bin2hex(random_bytes(5));
+        $user = $this->createUserFixture('audit-mixed-' . $token, 'Audit Mixed ' . $token, AccessLevel::FELLOW);
+        $this->auditLogService->record($user->getId(), AuditActionType::LOGIN_SUCCEEDED, 'login_name=' . $user->getLoginName());
+        $this->auditLogService->record(null, AuditActionType::LOGIN_FAILED, 'login_name=unknown-' . $token);
+        $this->auditLogService->record(null, AuditActionType::RATE_LIMITED, 'endpoint=login;client=192.0.2.44');
+        $this->loginUserWithAccessLevel(
+            'audit-anonymous-mod-' . $token,
+            'Audit Anonymous Mod',
+            AccessLevel::MOD,
+        );
+
+        $response = $this->simulateAuditRequest();
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        $anonymousEntries = array_values(array_filter(
+            $body['entries'],
+            static fn(array $entry): bool => $entry['anonymous'] === true,
+        ));
+        self::assertCount(2, $anonymousEntries);
+        self::assertSame(
+            [AuditActionType::RATE_LIMITED->value, AuditActionType::LOGIN_FAILED->value],
+            array_column($anonymousEntries, 'actionType'),
+        );
+        foreach ($anonymousEntries as $entry) {
+            self::assertNull($entry['user']);
+        }
+        $authenticatedEntries = array_values(array_filter(
+            $body['entries'],
+            static fn(array $entry): bool => $entry['anonymous'] === false
+                && is_array($entry['user'])
+                && $entry['user']['id'] === $user->getId(),
+        ));
+        self::assertCount(1, $authenticatedEntries);
+        self::assertSame(AuditActionType::LOGIN_SUCCEEDED->value, $authenticatedEntries[0]['actionType']);
+    }
+
     public function testAuditLogPaginatesNewestIdFirstAndRejectsInvalidParameters(): void
     {
         $token = bin2hex(random_bytes(5));

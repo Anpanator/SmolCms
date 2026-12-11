@@ -56,6 +56,90 @@ class AuditLogServiceTest extends FunctionalTestCase
         self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $entry['time']);
     }
 
+    public function testRecordTruncatesContextToTheColumnLimit(): void
+    {
+        $user = $this->createUserFixture('audit-truncate-' . bin2hex(random_bytes(4)), 'Audit Truncate User');
+        $context = str_repeat('x', 300);
+
+        $this->auditLogService->record($user->getId(), AuditActionType::TAG_ADDED, $context);
+
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser($user->getId(), 1);
+        self::assertCount(1, $entries);
+        self::assertSame(255, mb_strlen($entries[0]['context']));
+        self::assertSame(str_repeat('x', 255), $entries[0]['context']);
+    }
+
+    public function testAnonymousEntriesAreListedWithANullUserAndMarker(): void
+    {
+        $this->auditLogService->record(
+            null,
+            AuditActionType::LOGIN_FAILED,
+            'login_name=brute-force;client=203.0.113.7',
+        );
+        $this->auditLogService->record(
+            null,
+            AuditActionType::RATE_LIMITED,
+            'endpoint=login;client=203.0.113.7;retry_after=60',
+        );
+
+        $result = $this->auditLogQueryService->getEntries(1, '');
+
+        self::assertSame(2, $result['total']);
+        self::assertCount(2, $result['entries']);
+        self::assertSame(
+            [AuditActionType::RATE_LIMITED->value, AuditActionType::LOGIN_FAILED->value],
+            array_column($result['entries'], 'actionType'),
+        );
+        foreach ($result['entries'] as $entry) {
+            self::assertNull($entry['user']);
+            self::assertTrue($entry['anonymous']);
+        }
+        self::assertSame('endpoint=login;client=203.0.113.7;retry_after=60', $result['entries'][0]['context']);
+        self::assertSame('login_name=brute-force;client=203.0.113.7', $result['entries'][1]['context']);
+    }
+
+    public function testAuthenticatedEntriesRemainLinkedWhenAnonymousEntriesShareThePage(): void
+    {
+        $user = $this->createUserFixture('audit-mixed-' . bin2hex(random_bytes(4)), 'Mixed Audit User');
+        $this->auditLogService->record(null, AuditActionType::LOGIN_FAILED, 'login_name=unknown');
+        $this->auditLogService->record($user->getId(), AuditActionType::LOGIN_SUCCEEDED, 'login_name=' . $user->getLoginName());
+
+        $result = $this->auditLogQueryService->getEntries(1, $user->getLoginName());
+
+        self::assertSame(1, $result['total']);
+        self::assertCount(1, $result['entries']);
+        self::assertFalse($result['entries'][0]['anonymous']);
+        self::assertSame(
+            [
+                'id' => $user->getId(),
+                'loginName' => $user->getLoginName(),
+                'displayName' => $user->getDisplayName(),
+            ],
+            $result['entries'][0]['user'],
+        );
+    }
+
+    public function testAnonymousEntriesParticipateInPaginationAndCounts(): void
+    {
+        for ($index = 0; $index < 31; $index++) {
+            $this->auditLogService->record(null, AuditActionType::LOGIN_FAILED, 'anonymous-page-' . $index);
+        }
+
+        $firstPage = $this->auditLogQueryService->getEntries(1, '');
+        $secondPage = $this->auditLogQueryService->getEntries(2, '');
+
+        self::assertSame(31, $firstPage['total']);
+        self::assertSame(31, $secondPage['total']);
+        self::assertCount(30, $firstPage['entries']);
+        self::assertCount(1, $secondPage['entries']);
+        self::assertSame('anonymous-page-30', $firstPage['entries'][0]['context']);
+        self::assertSame('anonymous-page-0', $secondPage['entries'][0]['context']);
+        foreach ([...$firstPage['entries'], ...$secondPage['entries']] as $entry) {
+            self::assertTrue($entry['anonymous']);
+            self::assertNull($entry['user']);
+        }
+    }
+
     public function testGetRecentEntriesForUserReturnsNewestEntriesFirstAndHonorsLimit(): void
     {
         $user = $this->createUserFixture('audit-recent-' . bin2hex(random_bytes(4)), 'Audit Recent User');

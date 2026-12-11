@@ -6,11 +6,13 @@ namespace SmolCms\Service\Tag;
 
 use DateTime;
 use PDO;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\TagApprovalEntity;
 use SmolCms\Data\Persistence\TagSuggestionEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\EntityService;
 use SmolCms\Service\DB\ImageEntityService;
@@ -31,6 +33,7 @@ readonly class TagSuggestionService extends EntityService
         private TagService $tagService,
         private TagApprovalService $tagApprovalService,
         private UserService $userService,
+        private AuditLogService $auditLogService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -130,9 +133,9 @@ readonly class TagSuggestionService extends EntityService
     }
 
     /** Approves a suggestion atomically; false means the suggestion id is unknown. */
-    public function approve(int $suggestionId): bool
+    public function approve(int $suggestionId, ?int $actorId = null): bool
     {
-        return $this->withinTransaction(function () use ($suggestionId): bool {
+        return $this->withinTransaction(function () use ($suggestionId, $actorId): bool {
             $suggestion = $this->findSuggestionById($suggestionId);
             if ($suggestion === null) {
                 return false;
@@ -146,21 +149,42 @@ readonly class TagSuggestionService extends EntityService
                 userId: $suggestion->getUserId(),
                 created: new DateTime(),
             ));
+            $this->auditLogService->record(
+                $actorId,
+                AuditActionType::TAG_SUGGESTION_APPROVED,
+                $this->auditContext($suggestion),
+            );
             $this->deleteSuggestion($suggestionId);
             return true;
         });
     }
 
     /** Rejects a suggestion; false means the suggestion id is unknown. */
-    public function reject(int $suggestionId): bool
+    public function reject(int $suggestionId, ?int $actorId = null): bool
     {
-        return $this->withinTransaction(function () use ($suggestionId): bool {
-            if ($this->findSuggestionById($suggestionId) === null) {
+        return $this->withinTransaction(function () use ($suggestionId, $actorId): bool {
+            $suggestion = $this->findSuggestionById($suggestionId);
+            if ($suggestion === null) {
                 return false;
             }
+            $this->auditLogService->record(
+                $actorId,
+                AuditActionType::TAG_SUGGESTION_REJECTED,
+                $this->auditContext($suggestion),
+            );
             $this->deleteSuggestion($suggestionId);
             return true;
         });
+    }
+
+    private function auditContext(TagSuggestionEntity $suggestion): string
+    {
+        return sprintf(
+            'suggestion_id=%d;image_id=%d;tag=%s',
+            (int)$suggestion->getId(),
+            $suggestion->getImageId(),
+            $suggestion->getTagName(),
+        );
     }
 
     private function findSuggestion(int $imageId, string $tagName): ?TagSuggestionEntity

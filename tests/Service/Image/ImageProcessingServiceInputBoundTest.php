@@ -11,6 +11,7 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -46,6 +47,9 @@ class ImageProcessingServiceInputBoundTest extends SimpleTestCase
     #[Mock(FileSystemAccessService::class)]
     private FileSystemAccessService|MockObject $fileSystemAccessService;
 
+    #[StubAttribute(AuditLogService::class)]
+    private AuditLogService|Stub $auditLogService;
+
     private ImageProcessingService $testee;
 
     protected function setUp(): void
@@ -60,6 +64,7 @@ class ImageProcessingServiceInputBoundTest extends SimpleTestCase
             self::STORAGE_PATH,
             $this->loggingService,
             $this->fileSystemAccessService,
+            $this->auditLogService,
         );
     }
 

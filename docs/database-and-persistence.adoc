@@ -24,12 +24,16 @@ writes it again after cleanup; file deletion itself remains best-effort.
 Cleanup skips with a warning when an outer transaction is still open, because
 unlinking before that transaction commits would make a rollback restore rows
 without their files. The audit log records tag additions, removals, and
-deletions, image uploads, deletions, delete-queue entries, and restores from the
-delete queue, plus login successes and failures, logouts, blocked rate-limited
-requests, and administrative user-state changes. Domain services write these
-entries in the same database transaction as the audited row change, using the
-actor id supplied by the caller, so a rolled-back row change never leaves an
-audit entry behind. Filesystem effects are not part of the SQLite transaction:
+deletions; image uploads, deletions, delete-queue entries, restores, moderation
+decisions, and worker duplicate cleanup; tag-suggestion approvals and rejections;
+login successes and failures, logouts, and blocked rate-limited requests; user
+state, access-level, login-name, and display-name changes; API-key generation and
+deletion; and successful registration. Domain services write these entries in the
+same database transaction as the audited row change, using the actor id supplied
+by the caller, so a rolled-back row change never leaves an audit entry behind.
+Actions without an authenticated actor store a null user; the admin audit listing
+includes them and the frontend labels them "Anonymous". Filesystem effects are
+not part of the SQLite transaction:
 failed-upload cleanup rechecks references and unlinks inside an immediate
 transaction. The worker encodes variants outside the lock, re-reads rows while
 moving the variants into place and recording their filenames in one immediate

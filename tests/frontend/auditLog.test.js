@@ -1,7 +1,11 @@
-import {assertEqual, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertTrue, settle} from './assert.js';
 import {assertNoMarkup, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
-import {createAuditLogView} from '../../public/js/views/auditLog.js';
+import {
+    AUDIT_ACTION_LABELS,
+    auditActionLabel,
+    createAuditLogView,
+} from '../../public/js/views/auditLog.js';
 
 const ENTRIES = [
     {
@@ -135,7 +139,7 @@ export async function testAuditLogTableShowsUsersAndMapsActionNames() {
         );
         assertEqual(
             view.querySelector('.audit-log-table-row[data-audit-log-id="78"] .audit-log-action-cell').textContent,
-            'Unknown',
+            'Unrecognized action type 99',
         );
         const uploaded = view.querySelector('.audit-log-table-row[data-audit-log-id="77"]');
         assertEqual(uploaded.querySelector('.audit-log-action-cell').textContent, 'Image uploaded');
@@ -145,6 +149,68 @@ export async function testAuditLogTableShowsUsersAndMapsActionNames() {
             'Tag deleted',
         );
         assertEqual(auditLogCalls(fetchMock).length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAuditLogLabelsEveryActionTypeAndShowsAnonymousUsers() {
+    const expectedTypes = Array.from({length: 23}, (_, index) => index + 1);
+    assertDeepEqual(
+        [...AUDIT_ACTION_LABELS.keys()].sort((left, right) => left - right),
+        expectedTypes,
+        'the frontend label map should describe every backend action type',
+    );
+    for (const type of expectedTypes) {
+        const label = auditActionLabel(type);
+        assertTrue(label !== '', `action type ${type} needs a label`);
+        assertTrue(!label.startsWith('Unrecognized'), `action type ${type} must not use the fallback label`);
+    }
+    assertEqual(auditActionLabel(99), 'Unrecognized action type 99');
+    assertEqual(auditActionLabel(undefined), 'Unrecognized action type unknown');
+
+    const entries = [
+        {
+            id: 91,
+            user: null,
+            anonymous: true,
+            actionType: 10,
+            context: 'login_name=unknown;client=203.0.113.9',
+            time: '2026-10-20 13:00:00',
+        },
+        {
+            id: 90,
+            user: null,
+            actionType: 12,
+            context: 'endpoint=login;client=203.0.113.9;retry_after=60',
+            time: '2026-10-20 12:59:00',
+        },
+        {
+            id: 89,
+            user: {id: 3, loginName: 'alice', displayName: 'Alice Smith'},
+            anonymous: false,
+            actionType: 23,
+            context: 'image_id=42;duplicate_of=41',
+            time: '2026-10-20 12:58:00',
+        },
+    ];
+    const {view, restore} = await createLoadedView((url) => (
+        url.startsWith('/api/audit-log')
+            ? {status: 200, body: {entries, page: 1, perPage: 30, total: 3}}
+            : undefined
+    ));
+    try {
+        const firstAnonymous = view.querySelector('.audit-log-table-row[data-audit-log-id="91"]');
+        assertEqual(firstAnonymous.querySelector('.audit-log-user-cell').textContent, 'Anonymous');
+        assertEqual(firstAnonymous.querySelector('.audit-log-user-cell a'), null);
+        assertEqual(firstAnonymous.querySelector('.audit-log-action-cell').textContent, 'Login failed');
+        const secondAnonymous = view.querySelector('.audit-log-table-row[data-audit-log-id="90"]');
+        assertEqual(secondAnonymous.querySelector('.audit-log-user-cell').textContent, 'Anonymous');
+        assertEqual(secondAnonymous.querySelector('.audit-log-action-cell').textContent, 'Rate limited');
+        const authenticated = view.querySelector('.audit-log-table-row[data-audit-log-id="89"]');
+        assertEqual(authenticated.querySelector('.audit-log-user-cell').textContent, '#3 — alice (Alice Smith)');
+        assertEqual(authenticated.querySelector('.audit-log-action-cell').textContent, 'Duplicate image deleted');
+        assertEqual(authenticated.querySelector('.audit-log-user-cell a').getAttribute('href'), '/user?id=3');
     } finally {
         restore();
     }

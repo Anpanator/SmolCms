@@ -101,11 +101,17 @@ these limitations before deploying it:
 * The filesystem allowlist is defense in depth; it does not replace OS
   permissions or prevent check-then-use races and native filesystem bypasses.
 * Duplicate registration returns `409`, which can reveal whether a login name
-  exists. The audit log records tag additions, removals, and deletions, image
-  uploads and deletions, login successes and failures, logouts, blocked
-  rate-limited requests, and administrative user-state changes. The domain
+  exists. The audit log records tag additions, removals, and deletions; image
+  uploads, deletions, delete-queue entries, restores, moderation approvals and
+  rejections, and worker duplicate cleanup; tag-suggestion approvals and
+  rejections; login successes and failures, logouts, and blocked rate-limited
+  requests; user state, access-level, login-name, and display-name changes;
+  API-key generation and deletion; and successful registration. The domain
   service that performs the row change writes the entry in the same database
   transaction, so a failed or rolled-back row change leaves no audit row.
+  Actions without an authenticated actor (failed logins, rate limits,
+  registration, and worker maintenance) store a null user and are shown as
+  "Anonymous" in the admin audit view.
   Filesystem cleanup is not transactional: failed-upload cleanup rechecks
   references and unlinks inside an immediate write transaction, and permanent
   image deletion removes files only after the row deletion and audit entry

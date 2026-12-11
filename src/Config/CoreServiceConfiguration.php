@@ -331,6 +331,7 @@ class CoreServiceConfiguration
                     IMAGE_STORAGE_DIR,
                     LoggingService::class,
                     FileSystemAccessService::class,
+                    AuditLogService::class,
                 ]
             ),
             new Service(
@@ -390,6 +391,7 @@ class CoreServiceConfiguration
                     TagService::class,
                     TagApprovalService::class,
                     UserService::class,
+                    AuditLogService::class,
                 ]
             ),
         ];

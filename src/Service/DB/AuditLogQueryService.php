@@ -63,7 +63,7 @@ readonly class AuditLogQueryService extends EntityService
     }
 
     /**
-     * @return array{entries: list<array{id: int, user: array{id: int, loginName: string, displayName: string}, actionType: int, context: string, time: string}>, page: int, perPage: int, total: int}
+     * @return array{entries: list<array{id: int, user: array{id: int, loginName: string, displayName: string}|null, anonymous: bool, actionType: int, context: string, time: string}>, page: int, perPage: int, total: int}
      */
     public function getEntries(int $page, string $q): array
     {
@@ -97,16 +97,14 @@ readonly class AuditLogQueryService extends EntityService
         foreach ($auditLogs as $auditLog) {
             $userId = $auditLog->getUserId();
             $user = $userId === null ? null : ($users[$userId] ?? null);
-            if ($user === null) {
-                continue;
-            }
             $entries[] = [
                 'id' => (int)$auditLog->getId(),
-                'user' => [
+                'user' => $user === null ? null : [
                     'id' => (int)$user->getId(),
                     'loginName' => $user->getLoginName(),
                     'displayName' => $user->getDisplayName(),
                 ],
+                'anonymous' => $user === null,
                 'actionType' => $auditLog->getActionType()->value,
                 'context' => $auditLog->getContext(),
                 'time' => $auditLog->getCreated()->format(DateTimeFormat::SQL),
@@ -124,8 +122,6 @@ readonly class AuditLogQueryService extends EntityService
     private static function applySearchFilter(QueryCriteria $criteria, string $q): void
     {
         if ($q === '') {
-            // Mirrors the previous INNER JOIN with user.
-            $criteria->andWhereRaw('user_id IN (SELECT id FROM user)');
             return;
         }
 

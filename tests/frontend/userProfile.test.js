@@ -92,6 +92,12 @@ export async function testUserProfileRendersDetailsRecentUploadsAndModerationAct
                 context: 'Added tag "landscape" to image #18',
                 time: '2026-10-20 14:30:00',
             },
+            {
+                id: 6,
+                actionType: 17,
+                context: 'target_user_id=7;access_level=100->500',
+                time: '2026-10-20 14:31:00',
+            },
         ],
     };
     const {view, restore} = createView({response: {status: 200, body}});
@@ -109,9 +115,10 @@ export async function testUserProfileRendersDetailsRecentUploadsAndModerationAct
 
         const actions = view.querySelector('.user-profile-mod-actions');
         assertEqual(actions?.querySelector('h2')?.textContent, 'Moderation actions');
-        assertEqual(actions?.querySelectorAll('.user-profile-mod-action').length, 1);
+        assertEqual(actions?.querySelectorAll('.user-profile-mod-action').length, 2);
         assertTrue(actions?.textContent.includes('Tag added'));
         assertTrue(actions?.textContent.includes('Added tag "landscape" to image #18'));
+        assertTrue(actions?.textContent.includes('Access level changed'));
         assertEqual(actions?.querySelector('time')?.getAttribute('datetime'), '2026-10-20 14:30:00');
     } finally {
         restore();

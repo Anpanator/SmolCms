@@ -249,6 +249,141 @@ class UserServiceTest extends FunctionalTestCase
         self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::USER_STATE_CHANGED));
     }
 
+    public function testUpdateUserRecordsAccessLevelLoginAndDisplayNameChanges(): void
+    {
+        $actor = $this->createUserFixture(
+            'user-profile-audit-actor-' . bin2hex(random_bytes(4)),
+            'Profile Audit Actor',
+            AccessLevel::ADMIN,
+        );
+        $target = $this->createUserFixture(
+            'user-profile-audit-target-' . bin2hex(random_bytes(4)),
+            'Old Display',
+        );
+        $newLoginName = 'user-profile-renamed-' . bin2hex(random_bytes(4));
+
+        $updated = $this->userService->updateUser(
+            $target->getId(),
+            'New Display',
+            AccessLevel::FELLOW,
+            $actor->getId(),
+            $newLoginName,
+            'active',
+        );
+
+        self::assertNotNull($updated);
+        $accessEntries = $this->auditEntriesFor($actor->getId(), AuditActionType::USER_ACCESS_LEVEL_CHANGED);
+        self::assertCount(1, $accessEntries);
+        self::assertSame(
+            sprintf('target_user_id=%d;access_level=%d->%d', $target->getId(), AccessLevel::NOVICE->value, AccessLevel::FELLOW->value),
+            $accessEntries[0]['context'],
+        );
+        $loginEntries = $this->auditEntriesFor($actor->getId(), AuditActionType::USER_LOGIN_NAME_CHANGED);
+        self::assertCount(1, $loginEntries);
+        self::assertSame(
+            sprintf('target_user_id=%d;login_name=%s->%s', $target->getId(), $target->getLoginName(), $newLoginName),
+            $loginEntries[0]['context'],
+        );
+        $displayEntries = $this->auditEntriesFor($actor->getId(), AuditActionType::USER_DISPLAY_NAME_CHANGED);
+        self::assertCount(1, $displayEntries);
+        self::assertSame(
+            sprintf('target_user_id=%d;display_name=Old Display->New Display', $target->getId()),
+            $displayEntries[0]['context'],
+        );
+    }
+
+    public function testUpdateUserDoesNotRecordProfileAuditEntriesWhenFieldsAreUnchanged(): void
+    {
+        $actor = $this->createUserFixture(
+            'user-profile-noop-actor-' . bin2hex(random_bytes(4)),
+            'Profile Noop Actor',
+            AccessLevel::MOD,
+        );
+        $target = $this->createUserFixture(
+            'user-profile-noop-target-' . bin2hex(random_bytes(4)),
+            'Unchanged Display',
+        );
+
+        $this->userService->updateUser(
+            $target->getId(),
+            $target->getDisplayName(),
+            AccessLevel::NOVICE,
+            $actor->getId(),
+            $target->getLoginName(),
+            'active',
+        );
+
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::USER_ACCESS_LEVEL_CHANGED));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::USER_LOGIN_NAME_CHANGED));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::USER_DISPLAY_NAME_CHANGED));
+    }
+
+    public function testUpdateDisplayNameRecordsTheActorAndOldValue(): void
+    {
+        $user = $this->createUserFixture('user-display-audit-' . bin2hex(random_bytes(4)), 'Display Before');
+
+        self::assertTrue($this->userService->updateDisplayName(
+            $user->getId(),
+            'Display After',
+            $user->getId(),
+            'Display Before',
+        ));
+        self::assertTrue($this->userService->updateDisplayName(
+            $user->getId(),
+            'Display After',
+            $user->getId(),
+            'Display After',
+        ));
+
+        $entries = $this->auditEntriesFor($user->getId(), AuditActionType::USER_DISPLAY_NAME_CHANGED);
+        self::assertCount(1, $entries);
+        self::assertSame(
+            sprintf('target_user_id=%d;display_name=Display Before->Display After', $user->getId()),
+            $entries[0]['context'],
+        );
+    }
+
+    public function testUpdateDisplayNameRollsBackWhenAuditWriteFails(): void
+    {
+        $user = $this->createUserFixture('user-display-rollback-' . bin2hex(random_bytes(4)), 'Rollback Before');
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
+
+        try {
+            $this->userService->updateDisplayName($user->getId(), 'Rollback After', $user->getId(), 'Rollback Before');
+            self::fail('Updating the display name must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the update transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertSame('Rollback Before', $this->userService->findOneById($user->getId())?->getDisplayName());
+        self::assertSame([], $this->auditEntriesFor($user->getId(), AuditActionType::USER_DISPLAY_NAME_CHANGED));
+    }
+
+    public function testRegisterCreatesTheUserAndRecordsAnAnonymousAuditEntry(): void
+    {
+        $loginName = 'registered-audit-' . bin2hex(random_bytes(4));
+        $user = self::newUserEntity(null, $loginName, 'Registered Audit User');
+
+        $this->userService->register($user);
+
+        self::assertNotNull($user->getId());
+        self::assertNotNull($this->userService->findOneByLoginName($loginName));
+        $entries = array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser(null, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_REGISTERED->value,
+        ));
+        self::assertCount(1, $entries);
+        self::assertSame(
+            sprintf('target_user_id=%d;login_name=%s', $user->getId(), $loginName),
+            $entries[0]['context'],
+        );
+    }
+
     public function testRecordSuccessfulLoginUpdatesLastLoginDate(): void
     {
         $user = new UserEntity(
@@ -351,8 +486,8 @@ class UserServiceTest extends FunctionalTestCase
         $concurrent->setPassword('concurrent-password-hash');
         $this->userService->update($concurrent);
 
-        self::assertTrue($this->userService->updateDisplayName($userId, 'Updated Name'));
-        self::assertFalse($this->userService->updateDisplayName(PHP_INT_MAX, 'Missing User'));
+        self::assertTrue($this->userService->updateDisplayName($userId, 'Updated Name', $userId, 'Original Name'));
+        self::assertFalse($this->userService->updateDisplayName(PHP_INT_MAX, 'Missing User', $userId));
 
         $updated = $this->userService->findOneById($userId);
         self::assertNotNull($updated);

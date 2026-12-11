@@ -8,6 +8,7 @@ use DateTime;
 use PDO;
 use SensitiveParameter;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\ApiKeyEntity;
@@ -21,6 +22,7 @@ readonly class ApiKeyService extends EntityService
         QueryBuilder $queryBuilder,
         EntityAttributeProcessor $entityAttributeProcessor,
         private UserService $userService,
+        private AuditLogService $auditLogService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -32,7 +34,7 @@ readonly class ApiKeyService extends EntityService
         $apiKey = bin2hex(random_bytes(32));
 
         $this->withinTransaction(function () use ($userId, $apiKey, $expiresAt): void {
-            $this->deleteForUser($userId);
+            $replaced = $this->deleteForUserWithoutAudit($userId);
             $this->saveAsNew(new ApiKeyEntity(
                 id: null,
                 userId: $userId,
@@ -41,6 +43,11 @@ readonly class ApiKeyService extends EntityService
                 lastUsedAt: null,
                 expiresAt: $expiresAt,
             ));
+            $context = 'user_id=' . $userId;
+            if ($replaced) {
+                $context .= ';replaced=true';
+            }
+            $this->auditLogService->record($userId, AuditActionType::API_KEY_GENERATED, $context);
         });
 
         return $apiKey;
@@ -64,14 +71,27 @@ readonly class ApiKeyService extends EntityService
     public function deleteForUser(int $userId): bool
     {
         return $this->withinTransaction(function () use ($userId): bool {
-            $criteria = new QueryCriteria();
-            $criteria->delete(ApiKeyEntity::class)
-                ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
-                ->withParameters(['user_id' => $userId]);
-            $statement = $this->prepare($criteria);
-            $statement->execute();
-            return $statement->rowCount() > 0;
+            if (!$this->deleteForUserWithoutAudit($userId)) {
+                return false;
+            }
+            $this->auditLogService->record(
+                $userId,
+                AuditActionType::API_KEY_DELETED,
+                'user_id=' . $userId,
+            );
+            return true;
         });
+    }
+
+    private function deleteForUserWithoutAudit(int $userId): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->delete(ApiKeyEntity::class)
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+            ->withParameters(['user_id' => $userId]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+        return $statement->rowCount() > 0;
     }
 
     public function findUserDataByApiKey(#[SensitiveParameter] string $apiKey): ?SessionUserData

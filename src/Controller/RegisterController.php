@@ -61,7 +61,7 @@ readonly class RegisterController
             accessLevel: AccessLevel::NOVICE,
         );
 
-        $this->userService->saveOrUpdate($user);
+        $this->userService->register($user);
 
         return new JsonResponse(['created' => true], HttpStatus::CREATED);
     }

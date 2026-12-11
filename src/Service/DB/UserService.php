@@ -126,6 +126,9 @@ readonly class UserService extends EntityService
             }
 
             $previousState = $user->getState();
+            $previousLoginName = $user->getLoginName();
+            $previousDisplayName = $user->getDisplayName();
+            $previousAccessLevel = $user->getAccessLevel();
             if ($loginName !== null) {
                 $user->setLoginName($loginName);
             }
@@ -135,6 +138,32 @@ readonly class UserService extends EntityService
                 $user->setState($state);
             }
             $this->update($user);
+            if ($loginName !== null && $loginName !== $previousLoginName) {
+                $this->auditLogService->record(
+                    $actorId,
+                    AuditActionType::USER_LOGIN_NAME_CHANGED,
+                    sprintf('target_user_id=%d;login_name=%s->%s', $id, $previousLoginName, $loginName),
+                );
+            }
+            if ($displayName !== $previousDisplayName) {
+                $this->auditLogService->record(
+                    $actorId,
+                    AuditActionType::USER_DISPLAY_NAME_CHANGED,
+                    sprintf('target_user_id=%d;display_name=%s->%s', $id, $previousDisplayName, $displayName),
+                );
+            }
+            if ($accessLevel !== $previousAccessLevel) {
+                $this->auditLogService->record(
+                    $actorId,
+                    AuditActionType::USER_ACCESS_LEVEL_CHANGED,
+                    sprintf(
+                        'target_user_id=%d;access_level=%d->%d',
+                        $id,
+                        $previousAccessLevel->value,
+                        $accessLevel->value,
+                    ),
+                );
+            }
             if ($state !== null && $state !== $previousState) {
                 $this->auditLogService->record(
                     $actorId,
@@ -149,19 +178,61 @@ readonly class UserService extends EntityService
     /**
      * Changes only the display name. A full entity update would write every
      * column and can revert a concurrent role, state, or password change that
-     * happened after authorization loaded the request user.
+     * happened after authorization loaded the request user. The caller passes
+     * the display name it loaded so the audit context can show the old value
+     * without an extra read inside this update.
      */
-    public function updateDisplayName(int $id, string $displayName): bool
+    public function updateDisplayName(
+        int $id,
+        string $displayName,
+        int $actorId,
+        ?string $previousDisplayName = null,
+    ): bool
     {
-        $statement = $this->pdo->prepare(
-            'UPDATE user SET display_name = :display_name WHERE id = :id'
-        );
-        $statement->execute([
-            'display_name' => $displayName,
-            'id' => $id,
-        ]);
+        return $this->withinTransaction(function () use (
+            $id,
+            $displayName,
+            $actorId,
+            $previousDisplayName,
+        ): bool {
+            $statement = $this->pdo->prepare(
+                'UPDATE user SET display_name = :display_name WHERE id = :id'
+            );
+            $statement->execute([
+                'display_name' => $displayName,
+                'id' => $id,
+            ]);
+            $updated = $statement->rowCount() > 0;
+            if ($updated && $previousDisplayName !== $displayName) {
+                $context = sprintf('target_user_id=%d;display_name=', $id);
+                if ($previousDisplayName !== null) {
+                    $context .= $previousDisplayName . '->';
+                }
+                $this->auditLogService->record(
+                    $actorId,
+                    AuditActionType::USER_DISPLAY_NAME_CHANGED,
+                    $context . $displayName,
+                );
+            }
+            return $updated;
+        });
+    }
 
-        return $statement->rowCount() > 0;
+    /** Creates a self-registered user and records the public registration. */
+    public function register(UserEntity $user): void
+    {
+        $this->withinTransaction(function () use ($user): void {
+            $this->saveAsNew($user);
+            $this->auditLogService->record(
+                null,
+                AuditActionType::USER_REGISTERED,
+                sprintf(
+                    'target_user_id=%d;login_name=%s',
+                    (int)$user->getId(),
+                    $user->getLoginName(),
+                ),
+            );
+        });
     }
 
     public function recordSuccessfulLogin(int $id, ?string $clientAddress = null): ?UserEntity

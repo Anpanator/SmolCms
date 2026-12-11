@@ -13,7 +13,10 @@ import {userProfileHref} from '../routes.js';
 
 const AUDIT_LOG_URL = '/api/audit-log';
 const PER_PAGE = 30;
-const ACTION_NAMES = new Map([
+
+// Keep in sync with src/Data/Constant/AuditActionType.php. The PHP contract
+// test fails when a new action type is not added here.
+export const AUDIT_ACTION_LABELS = new Map([
     [1, 'Tag added'],
     [2, 'Tag removed'],
     [3, 'Tag deleted'],
@@ -21,7 +24,27 @@ const ACTION_NAMES = new Map([
     [5, 'Image uploaded'],
     [6, 'Image restored'],
     [7, 'Image queued for deletion'],
+    [8, 'User state changed'],
+    [9, 'Login succeeded'],
+    [10, 'Login failed'],
+    [11, 'Logout'],
+    [12, 'Rate limited'],
+    [13, 'Image approved'],
+    [14, 'Image rejected'],
+    [15, 'Tag suggestion approved'],
+    [16, 'Tag suggestion rejected'],
+    [17, 'Access level changed'],
+    [18, 'Login name changed'],
+    [19, 'Display name changed'],
+    [20, 'API key generated'],
+    [21, 'API key deleted'],
+    [22, 'User registered'],
+    [23, 'Duplicate image deleted'],
 ]);
+
+export function auditActionLabel(actionType) {
+    return AUDIT_ACTION_LABELS.get(actionType) ?? `Unrecognized action type ${actionType ?? 'unknown'}`;
+}
 
 /**
  * @param {{session: *, navigate?: (path: string) => void, query?: URLSearchParams|string}} [context]
@@ -138,9 +161,10 @@ export function createAuditLogView({
 }
 
 function createAuditLogRow(entry) {
-    const user = entry?.user ?? {};
-    const displayName = user.displayName ?? '';
-    const profileHref = userProfileHref(user.id);
+    const user = entry?.user ?? null;
+    const anonymous = entry?.anonymous === true || user === null;
+    const displayName = user?.displayName ?? '';
+    const profileHref = anonymous ? null : userProfileHref(user.id);
     return el('tr', {
         className: 'internal-admin-table-row audit-log-table-row',
         attributes: {'data-audit-log-id': entry?.id ?? ''},
@@ -148,21 +172,23 @@ function createAuditLogRow(entry) {
             el('td', {className: 'audit-log-id-cell', children: entry?.id ?? ''}),
             el('td', {
                 className: 'audit-log-user-cell',
-                children: [
-                    `#${user.id ?? ''} — ${user.loginName ?? ''} (`,
-                    profileHref === null
-                        ? displayName
-                        : el('a', {
-                            className: 'user-profile-link',
-                            attributes: {href: profileHref},
-                            children: displayName,
-                        }),
-                    ')',
-                ],
+                children: anonymous
+                    ? el('span', {className: 'audit-log-anonymous', children: 'Anonymous'})
+                    : [
+                        `#${user.id ?? ''} — ${user.loginName ?? ''} (`,
+                        profileHref === null
+                            ? displayName
+                            : el('a', {
+                                className: 'user-profile-link',
+                                attributes: {href: profileHref},
+                                children: displayName,
+                            }),
+                        ')',
+                    ],
             }),
             el('td', {
                 className: 'audit-log-action-cell',
-                children: ACTION_NAMES.get(entry?.actionType) ?? 'Unknown',
+                children: auditActionLabel(entry?.actionType),
             }),
             el('td', {className: 'audit-log-context-cell', children: entry?.context ?? ''}),
             el('td', {className: 'audit-log-time-cell', children: entry?.time ?? ''}),

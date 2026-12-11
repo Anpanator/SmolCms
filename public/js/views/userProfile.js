@@ -7,17 +7,11 @@ import {accessLevelName} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
 import {RoutePath} from '../routes.js';
+import {auditActionLabel} from './auditLog.js';
 import {createRecentUploadsSection, renderRecentUploads} from './profile.js';
 
 const NOT_FOUND_MESSAGE = 'User not found.';
 const PERMISSION_MESSAGE = 'You do not have permission to view this profile.';
-const MOD_ACTION_NAMES = new Map([
-    [1, 'Tag added'],
-    [2, 'Tag removed'],
-    [4, 'Image deleted'],
-    [6, 'Image restored'],
-    [7, 'Image queued for deletion'],
-]);
 
 /**
  * @param {{session?: *, navigate?: Function, query?: URLSearchParams|string}} [context]
@@ -146,7 +140,7 @@ function createModActionsSection(modActions) {
 
 function createModAction(action) {
     const time = typeof action?.time === 'string' ? action.time : '';
-    const actionName = MOD_ACTION_NAMES.get(action?.actionType) ?? `Action #${action?.actionType ?? 'unknown'}`;
+    const actionName = auditActionLabel(action?.actionType);
     const heading = [actionName];
     if (time !== '') {
         heading.push(' · ', el('time', {attributes: {datetime: time}, children: time}));

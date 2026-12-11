@@ -37,7 +37,12 @@ readonly class UserProfileController
             return new Response(HttpStatus::UNAUTHORIZED);
         }
         $userId = $user->getId() ?? $userData->id;
-        if (!$this->userService->updateDisplayName($userId, (string)$request->displayName)) {
+        if (!$this->userService->updateDisplayName(
+            $userId,
+            (string)$request->displayName,
+            $userId,
+            $user->getDisplayName(),
+        )) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
         $user->setDisplayName((string)$request->displayName);

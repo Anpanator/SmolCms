@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Tag;
 
 use PDO;
+use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Exception\PersistenceException;
+use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Tag\TagService;
@@ -31,6 +34,9 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private PDO $pdo;
@@ -216,6 +222,70 @@ class TagSuggestionServiceTest extends FunctionalTestCase
         self::assertNotContains($tagName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
         self::assertNull($this->tagService->getUsageCount($tagName));
         self::assertSame([], $this->tagService->getTagsForImage($image->getId()));
+    }
+
+    public function testApproveRecordsExactlyOneAuditEntryForTheModerator(): void
+    {
+        $suggester = $this->createUserFixture('suggestion-approve-audit-' . bin2hex(random_bytes(4)), 'Approve Suggester');
+        $moderator = $this->createUserFixture(
+            'suggestion-approve-mod-' . bin2hex(random_bytes(4)),
+            'Approve Moderator',
+            AccessLevel::MOD,
+        );
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $suggester->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $tagName = 'approve-audit-' . bin2hex(random_bytes(4));
+        $this->tagSuggestionService->createSuggestions($image->getId(), $suggester->getId(), [$tagName]);
+        $suggestionId = $this->findSuggestionId($tagName);
+
+        self::assertTrue($this->tagSuggestionService->approve($suggestionId, $moderator->getId()));
+        self::assertFalse($this->tagSuggestionService->approve($suggestionId, $moderator->getId()));
+
+        $entries = $this->auditEntriesFor($moderator->getId(), AuditActionType::TAG_SUGGESTION_APPROVED);
+        self::assertCount(1, $entries);
+        self::assertSame(
+            sprintf('suggestion_id=%d;image_id=%d;tag=%s', $suggestionId, $image->getId(), $tagName),
+            $entries[0]['context'],
+        );
+    }
+
+    public function testRejectRecordsExactlyOneAuditEntryForTheModerator(): void
+    {
+        $suggester = $this->createUserFixture('suggestion-reject-audit-' . bin2hex(random_bytes(4)), 'Reject Suggester');
+        $moderator = $this->createUserFixture(
+            'suggestion-reject-mod-' . bin2hex(random_bytes(4)),
+            'Reject Moderator',
+            AccessLevel::MOD,
+        );
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $suggester->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $tagName = 'reject-audit-' . bin2hex(random_bytes(4));
+        $this->tagSuggestionService->createSuggestions($image->getId(), $suggester->getId(), [$tagName]);
+        $suggestionId = $this->findSuggestionId($tagName);
+
+        self::assertTrue($this->tagSuggestionService->reject($suggestionId, $moderator->getId()));
+        self::assertFalse($this->tagSuggestionService->reject($suggestionId, $moderator->getId()));
+
+        $entries = $this->auditEntriesFor($moderator->getId(), AuditActionType::TAG_SUGGESTION_REJECTED);
+        self::assertCount(1, $entries);
+        self::assertSame(
+            sprintf('suggestion_id=%d;image_id=%d;tag=%s', $suggestionId, $image->getId(), $tagName),
+            $entries[0]['context'],
+        );
+    }
+
+    private function auditEntriesFor(int $userId, AuditActionType $actionType): array
+    {
+        return array_values(array_filter(
+            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
+            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
+        ));
     }
 
     private function findSuggestionId(string $tagName): int

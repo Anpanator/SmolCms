@@ -65,6 +65,16 @@ class RegisterControllerTest extends FunctionalTestCase
         $this->assertNotNull($savedUser);
         $this->assertSame('Test User', $savedUser->getDisplayName());
         $this->assertSame('testuser', $savedUser->getLoginName());
+
+        $registrationEntries = array_values(array_filter(
+            $this->auditLogService->getRecentEntriesForUser(null, 10),
+            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_REGISTERED->value,
+        ));
+        $this->assertCount(1, $registrationEntries);
+        $this->assertSame(
+            sprintf('target_user_id=%d;login_name=testuser', $savedUser->getId()),
+            $registrationEntries[0]['context'],
+        );
     }
 
     public function testPostAction_PublicRegistrationSucceedsForLoggedInUser(): void

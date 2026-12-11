@@ -33,13 +33,19 @@ readonly class ImageReviewController
     #[Authenticated(AccessLevel::MOD)]
     public function approveAction(IdRequest $request): Response
     {
-        return ActionResultResponse::fromResult($this->imageReviewService->approve((int)$request->id));
+        return ActionResultResponse::fromResult($this->imageReviewService->approve(
+            (int)$request->id,
+            $this->requestIdentityService->getUserId(),
+        ));
     }
 
     #[Authenticated(AccessLevel::MOD)]
     public function rejectAction(IdRequest $request): Response
     {
-        return ActionResultResponse::fromResult($this->imageReviewService->reject((int)$request->id));
+        return ActionResultResponse::fromResult($this->imageReviewService->reject(
+            (int)$request->id,
+            $this->requestIdentityService->getUserId(),
+        ));
     }
 
     #[Authenticated(AccessLevel::MOD)]

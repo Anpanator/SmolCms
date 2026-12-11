@@ -120,19 +120,23 @@ readonly class ImageReviewService
     /**
      * Approves an image. Returns false only for an unknown id; for an image that is
      * no longer PENDING_REVIEW the call is an idempotent no-op and returns true.
+     * Only an actual status change writes an audit entry.
      */
-    public function approve(int $id): bool
+    public function approve(int $id, ?int $actorId = null): bool
     {
-        $entity = $this->imageEntityService->findOneById($id);
-        if ($entity === null) {
-            return false;
-        }
-        if ($entity->getStatus() !== ImageStatus::PENDING_REVIEW) {
+        return $this->imageEntityService->runInTransaction(function () use ($id, $actorId): bool {
+            $entity = $this->imageEntityService->findOneById($id);
+            if ($entity === null) {
+                return false;
+            }
+            if ($entity->getStatus() !== ImageStatus::PENDING_REVIEW) {
+                return true;
+            }
+            $entity->setStatus(ImageStatus::ACCEPTED);
+            $this->imageEntityService->update($entity);
+            $this->recordImageAudit($actorId, AuditActionType::IMAGE_APPROVED, $id);
             return true;
-        }
-        $entity->setStatus(ImageStatus::ACCEPTED);
-        $this->imageEntityService->update($entity);
-        return true;
+        });
     }
 
     /**
@@ -141,11 +145,11 @@ readonly class ImageReviewService
      * unknown id, for any other status, and for an image already waiting in the
      * delete queue; those images are not modified. File collection and row
      * deletion share one transaction, so a worker save cannot add a variant to
-     * the row between them.
+     * the row between them, and the audit entry commits with the deletion.
      */
-    public function reject(int $id): bool
+    public function reject(int $id, ?int $actorId = null): bool
     {
-        $files = $this->imageEntityService->runInTransaction(function () use ($id): ?array {
+        $files = $this->imageEntityService->runInTransaction(function () use ($id, $actorId): ?array {
             $entity = $this->imageEntityService->findOneById($id);
             if ($entity === null
                 || $entity->getStatus() !== ImageStatus::PENDING_REVIEW
@@ -155,6 +159,7 @@ readonly class ImageReviewService
             }
             $files = $this->collectImageFilesForDeletion($entity);
             $this->imageEntityService->deleteById($id);
+            $this->recordImageAudit($actorId, AuditActionType::IMAGE_REJECTED, $id);
             return $files;
         });
         if ($files === null) {
