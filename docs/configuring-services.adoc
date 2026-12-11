@@ -33,10 +33,14 @@ is `Class.name` (see `Service::identifierFor()`). An explicit `identifier` still
 wins for backwards compatibility. Service identifiers may name classes or be
 application-defined strings.
 
-Production services do not declare optional fallback dependencies: a class the
-container always builds must receive every dependency as a required constructor
-parameter. An incomplete definition therefore fails during warm-up with
-`AutowireException` or `ArgumentCountError` instead of at request time.
+Services whose dependencies are always supplied by the container declare them
+as required constructor parameters instead of optional fallbacks; this covers
+the authorization actions, `CorsService`, `LoggingService`,
+`UserManagementController`, and `UserService`. An incomplete definition
+therefore fails during warm-up with `AutowireException` or
+`ArgumentCountError` instead of at request time. Services that intentionally
+support standalone construction, such as `SessionService` and
+`RequestFactory`, keep their optional seams.
 
 At start-up `ServiceBuilder::warmUp()` resolves every configured service and
 every route controller once, then freezes the registry. Request handling only

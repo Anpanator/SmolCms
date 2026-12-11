@@ -43,7 +43,7 @@ live in the SQLite database, so replacing the container does not log users out.
 The script creates these directories with setgid group-write permissions and repairs group permissions
 on existing host-owned data for the rootless container user. Rootless Docker
 maps container gid 0 to that host user's group, which is why the Compose
-service joins gid 0 rather than a dedicated host group. The entry point sets
+service joins gid 0 rather than a dedicated host group. `src/app.php` sets
 `display_errors` from `APP_DEBUG`; application error responses still stay empty
 unless `APP_DEBUG` is explicitly enabled.
 

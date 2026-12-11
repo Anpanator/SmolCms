@@ -123,6 +123,27 @@ class DockerConfigurationTest extends SimpleTestCase
         self::assertStringNotContainsString('php-prod.ini', $dockerignore);
     }
 
+    public function testShippedDocsDoNotReferenceTheRemovedProdImageTarget(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $documents = [
+            $root . '/README.adoc',
+            $root . '/docker/README.md',
+            ...(glob($root . '/docs/*.adoc') ?: []),
+            ...(glob($root . '/docs/api/*.adoc') ?: []),
+        ];
+
+        foreach (array_unique($documents) as $document) {
+            $contents = file_get_contents($document);
+            self::assertIsString($contents);
+            self::assertDoesNotMatchRegularExpression(
+                '/`prod`(?:\s+image)?\s+target/i',
+                $contents,
+                "$document still references the removed prod image target.",
+            );
+        }
+    }
+
     public function testDockerIgnoreHasNoStaleEntrypointReference(): void
     {
         $dockerignore = file_get_contents(dirname(__DIR__, 2) . '/.dockerignore');
