@@ -9,6 +9,7 @@ use PDOStatement;
 use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\EntityAttributeProcessor;
@@ -132,6 +133,8 @@ class EntityServiceTest extends SimpleTestCase
 
     public function testSaveAsNew_success(): void
     {
+        $date = new DateTime();
+        $boundParameters = null;
         $this->caseConverter
             ->method('camelCaseToSnakeCase')
             ->willReturnMap(
@@ -159,10 +162,23 @@ class EntityServiceTest extends SimpleTestCase
             ->method('execute');
         $this->PDOStatement
             ->method('bindValue')
+            ->willReturnCallback(function (string $parameter, mixed $value) use (&$boundParameters): bool {
+                $boundParameters[$parameter] = $value;
+                return true;
+            })
             ->seal();
-        $entity = new TestData('test_field_one', null, new DateTime(), null);
+        $entity = new TestData('test_field_one', null, $date, null);
         $this->entityService->saveAsNew($entity);
         self::assertSame(123456, $entity->testFieldNumberTwo);
+        self::assertSame(
+            [
+                ':test_field_one' => 'test_field_one',
+                ':test_field_number_two' => null,
+                ':test_date_field' => $date->format(DateTimeFormat::SQL),
+                ':optional' => null,
+            ],
+            $boundParameters
+        );
     }
 
     public function testSaveAsNew_successWithDateTimeFields(): void

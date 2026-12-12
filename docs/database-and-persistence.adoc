@@ -117,6 +117,29 @@ must accept null for fields that can be absent or nullable in the schema.
 id, property types, enum backing types, field names, and columns); entity
 mapping and query validation both reuse it instead of keeping local caches.
 
+Entity writes are full-row and never refresh the entity. `saveAsNew()` supplies
+every mapped column explicitly on INSERT, including the id as a NULL parameter
+when the entity has one (so SQLite generates it), and writes back only that
+generated integer id; `update()` supplies every mapped column explicitly on
+UPDATE and writes nothing back. SQLite defaults therefore do not apply to mapped
+columns: a nullable `DEFAULT` column stores the supplied NULL, a `NOT NULL
+DEFAULT` column whose mapped value is null fails the insert instead of using its
+default, and UPDATE never applies defaults. There are no triggers or generated
+columns, so no other database-populated value exists today. A future entity must
+supply every mapped value itself rather than rely on a database default.
+
+`ImageTagEntity` and `UserTagUsageEntity` are the entities without `#[Id]`:
+`image_tag` and `user_tag_usage` use the composite keys `(image_id, tag_id)` and
+`(user_id, tag_id)` and have no id column, so inserts write nothing back and
+`UserTagUsageService` updates `user_tag_usage` by that composite key instead of
+`update()`. All mapped defaults are currently supplied explicitly by their
+domain services; the CLI-only migration ledger is the only writer that leaves a
+`CURRENT_TIMESTAMP` default to SQLite. No re-read follows an insert or update by
+design: it would add a query per write, race with concurrent writers outside a
+transaction, mask targeted updates, and truncate `DateTime` microseconds because
+SQLite stores `DateTimeFormat::SQL` text at second precision. Callers must not
+assume the in-memory entity matches a fresh read.
+
 `QueryCriteria` provides a small parameterized query interface. Typed helpers
 validate columns and operators against the entity metadata in `QueryBuilder`,
 so prefer them for simple predicates. Parameter names must be identifiers

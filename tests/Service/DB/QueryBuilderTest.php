@@ -82,6 +82,43 @@ class QueryBuilderTest extends SimpleTestCase
         self::assertSame($expectedQuery, strtolower($resultQuery));
     }
 
+    public function testInsertAndUpdateQueriesNameEveryMappedEntityColumn(): void
+    {
+        $entityAttributeProcessor = new EntityAttributeProcessor(new CaseConverter());
+        $queryBuilder = new QueryBuilder($entityAttributeProcessor);
+        $entityClasses = $this->persistedEntityClasses();
+        self::assertNotSame([], $entityClasses);
+
+        foreach ($entityClasses as $entityClass) {
+            $columns = $entityAttributeProcessor->getEntityColumns($entityClass);
+            $tableName = $entityAttributeProcessor->getEntityTableName($entityClass);
+            self::assertNotSame([], $columns, "No mapped columns for $entityClass");
+
+            $placeholders = array_map(
+                static fn(string $column): string => ":$column",
+                $columns,
+            );
+            self::assertSame(
+                'insert into ' . $tableName . ' (' . implode(', ', $columns) . ') values ('
+                    . implode(', ', $placeholders) . ')',
+                strtolower($queryBuilder->buildInsertQuery($entityClass)),
+                "INSERT must name and bind every mapped column of $entityClass",
+            );
+
+            $criteria = new QueryCriteria();
+            $criteria->update($entityClass);
+            $assignments = array_map(
+                static fn(string $column): string => "$column = :$column",
+                $columns,
+            );
+            self::assertSame(
+                'update ' . $tableName . ' set ' . implode(',', $assignments),
+                strtolower($queryBuilder->buildQuery($criteria)),
+                "UPDATE must name and bind every mapped column of $entityClass",
+            );
+        }
+    }
+
     public function testBuildDeleteQuery_successWithWhere(): void
     {
         $expectedQuery = 'delete from test_table where 1 and id = :id';
@@ -510,6 +547,22 @@ class QueryBuilderTest extends SimpleTestCase
                 );
             }
         }
+    }
+
+    /**
+     * Discovers every persisted entity so a new entity cannot silently escape
+     * the column-coverage checks.
+     *
+     * @return list<class-string>
+     */
+    private function persistedEntityClasses(): array
+    {
+        $entityClasses = [];
+        foreach (glob(ROOT_DIR . '/src/Data/Persistence/*Entity.php') ?: [] as $file) {
+            $entityClasses[] = 'SmolCms\\Data\\Persistence\\' . basename($file, '.php');
+        }
+        sort($entityClasses);
+        return $entityClasses;
     }
 
     /**
