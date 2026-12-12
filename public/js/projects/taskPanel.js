@@ -361,6 +361,7 @@ function normalizeTaskDetail(payload, activeProjectId) {
         title: asText(task.title, ''),
         description: asText(task.description, ''),
         priority: Number(firstValue(task.priority, 10)),
+        revision: positiveInteger(firstValue(task.revision, response.revision, 1)) ?? 1,
         created: asText(firstValue(task.created, task.createdAt, task.created_at), ''),
         memberships: normalizeMemberships(task, response, activeProjectId),
         fields: normalizeFields(task, response),
@@ -482,6 +483,50 @@ export function createTaskPanel({
     });
     const title = el('h2', {className: 'project-task-panel-title', children: 'Task'});
     const message = createMessageBox();
+    const conflictMessage = el('p', {className: 'project-task-conflict-message'});
+    const loadLatestButton = el('button', {
+        className: 'button project-task-conflict-load',
+        attributes: {type: 'button'},
+        children: 'Load latest',
+    });
+    const overwriteButton = el('button', {
+        className: 'button button--primary project-task-conflict-overwrite',
+        attributes: {type: 'button'},
+        children: 'Overwrite with my draft',
+    });
+    const conflictActions = el('div', {
+        className: 'project-task-conflict-actions',
+        children: [loadLatestButton, overwriteButton],
+    });
+    const discardButton = el('button', {
+        className: 'button button--danger project-task-conflict-discard',
+        attributes: {type: 'button'},
+        children: 'Discard and load',
+    });
+    const keepEditingButton = el('button', {
+        className: 'button project-task-conflict-cancel',
+        attributes: {type: 'button'},
+        children: 'Keep editing',
+    });
+    const conflictConfirm = el('div', {
+        className: 'project-task-conflict-confirm',
+        attributes: {hidden: 'hidden'},
+        children: [
+            el('p', {
+                className: 'project-task-conflict-message',
+                children: 'Discard your draft and load the latest task?',
+            }),
+            el('div', {
+                className: 'project-task-conflict-actions',
+                children: [discardButton, keepEditingButton],
+            }),
+        ],
+    });
+    const conflictBanner = el('section', {
+        className: 'project-task-conflict',
+        attributes: {role: 'alert', hidden: 'hidden'},
+        children: [conflictMessage, conflictActions, conflictConfirm],
+    });
     const body = el('div', {className: 'project-task-panel-body'});
     const element = el('aside', {
         className: 'project-task-panel',
@@ -492,17 +537,38 @@ export function createTaskPanel({
                 children: [title, closeButton],
             }),
             message,
+            conflictBanner,
             body,
         ],
     });
     let currentTask = null;
+    let currentEditForm = null;
     let comments = [];
     let commentsElements = null;
     let commentsRequestId = 0;
     let closed = false;
+    let conflictBusy = false;
     let requestId = 0;
 
     closeButton.addEventListener('click', () => close());
+    loadLatestButton.addEventListener('click', () => {
+        if (conflictBusy) {
+            return;
+        }
+        conflictActions.hidden = true;
+        conflictConfirm.hidden = false;
+        discardButton.focus();
+    });
+    keepEditingButton.addEventListener('click', () => {
+        if (conflictBusy) {
+            return;
+        }
+        conflictConfirm.hidden = true;
+        conflictActions.hidden = false;
+        loadLatestButton.focus();
+    });
+    overwriteButton.addEventListener('click', () => void overwriteWithDraft());
+    discardButton.addEventListener('click', () => void loadLatestAfterDiscard());
     void loadTask();
 
     return {element, close, reload: loadTask};
@@ -525,23 +591,41 @@ export function createTaskPanel({
         body.replaceChildren(el('p', {className: 'project-task-status', children: text}));
     }
 
+    function setConflictBusy(busy) {
+        for (const button of [loadLatestButton, overwriteButton, discardButton, keepEditingButton]) {
+            button.disabled = busy;
+        }
+    }
+
+    function showConflict() {
+        conflictMessage.textContent = 'This task changed while you were editing. Your draft is still here. '
+            + 'Load the latest version or overwrite it with your draft.';
+        conflictBanner.hidden = false;
+        conflictActions.hidden = false;
+        conflictConfirm.hidden = true;
+    }
+
+    function hideConflict() {
+        conflictBanner.hidden = true;
+        conflictActions.hidden = false;
+        conflictConfirm.hidden = true;
+        conflictBusy = false;
+        setConflictBusy(false);
+    }
+
     async function loadTask() {
         if (closed) {
             return;
         }
         const currentRequest = ++requestId;
+        hideConflict();
         showStatus('Loading task…');
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
             if (closed || currentRequest !== requestId) {
                 return;
             }
-            currentTask = normalizeTaskDetail(data, projectId);
-            const membership = membershipForProject(currentTask, projectId);
-            title.textContent = membership?.projectIdValue
-                ? `Task ${membership.projectIdValue}`
-                : 'Task';
-            renderTask();
+            applyTask(data);
         } catch (error) {
             if (closed || currentRequest !== requestId) {
                 return;
@@ -552,12 +636,23 @@ export function createTaskPanel({
         }
     }
 
+    function applyTask(data) {
+        currentTask = normalizeTaskDetail(data, projectId);
+        const membership = membershipForProject(currentTask, projectId);
+        title.textContent = membership?.projectIdValue
+            ? `Task ${membership.projectIdValue}`
+            : 'Task';
+        renderTask();
+    }
+
     function renderTask() {
         const task = currentTask;
         if (task === null) {
             return;
         }
         const editForm = createEditForm(task);
+        currentEditForm = editForm;
+        hideConflict();
         body.replaceChildren(
             editForm.element,
             createMembershipsSection(task),
@@ -622,10 +717,9 @@ export function createTaskPanel({
             title: titleField,
             priority: {input: priorityControl, errorElement: priorityError},
         };
+        const loadedRevision = task.revision;
 
-        form.addEventListener('submit', (event) => {
-            event.preventDefault();
-            clearMessage(message);
+        function readDraft() {
             const titleValue = titleField.input.value.trim();
             const priority = Number(priorityControl.value);
             const errors = {
@@ -635,10 +729,10 @@ export function createTaskPanel({
                     : 'Priority must be between 1 (highest) and 10 (lowest).',
             };
             setFieldErrors(fields, errors);
-            if (Object.values(errors).some(Boolean) || submit.disabled) {
-                return;
+            if (Object.values(errors).some(Boolean)) {
+                return null;
             }
-            void saveChanges({
+            return {
                 title: titleValue,
                 description: descriptionControl.value,
                 priority,
@@ -646,10 +740,28 @@ export function createTaskPanel({
                     String(entry.field.id),
                     readDynamicValue(entry.field, entry.control),
                 ])),
-            }, submit);
+            };
+        }
+
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            clearMessage(message);
+            if (submit.disabled) {
+                return;
+            }
+            const values = readDraft();
+            if (values === null) {
+                return;
+            }
+            void saveChanges(values, submit, loadedRevision);
         });
 
-        return {element: form, descriptionControl};
+        return {
+            element: form,
+            descriptionControl,
+            readDraft,
+            submit,
+        };
     }
 
     function createDynamicField(field, values) {
@@ -691,21 +803,108 @@ export function createTaskPanel({
         };
     }
 
-    async function saveChanges(values, submit) {
+    async function saveChanges(values, submit, revision) {
         submit.disabled = true;
         try {
             await request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
                 method: 'PATCH',
-                body: values,
+                body: {...values, revision},
             });
+            hideConflict();
             showMessage(message, 'Task updated.', 'success');
             onChanged();
             await loadTask();
         } catch (error) {
-            handleError(error);
+            if (error?.status === 409) {
+                clearMessage(message);
+                showConflict();
+            } else {
+                handleError(error);
+            }
         } finally {
             if (submit.isConnected) {
                 submit.disabled = false;
+            }
+        }
+    }
+
+    async function overwriteWithDraft() {
+        const editForm = currentEditForm;
+        if (closed || conflictBusy || editForm === null) {
+            return;
+        }
+        const currentRequest = requestId;
+        conflictBusy = true;
+        setConflictBusy(true);
+        editForm.submit.disabled = true;
+        clearMessage(message);
+        try {
+            const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
+            if (closed || currentRequest !== requestId || currentEditForm !== editForm) {
+                return;
+            }
+            const latest = normalizeTaskDetail(data, projectId);
+            const values = editForm.readDraft();
+            if (values === null) {
+                showConflict();
+                return;
+            }
+            await request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
+                method: 'PATCH',
+                body: {...values, revision: latest.revision},
+            });
+            if (closed || currentRequest !== requestId || currentEditForm !== editForm) {
+                return;
+            }
+            hideConflict();
+            showMessage(message, 'Task updated.', 'success');
+            onChanged();
+            await loadTask();
+        } catch (error) {
+            if (closed || currentRequest !== requestId) {
+                return;
+            }
+            if (error?.status === 409) {
+                clearMessage(message);
+                showConflict();
+            } else {
+                handleError(error);
+            }
+        } finally {
+            conflictBusy = false;
+            if (conflictBanner.isConnected) {
+                setConflictBusy(false);
+            }
+            if (editForm.submit.isConnected) {
+                editForm.submit.disabled = false;
+            }
+        }
+    }
+
+    async function loadLatestAfterDiscard() {
+        if (closed || conflictBusy) {
+            return;
+        }
+        const currentRequest = requestId;
+        conflictBusy = true;
+        setConflictBusy(true);
+        clearMessage(message);
+        try {
+            const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
+            if (closed || currentRequest !== requestId) {
+                return;
+            }
+            applyTask(data);
+        } catch (error) {
+            if (closed || currentRequest !== requestId) {
+                return;
+            }
+            handleError(error);
+            showConflict();
+        } finally {
+            conflictBusy = false;
+            if (conflictBanner.isConnected) {
+                setConflictBusy(false);
             }
         }
     }

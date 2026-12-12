@@ -429,6 +429,33 @@
     min-width: 0;
 }
 
+.project-task-conflict {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-warning);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--color-warning) 8%, white);
+    color: var(--color-warning);
+}
+
+.project-task-conflict[hidden],
+.project-task-conflict-actions[hidden],
+.project-task-conflict-confirm[hidden] {
+    display: none;
+}
+
+.project-task-conflict-message {
+    font-size: 0.95rem;
+}
+
+.project-task-conflict-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
 .project-task-status,
 .project-task-empty {
     color: var(--color-muted);
