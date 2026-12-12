@@ -56,12 +56,15 @@ use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\AvifImageTypeDetector;
 use SmolCms\Service\Image\GdImageProcessor;
 use SmolCms\Service\Image\ImageDetailResourcePolicy;
+use SmolCms\Service\Image\ImageOriginalCleanupService;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageProcessorFacade;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
+use SmolCms\Service\Image\ImageVariantCommitter;
+use SmolCms\Service\Image\ImageVariantGenerator;
 use SmolCms\Service\Image\JpegImageTypeDetector;
 use SmolCms\Service\Image\PngImageTypeDetector;
 use SmolCms\Service\Image\WebpImageTypeDetector;
@@ -346,17 +349,26 @@ class CoreServiceConfiguration
                 ]
             ),
             new Service(
-                identifier: ImageProcessingService::class,
+                identifier: ImageVariantGenerator::class,
                 parameters: [
-                    ImageEntityService::class,
-                    UserService::class,
-                    Service::identifierFor(ImageStorageService::class, 'thumb'),
-                    Service::identifierFor(ImageStorageService::class, 'sample'),
-                    Service::identifierFor(ImageStorageService::class, 'download'),
-                    IMAGE_STORAGE_DIR,
-                    LoggingService::class,
-                    FileSystemAccessService::class,
-                    AuditLogService::class,
+                    'thumbStorage' => Service::identifierFor(ImageStorageService::class, 'thumb'),
+                    'sampleStorage' => Service::identifierFor(ImageStorageService::class, 'sample'),
+                    'downloadStorage' => Service::identifierFor(ImageStorageService::class, 'download'),
+                    'originalStoragePath' => IMAGE_STORAGE_DIR,
+                ]
+            ),
+            new Service(
+                identifier: ImageVariantCommitter::class,
+                parameters: [
+                    'thumbStorage' => Service::identifierFor(ImageStorageService::class, 'thumb'),
+                    'sampleStorage' => Service::identifierFor(ImageStorageService::class, 'sample'),
+                    'downloadStorage' => Service::identifierFor(ImageStorageService::class, 'download'),
+                ]
+            ),
+            new Service(
+                identifier: ImageOriginalCleanupService::class,
+                parameters: [
+                    'originalStoragePath' => IMAGE_STORAGE_DIR,
                 ]
             ),
             new Service(
