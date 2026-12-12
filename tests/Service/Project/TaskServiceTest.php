@@ -211,6 +211,23 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame([$second['id']], array_column($detail['dependencies'], 'id'));
         self::assertSame('Second', $detail['dependencies'][0]['title']);
         self::assertSame([], $detail['dependents']);
+        $dependencyProject = $detail['dependencies'][0]['projects'][0];
+        self::assertSame($projectId, $dependencyProject['projectId']);
+        self::assertSame($fixture['states']['TODO']->getId(), $dependencyProject['stateId']);
+        self::assertSame('TODO', $dependencyProject['stateName']);
+        self::assertSame('todo', $dependencyProject['stateKind']);
+
+        $this->taskService->updateState(
+            $owner->getId(),
+            $projectId,
+            $second['id'],
+            $fixture['states']['WIP']->getId(),
+        );
+        $afterStateChange = $this->taskService->getTask($owner->getId(), $first['id']);
+        $dependencyProject = $afterStateChange['dependencies'][0]['projects'][0];
+        self::assertSame($fixture['states']['WIP']->getId(), $dependencyProject['stateId']);
+        self::assertSame('WIP', $dependencyProject['stateName']);
+        self::assertSame('wip', $dependencyProject['stateKind']);
         $blockerDetail = $this->taskService->getTask($owner->getId(), $second['id']);
         self::assertNotNull($blockerDetail);
         self::assertSame([$first['id']], array_column($blockerDetail['dependents'], 'id'));

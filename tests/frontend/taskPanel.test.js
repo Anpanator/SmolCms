@@ -56,7 +56,14 @@ function taskDetail({
                 taskId: 102,
                 title: 'Blocker',
                 projectIdValue: 'ALP-2',
-                projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'ALP-2'}],
+                projects: [{
+                    projectId: 2,
+                    projectName: 'Beta',
+                    projectIdValue: 'ALP-2',
+                    stateId: 21,
+                    stateName: 'WIP',
+                    stateKind: 'wip',
+                }],
             }],
             dependents: dependents ?? [],
         },
@@ -228,16 +235,35 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         assertEqual(checkbox.type, 'checkbox');
         assertEqual(checkbox.checked, true);
 
-        assertTrue(
-            panel.element.querySelector('.project-task-dependency').textContent.includes('ALP-2 Blocker'),
-            'dependencies should show the task and project ID',
+        const dependencyTable = panel.element.querySelector('.project-task-dependencies-table');
+        assertTrue(dependencyTable !== null, 'dependencies should be rendered as a table');
+        assertEqual(dependencyTable.getAttribute('aria-label'), 'Dependencies');
+        const dependencyHeaders = [...dependencyTable.querySelectorAll('thead th')];
+        assertEqual(
+            dependencyHeaders.map((cell) => cell.textContent).join('|'),
+            'Project ID|Title|State|Actions',
         );
-        const dependencyLink = panel.element.querySelector(
-            '.project-task-dependency[data-task-id="102"] .project-task-dependency-link',
+        assertEqual(
+            dependencyHeaders.map((cell) => cell.getAttribute('scope')).join('|'),
+            'col|col|col|col',
         );
-        assertTrue(dependencyLink !== null, 'the dependency title should be a link');
-        assertEqual(dependencyLink.textContent, 'Blocker');
+        const dependencyRow = dependencyTable.querySelector(
+            'tbody tr.project-task-dependency[data-task-id="102"]',
+        );
+        assertTrue(dependencyRow !== null, 'each dependency should be a table row');
+        assertEqual(dependencyRow.querySelector('th').getAttribute('scope'), 'row');
+        assertEqual(dependencyRow.querySelector('th').textContent, 'ALP-2');
+        const dependencyLink = dependencyRow.querySelector('.project-task-dependency-link');
+        assertTrue(dependencyLink !== null, 'the Project ID should be the task link');
+        assertEqual(dependencyLink.textContent, 'ALP-2');
         assertEqual(dependencyLink.getAttribute('href'), '/projects/board?project=2&task=102');
+        assertEqual(dependencyRow.querySelector('.project-task-dependency-title').textContent, 'Blocker');
+        assertEqual(
+            dependencyRow.querySelector('.project-task-dependency-title a'),
+            null,
+            'the dependency title should not be a link',
+        );
+        assertEqual(dependencyRow.querySelector('.project-task-dependency-state').textContent, 'WIP');
         assertEqual(taskCalls(fetchMock).length, 1, 'the panel should fetch the task detail exactly once');
     } finally {
         restore();
@@ -267,7 +293,15 @@ export async function testHostileTaskAndCommentValuesRenderAsText() {
     try {
         assertEqual(panel.element.querySelector('input[name="title"]').value, hostileTitle);
         assertEqual(panel.element.querySelector('textarea[name="description"]').value, hostileDescription);
-        assertEqual(panel.element.querySelector('.project-task-dependency-link').textContent, hostileDependency);
+        assertEqual(
+            panel.element.querySelector('.project-task-dependency-title').textContent,
+            hostileDependency,
+        );
+        assertEqual(
+            panel.element.querySelector('.project-task-dependency-title a'),
+            null,
+            'a hostile dependency title must stay inert text',
+        );
         assertEqual(panel.element.querySelector('.project-task-comment-author').textContent, hostileAuthor);
         assertEqual(panel.element.querySelector('.project-task-comment-body').textContent, hostileBody);
         assertNoMarkup(panel.element);
@@ -277,14 +311,28 @@ export async function testHostileTaskAndCommentValuesRenderAsText() {
     }
 }
 
-export async function testDependencyLinkPrefersTheActiveProject() {
+export async function testDependencyLinkAndStatePreferTheActiveProject() {
     const dependencies = [{
         taskId: 104,
         title: 'Shared blocker',
         projectIdValue: 'BET-4',
         projects: [
-            {projectId: 2, projectName: 'Beta', projectIdValue: 'BET-4'},
-            {projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-4'},
+            {
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: 'BET-4',
+                stateId: 21,
+                stateName: 'Done',
+                stateKind: 'done',
+            },
+            {
+                projectId: 1,
+                projectName: 'Alpha',
+                projectIdValue: 'ALP-4',
+                stateId: 14,
+                stateName: 'TODO',
+                stateKind: 'todo',
+            },
         ],
     }];
     const {panel, restore} = await mountPanel(() => ({
@@ -292,12 +340,105 @@ export async function testDependencyLinkPrefersTheActiveProject() {
         body: taskDetail({dependencies}),
     }));
     try {
-        const label = panel.element.querySelector('.project-task-dependency[data-task-id="104"]');
-        assertTrue(label.textContent.includes('ALP-4 Shared blocker'), 'the active project ID should be shown');
+        const row = panel.element.querySelector('.project-task-dependency[data-task-id="104"]');
         assertEqual(
-            label.querySelector('.project-task-dependency-link').getAttribute('href'),
+            row.querySelector('.project-task-dependency-link').textContent,
+            'ALP-4',
+            'the active project ID should be shown',
+        );
+        assertEqual(
+            row.querySelector('.project-task-dependency-link').getAttribute('href'),
             '/projects/board?project=1&task=104',
         );
+        assertEqual(
+            row.querySelector('.project-task-dependency-state').textContent,
+            'TODO',
+            'the state should follow the active project',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependencyStateFallsBackToTheLinkedProject() {
+    const dependencies = [{
+        taskId: 106,
+        title: 'Other project blocker',
+        projectIdValue: 'BET-6',
+        projects: [{
+            projectId: 2,
+            projectName: 'Beta',
+            projectIdValue: 'BET-6',
+            stateId: 22,
+            stateName: 'QA',
+            stateKind: 'custom',
+        }],
+    }];
+    const {panel, restore} = await mountPanel(() => ({
+        status: 200,
+        body: taskDetail({dependencies}),
+    }));
+    try {
+        const row = panel.element.querySelector('.project-task-dependency[data-task-id="106"]');
+        assertEqual(row.querySelector('.project-task-dependency-link').textContent, 'BET-6');
+        assertEqual(
+            row.querySelector('.project-task-dependency-link').getAttribute('href'),
+            '/projects/board?project=2&task=106',
+        );
+        assertEqual(
+            row.querySelector('.project-task-dependency-state').textContent,
+            'QA',
+            'a dependency outside the active project should show its own project state',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependencyUnknownProjectAndStateRenderPlaceholders() {
+    const dependencies = [
+        {
+            taskId: 107,
+            title: 'Missing state',
+            projectIdValue: 'ALP-7',
+            projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-7'}],
+        },
+        {taskId: 108, title: 'No project', projects: []},
+    ];
+    const {panel, restore} = await mountPanel(() => ({
+        status: 200,
+        body: taskDetail({dependencies}),
+    }));
+    try {
+        const missingState = panel.element.querySelector('.project-task-dependency[data-task-id="107"]');
+        assertEqual(missingState.querySelector('th').textContent, 'ALP-7');
+        assertTrue(missingState.querySelector('.project-task-dependency-link') !== null);
+        assertEqual(missingState.querySelector('.project-task-dependency-state').textContent, '—');
+
+        const noProject = panel.element.querySelector('.project-task-dependency[data-task-id="108"]');
+        assertEqual(noProject.querySelector('th').textContent, '—');
+        assertEqual(
+            noProject.querySelector('.project-task-dependency-link'),
+            null,
+            'a missing Project ID must not render an empty anchor',
+        );
+        assertEqual(noProject.querySelector('.project-task-dependency-title').textContent, 'No project');
+        assertEqual(noProject.querySelector('.project-task-dependency-state').textContent, '—');
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependenciesEmptyStateOmitsTheTable() {
+    const {panel, restore} = await mountPanel(() => ({
+        status: 200,
+        body: taskDetail({dependencies: []}),
+    }));
+    try {
+        const section = panel.element.querySelector('.project-task-dependency-section');
+        assertEqual(section.querySelector('.project-task-dependencies-table'), null);
+        assertEqual(section.querySelector('.project-task-empty').textContent, 'No dependencies.');
+        assertTrue(section.querySelector('.project-task-dependency-form') !== null);
     } finally {
         restore();
     }
@@ -499,8 +640,12 @@ export async function testPanelDependencyAndProjectControlsCallTheRightEndpoints
         assertEqual(call.options.method, 'POST');
         assertEqual(JSON.parse(call.options.body).dependsOnTaskId, 103);
 
-        panel.element.querySelector('.project-task-dependency[data-task-id="102"] .project-task-dependency-remove')
-            .click();
+        const removeDependency = panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+        );
+        assertEqual(removeDependency.textContent, 'Remove');
+        assertEqual(removeDependency.getAttribute('aria-label'), 'Remove dependency ALP-2');
+        removeDependency.click();
         await settle();
         call = fetchMock.calls.find((item) => (
             new URL(item.url, 'http://localhost').pathname === '/api/projects/tasks/101/dependencies/remove'

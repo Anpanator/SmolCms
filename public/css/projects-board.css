@@ -508,7 +508,6 @@
 }
 
 .project-task-memberships,
-.project-task-dependencies,
 .project-task-dependents {
     display: flex;
     flex-direction: column;
@@ -517,7 +516,6 @@
 }
 
 .project-task-membership,
-.project-task-dependency,
 .project-task-dependent {
     display: flex;
     flex-direction: column;
@@ -528,7 +526,6 @@
     border-radius: var(--radius);
 }
 
-.project-task-dependency,
 .project-task-dependent {
     flex-direction: row;
     flex-wrap: wrap;
@@ -580,7 +577,65 @@
     font-size: 0.85rem;
 }
 
-.project-task-dependency-label,
+.project-task-dependencies-table {
+    width: 100%;
+    background: var(--color-bg);
+    border: 1px solid var(--color-border);
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: var(--radius);
+    table-layout: fixed;
+}
+
+.project-task-dependencies-table th,
+.project-task-dependencies-table td {
+    padding: 0.3rem 0.45rem;
+    border-bottom: 1px solid var(--color-border);
+    text-align: left;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+
+.project-task-dependencies-table tr:last-child th,
+.project-task-dependencies-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.project-task-dependencies-table thead th {
+    color: var(--color-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.project-task-dependencies-table thead th:nth-child(1) {
+    width: 24%;
+}
+
+.project-task-dependencies-table thead th:nth-child(2) {
+    width: 40%;
+}
+
+.project-task-dependencies-table thead th:nth-child(3) {
+    width: 20%;
+}
+
+.project-task-dependencies-table thead th:nth-child(4) {
+    width: 16%;
+}
+
+.project-task-dependencies-table tbody th {
+    font-weight: 600;
+}
+
+.project-task-dependencies-table .project-task-dependency-remove {
+    padding: 0;
+    font-size: 0.8rem;
+}
+
+.project-task-dependencies-table .project-task-dependency-link {
+    overflow-wrap: anywhere;
+}
+
 .project-task-dependent-label {
     min-width: 0;
     overflow-wrap: anywhere;

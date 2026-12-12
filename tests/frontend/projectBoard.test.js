@@ -1149,13 +1149,27 @@ export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheB
         taskId: 102,
         title: 'Blocker',
         projectIdValue: 'ALP-102',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-102'}],
+        projects: [{
+            projectId: 1,
+            projectName: 'Alpha',
+            projectIdValue: 'ALP-102',
+            stateId: 12,
+            stateName: 'TODO',
+            stateKind: 'todo',
+        }],
     };
     const dependent = {
         taskId: 103,
         title: 'Blocked task',
         projectIdValue: 'ALP-103',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+        projects: [{
+            projectId: 1,
+            projectName: 'Alpha',
+            projectIdValue: 'ALP-103',
+            stateId: 12,
+            stateName: 'TODO',
+            stateKind: 'todo',
+        }],
     };
     const membership = (id, projectIdValue, stateName) => [{
         projectId: 1,
@@ -1220,7 +1234,17 @@ export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheB
             assertEqual(history.push.at(-1)?.url, '/projects/board?project=1&task=103');
             assertEqual(history.replace.length, 0, 'replacing a panel must not rewrite history');
 
-            view.querySelector('.project-task-dependency[data-task-id="102"] .project-task-dependency-link').click();
+            const dependencyLink = view.querySelector(
+                '.project-task-dependency[data-task-id="102"] .project-task-dependency-link',
+            );
+            assertEqual(dependencyLink.textContent, 'ALP-102', 'the Project ID should be the dependency link');
+            assertEqual(
+                view.querySelector('.project-task-dependency[data-task-id="102"] .project-task-dependency-title')
+                    .querySelector('a'),
+                null,
+                'the dependency title should stay plain text',
+            );
+            dependencyLink.click();
             await settle();
 
             assertEqual(
@@ -1244,7 +1268,14 @@ export async function testCrossProjectTaskLinksNavigateToTheProjectBoard() {
         taskId: 104,
         title: 'Other project blocker',
         projectIdValue: 'BET-104',
-        projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'BET-104'}],
+        projects: [{
+            projectId: 2,
+            projectName: 'Beta',
+            projectIdValue: 'BET-104',
+            stateId: 31,
+            stateName: 'QA',
+            stateKind: 'custom',
+        }],
     };
     await withHistoryStub(async (history) => {
         const {view, fetchMock, navigateCalls, restore} = await mountBoard((url) => {
@@ -1261,7 +1292,11 @@ export async function testCrossProjectTaskLinksNavigateToTheProjectBoard() {
             return {status: 204};
         }, {project: '1', task: '101'});
         try {
-            view.querySelector('.project-task-dependency[data-task-id="104"] .project-task-dependency-link').click();
+            const dependencyLink = view.querySelector(
+                '.project-task-dependency[data-task-id="104"] .project-task-dependency-link',
+            );
+            assertEqual(dependencyLink.textContent, 'BET-104', 'the linked project ID should be shown');
+            dependencyLink.click();
             await settle();
 
             assertEqual(

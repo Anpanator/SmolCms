@@ -234,6 +234,9 @@ function normalizeRelatedTasks(entries, activeProjectId) {
                 return {
                     projectId: firstValue(project.projectId, project.project_id, project.id),
                     projectIdValue: asText(firstValue(project.projectIdValue, project.project_id_value), ''),
+                    stateId: firstValue(project.stateId, project.state_id),
+                    stateName: asText(firstValue(project.stateName, project.state_name), ''),
+                    stateKind: asText(firstValue(project.stateKind, project.state_kind), '').toLowerCase(),
                 };
             })
             .filter((project) => project.projectId !== undefined);
@@ -251,13 +254,17 @@ function normalizeRelatedTasks(entries, activeProjectId) {
             ),
             title: asText(firstValue(source.title, dependencyTask.title), ''),
             projectId: targetProject?.projectId,
-            projectIdValue: asText(firstValue(
-                targetProject?.projectIdValue,
-                source.projectIdValue,
-                source.project_id_value,
-                dependencyTask.projectIdValue,
-                dependencyTask.project_id_value,
-            ), ''),
+            projectIdValue: targetProject === undefined
+                ? asText(firstValue(
+                    source.projectIdValue,
+                    source.project_id_value,
+                    dependencyTask.projectIdValue,
+                    dependencyTask.project_id_value,
+                ), '')
+                : targetProject.projectIdValue,
+            stateId: targetProject?.stateId,
+            stateName: targetProject?.stateName ?? '',
+            stateKind: targetProject?.stateKind ?? '',
         };
     }).filter((dependency) => dependency.taskId !== undefined);
 }
@@ -859,12 +866,27 @@ export function createTaskPanel({
     }
 
     function createDependenciesSection(task) {
-        const list = el('ul', {
-            className: 'project-task-dependencies',
-            children: task.dependencies.length === 0
-                ? el('li', {className: 'project-task-empty', children: 'No dependencies.'})
-                : task.dependencies.map((dependency) => createDependency(dependency)),
-        });
+        const content = task.dependencies.length === 0
+            ? el('p', {className: 'project-task-empty', children: 'No dependencies.'})
+            : el('table', {
+                className: 'project-task-dependencies-table',
+                attributes: {'aria-label': 'Dependencies'},
+                children: [
+                    el('thead', {
+                        children: el('tr', {
+                            children: [
+                                el('th', {attributes: {scope: 'col'}, children: 'Project ID'}),
+                                el('th', {attributes: {scope: 'col'}, children: 'Title'}),
+                                el('th', {attributes: {scope: 'col'}, children: 'State'}),
+                                el('th', {attributes: {scope: 'col'}, children: 'Actions'}),
+                            ],
+                        }),
+                    }),
+                    el('tbody', {
+                        children: task.dependencies.map((dependency) => createDependency(dependency)),
+                    }),
+                ],
+            });
         const dependencyInput = el('input', {
             className: 'field-input',
             attributes: {type: 'number', name: 'taskId', min: '1', placeholder: 'Task ID'},
@@ -905,16 +927,23 @@ export function createTaskPanel({
             className: 'project-task-section project-task-dependency-section',
             children: [
                 el('h3', {className: 'project-task-section-title', children: 'Dependencies'}),
-                list,
+                content,
                 addDependencyForm,
             ],
         });
     }
 
     function createDependency(dependency) {
+        const reference = dependency.projectIdValue === ''
+            ? `Task #${dependency.taskId}`
+            : dependency.projectIdValue;
         const remove = el('button', {
             className: 'button button--link project-task-dependency-remove',
-            attributes: {type: 'button', 'data-task-id': dependency.taskId ?? ''},
+            attributes: {
+                type: 'button',
+                'data-task-id': dependency.taskId ?? '',
+                'aria-label': `Remove dependency ${reference}`,
+            },
             children: 'Remove',
         });
         remove.addEventListener('click', () => {
@@ -925,15 +954,29 @@ export function createTaskPanel({
                 'The dependency could not be removed.',
             );
         });
-        return el('li', {
+        const projectIdLink = dependency.projectIdValue === ''
+            ? null
+            : relatedTaskLink(dependency, dependency.projectIdValue, 'project-task-dependency-link');
+        return el('tr', {
             className: 'project-task-dependency',
             attributes: {'data-task-id': dependency.taskId ?? ''},
             children: [
-                el('span', {
-                    className: 'project-task-dependency-label',
-                    children: relatedTaskTitle(dependency, 'project-task-dependency-link'),
+                el('th', {
+                    attributes: {scope: 'row'},
+                    children: projectIdLink ?? (dependency.projectIdValue === '' ? '—' : dependency.projectIdValue),
                 }),
-                remove,
+                el('td', {
+                    className: 'project-task-dependency-title',
+                    children: dependencyTitle(dependency),
+                }),
+                el('td', {
+                    className: 'project-task-dependency-state',
+                    children: dependency.stateName === '' ? '—' : dependency.stateName,
+                }),
+                el('td', {
+                    className: 'project-task-dependency-actions',
+                    children: remove,
+                }),
             ],
         });
     }
@@ -961,16 +1004,25 @@ export function createTaskPanel({
     }
 
     function relatedTaskTitle(taskReference, linkClassName) {
-        const href = projectTaskHref(taskReference.projectId, taskReference.taskId);
         const title = dependencyTitle(taskReference);
-        const link = href === null
-            ? title
-            : el('a', {
-                className: linkClassName,
-                attributes: {href},
-                children: title,
-            });
-        if (link instanceof Element && typeof onOpenTask === 'function') {
+        const link = relatedTaskLink(taskReference, title, linkClassName) ?? title;
+        return [
+            taskReference.projectIdValue === '' ? null : `${taskReference.projectIdValue} `,
+            link,
+        ];
+    }
+
+    function relatedTaskLink(taskReference, label, linkClassName) {
+        const href = projectTaskHref(taskReference.projectId, taskReference.taskId);
+        if (href === null) {
+            return null;
+        }
+        const link = el('a', {
+            className: linkClassName,
+            attributes: {href},
+            children: label,
+        });
+        if (typeof onOpenTask === 'function') {
             link.addEventListener('click', (event) => {
                 if (event.defaultPrevented || event.button !== 0
                     || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
@@ -980,10 +1032,7 @@ export function createTaskPanel({
                 onOpenTask(taskReference);
             });
         }
-        return [
-            taskReference.projectIdValue === '' ? null : `${taskReference.projectIdValue} `,
-            link,
-        ];
+        return link;
     }
 
     async function changeDependency(url, dependencyTaskId, successMessage, conflictMessage) {
