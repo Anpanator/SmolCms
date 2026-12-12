@@ -38,7 +38,7 @@ branch. Public and optional-auth handlers keep using `getUserData()` and test
 for `null` themselves.
 
 The resolved actor is stored in `RequestIdentityService` for controllers and
-resource policies, together with the freshly loaded user row used for the role
+handlers, together with the freshly loaded user row used for the role
 check; `AUTHENTICATED_VIA_API` remains in `ContextService` for the `via=api`
 audit marker. Every request that carries a valid session reloads the user's
 role from the database, even when the handler has no `#[Authenticated]`
@@ -50,15 +50,18 @@ anonymous, so protected handlers return `401`. An API-key identity is
 request-scoped: it never writes the session or emits a session cookie, and an
 orphaned key owner gets `403` without destroying a browser session.
 
-`#[AuthorizedResource(resourceIdParam: 'id', policy: ImageDetailResourcePolicy::class)]`
-adds an object-level check to a handler. Authorization resolves the policy from
-the service container and reads the id from path arguments, then query
-parameters, then POST parameters. The policy receives the refreshed
-`SessionUserData` or `null` for an anonymous caller and returns whether access
-is allowed; a denial is `403`. Policies decide access to an existing resource,
-so a missing id usually stays the handler's `404`. Resource policy services
-must be registered in `CoreServiceConfiguration` (or reachable from a
-configured service) so warm-up builds them before the registry is frozen.
+Object-level resource authorization is explicit handler code, not an attribute
+or a pre-controller hook. For the non-moderation image routes the handler loads
+the image once, calls the named `ImageAccessPolicy` capability for that route,
+and reuses the loaded entity. Denial is `403`; unknown resources are `404`;
+malformed ids or filenames are rejected by validation with `400` before the
+handler runs. `GET /api/tagme/random` intentionally reports an ineligible or
+missing random image as `404`. The exact route-to-policy matrix and the
+MOD-only exclusion are in <<_security_considerations>>. User-management
+authorization is layered: `UserManagementPolicy` is the single rule source,
+`UserManagementController::updateAction` calls it as a fast-fail before related
+lookups, and `UserService::updateUser` repeats it inside the write transaction
+for direct callers.
 
 The content-type check rejects a non-JSON body on an API route with `415`
 before mapping runs. Request mapping supplies either the original `Request` or

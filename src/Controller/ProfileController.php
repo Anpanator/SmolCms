@@ -95,6 +95,9 @@ readonly class ProfileController
 
         $targetId = $user->getId() ?? $userId;
         $viewerIsTarget = $viewer !== null && $viewer->getId() === $targetId;
+        // Response-field shaping, not route-resource authorization: this decides
+        // whether the public profile includes moderation entries, not who may
+        // read the profile.
         $canSeeModActions = $viewer !== null
             && !$viewerIsTarget
             && $viewer->getAccessLevel()->value >= AccessLevel::MOD->value

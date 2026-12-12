@@ -25,9 +25,10 @@ use SmolCms\Service\Tag\TagService;
  * - Unprocessed (`PENDING`) and rejected images are MOD+ only; uploaders can
  *   inspect an image once it reaches the moderation queue.
  *
- * Every controller calls the named method for its path instead of sharing one
- * broad predicate, so the tagme exemption cannot leak into an unrelated
- * handler by accident.
+ * Every controller loads the image once and passes the entity to the named
+ * method for its path instead of sharing one broad predicate, so the tagme
+ * exemption cannot leak into an unrelated handler by accident and no handler
+ * loads the same image twice for authorization and display.
  */
 final readonly class ImageAccessPolicy
 {

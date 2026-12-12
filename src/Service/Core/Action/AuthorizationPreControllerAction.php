@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core\Action;
 
-use InvalidArgumentException;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\DTO\SessionUserData;
@@ -14,10 +13,8 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\ApiKeyAuthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Authentication\SessionAuthenticationService;
-use SmolCms\Service\Core\Authorization\ResourcePolicy;
 use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\HandlerMetadata;
-use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\UserService;
 
@@ -33,15 +30,13 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         private RequestIdentityService $requestIdentityService,
         private CorsService $corsService,
         private HandlerMetadata $handlerMetadata,
-        private ServiceBuilder $serviceBuilder,
     )
     {
     }
 
     public function appliesTo(Request $request, object $controller, string $handler): bool
     {
-        // Always applies: it refreshes the role snapshot even for public
-        // handlers and resolves resource-level policies from the attributes.
+        // Always applies: it refreshes the role snapshot even for public handlers.
         return true;
     }
 
@@ -90,13 +85,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         }
 
         if ($authenticated === null) {
-            return $this->authorizeResource(
-                $request,
-                $controller,
-                $handler,
-                $handlerArguments,
-                $sessionUserData,
-            );
+            return null;
         }
 
         $userData = $sessionUserData;
@@ -142,79 +131,6 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        return $this->authorizeResource(
-            $request,
-            $controller,
-            $handler,
-            $handlerArguments,
-            $userData,
-        );
-    }
-
-    /**
-     * @param array<string, string> $handlerArguments
-     */
-    private function authorizeResource(
-        Request          $request,
-        object           $controller,
-        string           $handler,
-        array            $handlerArguments,
-        ?SessionUserData $userData,
-    ): ?Response
-    {
-        $authorizedResource = $this->handlerMetadata->getAuthorizedResource($controller, $handler);
-        if ($authorizedResource === null) {
-            return null;
-        }
-
-        $resourceId = $this->resolveResourceId(
-            $authorizedResource->resourceIdParam,
-            $request,
-            $handlerArguments,
-        );
-        if ($resourceId === null) {
-            // Missing or malformed ids are reported as 400 by request mapping
-            // and validation. The handler only runs with a valid resource id.
-            return null;
-        }
-
-        $policy = $this->serviceBuilder->getService($authorizedResource->policy);
-        if (!$policy instanceof ResourcePolicy) {
-            throw new InvalidArgumentException(
-                "Resource policy {$authorizedResource->policy} must implement " . ResourcePolicy::class . '.'
-            );
-        }
-
-        if (!$policy->canAccess($resourceId, $userData, $request)) {
-            return new Response(HttpStatus::FORBIDDEN);
-        }
-
         return null;
-    }
-
-    /**
-     * @param array<string, string> $handlerArguments
-     */
-    private function resolveResourceId(string $parameterName, Request $request, array $handlerArguments): ?int
-    {
-        $value = $handlerArguments[$parameterName]
-            ?? $request->getParams[$parameterName]
-            ?? $request->postParams[$parameterName]
-            ?? null;
-
-        if (is_int($value)) {
-            return $value > 0 ? $value : null;
-        }
-        if (!is_string($value)) {
-            return null;
-        }
-
-        $value = trim($value);
-        if ($value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $resourceId = (int)$value;
-
-        return $resourceId > 0 ? $resourceId : null;
     }
 }

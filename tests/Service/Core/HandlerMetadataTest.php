@@ -6,12 +6,10 @@ namespace SmolCms\Test\Service\Core;
 
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Controller\HealthController;
-use SmolCms\Controller\ImageApiController;
 use SmolCms\Controller\ImageUploadController;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Attribute\AuthorizedResource;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -47,21 +45,6 @@ class HandlerMetadataTest extends SimpleTestCase
         self::assertTrue($this->handlerMetadata->isCorsEnabled($controller, 'corsAction'));
         self::assertSame(AccessLevel::NOVICE, $this->handlerMetadata->getRequiredAccessLevel($controller, 'corsAction'));
         self::assertTrue($this->handlerMetadata->isApiEnabled($controller, 'corsAction'));
-    }
-
-    public function testResolvesAuthorizedResourceAttribute(): void
-    {
-        $controller = new HandlerMetadataTest_Controller();
-
-        $authorizedResource = $this->handlerMetadata->getAuthorizedResource($controller, 'resourceAction');
-
-        self::assertInstanceOf(AuthorizedResource::class, $authorizedResource);
-        self::assertSame('id', $authorizedResource->resourceIdParam);
-        self::assertSame(HandlerMetadataTestPolicy::class, $authorizedResource->policy);
-        self::assertSame(
-            $authorizedResource,
-            $this->handlerMetadata->getAuthorizedResource(HandlerMetadataTest_Controller::class, 'resourceAction'),
-        );
     }
 
     public function testMemoisesResolvedAttributes(): void
@@ -141,12 +124,6 @@ class HandlerMetadataTest extends SimpleTestCase
         self::assertSame(AccessLevel::NOVICE, $authenticated->accessLevel);
         self::assertTrue($authenticated->apiEnabled);
         self::assertTrue($this->handlerMetadata->isCorsEnabled(ImageUploadController::class, 'postAction'));
-        $authorizedResource = $this->handlerMetadata->getAuthorizedResource(
-            ImageApiController::class,
-            'getImageDetailAction',
-        );
-        self::assertInstanceOf(AuthorizedResource::class, $authorizedResource);
-        self::assertSame('id', $authorizedResource->resourceIdParam);
     }
 }
 
@@ -167,16 +144,7 @@ class HandlerMetadataTest_Controller
     {
     }
 
-    #[AuthorizedResource(resourceIdParam: 'id', policy: HandlerMetadataTestPolicy::class)]
-    public function resourceAction(): void
-    {
-    }
-
     private function privateAction(): void
     {
     }
-}
-
-class HandlerMetadataTestPolicy
-{
 }

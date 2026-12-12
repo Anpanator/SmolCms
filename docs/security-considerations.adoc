@@ -15,13 +15,16 @@ these limitations before deploying it:
   destroy the session, so protected requests then receive `401`; API keys of
   non-active users stop authenticating. Moderators can change a user's state
   through `POST /api/users/update`, and the change is written to the audit log.
-* Object-level checks can be declared with
-  `#[AuthorizedResource(resourceIdParam: 'id', policy: ...)]`. The policy is
-  resolved from the container and receives the refreshed request user (session
-  or API key) or `null` for anonymous callers. Image detail and neighbor
-  navigation use this hook;
-  accepted images stay public, while pending-review images follow the image
-  access policy.
+* Object-level image authorization is explicit in each handler, not declared
+  with an attribute. The handler loads the image once (by id, sample/download
+  filename, or random tagme selection), calls the named `ImageAccessPolicy`
+  capability for that route, and reuses the loaded entity. Denied access is
+  `403`, except `GET /api/tagme/random`, which reports no eligible image as
+  `404`; unknown resources are `404`. Malformed ids or filenames are rejected
+  by request validation with `400` before the handler runs. The covered
+  non-moderation routes and capabilities are listed in
+  <<_image_route_authorization>>; MOD-only review and delete-queue routes use
+  only `#[Authenticated(AccessLevel::MOD)]`.
 * Users at `WIZARD` level or higher can generate an API key from their profile
   via `POST /api/profile/api-key` (201); the plaintext is shown once, only its
   SHA-256 hash is stored, and regeneration replaces the previous key. The
@@ -173,6 +176,97 @@ these limitations before deploying it:
   must run the command (<<_running_the_application>>). `APP_DEBUG` defaults to
   `false`; HTTP error responses never include stack traces. Docker development
   is still not by itself a hardened deployment.
+
+=== Image route authorization
+
+The non-moderation image routes share one pattern: load the resource once, check
+the named `ImageAccessPolicy` capability for that path, and reuse the same
+entity. Path parameters are validated before the handler runs, so malformed
+input is a `400` regardless of whether the addressed resource exists.
+
+.Object-level image route matrix
+[cols="2,2,1,2,1,1", options="header"]
+|===
+| Route | Capability | Anonymous | Authenticated | Unknown | Malformed
+
+| `GET /api/images`
+| `canViewAllPending` (filter only)
+| `200`, accepted images
+| `200`, own pending-review and accepted; MOD+ sees all pending-review
+| n/a
+| `400`
+
+| `GET /api/image/detail`
+| `canViewDetail`
+| `200` accepted, otherwise `403`
+| `200` accepted, own pending-review, or MOD+; otherwise `403`
+| `404`
+| `400`
+
+| `GET /api/image/neighbor`
+| `canViewDetail` on the addressed image
+| `200` accepted, otherwise `403`
+| `200` accepted, own pending-review, or MOD+; otherwise `403`
+| `404`
+| `400`
+
+| `GET /api/image/sample`
+| `canViewSampleForTagme`
+| `200` accepted, otherwise `403`
+| `200` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
+| `404`
+| `400`
+
+| `GET /api/image/download`
+| `canDownload`
+| `401`
+| `200` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
+| `404`
+| `400`
+
+| `POST /api/image/tags`
+| `canMutateTags`
+| `401`
+| `200` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
+| `404`
+| `400`
+
+| `POST /api/image/tags/remove`
+| `canMutateTags`
+| `401`
+| `204` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
+| `404`
+| `400`
+
+| `POST /api/tag-suggestions`
+| `canSuggest`
+| `401`
+| `201` for FELLOW+ when visible; `403` below FELLOW or not visible
+| `404`
+| `400`
+
+| `GET /api/tagme/random`
+| `canViewSampleForTagme`
+| `401`
+| `200` for an eligible tagme image; `404` when none is eligible
+| `404`
+| n/a
+|===
+
+Queued-for-deletion images are MOD-only on every path. MOD-only review and
+delete-queue routes are not part of this matrix; they rely on
+`#[Authenticated(AccessLevel::MOD)]` and do not call an image access capability.
+
+User management keeps a single rule source, `UserManagementPolicy`.
+`UserManagementController::updateAction` calls it as a fast-fail before loading
+the login-name owner, and `UserService::updateUser` calls the same policy inside
+the write transaction so a direct service call cannot bypass it. The repeated
+check is deliberate layering, not a second rule implementation.
+
+`ProfileController::getUserAction` compares access levels inline only to shape
+the returned moderation actions and recent-upload fields. That comparison is
+response-field shaping outside route-resource authorization; it does not grant
+access to a route, and the profile route remains public.
 
 When adding a feature, keep its frontend and server-side authorization and
 validation aligned; see <<_precontrolleraction_chain>> and
