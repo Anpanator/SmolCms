@@ -10,7 +10,7 @@ import {
     ROUTE_TITLES,
     syncHeaderHeight,
 } from '../../public/js/main.js';
-import {closeAllModals, createConfirmDialog, createModal} from '../../public/js/modal.js';
+import {closeAllModals, createConfirmDialog} from '../../public/js/modal.js';
 import {RoutePath} from '../../public/js/routes.js';
 import {deferred, mockFetch, sessionResponse, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 

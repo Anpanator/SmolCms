@@ -1,6 +1,8 @@
 import { assertEqual, assertTrue, settle } from './assert.js';
-import { deferred, muteNavigation, mockFetch, useFetch, withHistoryStub } from './mocks.js';
+import { deferred, muteNavigation, mockFetch, testUser, useFetch, withHistoryStub } from './mocks.js';
 import { createHomeView } from '../../public/js/views/home.js';
+import { createImageView } from '../../public/js/views/image.js';
+import { createTagsView } from '../../public/js/views/tags.js';
 import { createRouter } from '../../public/js/router.js';
 
 function textView(tag, label) {
@@ -409,6 +411,7 @@ export async function testDeferredHomeResponseAfterNavigationCannotChangeTheRout
     const fetchMock = mockFetch(() => response.promise);
     const restoreFetch = useFetch(fetchMock);
     const container = document.createElement('div');
+    const cleanupErrors = [];
     const router = createRouter({
         container,
         routes: {
@@ -416,6 +419,7 @@ export async function testDeferredHomeResponseAfterNavigationCannotChangeTheRout
             '/login': textView('section', 'login'),
         },
         notFound: textView('section', 'not-found'),
+        reportError: (error) => cleanupErrors.push(error),
     });
     try {
         router.render('/');
@@ -431,10 +435,47 @@ export async function testDeferredHomeResponseAfterNavigationCannotChangeTheRout
         assertEqual(container.querySelector('[data-view]')?.textContent, 'login',
             'a stale home response must not replace the current view');
         assertEqual(fetchMock.calls.length, 1, 'home should only have started one request');
+        assertEqual(cleanupErrors.length, 0, 'leaving home must not report cleanup errors');
     } finally {
         router.stop();
         restoreFetch();
     }
+
+    assertEqual(cleanupErrors.length, 0, 'stopping after home teardown must not report cleanup errors');
+}
+
+export async function testNavigatingAwayFromImageAndTagsDoesNotReportCleanupErrors() {
+    const fetchMock = mockFetch(() => ({status: 200, body: null}));
+    const restoreFetch = useFetch(fetchMock);
+    const container = document.createElement('div');
+    const cleanupErrors = [];
+    const session = {getUser: () => testUser({accessLevel: 600})};
+    const router = createRouter({
+        container,
+        routes: {
+            '/image': (context) => createImageView({
+                session,
+                ...context,
+                query: new URLSearchParams('id=7'),
+            }),
+            '/tags': (context) => createTagsView({session, ...context}),
+            '/login': textView('section', 'login'),
+        },
+        notFound: textView('section', 'not-found'),
+        reportError: (error) => cleanupErrors.push(error),
+    });
+    try {
+        router.render('/image');
+        router.render('/tags');
+        router.render('/login');
+
+        assertEqual(cleanupErrors.length, 0, 'leaving image and tags must not report cleanup errors');
+    } finally {
+        router.stop();
+        restoreFetch();
+    }
+
+    assertEqual(cleanupErrors.length, 0, 'stopping after the search views must not report cleanup errors');
 }
 
 export async function testStopRemovesListeners() {

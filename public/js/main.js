@@ -251,7 +251,7 @@ export async function bootstrap({
 
     const viewContainer = el('main', { className: 'view-container' });
     const errorBoundary = createErrorBoundary();
-    const routes = errorBoundary.guardRoutes(createRouteMap({session, navigate}));
+    const routes = errorBoundary.guardRoutes(createRouteMap({session}));
 
     router = createRouter({
         container: viewContainer,

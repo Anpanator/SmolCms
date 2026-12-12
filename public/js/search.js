@@ -31,6 +31,7 @@ export function normalizeTags(value) {
  *   getValue: () => string,
  *   setValue: (value: string) => void,
  *   clear: () => void,
+ *   close: () => void,
  * }}
  */
 export function createSearchView({onSearch = () => {}, initialTags = ''} = {}) {
@@ -56,7 +57,7 @@ export function createSearchView({onSearch = () => {}, initialTags = ''} = {}) {
         },
     });
     autocomplete = attachTagSuggestions({input: search.input, suggestions: search.suggestions, container: search.element});
-    return search;
+    return {...search, close: () => autocomplete.close()};
 }
 
 /**
