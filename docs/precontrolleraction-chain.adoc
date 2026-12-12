@@ -38,7 +38,7 @@ branch. Public and optional-auth handlers keep using `getUserData()` and test
 for `null` themselves.
 
 The resolved actor is stored in `RequestIdentityService` for controllers and
-resource policies, together with the freshly loaded user row used for the role
+handlers, together with the freshly loaded user row used for the role
 check; `AUTHENTICATED_VIA_API` remains in `ContextService` for the `via=api`
 audit marker. Every request that carries a valid session reloads the user's
 role from the database, even when the handler has no `#[Authenticated]`
