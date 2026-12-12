@@ -18,6 +18,7 @@ class TaskEntity
         private int $priority,
         private DateTime $created,
         private DateTime $updated,
+        private int $revision,
     )
     {
     }
@@ -75,5 +76,15 @@ class TaskEntity
     public function setUpdated(DateTime $updated): void
     {
         $this->updated = $updated;
+    }
+
+    public function getRevision(): int
+    {
+        return $this->revision;
+    }
+
+    public function setRevision(int $revision): void
+    {
+        $this->revision = $revision;
     }
 }

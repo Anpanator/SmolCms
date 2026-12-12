@@ -7,6 +7,7 @@ namespace SmolCms\Data\Request\Project;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
+use SmolCms\Service\Validation\Attribute\ValidateNotNull;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 
@@ -14,6 +15,10 @@ readonly class TaskUpdateRequest extends ValidatedRequest
 {
     public function __construct(
         Request $rawRequest,
+        #[ValidateNotNull]
+        #[ValidateRange(min: 1, max: PHP_INT_MAX)]
+        #[OpenApiProperty(description: 'Task revision from detail/search; a stale revision is rejected with 409.')]
+        public ?int $revision,
         #[ValidateStringSize(minLength: 1, maxLength: 255, trim: true)]
         public ?string $title = null,
         #[ValidateStringSize(maxLength: 10000)]

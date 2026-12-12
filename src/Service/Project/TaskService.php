@@ -128,6 +128,7 @@ readonly class TaskService extends EntityService
                 priority: $priority,
                 created: $now,
                 updated: $now,
+                revision: 1,
             );
             $this->taskEntityService->saveAsNew($task);
             $taskId = $this->requireTaskId($task);
@@ -176,12 +177,24 @@ readonly class TaskService extends EntityService
     }
 
     /**
+     * Applies a PATCH-managed content update. The task is re-read and its
+     * revision compared inside the same immediate transaction as the writes,
+     * so a stale save cannot overwrite newer content.
+     *
+     * A request without content fields and with null or empty fieldValues is a
+     * no-op: it returns the current detail without writing or bumping the
+     * revision. An empty fieldValues array never clears stored values; clearing
+     * a field uses a null value for that field. Any supplied title, description,
+     * or priority, or non-empty fieldValues, is written and bumps the revision
+     * exactly once, even when the new value equals the stored one.
+     *
      * @param array<int|string, mixed>|null $fieldValues
      * @return array<string, mixed>|null Task detail.
      */
     public function updateTask(
         int     $actorId,
         int     $taskId,
+        int     $revision,
         ?string $title,
         ?string $description,
         ?int    $priority,
@@ -191,39 +204,46 @@ readonly class TaskService extends EntityService
         if ($taskId <= 0) {
             return null;
         }
-        $task = $this->taskEntityService->findOneById($taskId);
-        if ($task === null) {
-            return null;
-        }
-        $visibleProjects = $this->visibleProjectMap($actorId);
-        $memberships = $this->visibleMemberships($taskId, $visibleProjects);
-        if ($memberships === []) {
-            return null;
-        }
 
-        $changed = false;
-        if ($title !== null) {
-            $task->setTitle($this->normalizeTitle($title));
-            $changed = true;
-        }
-        if ($description !== null) {
-            $this->validateDescription($description);
-            $task->setDescription($description);
-            $changed = true;
-        }
-        if ($priority !== null) {
-            $this->validatePriority($priority);
-            $task->setPriority($priority);
-            $changed = true;
-        }
-
-        $this->withinTransaction(function () use (
-            $task,
+        return $this->withinTransaction(function () use (
+            $actorId,
             $taskId,
-            $memberships,
+            $revision,
+            $title,
+            $description,
+            $priority,
             $fieldValues,
-            &$changed,
-        ): void {
+        ): ?array {
+            $task = $this->taskEntityService->findOneById($taskId);
+            if ($task === null) {
+                return null;
+            }
+            $visibleProjects = $this->visibleProjectMap($actorId);
+            $memberships = $this->visibleMemberships($taskId, $visibleProjects);
+            if ($memberships === []) {
+                return null;
+            }
+            if ($task->getRevision() !== $revision) {
+                throw new ProjectTaskConflictException(
+                    'The task revision is stale; reload the task before saving.',
+                );
+            }
+
+            $changed = false;
+            if ($title !== null) {
+                $task->setTitle($this->normalizeTitle($title));
+                $changed = true;
+            }
+            if ($description !== null) {
+                $this->validateDescription($description);
+                $task->setDescription($description);
+                $changed = true;
+            }
+            if ($priority !== null) {
+                $this->validatePriority($priority);
+                $task->setPriority($priority);
+                $changed = true;
+            }
             if ($fieldValues !== null && $fieldValues !== []) {
                 $projectIds = array_map(
                     static fn(ProjectTaskEntity $membership): int => $membership->getProjectId(),
@@ -233,12 +253,13 @@ readonly class TaskService extends EntityService
                 $changed = true;
             }
             if ($changed) {
+                $task->setRevision($task->getRevision() + 1);
                 $task->setUpdated(new DateTime());
                 $this->taskEntityService->update($task);
             }
-        });
 
-        return $this->buildTaskDetail($task, $visibleProjects);
+            return $this->buildTaskDetail($task, $visibleProjects);
+        });
     }
 
     public function deleteTask(int $actorId, int $taskId): bool
@@ -998,6 +1019,7 @@ readonly class TaskService extends EntityService
             'title' => $task->getTitle(),
             'description' => $task->getDescription(),
             'priority' => $task->getPriority(),
+            'revision' => $task->getRevision(),
             'created' => $task->getCreated()->format(DateTimeFormat::SQL),
             'updated' => $task->getUpdated()->format(DateTimeFormat::SQL),
             'projects' => $projects,

@@ -74,6 +74,10 @@ migration in the new database's ledger, so none need to replay. New migrations
 are not added to `private/init/migration_baseline.txt`; that manifest only
 repairs ledgers from legacy flat-schema databases.
 
+`task.revision` implements optimistic concurrency for task content PATCHes:
+the task row and its field values are read, compared, and written in one
+`BEGIN IMMEDIATE` transaction, and a revision mismatch aborts before any write.
+
 `private/init/schema_baseline.sql` is a frozen historical schema used only by
 `SchemaMigrationTest`. The test replays every migration over that baseline and
 compares the result with a fresh `init_sqlite.sql` database table by table:

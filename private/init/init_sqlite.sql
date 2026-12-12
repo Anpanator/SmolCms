@@ -240,7 +240,8 @@ CREATE TABLE task
     description TEXT     NOT NULL DEFAULT '',
     priority    INTEGER  NOT NULL CHECK (priority BETWEEN 1 AND 10),
     created     DATETIME NOT NULL,
-    updated     DATETIME NOT NULL
+    updated     DATETIME NOT NULL,
+    revision    INTEGER  NOT NULL DEFAULT 1
 );
 
 CREATE INDEX IF NOT EXISTS idx_task_title ON task (title COLLATE NOCASE);
