@@ -84,9 +84,8 @@ token is not ambient browser authority. Login, registration, uploads, and
 API-key generation are rate-limited in the database; clients receive `429` with
 `Retry-After`. Responses include a strict Content Security Policy, `nosniff`,
 `Referrer-Policy`, frame denial, and HSTS on HTTPS. Session writes are
-existence-checked, so a request that overlaps a logout cannot recreate the
-deleted server-side session. These behaviours are described in
-<<_security_considerations>>.
+existence-checked, so a stale write cannot recreate the session identifier that
+logout deleted. These behaviours are described in <<_security_considerations>>.
 
 Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
 `ALLOWED_ORIGINS` (exact trusted origins for same-origin fallback checks and

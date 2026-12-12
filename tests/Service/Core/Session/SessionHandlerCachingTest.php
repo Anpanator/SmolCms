@@ -295,6 +295,27 @@ class SessionHandlerCachingTest extends SimpleTestCase
         self::assertSame('data', $this->sessionHandler->read('active-gc-session'));
     }
 
+    public function testGcMarksTheCachedDeletedRowSoALaterWriteIsDiscarded(): void
+    {
+        $session = $this->createSession('gc-then-write-session', 'data', new DateTime('2000-01-01 00:00:00'));
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('findOneBySessionId')
+            ->with('gc-then-write-session')
+            ->willReturn($session);
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('deleteOlderThan')
+            ->willReturn(1);
+        $this->sessionEntityService->expects(self::never())->method('insert');
+        $this->sessionEntityService->expects(self::never())->method('updateBySessionId');
+        $this->validator->expects(self::never())->method('validate');
+
+        self::assertTrue($this->sessionHandler->validateId('gc-then-write-session'));
+        self::assertSame(1, $this->sessionHandler->gc(86400));
+        self::assertTrue($this->sessionHandler->write('gc-then-write-session', 'changed-data'));
+    }
+
     public function testGcForgetsACachedRowThatTheCutoffCouldDelete(): void
     {
         $session = $this->createSession('expired-gc-session', 'data', new DateTime('2000-01-01 00:00:00'));

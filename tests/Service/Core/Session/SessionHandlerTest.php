@@ -129,6 +129,26 @@ class SessionHandlerTest extends FunctionalTestCase
         self::assertSame('', $this->sessionHandler->read($sessionId));
     }
 
+    public function testWrite_DoesNotRecreateASessionRemovedByGc(): void
+    {
+        $sessionId = $this->trackSession('handler-gc-then-write');
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $sessionId,
+            created: new DateTime('2000-01-01 00:00:00'),
+            data: 'old-data',
+        ));
+        self::assertTrue($this->sessionHandler->validateId($sessionId));
+
+        self::assertSame(1, $this->sessionHandler->gc(86400));
+
+        self::assertTrue(
+            $this->sessionHandler->write($sessionId, 'stale-data'),
+            'A discarded stale write reports success so PHP does not warn at shutdown.',
+        );
+        self::assertNull($this->sessionEntityService->findOneBySessionId($sessionId));
+    }
+
     public function testWrite_DoesNotRecreateASessionDestroyedByTheSameHandler(): void
     {
         $sessionId = $this->trackSession('handler-destroy-then-write');

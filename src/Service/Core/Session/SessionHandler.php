@@ -72,12 +72,15 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
             $max_lifetime + self::ACTIVITY_REFRESH_INTERVAL_SECONDS,
         );
         if ($deleted > 0 && $this->cachedSession !== null) {
+            $sessionId = $this->cachedSession->getSessionId();
             $created = $this->cachedSession->getCreated();
             $cutoff = time() - $max_lifetime - self::ACTIVITY_REFRESH_INTERVAL_SECONDS;
             if ($created === null || $created->getTimestamp() < $cutoff) {
+                // The same cutoff deleted the cached row. Mark it deleted so a
+                // later write does not insert it again as a new identifier.
                 // Only the cached row's own cutoff matters. An unrelated expired
                 // row must not force a second session SELECT during resume.
-                $this->forgetCachedSession();
+                $this->discardWrite($sessionId);
             }
         }
         return $deleted;
