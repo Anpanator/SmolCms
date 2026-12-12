@@ -22,6 +22,8 @@ class SchemaMigrationTest extends SimpleTestCase
 {
     private const string NEW_FOREIGN_KEY_MIGRATION =
         '2026-12-10_17-17-36__add_image_and_tag_foreign_keys_and_filename_indexes.sql';
+    private const string TASK_REVISION_MIGRATION =
+        '2026-12-12_03-41-50__add_task_revision.sql';
 
     public function testEveryMigrationAppliesCleanlyToTheHistoricalBaseline(): void
     {
@@ -60,6 +62,16 @@ class SchemaMigrationTest extends SimpleTestCase
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
+
+        $taskColumns = $pdo->query('PRAGMA table_info(task)')->fetchAll(PDO::FETCH_ASSOC);
+        $revisionColumn = array_values(array_filter(
+            $taskColumns,
+            static fn(array $column): bool => $column['name'] === 'revision',
+        ));
+        self::assertCount(1, $revisionColumn);
+        self::assertSame('INTEGER', $revisionColumn[0]['type']);
+        self::assertSame(1, (int)$revisionColumn[0]['notnull']);
+        self::assertSame('1', (string)$revisionColumn[0]['dflt_value']);
 
         foreach ([
             'idx_project_member_user',
@@ -104,6 +116,40 @@ class SchemaMigrationTest extends SimpleTestCase
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
         }
+    }
+
+    public function testTaskRevisionMigrationDefaultsExistingTasksAndPreservesSequence(): void
+    {
+        $pdo = $this->createBaselineDatabase();
+        $this->applyMigrations($pdo, self::TASK_REVISION_MIGRATION);
+
+        $pdo->exec(
+            "INSERT INTO task (id, title, description, priority, created, updated) "
+            . "VALUES (40, 'Existing task', '', 5, '2026-12-12 01:00:00', '2026-12-12 01:00:00')"
+        );
+        $pdo->exec(
+            "INSERT INTO task (id, title, description, priority, created, updated) "
+            . "VALUES (50, 'Deleted high-water task', '', 5, '2026-12-12 01:00:00', '2026-12-12 01:00:00')"
+        );
+        $pdo->exec('DELETE FROM task WHERE id = 50');
+
+        $migration = file_get_contents(MIGRATION_DIR . '/' . self::TASK_REVISION_MIGRATION);
+        self::assertIsString($migration);
+        $pdo->exec($migration);
+
+        self::assertSame(
+            1,
+            (int)$pdo->query('SELECT revision FROM task WHERE id = 40')->fetchColumn(),
+        );
+        $pdo->exec(
+            "INSERT INTO task (title, description, priority, created, updated) "
+            . "VALUES ('New task', '', 5, '2026-12-12 01:00:00', '2026-12-12 01:00:00')"
+        );
+        self::assertSame(51, (int)$pdo->lastInsertId());
+        self::assertSame(
+            1,
+            (int)$pdo->query('SELECT revision FROM task WHERE id = 51')->fetchColumn(),
+        );
     }
 
     public function testRejectedStateMigrationBackfillsAndPreservesExistingStates(): void

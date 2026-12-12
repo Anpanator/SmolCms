@@ -140,6 +140,7 @@ trait ProjectTaskFixtureTrait
             priority: $priority,
             created: $now,
             updated: $now,
+            revision: 1,
         );
         $this->fixtureTaskEntityService->saveAsNew($task);
 

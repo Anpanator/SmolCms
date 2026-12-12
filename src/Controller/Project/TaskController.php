@@ -101,6 +101,7 @@ readonly class TaskController
         $task = $this->taskService->updateTask(
             $actor->id,
             $taskId,
+            (int)$request->revision,
             $request->title,
             $request->description,
             $request->priority,

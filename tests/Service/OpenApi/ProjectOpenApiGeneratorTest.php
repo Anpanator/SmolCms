@@ -294,6 +294,20 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
     }
 
+    public function testTaskUpdateRequiresARevision(): void
+    {
+        $spec = $this->generator->generate();
+        $schema = $spec['components']['schemas']['TaskUpdateRequest'];
+
+        self::assertContains('revision', $schema['required']);
+        self::assertSame('integer', $schema['properties']['revision']['type']);
+        self::assertSame(1.0, $schema['properties']['revision']['minimum']);
+        self::assertSame(
+            'Task revision from detail/search; a stale revision is rejected with 409.',
+            $schema['properties']['revision']['description'],
+        );
+    }
+
     public function testProjectStateKindEnumIncludesRejected(): void
     {
         $spec = $this->generator->generate();

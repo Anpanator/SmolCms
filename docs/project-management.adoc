@@ -27,6 +27,23 @@ Dynamic project fields support text, number, date, select, and checkbox values.
 A task inherits the fields of all projects it belongs to. Field values survive
 removing the task from a project; deleting a field deletes its values.
 
+=== Task revisions and stale saves
+
+Task detail and search responses carry an integer `revision` that starts at 1.
+Content changes through `PATCH /api/projects/tasks/{taskId}` must send the
+revision they loaded. The handler re-reads the task, compares the revision, and
+writes the task and its dynamic field values in one immediate transaction, so a
+stale save cannot overwrite newer content. A stale revision returns
+`409 Conflict` with the usual empty error body and writes neither the task nor
+its field values; the caller reloads the current detail and reconciles.
+
+A successful title, description, priority, or non-empty `fieldValues` write
+bumps the revision exactly once. A request with no content fields and null or
+empty `fieldValues` is a no-op: it returns the current detail without writing
+or bumping. An empty `fieldValues` object does not clear stored values; send a
+null value for an individual field instead. State, dependency, membership, and
+comment endpoints do not change the revision.
+
 === Comments
 
 Any user who can see a task can read and add comments from the task panel.

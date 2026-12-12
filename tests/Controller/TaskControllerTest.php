@@ -109,6 +109,7 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame('Full task', $detail['title']);
         self::assertSame('Created through the API', $detail['description']);
         self::assertSame(6, $detail['priority']);
+        self::assertSame(1, $detail['revision']);
         self::assertIsInt($detail['id']);
         self::assertArrayHasKey('created', $detail);
         self::assertArrayHasKey('updated', $detail);
@@ -137,9 +138,23 @@ class TaskControllerTest extends FunctionalTestCase
         $invalidPriority = $this->simulateApiRequest(
             HttpMethod::PATCH,
             '/api/projects/tasks/' . $detail['id'],
-            ['priority' => 11],
+            ['revision' => 1, 'priority' => 11],
         );
         self::assertSame(HttpStatus::BAD_REQUEST, $invalidPriority->getStatus());
+
+        $missingRevision = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $detail['id'],
+            ['title' => 'Missing revision'],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $missingRevision->getStatus());
+
+        $invalidRevision = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $detail['id'],
+            ['revision' => 0, 'title' => 'Invalid revision'],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $invalidRevision->getStatus());
 
         $missingProjects = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
             'title' => 'No project',
@@ -165,13 +180,32 @@ class TaskControllerTest extends FunctionalTestCase
         $updated = $this->simulateApiRequest(
             HttpMethod::PATCH,
             '/api/projects/tasks/' . $detail['id'],
-            ['title' => 'Renamed task', 'description' => 'Updated', 'priority' => 9],
+            [
+                'revision' => 1,
+                'title' => 'Renamed task',
+                'description' => 'Updated',
+                'priority' => 9,
+            ],
         );
         self::assertSame(HttpStatus::OK, $updated->getStatus());
         $updatedDetail = $this->decode($updated);
         self::assertSame('Renamed task', $updatedDetail['title']);
         self::assertSame('Updated', $updatedDetail['description']);
         self::assertSame(9, $updatedDetail['priority']);
+        self::assertSame(2, $updatedDetail['revision']);
+
+        $stale = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $detail['id'],
+            ['revision' => 1, 'title' => 'Stale rename'],
+        );
+        self::assertSame(HttpStatus::CONFLICT, $stale->getStatus());
+        self::assertNull($stale->getContent());
+        $afterStale = $this->decode(
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $detail['id']),
+        );
+        self::assertSame('Renamed task', $afterStale['title']);
+        self::assertSame(2, $afterStale['revision']);
 
         $toDelete = $this->createTaskViaApi('Delete me', [$firstProjectId]);
         $deleted = $this->simulateApiRequest(
@@ -206,7 +240,7 @@ class TaskControllerTest extends FunctionalTestCase
             $this->simulateApiRequest(
                 HttpMethod::PATCH,
                 '/api/projects/tasks/' . $taskId,
-                ['title' => 'Stolen'],
+                ['revision' => 1, 'title' => 'Stolen'],
             )->getStatus(),
         );
         self::assertSame(
@@ -468,7 +502,7 @@ class TaskControllerTest extends FunctionalTestCase
             $invalid = $this->simulateApiRequest(
                 HttpMethod::PATCH,
                 '/api/projects/tasks/' . $task['id'],
-                ['fieldValues' => $invalidFieldValues],
+                ['revision' => 1, 'fieldValues' => $invalidFieldValues],
             );
             self::assertSame(HttpStatus::BAD_REQUEST, $invalid->getStatus());
             self::assertNull($invalid->getContent());
@@ -518,7 +552,7 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame(1, $byTitle['page']);
         self::assertSame(25, $byTitle['perPage']);
         self::assertSame(
-            ['id', 'title', 'description', 'priority', 'created', 'updated', 'projects', 'fieldValues'],
+            ['id', 'title', 'description', 'priority', 'revision', 'created', 'updated', 'projects', 'fieldValues'],
             array_keys($byTitle['tasks'][0]),
         );
 

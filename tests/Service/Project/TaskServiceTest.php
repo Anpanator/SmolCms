@@ -52,6 +52,7 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame('', $detail['title']);
         self::assertSame('', $detail['description']);
         self::assertSame(1, $detail['priority']);
+        self::assertSame(1, $detail['revision']);
         self::assertSame('EMP-9', $detail['projects'][0]['projectIdValue']);
         self::assertSame('WIP', $detail['projects'][0]['stateName']);
     }
@@ -118,6 +119,209 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame('ALP-4', $secondTask['projects'][0]['projectIdValue']);
     }
 
+    public function testTaskRevisionStartsAtOneAndBumpsOnlyForPatchManagedWrites(): void
+    {
+        $owner = $this->createUserFixture('task-revision-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'REV');
+        $secondFixture = $this->createProjectFixture($owner->getId(), 'RV2');
+        $projectId = $fixture['project']->getId();
+        $field = $this->createTaskFieldFixture($projectId, 'Notes', ProjectFieldType::TEXT);
+        $blocker = $this->taskService->createTask($owner->getId(), 'Blocker', '', 5, [$projectId]);
+
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Revision task',
+            'Initial description',
+            5,
+            [$projectId],
+            fieldValues: [$field->getId() => 'initial value'],
+        );
+        self::assertSame(1, $task['revision']);
+        $taskId = $task['id'];
+
+        $updated = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            1,
+            'Renamed task',
+            'Changed description',
+            7,
+            [$field->getId() => 'changed value'],
+        );
+        self::assertSame(2, $updated['revision']);
+        self::assertSame('Renamed task', $updated['title']);
+        self::assertSame('Changed description', $updated['description']);
+        self::assertSame(7, $updated['priority']);
+        self::assertSame('changed value', $updated['fieldValues'][$field->getId()]);
+
+        $searched = $this->taskService->search($owner->getId(), ['q' => 'Renamed task']);
+        self::assertSame(2, $searched['tasks'][0]['revision']);
+        self::assertSame(2, $this->taskService->getTask($owner->getId(), $taskId)['revision']);
+
+        $stateUpdated = $this->taskService->updateState(
+            $owner->getId(),
+            $projectId,
+            $taskId,
+            $fixture['states']['WIP']->getId(),
+        );
+        self::assertSame(2, $stateUpdated['revision']);
+
+        $withDependency = $this->taskService->addDependency(
+            $owner->getId(),
+            $taskId,
+            $blocker['id'],
+        );
+        self::assertSame(2, $withDependency['revision']);
+
+        $withProject = $this->taskService->addProject(
+            $owner->getId(),
+            $taskId,
+            $secondFixture['project']->getId(),
+        );
+        self::assertSame(2, $withProject['revision']);
+    }
+
+    public function testStaleTaskUpdateIsRejectedWithoutWritingTaskOrFieldValues(): void
+    {
+        $owner = $this->createUserFixture('task-stale-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'STL');
+        $projectId = $fixture['project']->getId();
+        $field = $this->createTaskFieldFixture($projectId, 'Notes', ProjectFieldType::TEXT);
+
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Original title',
+            'Original description',
+            5,
+            [$projectId],
+            fieldValues: [$field->getId() => 'original value'],
+        );
+        $taskId = $task['id'];
+        $saved = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            1,
+            'Fresh title',
+            'Fresh description',
+            4,
+            [$field->getId() => 'fresh value'],
+        );
+        self::assertSame(2, $saved['revision']);
+
+        $this->assertThrowsConflict(
+            fn() => $this->taskService->updateTask(
+                $owner->getId(),
+                $taskId,
+                1,
+                'Stale title',
+                'Stale description',
+                9,
+                [$field->getId() => 'stale value'],
+            ),
+        );
+
+        $current = $this->taskService->getTask($owner->getId(), $taskId);
+        self::assertNotNull($current);
+        self::assertSame(2, $current['revision']);
+        self::assertSame('Fresh title', $current['title']);
+        self::assertSame('Fresh description', $current['description']);
+        self::assertSame(4, $current['priority']);
+        self::assertSame('fresh value', $current['fieldValues'][$field->getId()]);
+        self::assertSame($saved['updated'], $current['updated']);
+    }
+
+    public function testNoOpAndEmptyFieldValuesDoNotBumpRevision(): void
+    {
+        $owner = $this->createUserFixture('task-noop-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'NOP');
+        $projectId = $fixture['project']->getId();
+        $field = $this->createTaskFieldFixture($projectId, 'Notes', ProjectFieldType::TEXT);
+
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'No-op task',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$field->getId() => 'kept value'],
+        );
+        $taskId = $task['id'];
+
+        $withEmptyFieldValues = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            1,
+            null,
+            null,
+            null,
+            [],
+        );
+        self::assertSame(1, $withEmptyFieldValues['revision']);
+        self::assertSame($task['updated'], $withEmptyFieldValues['updated']);
+        self::assertSame('kept value', $withEmptyFieldValues['fieldValues'][$field->getId()]);
+
+        $withoutChanges = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            1,
+            null,
+            null,
+            null,
+            null,
+        );
+        self::assertSame(1, $withoutChanges['revision']);
+        self::assertSame($task['updated'], $withoutChanges['updated']);
+        self::assertSame('No-op task', $withoutChanges['title']);
+
+        $cleared = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            1,
+            null,
+            null,
+            null,
+            [$field->getId() => null],
+        );
+        self::assertSame(2, $cleared['revision']);
+        self::assertArrayNotHasKey($field->getId(), $cleared['fieldValues']);
+    }
+
+    public function testSecondSaveWithConsumedRevisionIsRejected(): void
+    {
+        $owner = $this->createUserFixture('task-second-save-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'SND');
+        $projectId = $fixture['project']->getId();
+        $task = $this->taskService->createTask($owner->getId(), 'First title', '', 5, [$projectId]);
+
+        $first = $this->taskService->updateTask(
+            $owner->getId(),
+            $task['id'],
+            1,
+            'First save',
+            null,
+            null,
+            null,
+        );
+        self::assertSame(2, $first['revision']);
+
+        $this->assertThrowsConflict(
+            fn() => $this->taskService->updateTask(
+                $owner->getId(),
+                $task['id'],
+                1,
+                'Second save',
+                null,
+                null,
+                null,
+            ),
+        );
+
+        $current = $this->taskService->getTask($owner->getId(), $task['id']);
+        self::assertNotNull($current);
+        self::assertSame(2, $current['revision']);
+        self::assertSame('First save', $current['title']);
+    }
+
     public function testVisibilityIsScopedToOwnedAndAssignedProjects(): void
     {
         $owner = $this->createUserFixture('task-visible-owner', 'Task Test User');
@@ -136,7 +340,7 @@ class TaskServiceTest extends FunctionalTestCase
 
         self::assertNotNull($this->taskService->getTask($owner->getId(), $taskId));
         self::assertNull($this->taskService->getTask($stranger->getId(), $taskId));
-        self::assertNull($this->taskService->updateTask($stranger->getId(), $taskId, 'Nope', null, null, null));
+        self::assertNull($this->taskService->updateTask($stranger->getId(), $taskId, 1, 'Nope', null, null, null));
         self::assertFalse($this->taskService->deleteTask($stranger->getId(), $taskId));
         self::assertSame(
             ['tasks' => [], 'page' => 1, 'perPage' => 25, 'total' => 0],
@@ -432,6 +636,7 @@ class TaskServiceTest extends FunctionalTestCase
                 fn() => $this->taskService->updateTask(
                     $owner->getId(),
                     $taskId,
+                    1,
                     null,
                     null,
                     null,
@@ -443,11 +648,13 @@ class TaskServiceTest extends FunctionalTestCase
         $updated = $this->taskService->updateTask(
             $owner->getId(),
             $taskId,
+            1,
             'Updated field task',
             null,
             7,
             [$number->getId() => '99', $text->getId() => null],
         );
+        self::assertSame(2, $updated['revision']);
         self::assertSame('Updated field task', $updated['title']);
         self::assertSame(7, $updated['priority']);
         self::assertSame('99', $updated['fieldValues'][$number->getId()]);
