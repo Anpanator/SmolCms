@@ -51,8 +51,11 @@ The asynchronous worker asks the database for the next pending or partially
 written image records, oldest first and capped by the batch size, then derives
 the original files from those records' checksums. The checksum is also the file
 name, so the worker verifies the association without reading and hashing every
-backlog file; the bytes are read once when variants are generated. As a secondary
-safeguard, multiple active records for the same checksum are treated as
+backlog file; the bytes are read once when variants are generated. A candidate
+finder selects the batch, a duplicate reconciler prunes it, a variant generator
+encodes outside the database write lock, a committer records the moved files in
+one transaction, and an original cleanup service retries deletions in its own
+transaction. As a secondary safeguard, multiple active records for the same checksum are treated as
 duplicates: the oldest record is kept and newer active duplicates are deleted
 before processing; queued records are left untouched so they can still be
 restored. Partial records are fully regenerated, overwriting their
