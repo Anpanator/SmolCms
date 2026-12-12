@@ -83,25 +83,52 @@ class SessionEntityServiceTest extends FunctionalTestCase
         self::assertGreaterThan(time() - 5, $created->getTimestamp());
     }
 
-    public function testUpsert_InsertsAndReplacesTheSameRow(): void
+    public function testInsert_AddsANewSessionRow(): void
     {
-        $this->sessionEntityService->upsert(
-            'session-service-upsert',
+        $this->sessionEntityService->insert(
+            'session-service-insert',
             'first',
             new DateTime('2026-11-01 10:00:00'),
         );
-        $this->sessionEntityService->upsert(
-            'session-service-upsert',
-            'second',
-            new DateTime('2026-11-02 10:00:00'),
+
+        $session = $this->sessionEntityService->findOneBySessionId('session-service-insert');
+        self::assertNotNull($session);
+        self::assertSame('first', $session->getData());
+        self::assertSame('2026-11-01 10:00:00', $session->getCreated()?->format('Y-m-d H:i:s'));
+
+        self::assertTrue($this->sessionEntityService->sessionIdExists('session-service-insert'));
+    }
+
+    public function testUpdateBySessionId_ReplacesTheExistingRowAndReportsAMissingOne(): void
+    {
+        $this->sessionEntityService->insert(
+            'session-service-update',
+            'first',
+            new DateTime('2026-11-01 10:00:00'),
         );
 
-        $session = $this->sessionEntityService->findOneBySessionId('session-service-upsert');
+        self::assertTrue($this->sessionEntityService->updateBySessionId(
+            'session-service-update',
+            'second',
+            new DateTime('2026-11-02 10:00:00'),
+        ));
+
+        $session = $this->sessionEntityService->findOneBySessionId('session-service-update');
         self::assertNotNull($session);
         self::assertSame('second', $session->getData());
         self::assertSame('2026-11-02 10:00:00', $session->getCreated()?->format('Y-m-d H:i:s'));
 
-        self::assertTrue($this->sessionEntityService->sessionIdExists('session-service-upsert'));
+        $this->sessionEntityService->deleteBySessionId('session-service-update');
+
+        self::assertFalse(
+            $this->sessionEntityService->updateBySessionId(
+                'session-service-update',
+                'stale',
+                new DateTime('2026-11-03 10:00:00'),
+            ),
+            'A missing row must report failure so the handler can discard the stale write.',
+        );
+        self::assertNull($this->sessionEntityService->findOneBySessionId('session-service-update'));
     }
 
     public function testDeleteOlderThan_deletesExpiredSessionsOnly(): void

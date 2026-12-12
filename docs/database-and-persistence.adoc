@@ -46,7 +46,8 @@ leave temporary or already-moved variant files, which a retry overwrites.
 Image files are unlinked only after the deleting transaction has
 committed. Logout removes the session
 row and writes `LOGOUT` in one transaction before clearing the client cookie and
-PHP session state.
+PHP session state. A session write is an existence-checked `UPDATE`, so a
+request that overlaps a logout cannot re-insert the deleted row.
 `user_tag_usage` increments counts and updates recency for newly attached tags;
 removals decrement counts to a zero floor without changing the last-use time.
 "Your recent" quick tags are the user's most recently applied tags that are

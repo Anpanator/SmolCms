@@ -7,7 +7,10 @@ these limitations before deploying it:
   `SESSION_COOKIE_SECURE` (null derives it from the request scheme, honouring
   `X-Forwarded-Proto` only from a trusted proxy). Session IDs
   are regenerated on login and role changes, and a server-side absolute lifetime
-  caps sessions even when they stay active (<<_session_handling>>).
+  caps sessions even when they stay active (<<_session_handling>>). Session
+  writes are existence-checked, so a stale write cannot recreate an identifier
+  that logout deleted. A request that resumed before the logout may still
+  finish and rotate to a fresh identifier.
 * Protected handlers enforce a minimum `AccessLevel`, and every request with a
   valid session refreshes the user's role from the database. User management
   forbids self-updates, changes to users at or above the actor's level, and

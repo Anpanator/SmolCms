@@ -15,6 +15,7 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\CorsService;
@@ -243,7 +244,12 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::assertNull($this->sessionService->getUserData());
         $sentinelSessionId = 'sentinel-' . bin2hex(random_bytes(8));
         $sentinelCreated = new DateTime('2026-01-02 03:04:05');
-        $this->sessionEntityService->upsert($sentinelSessionId, 'sentinel-data', $sentinelCreated);
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $sentinelSessionId,
+            created: $sentinelCreated,
+            data: 'sentinel-data',
+        ));
         $sessionBefore = $_SESSION;
         $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
 

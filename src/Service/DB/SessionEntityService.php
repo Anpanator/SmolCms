@@ -68,22 +68,38 @@ readonly class SessionEntityService extends EntityService
     }
 
     /**
-     * Inserts or replaces the row for a session in one statement, so concurrent
-     * writers cannot interleave a read-modify-write sequence and lose a row.
+     * Inserts a genuinely new session row. Existing rows must be changed through
+     * updateBySessionId(), so a stale write cannot resurrect a deleted session.
      */
-    public function upsert(string $sessionId, string $data, DateTime $created): void
+    public function insert(string $sessionId, string $data, DateTime $created): void
     {
         $statement = $this->pdo->prepare(
             'INSERT INTO session (session_id, created, data)
-             VALUES (:session_id, :created, :data)
-             ON CONFLICT (session_id) DO UPDATE SET
-                 data = excluded.data,
-                 created = excluded.created'
+             VALUES (:session_id, :created, :data)'
         );
         $statement->execute([
             'session_id' => $sessionId,
             'created' => $created->format(DateTimeFormat::SQL),
             'data' => $data,
         ]);
+    }
+
+    /**
+     * Updates a session only while its row still exists and reports whether it
+     * did. A false return means a concurrent logout or rotation deleted the row;
+     * callers must discard the write instead of inserting it again.
+     */
+    public function updateBySessionId(string $sessionId, string $data, DateTime $created): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE session SET data = :data, created = :created WHERE session_id = :session_id'
+        );
+        $statement->execute([
+            'session_id' => $sessionId,
+            'created' => $created->format(DateTimeFormat::SQL),
+            'data' => $data,
+        ]);
+
+        return $statement->rowCount() > 0;
     }
 }
