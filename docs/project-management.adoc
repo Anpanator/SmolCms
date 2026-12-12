@@ -44,6 +44,14 @@ or bumping. An empty `fieldValues` object does not clear stored values; send a
 null value for an individual field instead. State, dependency, membership, and
 comment endpoints do not change the revision.
 
+The task panel captures the detail revision when it renders the edit form and
+sends it with each content save. If a save returns `409`, the form keeps the
+user's draft and shows an inline conflict banner. "Load latest" asks for
+confirmation before replacing the draft with the current detail. "Overwrite
+with my draft" fetches the current revision and resubmits the draft; a repeat
+conflict shows the same banner without clearing the form. State, dependency,
+membership, and comment actions are unchanged by the conflict flow.
+
 === Comments
 
 Any user who can see a task can read and add comments from the task panel.

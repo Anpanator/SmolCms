@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {assertNoMarkup, mockFetch, submitForm, useFetch} from './mocks.js';
+import {assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
 import {createTaskPanel} from '../../public/js/projects/taskPanel.js';
 
 const STATES = [
@@ -14,6 +14,7 @@ function taskDetail({
     stateName = 'TODO',
     dependencies = null,
     dependents = null,
+    revision = 1,
 } = {}) {
     return {
         task: {
@@ -21,6 +22,7 @@ function taskDetail({
             title: 'Ship the board',
             description: 'Build the board and panel.',
             priority: 7,
+            revision,
             created: '2026-12-01T10:00:00Z',
             memberships: [{
                 projectId: 1,
@@ -74,6 +76,23 @@ function taskCalls(fetchMock) {
     return fetchMock.calls.filter((call) => (
         new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
     ));
+}
+
+function patchCalls(fetchMock) {
+    return taskCalls(fetchMock).filter((call) => call.options.method === 'PATCH');
+}
+
+function fillDraft(form, {
+    title = 'Draft title',
+    description = 'Draft description',
+    priority = '3',
+    note = 'draft note',
+} = {}) {
+    form.querySelector('input[name="title"]').value = title;
+    form.querySelector('textarea[name="description"]').value = description;
+    form.querySelector('input[name="priority"]').value = priority;
+    form.querySelector('[data-field-id="21"] input').value = note;
+    return form;
 }
 
 function stateCalls(fetchMock) {
@@ -1193,6 +1212,310 @@ export async function testPanelShowsAuthMessageWithoutCompetingNavigation() {
             'Please log in to continue.',
             'the panel should keep its context-specific authentication message',
         );
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelCapturesRevisionWhenTheEditFormLoads() {
+    const detail = taskDetail({revision: 4});
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 204};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-edit-form');
+        // Another user changes the task after this form was loaded.
+        detail.task.revision = 9;
+        detail.task.title = 'Remote title';
+        fillDraft(form);
+        assertEqual(
+            taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length,
+            1,
+            'saving should not fetch the revision again',
+        );
+        await submitForm(form);
+
+        const patches = patchCalls(fetchMock);
+        assertEqual(patches.length, 1, 'saving should PATCH once');
+        assertEqual(
+            JSON.parse(patches[0].options.body).revision,
+            4,
+            'the save should carry the revision captured when the form loaded',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskSaveConflictKeepsTheDraftAndShowsTheBanner() {
+    const conflictResponse = deferred();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return conflictResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+
+        assertEqual(
+            form.querySelector('input[name="title"]').value,
+            'Draft title',
+            'the draft should stay in the form while the save is pending',
+        );
+        assertEqual(
+            panel.element.querySelector('.project-task-conflict').hidden,
+            true,
+            'the banner should wait for the conflict response',
+        );
+        assertEqual(form.querySelector('.project-task-save').disabled, true);
+
+        conflictResponse.resolve({status: 409});
+        await settle();
+
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'a stale save should show the inline conflict banner');
+        assertTrue(banner.textContent.includes('This task changed while you were editing.'));
+        assertTrue(
+            panel.element.querySelector('.project-task-edit-form') === form,
+            'the edit form should stay in place after a conflict',
+        );
+        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(form.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(form.querySelector('input[name="priority"]').value, '3');
+        assertEqual(form.querySelector('[data-field-id="21"] input').value, 'draft note');
+        assertEqual(
+            form.querySelector('.project-task-save').disabled,
+            false,
+            'the save control should be usable again after the conflict',
+        );
+        assertEqual(
+            taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length,
+            1,
+            'the panel should not reload the task before the user chooses an action',
+        );
+        assertEqual(
+            panel.element.querySelector('.form-message').hidden,
+            true,
+            'the conflict should use the banner rather than the generic message box',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testConflictLoadLatestRequiresConfirmationAndKeepsDraftUntilLoaded() {
+    const latestResponse = deferred();
+    let taskGets = 0;
+    const latest = taskDetail({revision: 6});
+    latest.task.title = 'Latest title';
+    latest.task.description = 'Latest description';
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/tasks/101') {
+            taskGets++;
+            return taskGets === 1 ? {status: 200, body: taskDetail()} : latestResponse.promise;
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false);
+
+        panel.element.querySelector('.project-task-conflict-load').click();
+        assertEqual(
+            panel.element.querySelector('.project-task-conflict-confirm').hidden,
+            false,
+            'Load latest should reveal an inline discard confirmation',
+        );
+        assertEqual(panel.element.querySelector('.project-task-conflict-actions').hidden, true);
+        assertEqual(taskGets, 1, 'showing the discard confirmation should not fetch yet');
+        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
+
+        panel.element.querySelector('.project-task-conflict-cancel').click();
+        assertEqual(panel.element.querySelector('.project-task-conflict-confirm').hidden, true);
+        assertEqual(panel.element.querySelector('.project-task-conflict-actions').hidden, false);
+        assertEqual(banner.hidden, false, 'cancelling the discard should keep the banner');
+        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(taskGets, 1, 'cancelling the discard should not fetch');
+
+        panel.element.querySelector('.project-task-conflict-load').click();
+        panel.element.querySelector('.project-task-conflict-discard').click();
+        await settle();
+        assertEqual(taskGets, 2, 'confirming the discard should fetch the latest task');
+        assertTrue(
+            panel.element.querySelector('.project-task-edit-form') === form,
+            'the draft should remain until the latest task arrives',
+        );
+        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(
+            panel.element.querySelector('.project-task-conflict-load').disabled,
+            true,
+            'the conflict actions should be disabled while loading the latest task',
+        );
+
+        latestResponse.resolve({status: 200, body: latest});
+        await settle();
+
+        const latestForm = panel.element.querySelector('.project-task-edit-form');
+        assertTrue(latestForm !== form, 'loading the latest task should rerender the form');
+        assertEqual(latestForm.querySelector('input[name="title"]').value, 'Latest title');
+        assertEqual(latestForm.querySelector('textarea[name="description"]').value, 'Latest description');
+        assertEqual(banner.hidden, true, 'the banner should hide after loading the latest task');
+        assertEqual(taskGets, 2, 'loading the latest task should fetch once');
+    } finally {
+        restore();
+    }
+}
+
+export async function testConflictOverwriteFetchesLatestRevisionAndResubmitsTheDraft() {
+    const latestResponse = deferred();
+    let current = taskDetail({revision: 2});
+    let taskGets = 0;
+    let changes = 0;
+    const latest = taskDetail({revision: 8});
+    latest.task.title = 'Remote title';
+    const patches = [];
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            const body = JSON.parse(options.body);
+            patches.push(body);
+            if (patches.length === 1) {
+                return {status: 409};
+            }
+            current = taskDetail({revision: body.revision + 1});
+            current.task.title = body.title;
+            current.task.description = body.description;
+            current.task.priority = body.priority;
+            current.task.fieldValues = [{fieldId: 21, value: body.fieldValues['21']}];
+            return {status: 200, body: current};
+        }
+        if (path === '/api/projects/tasks/101') {
+            taskGets++;
+            if (taskGets === 1) {
+                return {status: 200, body: current};
+            }
+            return taskGets === 2 ? latestResponse.promise : {status: 200, body: current};
+        }
+        return {status: 204};
+    }, {onChanged: () => {
+        changes++;
+    }});
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+        assertEqual(patches.length, 1);
+        assertEqual(patches[0].revision, 2, 'the initial save should use the loaded revision');
+
+        panel.element.querySelector('.project-task-conflict-overwrite').click();
+        await settle();
+        assertEqual(patches.length, 1, 'overwrite should wait for the latest revision');
+        assertEqual(taskGets, 2);
+        assertEqual(
+            form.querySelector('input[name="title"]').value,
+            'Draft title',
+            'the draft should stay visible while the latest revision is fetched',
+        );
+        assertEqual(form.querySelector('.project-task-save').disabled, true);
+
+        latestResponse.resolve({status: 200, body: latest});
+        await settle();
+
+        assertEqual(patches.length, 2, 'overwrite should resubmit the draft once');
+        assertEqual(patches[1].revision, 8, 'overwrite should use the freshly fetched revision');
+        assertEqual(patches[1].title, 'Draft title');
+        assertEqual(patches[1].description, 'Draft description');
+        assertEqual(patches[1].priority, 3);
+        assertEqual(patches[1].fieldValues['21'], 'draft note');
+        assertEqual(changes, 1, 'a successful overwrite should notify the board once');
+
+        const rendered = panel.element.querySelector('.project-task-edit-form');
+        assertTrue(rendered !== form, 'a successful overwrite should reload the task');
+        assertEqual(rendered.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(panel.element.querySelector('.project-task-conflict').hidden, true);
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task updated.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testConflictOverwriteHandlesRepeatConflictWithoutLosingTheDraft() {
+    let current = taskDetail({revision: 3});
+    let taskGets = 0;
+    let nextRevision = 4;
+    const patches = [];
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            const body = JSON.parse(options.body);
+            patches.push(body);
+            if (patches.length < 3) {
+                return {status: 409};
+            }
+            current = taskDetail({revision: body.revision + 1});
+            current.task.title = body.title;
+            return {status: 200, body: current};
+        }
+        if (path === '/api/projects/tasks/101') {
+            taskGets++;
+            if (taskGets === 1) {
+                return {status: 200, body: current};
+            }
+            current = taskDetail({revision: nextRevision});
+            nextRevision++;
+            current.task.title = `Remote title ${current.task.revision}`;
+            return {status: 200, body: current};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+        assertEqual(patches[0].revision, 3);
+
+        panel.element.querySelector('.project-task-conflict-overwrite').click();
+        await settle();
+        assertEqual(patches.length, 2);
+        assertEqual(patches[1].revision, 4, 'overwrite should use the fetched latest revision');
+
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'a repeat conflict should keep the same banner');
+        assertTrue(
+            panel.element.querySelector('.project-task-edit-form') === form,
+            'a repeat conflict should keep the same form',
+        );
+        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(form.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(form.querySelector('.project-task-save').disabled, false);
+        assertEqual(panel.element.querySelector('.project-task-conflict-overwrite').disabled, false);
+        assertEqual(panel.element.querySelector('.form-message').hidden, true);
+
+        panel.element.querySelector('.project-task-conflict-overwrite').click();
+        await settle();
+        assertEqual(patches.length, 3, 'a retried overwrite should resubmit once');
+        assertEqual(patches[2].revision, 5, 'a retried overwrite should refetch the revision');
+        assertEqual(patches[2].title, 'Draft title');
+        assertEqual(panel.element.querySelector('.project-task-conflict').hidden, true);
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task updated.');
     } finally {
         restore();
     }
