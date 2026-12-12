@@ -27,11 +27,18 @@ const FORBIDDEN_MESSAGE = 'You do not have permission to view this image.';
 const NO_PREVIOUS_MESSAGE = 'There is no previous image.';
 const NO_NEXT_MESSAGE = 'There is no next image.';
 
-export function createImageView({session, navigate = () => {}, query = new URLSearchParams(window.location.search)} = {}) {
+export function createImageView({
+    session,
+    navigate = () => {},
+    query = new URLSearchParams(window.location.search),
+    signal = null,
+    onCleanup = () => {},
+} = {}) {
     const imageId = parseImageId(query.get('id'));
     const search = createSearchView({
         onSearch: (tags) => navigate(buildHomePath(tags)),
     });
+    onCleanup(() => search.close());
     const status = createMessageBox();
     const imageDetails = createImageDetails({canDownload: Boolean(session.getUser())});
     let quickTags = null;
@@ -96,7 +103,7 @@ export function createImageView({session, navigate = () => {}, query = new URLSe
         className: 'image-sidebar-column',
         children: [toolbar, sidebar],
     });
-    const state = {navigate, imageDetails, tagList, status};
+    const state = {navigate, imageDetails, tagList, status, signal};
     page.append(sidebarColumn, content, quickTags.element);
 
     const pageHotkeys = {
@@ -196,6 +203,9 @@ export function createImageView({session, navigate = () => {}, query = new URLSe
         setNavigationDisabled(true);
         try {
             const data = await get(`${NEIGHBOR_URL}?id=${fromId}&direction=${direction}`);
+            if (signal?.aborted) {
+                return;
+            }
             const neighborId = parseNeighborId(data);
             if (neighborId === null) {
                 showMessage(status, direction === 'next' ? NO_NEXT_MESSAGE : NO_PREVIOUS_MESSAGE, 'info');
@@ -203,10 +213,15 @@ export function createImageView({session, navigate = () => {}, query = new URLSe
             }
             navigate(`${RoutePath.IMAGE_DISPLAY}?id=${neighborId}`);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(status, messageForStatus(error?.status ?? 0));
         } finally {
             navigationPending = false;
-            refreshControls();
+            if (!signal?.aborted) {
+                refreshControls();
+            }
         }
     }
 
@@ -220,15 +235,23 @@ export function createImageView({session, navigate = () => {}, query = new URLSe
         try {
             const previousId = await findPreviousImageId(image.id);
             await postJson(`${DELETE_URL}?id=${image.id}`);
+            if (signal?.aborted) {
+                return;
+            }
             navigate(
                 previousId === null ? RoutePath.START_PAGE : `${RoutePath.IMAGE_DISPLAY}?id=${previousId}`,
                 {replace: true},
             );
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(status, messageForStatus(error?.status ?? 0));
         } finally {
             deletePending = false;
-            refreshControls();
+            if (!signal?.aborted) {
+                refreshControls();
+            }
         }
     }
 
@@ -264,7 +287,7 @@ function buildHomePath(tags) {
         : `${RoutePath.START_PAGE}?${new URLSearchParams({tags: normalizedTags})}`;
 }
 
-async function loadImage(id, {imageDetails, tagList, status}, onImage) {
+async function loadImage(id, {imageDetails, tagList, status, signal}, onImage) {
     if (id === null) {
         onImage(null);
         showMessage(status, NOT_FOUND_MESSAGE);
@@ -272,6 +295,9 @@ async function loadImage(id, {imageDetails, tagList, status}, onImage) {
     }
     try {
         const data = await get(`${DETAIL_URL}?id=${id}`);
+        if (signal?.aborted) {
+            return;
+        }
         const image = data?.image ?? null;
         if (!image) {
             onImage(null);
@@ -280,6 +306,9 @@ async function loadImage(id, {imageDetails, tagList, status}, onImage) {
         }
         onImage(image);
     } catch (error) {
+        if (signal?.aborted) {
+            return;
+        }
         onImage(null);
         if (error?.status === 401 || error?.status === 403) {
             showMessage(status, FORBIDDEN_MESSAGE);

@@ -30,6 +30,7 @@ export function parsePositiveInteger(value, fallback) {
  *   initialPage?: number,
  *   initialQuery?: string,
  *   onItems?: (items: Array<*>, data: object) => void,
+ *   signal?: AbortSignal|null,
  * }} options
  */
 export function createPaginatedTable({
@@ -45,7 +46,9 @@ export function createPaginatedTable({
     initialPage = 1,
     initialQuery = '',
     onItems = () => {},
+    signal = null,
 }) {
+    const isStale = () => signal?.aborted === true;
     let currentPage = parsePositiveInteger(initialPage, 1);
     let currentQuery = String(initialQuery ?? '').trim();
     let requestId = 0;
@@ -73,7 +76,7 @@ export function createPaginatedTable({
 
         try {
             const data = await fetchPage({page: requestedPage, query: requestedQuery});
-            if (request !== requestId) {
+            if (isStale() || request !== requestId) {
                 return;
             }
 
@@ -100,7 +103,7 @@ export function createPaginatedTable({
             }
             tableBody.replaceChildren(...items.map(renderRow));
         } catch (error) {
-            if (request !== requestId) {
+            if (isStale() || request !== requestId) {
                 return;
             }
             showMessage(listMessage, messageForStatus(error?.status ?? 0));

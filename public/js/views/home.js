@@ -50,9 +50,19 @@ export function createTagView(tags = [], activeTags = []) {
 }
 
 /**
- * @param {{ navigate?: (path: string, options?: object) => void, query?: URLSearchParams|string }} [context]
+ * @param {{
+ *   navigate?: (path: string, options?: object) => void,
+ *   query?: URLSearchParams|string,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ * }} [context]
  */
-export function createHomeView({navigate = () => {}, query = new URLSearchParams(window.location.search)} = {}) {
+export function createHomeView({
+    navigate = () => {},
+    query = new URLSearchParams(window.location.search),
+    signal = null,
+    onCleanup = () => {},
+} = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const requestedPage = parsePositiveInteger(params.get('page'), 1);
     const tags = normalizeTags(params.get('tags') ?? '');
@@ -62,6 +72,7 @@ export function createHomeView({navigate = () => {}, query = new URLSearchParams
         initialTags: tags,
         onSearch: (searchTags) => navigate(buildHomePath(1, searchTags)),
     });
+    onCleanup(() => search.close());
     const toolbar = el('div', {
         className: 'home-toolbar',
         children: search.element,
@@ -114,7 +125,7 @@ export function createHomeView({navigate = () => {}, query = new URLSearchParams
         }
     });
 
-    loadImages({ grid, tagView, pagination, page: requestedPage, tags, navigate });
+    loadImages({ grid, tagView, pagination, page: requestedPage, tags, navigate, signal });
     return view;
 
     function handleKeyboard(event) {
@@ -144,9 +155,12 @@ function showLoadingTiles(grid) {
     })));
 }
 
-async function loadImages({grid, tagView, pagination, page, tags, navigate}) {
+async function loadImages({grid, tagView, pagination, page, tags, navigate, signal}) {
     try {
         const data = await get(buildImagesUrl(page, tags));
+        if (signal?.aborted) {
+            return;
+        }
         const images = Array.isArray(data?.images) ? data.images : [];
         const total = Number.isSafeInteger(data?.total) && data.total >= 0 ? data.total : images.length;
         const perPage = parsePositiveInteger(data?.perPage, DEFAULT_PER_PAGE);
@@ -171,6 +185,9 @@ async function loadImages({grid, tagView, pagination, page, tags, navigate}) {
         }
         grid.replaceChildren(...images.map(createTile));
     } catch (error) {
+        if (signal?.aborted) {
+            return;
+        }
         pagination.update({ page, total: 0, perPage: DEFAULT_PER_PAGE });
         grid.replaceChildren(createGridStatus(messageForStatus(error?.status ?? 0), 'error'));
     }

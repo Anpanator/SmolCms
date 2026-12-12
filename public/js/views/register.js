@@ -23,7 +23,7 @@ import {
     validatePasswordMatch,
 } from '../validation.js';
 
-export function createRegisterView({ navigate }) {
+export function createRegisterView({navigate, signal = null}) {
     const fields = {
         loginName: createField({ label: 'Login name', name: 'loginName' }),
         displayName: createField({ label: 'Display name', name: 'displayName' }),
@@ -67,8 +67,14 @@ export function createRegisterView({ navigate }) {
 
         try {
             await postJson(RoutePath.REGISTER_POST, { ...values, passwordRepeat: fields.passwordRepeat.input.value });
+            if (signal?.aborted) {
+                return;
+            }
             navigate(`${RoutePath.LOGIN}?registered=1`);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(message, messageForStatus(error?.status ?? 0, LOGIN_NAME_TAKEN_MESSAGE));
         }
     });

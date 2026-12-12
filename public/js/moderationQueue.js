@@ -24,6 +24,7 @@
  *   setActionsDisabled?: (disabled: boolean) => void,
  *   shouldCacheDetails?: (details: object, item: *) => boolean,
  *   shouldEvictDetails?: (item: *, remainingItems: Array<*>) => boolean,
+ *   signal?: AbortSignal|null,
  * }} options
  */
 export function createModerationQueue({
@@ -49,7 +50,9 @@ export function createModerationQueue({
     setActionsDisabled = () => {},
     shouldCacheDetails = (details) => Boolean(details?.downloadSrc),
     shouldEvictDetails = () => true,
+    signal = null,
 }) {
+    const isStale = () => signal?.aborted === true;
     let items = [];
     let activeItem = null;
     let activeIndex = -1;
@@ -77,13 +80,13 @@ export function createModerationQueue({
         const request = ++queueRequestId;
         try {
             const loadedItems = await fetchQueue();
-            if (request !== queueRequestId) {
+            if (isStale() || request !== queueRequestId) {
                 return;
             }
             items = Array.isArray(loadedItems) ? loadedItems : [];
             render();
         } catch (error) {
-            if (request !== queueRequestId) {
+            if (isStale() || request !== queueRequestId) {
                 return;
             }
             onQueueError(error);
@@ -144,7 +147,7 @@ export function createModerationQueue({
     async function loadDetails(item, imageId, itemId, request) {
         try {
             const details = await fetchDetails(item, imageId);
-            if (request !== detailRequestId || getItemId(activeItem) !== itemId) {
+            if (isStale() || request !== detailRequestId || getItemId(activeItem) !== itemId) {
                 return;
             }
             loadingImageId = null;
@@ -157,7 +160,7 @@ export function createModerationQueue({
             }
             onDetailsLoaded(item, details);
         } catch (error) {
-            if (request !== detailRequestId || getItemId(activeItem) !== itemId) {
+            if (isStale() || request !== detailRequestId || getItemId(activeItem) !== itemId) {
                 return;
             }
             loadingImageId = null;
@@ -177,7 +180,7 @@ export function createModerationQueue({
         if (!item || actionPending) {
             return;
         }
-        if (!(await confirmAction(action, item))) {
+        if (!(await confirmAction(action, item)) || isStale()) {
             return;
         }
 
@@ -186,6 +189,9 @@ export function createModerationQueue({
         setActionsDisabled(true);
         try {
             await submitAction(action, item);
+            if (isStale()) {
+                return;
+            }
             const removedIndex = items.findIndex((entry) => getItemId(entry) === getItemId(item));
             if (removedIndex < 0) {
                 return;
@@ -206,6 +212,9 @@ export function createModerationQueue({
             onActionSuccess(action, item);
             render(nextIndex);
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             onActionError(error, action, item);
             const status = error?.status ?? 0;
             if (status !== 401 && status !== 403) {
@@ -213,7 +222,9 @@ export function createModerationQueue({
             }
         } finally {
             actionPending = false;
-            setActionsDisabled(!activeItem);
+            if (!isStale()) {
+                setActionsDisabled(!activeItem);
+            }
         }
     }
 

@@ -14,11 +14,18 @@ const NOT_FOUND_MESSAGE = 'User not found.';
 const PERMISSION_MESSAGE = 'You do not have permission to view this profile.';
 
 /**
- * @param {{session?: *, navigate?: Function, query?: URLSearchParams|string}} [context]
+ * @param {{
+ *   session?: *,
+ *   navigate?: Function,
+ *   query?: URLSearchParams|string,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ * }} [context]
  */
 export function createUserProfileView({
     session,
     query = new URLSearchParams(window.location.search),
+    signal = null,
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const profileId = parseProfileId(params.get('id'));
@@ -47,6 +54,9 @@ export function createUserProfileView({
     async function loadProfile() {
         try {
             const data = await get(`${RoutePath.API_USER_PROFILE}?id=${profileId}`);
+            if (signal?.aborted) {
+                return;
+            }
             const user = data?.user;
             if (!Number.isSafeInteger(user?.id) || user.id !== profileId) {
                 showMessage(status, NOT_FOUND_MESSAGE);
@@ -75,6 +85,9 @@ export function createUserProfileView({
             content.replaceChildren(...children);
             clearMessage(status);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             if (error?.status === 404) {
                 showMessage(status, NOT_FOUND_MESSAGE);
                 return;

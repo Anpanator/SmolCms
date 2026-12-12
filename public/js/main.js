@@ -142,7 +142,7 @@ export function installGlobalErrorHandlers(target = window, consoleObject = cons
     };
 }
 
-export function createRouteMap({session, navigate}) {
+export function createRouteMap({session}) {
     return {
         [RoutePath.START_PAGE]: (context) => createHomeView(context),
         [RoutePath.LOGIN]: (context) => createLoginView({session, ...context}),
@@ -152,16 +152,16 @@ export function createRouteMap({session, navigate}) {
         [RoutePath.UPLOAD_IMAGE]: (context) => createUploadView(context),
         [RoutePath.IMAGE_DISPLAY]: (context) => createImageView({session, ...context}),
         [RoutePath.TAGME_QUEUE]: (context) => createTagmeView({session, ...context}),
-        [RoutePath.IMAGE_REVIEW]: (context) => createReviewView({session, navigate, ...context}),
-        [RoutePath.TAG_QUEUE]: (context) => createTagQueueView({session, navigate, ...context}),
-        [RoutePath.DELETE_QUEUE]: (context) => createDeleteQueueView({session, navigate, ...context}),
-        [RoutePath.TAGS_PAGE]: (context) => createTagsView({session, navigate, ...context}),
-        [RoutePath.USER_MANAGEMENT]: (context) => createUsersView({session, navigate, ...context}),
-        [RoutePath.AUDIT_LOG]: (context) => createAuditLogView({session, navigate, ...context}),
-        [RoutePath.PROJECTS]: (context) => createProjectsView({session, navigate, ...context}),
-        [RoutePath.PROJECT_BOARD]: (context) => createProjectBoardView({session, navigate, ...context}),
-        [RoutePath.PROJECT_EDIT]: (context) => createProjectEditView({session, navigate, ...context}),
-        [RoutePath.PROJECT_SEARCH]: (context) => createProjectSearchView({session, navigate, ...context}),
+        [RoutePath.IMAGE_REVIEW]: (context) => createReviewView({session, ...context}),
+        [RoutePath.TAG_QUEUE]: (context) => createTagQueueView({session, ...context}),
+        [RoutePath.DELETE_QUEUE]: (context) => createDeleteQueueView({session, ...context}),
+        [RoutePath.TAGS_PAGE]: (context) => createTagsView({session, ...context}),
+        [RoutePath.USER_MANAGEMENT]: (context) => createUsersView({session, ...context}),
+        [RoutePath.AUDIT_LOG]: (context) => createAuditLogView({session, ...context}),
+        [RoutePath.PROJECTS]: (context) => createProjectsView({session, ...context}),
+        [RoutePath.PROJECT_BOARD]: (context) => createProjectBoardView({session, ...context}),
+        [RoutePath.PROJECT_EDIT]: (context) => createProjectEditView({session, ...context}),
+        [RoutePath.PROJECT_SEARCH]: (context) => createProjectSearchView({session, ...context}),
     };
 }
 
@@ -256,7 +256,11 @@ export async function bootstrap({
     router = createRouter({
         container: viewContainer,
         routes,
-        notFound: errorBoundary.guard(() => createNotFoundView()),
+        notFound: errorBoundary.guard((context) => createNotFoundView(context)),
+        // Page-scoped modals must never survive the view that opened them.
+        // The router calls this after the old view's cleanup but before the
+        // new factory, so overlays opened by the new view stay open.
+        onTeardown: closeAllModals,
         titles: ROUTE_TITLES,
         onNavigate: (path) => {
             const isModerationQueue = isModerationRoute(path);

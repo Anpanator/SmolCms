@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {attachHotkeyHandler, mockFetch, useFetch} from './mocks.js';
+import {attachHotkeyHandler, deferred, mockFetch, useFetch} from './mocks.js';
 import {createHomeView} from '../../public/js/views/home.js';
 
 const IMAGES = {
@@ -297,6 +297,34 @@ export async function testPendingReviewTilesGetUnapprovedClass() {
         assertTrue(!acceptedTile.classList.contains('tile-unapproved'), 'accepted tiles should keep the normal style');
     } finally {
         restore();
+    }
+}
+
+export async function testDeferredHomeResponseAfterAbortCannotNavigateOrRender() {
+    const response = deferred();
+    const fetchMock = mockFetch(() => response.promise);
+    const restoreFetch = useFetch(fetchMock);
+    const controller = new AbortController();
+    const navigation = [];
+    const view = createHomeView({
+        navigate: (path) => navigation.push(path),
+        query: new URLSearchParams(),
+        signal: controller.signal,
+    });
+    try {
+        controller.abort();
+        response.resolve({
+            status: 200,
+            body: {...IMAGES, page: 2, total: 5, perPage: 20},
+        });
+        await settle();
+
+        assertEqual(navigation.length, 0, 'a response that arrives after teardown must not navigate');
+        assertEqual(view.querySelectorAll('.tile--skeleton').length, 6,
+            'a stale response must not replace the detached loading state');
+        assertEqual(view.querySelectorAll('.grid a.tile').length, 0);
+    } finally {
+        restoreFetch();
     }
 }
 

@@ -8,6 +8,22 @@ import {createHotkeyHandler} from '../../public/js/hotkeys.js';
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 /**
+ * Creates an externally settled promise, useful for holding a mock response
+ * open while a test navigates away from the view that requested it.
+ *
+ * @returns {{promise: Promise<*>, resolve: (value: *) => void, reject: (reason: *) => void}}
+ */
+export function deferred() {
+    let resolve;
+    let reject;
+    const promise = new Promise((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        reject = rejectPromise;
+    });
+    return {promise, resolve, reject};
+}
+
+/**
  * Creates a recordable fetch mock.
  *
  * @param {(url: string, options: object) => object|Response|Promise<*>|null} handler

@@ -49,7 +49,9 @@ const FILTER_KEYS = [
 export function createProjectSearchView({
     session,
     query = new URLSearchParams(window.location.search),
+    signal = null,
 } = {}) {
+    const isStale = () => signal?.aborted === true;
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const initialPage = parsePositiveInteger(params.get('page'), 1);
     const initialProjectId = parseEntityId(params.get('project') ?? params.get('projectId'));
@@ -250,12 +252,18 @@ export function createProjectSearchView({
     async function loadProjects() {
         try {
             const data = await get(RoutePath.API_PROJECTS);
+            if (isStale()) {
+                return;
+            }
             const {owned, assigned} = normalizeProjectList(data);
             sidebar.setProjects(owned, assigned);
             populateProjectOptions([...owned, ...assigned], initialProjectId);
             const selectedProjectId = parseEntityId(projectSelect.value);
             if (selectedProjectId !== null) {
                 await loadCustomFields(selectedProjectId, initialFieldValues);
+                if (isStale()) {
+                    return;
+                }
             }
             if (hasInitialFilters()) {
                 const filters = readFilters();
@@ -265,6 +273,9 @@ export function createProjectSearchView({
                 }
             }
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, searchMessage);
         }
     }
@@ -308,12 +319,12 @@ export function createProjectSearchView({
         }));
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT, {projectId}));
-            if (request !== customFieldsRequestId) {
+            if (isStale() || request !== customFieldsRequestId) {
                 return;
             }
             renderCustomFields(normalizeProjectDetail(data).fields, values);
         } catch (error) {
-            if (request !== customFieldsRequestId) {
+            if (isStale() || request !== customFieldsRequestId) {
                 return;
             }
             clearCustomFields();
@@ -462,7 +473,7 @@ export function createProjectSearchView({
 
         try {
             const data = await get(buildSearchUrl(filters, pageNumber));
-            if (request !== requestId) {
+            if (isStale() || request !== requestId) {
                 return;
             }
             const rawTasks = Array.isArray(data?.tasks)
@@ -487,14 +498,14 @@ export function createProjectSearchView({
             }
             tableBody.replaceChildren(...tasks.map(createTaskRow));
         } catch (error) {
-            if (request !== requestId) {
+            if (isStale() || request !== requestId) {
                 return;
             }
             handleApiError(error, searchMessage);
             tableBody.replaceChildren(createStatusRow('Could not search tasks.'));
             pagination.element.hidden = true;
         } finally {
-            if (request === requestId) {
+            if (!isStale() && request === requestId) {
                 searchButton.disabled = false;
             }
         }

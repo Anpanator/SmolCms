@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {attachHotkeyHandler, mockFetch, testUser, useFetch} from './mocks.js';
+import {attachHotkeyHandler, deferred, mockFetch, testUser, useFetch} from './mocks.js';
 import {createImageView, formatFileSize} from '../../public/js/views/image.js';
 
 const DETAIL = {
@@ -841,6 +841,82 @@ export async function testImageViewNextButtonNavigatesToNextVisibleImage() {
         assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/image?id=12']), 'next should update the view');
     } finally {
         restore();
+    }
+}
+
+export async function testDeferredImageNeighborResponseAfterAbortCannotNavigate() {
+    const neighbor = deferred();
+    const fetchMock = mockFetch((url) => {
+        if (url === '/api/image/detail?id=7') {
+            return detailResponse();
+        }
+        if (url === '/api/image/neighbor?id=7&direction=next') {
+            return neighbor.promise;
+        }
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const controller = new AbortController();
+    const navigation = [];
+    const view = createImageView({
+        session: {getUser: () => null},
+        navigate: (path) => navigation.push(path),
+        query: new URLSearchParams('id=7'),
+        signal: controller.signal,
+    });
+    try {
+        await settle();
+        view.querySelector('.image-nav-next').click();
+        await settle();
+        assertTrue(fetchMock.calls.some((call) => call.url === '/api/image/neighbor?id=7&direction=next'),
+            'next should start the neighbor request');
+
+        controller.abort();
+        neighbor.resolve({status: 200, body: {id: 12}});
+        await settle();
+
+        assertEqual(navigation.length, 0, 'a neighbor response after teardown must not navigate');
+    } finally {
+        restoreFetch();
+    }
+}
+
+export async function testDeferredImageDeleteAfterAbortCannotNavigate() {
+    const previousNeighbor = deferred();
+    const fetchMock = mockFetch((url, options = {}) => {
+        if (url === '/api/image/detail?id=7') {
+            return detailResponse();
+        }
+        if (url === '/api/image/neighbor?id=7&direction=previous') {
+            return previousNeighbor.promise;
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return {status: 204, body: null};
+        }
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const controller = new AbortController();
+    const navigation = [];
+    const view = createImageView({
+        session: MOD_SESSION,
+        navigate: (path) => navigation.push(path),
+        query: new URLSearchParams('id=7'),
+        signal: controller.signal,
+    });
+    try {
+        await settle();
+        view.querySelector('.mod-action-delete').click();
+        await settle();
+        controller.abort();
+        previousNeighbor.resolve({status: 200, body: {id: 3}});
+        await settle();
+
+        assertTrue(fetchMock.calls.some((call) => call.url === '/api/image/delete?id=7'),
+            'an in-flight delete should still reach the server');
+        assertEqual(navigation.length, 0, 'a delete response after teardown must not navigate');
+    } finally {
+        restoreFetch();
     }
 }
 

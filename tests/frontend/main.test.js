@@ -1,4 +1,4 @@
-import {assertEqual, assertTrue, settle} from './assert.js';
+import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {setUnauthorizedHandler} from '../../public/js/api.js';
 import {
     bootstrap,
@@ -10,12 +10,12 @@ import {
     ROUTE_TITLES,
     syncHeaderHeight,
 } from '../../public/js/main.js';
-import {closeAllModals} from '../../public/js/modal.js';
+import {closeAllModals, createConfirmDialog, createModal} from '../../public/js/modal.js';
 import {RoutePath} from '../../public/js/routes.js';
-import {mockFetch, sessionResponse, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
+import {deferred, mockFetch, sessionResponse, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 
 export function testMainRouteRegistryCoversEveryClientPage() {
-    const routes = createRouteMap({session: {}, navigate: () => {}});
+    const routes = createRouteMap({session: {}});
     const expected = [
         RoutePath.START_PAGE,
         RoutePath.LOGIN,
@@ -42,7 +42,7 @@ export function testMainRouteRegistryCoversEveryClientPage() {
 }
 
 export function testMainProvidesATitleForEveryClientPage() {
-    const routes = createRouteMap({session: {}, navigate: () => {}});
+    const routes = createRouteMap({session: {}});
     assertEqual(
         Object.keys(ROUTE_TITLES).sort().join('|'),
         Object.keys(routes).sort().join('|'),
@@ -214,6 +214,113 @@ export async function testBootstrapGlobal401ClosesUserEditModalAndNavigatesOnce(
             }
         });
     } finally {
+        setUnauthorizedHandler(null);
+        closeAllModals();
+        restoreFetch();
+        appRoot.remove();
+    }
+}
+
+export async function testBootstrapClosesModalsOnNavigationPopstateAndDestroy(fixture) {
+    const fetchMock = mockFetch((url) => (url === RoutePath.API_SESSION
+        ? sessionResponse(testUser())
+        : {status: 200, body: null}));
+    const restoreFetch = useFetch(fetchMock);
+    const appRoot = document.createElement('div');
+    appRoot.id = 'app';
+    fixture.append(appRoot);
+
+    let app = null;
+    try {
+        await withHistoryStub(async () => {
+            app = await bootstrap({appRoot, installErrorHandlers: false});
+
+            const navigationDialog = createConfirmDialog({message: 'Navigate away?'});
+            assertTrue(document.body.contains(navigationDialog.element), 'the dialog should be open');
+            app.router.navigate(RoutePath.LOGIN);
+            assertEqual(document.querySelector('.modal-backdrop'), null,
+                'normal navigation must close page-scoped modals before rendering the new view');
+            assertFalse(await navigationDialog.result,
+                'normal navigation must cancel an open confirmation dialog');
+
+            const popstateDialog = createConfirmDialog({message: 'Navigate with popstate?'});
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            assertEqual(document.querySelector('.modal-backdrop'), null,
+                'popstate navigation must close page-scoped modals');
+            assertFalse(await popstateDialog.result,
+                'popstate navigation must cancel an open confirmation dialog');
+
+            const destroyDialog = createConfirmDialog({message: 'Destroy the app?'});
+            app.destroy();
+            app = null;
+            assertEqual(document.querySelector('.modal-backdrop'), null,
+                'bootstrap.destroy must close page-scoped modals');
+            assertFalse(await destroyDialog.result,
+                'bootstrap.destroy must cancel an open confirmation dialog');
+            assertEqual(appRoot.querySelector('.view-container'), null,
+                'bootstrap.destroy should remove the view container');
+        });
+    } finally {
+        if (app !== null) {
+            app.destroy();
+        }
+        setUnauthorizedHandler(null);
+        closeAllModals();
+        restoreFetch();
+        appRoot.remove();
+    }
+}
+
+export async function testDetachedView401StillNavigatesToLoginOnce(fixture) {
+    const imagesResponse = deferred();
+    const fetchMock = mockFetch((url) => {
+        if (url === RoutePath.API_SESSION) {
+            return sessionResponse(testUser());
+        }
+        if (url.startsWith(`${RoutePath.API_IMAGES}?`)) {
+            return imagesResponse.promise;
+        }
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const appRoot = document.createElement('div');
+    appRoot.id = 'app';
+    fixture.append(appRoot);
+
+    let app = null;
+    try {
+        await withHistoryStub(async (history) => {
+            app = await bootstrap({appRoot, installErrorHandlers: false});
+            try {
+                app.router.navigate(RoutePath.START_PAGE);
+                await settle();
+                assertTrue(fetchMock.calls.some((call) => call.url.startsWith(`${RoutePath.API_IMAGES}?`)),
+                    'home should start loading images');
+
+                app.router.navigate(RoutePath.REGISTER);
+                imagesResponse.resolve({status: 401, body: null});
+                await settle();
+
+                assertEqual(app.session.getUser(), null,
+                    'a 401 from an abandoned view must still clear the stale session');
+                assertEqual(app.router.getPath(), RoutePath.LOGIN,
+                    'a 401 from an abandoned view must still reach the login page');
+                assertEqual(
+                    history.push.filter((call) => call.url === RoutePath.LOGIN).length,
+                    1,
+                    'the detached 401 must record exactly one login navigation',
+                );
+                assertEqual(document.querySelector('.modal-backdrop'), null,
+                    'the global 401 path must not leave a modal behind');
+            } finally {
+                app.destroy();
+                app = null;
+            }
+        });
+    } finally {
+        if (app !== null) {
+            app.destroy();
+        }
         setUnauthorizedHandler(null);
         closeAllModals();
         restoreFetch();

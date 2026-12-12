@@ -22,7 +22,7 @@ const RESTORE_URL = RoutePath.API_DELETE_QUEUE_RESTORE;
 const DELETE_URL = RoutePath.API_DELETE_QUEUE_DELETE;
 const DELETE_ALL_URL = RoutePath.API_DELETE_QUEUE_DELETE_ALL;
 
-export function createDeleteQueueView({session} = {}) {
+export function createDeleteQueueView({session, signal = null, onCleanup = () => {}} = {}) {
     if (!hasAccessLevel(session.getUser(), AccessLevel.MOD)) {
         return el('section', {
             className: 'page review-page review-denied-page',
@@ -39,6 +39,7 @@ export function createDeleteQueueView({session} = {}) {
 
     const status = createMessageBox();
     const imageViewer = createImageViewer();
+    onCleanup(() => imageViewer.destroy());
     imageViewer.showStatus('Loading delete queue…');
     const imageHolder = imageViewer.element;
     const metadataList = imageViewer.metadata;
@@ -247,6 +248,7 @@ export function createDeleteQueueView({session} = {}) {
         },
         setActionsDisabled: setActionButtonsDisabled,
         shouldCacheDetails: (details) => Boolean(details?.downloadSrc),
+        signal,
     });
 
     async function deleteAllQueued() {
@@ -262,7 +264,7 @@ export function createDeleteQueueView({session} = {}) {
                 confirmLabel: 'Delete all permanently',
                 cancelLabel: 'Cancel',
             });
-            if (!(await dialog.result)) {
+            if (!(await dialog.result) || signal?.aborted) {
                 return;
             }
 
@@ -270,6 +272,9 @@ export function createDeleteQueueView({session} = {}) {
             setActionButtonsDisabled(true);
             const result = await postJson(DELETE_ALL_URL);
             await deleteQueue.load();
+            if (signal?.aborted) {
+                return;
+            }
             const deletedCount = Number.isSafeInteger(result?.deletedCount)
                 ? result.deletedCount
                 : queuedCount;
@@ -277,13 +282,18 @@ export function createDeleteQueueView({session} = {}) {
                 ? 'No images were waiting for deletion.'
                 : `${deletedCount} image${deletedCount === 1 ? '' : 's'} deleted permanently.`, 'success');
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(status, messageForStatus(error?.status ?? 0));
             if ((error?.status ?? 0) !== 403) {
                 await deleteQueue.load();
             }
         } finally {
             deleteAllPending = false;
-            setActionButtonsDisabled(deleteQueue.getItems().length === 0);
+            if (!signal?.aborted) {
+                setActionButtonsDisabled(deleteQueue.getItems().length === 0);
+            }
         }
     }
 
