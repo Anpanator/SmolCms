@@ -15,6 +15,16 @@ use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
 use Throwable;
 
+/**
+ * Base persistence service for entity classes.
+ *
+ * Writes are full-row and self-contained: saveAsNew() and update() supply every
+ * mapped column explicitly, so SQLite defaults do not apply to mapped columns,
+ * and the schema has no triggers or generated columns. saveAsNew() writes back
+ * only the generated integer id; update() writes nothing back. Entities are not
+ * re-read after a write, so callers must not expect database-populated values or
+ * second-precision DateTime formatting to appear on the in-memory object.
+ */
 abstract readonly class EntityService
 {
     /**
@@ -77,12 +87,21 @@ abstract readonly class EntityService
     }
 
     /**
+     * Inserts the entity and writes back only the generated integer id.
+     *
+     * Every mapped entity column is bound explicitly, so SQLite defaults never
+     * apply to mapped columns. A future entity must supply the value for every
+     * mapped column; binding null to a NOT NULL DEFAULT column fails instead of
+     * falling back to the default. The schema has no triggers or other
+     * database-generated values, so there is nothing else to refresh. Entities
+     * without an #[Id] (ImageTagEntity and UserTagUsageEntity, whose tables use
+     * composite keys and have no id column) have no value written back.
+     *
+     * Currently requires a getter for every entity field and a setter for the id
+     * field.
+     *
      * @param object $entity
      * @return void
-     *
-     * Currently requires getters and setters for all entity fields.
-     * Only the generated integer id is written back; values produced by database
-     * defaults or triggers are not refreshed (deferred work tracked in SMC-62).
      */
     public function saveAsNew(object $entity): void
     {
@@ -138,6 +157,18 @@ abstract readonly class EntityService
         });
     }
 
+    /**
+     * Updates every mapped entity column of the entity, matched by its id.
+     *
+     * The row is not re-read and no value is written back: SQLite does not apply
+     * defaults on UPDATE, the schema has no triggers or generated columns, and a
+     * re-read would add a query, race with concurrent writers outside a
+     * transaction, and truncate DateTime microseconds. Callers own any in-memory
+     * synchronization they need after the write.
+     *
+     * @param object $entity
+     * @return void
+     */
     public function update(object $entity): void
     {
         try {
@@ -158,7 +189,6 @@ abstract readonly class EntityService
             $stmt = $this->pdo->prepare($query);
             self::bindParameters($stmt, $qc->getParameters());
             $stmt->execute();
-            // DB-generated values are not refreshed here; see SMC-62.
         } catch (Throwable $t) {
             throw new PersistenceException('Failed to update entity: ' . $entity::class, $t);
         }
@@ -307,6 +337,13 @@ abstract readonly class EntityService
         return (int)$digits;
     }
 
+    /**
+     * Maps every entity property to its snake_case column, so INSERT and UPDATE
+     * cover the whole mapped row. See the class contract for why neither path
+     * re-reads the row afterwards.
+     *
+     * @return array<string, mixed>
+     */
     private function getFieldValueMap(object $entity): array
     {
         $data = [];

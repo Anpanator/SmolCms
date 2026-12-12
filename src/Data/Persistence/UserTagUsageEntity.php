@@ -7,6 +7,11 @@ namespace SmolCms\Data\Persistence;
 use DateTime;
 use SmolCms\Service\DB\Attribute\Entity;
 
+/**
+ * Per-user quick-tag usage. Its primary key is composite (user_id, tag_id), so
+ * the single-id Entity attribute is intentionally omitted; the table has no id
+ * column to write back.
+ */
 #[Entity(table: 'user_tag_usage')]
 class UserTagUsageEntity
 {
