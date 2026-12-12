@@ -177,6 +177,48 @@ export function testMagnifierButtonSubmitsNormalizedTagFilters(fixture) {
     }
 }
 
+export async function testCloseClearsVisibleSuggestions(fixture) {
+    const { input, suggestions, close, restore } = mountSearch(
+        fixture,
+        () => ({ status: 200, body: { tags: ['cat'] } }),
+    );
+    try {
+        assertTrue(typeof close === 'function', 'createSearchView should expose the autocomplete close function');
+        input.value = 'ca';
+        dispatchInput(input);
+        await wait(280);
+        await settle();
+        assertEqual(suggestions.querySelectorAll('[role="option"]').length, 1, 'suggestions should be visible');
+        assertEqual(suggestions.hidden, false);
+
+        close();
+
+        assertTrue(suggestions.hidden, 'close should hide the suggestion list');
+        assertEqual(suggestions.querySelectorAll('[role="option"]').length, 0, 'close should clear the suggestion list');
+        assertEqual(input.getAttribute('aria-expanded'), 'false', 'close should update the combobox state');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCloseCancelsThePendingSuggestionRequest(fixture) {
+    const { input, fetchMock, close, restore } = mountSearch(
+        fixture,
+        () => ({ status: 200, body: { tags: ['cat'] } }),
+    );
+    try {
+        input.value = 'ca';
+        dispatchInput(input);
+        close();
+        await wait(280);
+        await settle();
+
+        assertEqual(fetchMock.calls.length, 0, 'close should cancel the debounced suggestion request');
+    } finally {
+        restore();
+    }
+}
+
 export function testSearchInputHasNoVisibleOverflow(fixture) {
     const { input, restore } = mountSearch(fixture, () => ({ status: 200, body: { tags: [] } }));
     try {

@@ -47,11 +47,17 @@ export function auditActionLabel(actionType) {
 }
 
 /**
- * @param {{session: *, query?: URLSearchParams|string}} [context]
+ * @param {{
+ *   session: *,
+ *   query?: URLSearchParams|string,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ * }} [context]
  */
 export function createAuditLogView({
     session,
     query = new URLSearchParams(window.location.search),
+    signal = null,
 } = {}) {
     if (!hasAccessLevel(session?.getUser?.(), AccessLevel.MOD)) {
         return el('section', {
@@ -153,6 +159,7 @@ export function createAuditLogView({
         defaultPerPage: PER_PAGE,
         initialPage,
         initialQuery,
+        signal,
     });
     paginatedTable.load();
     return page;

@@ -16,7 +16,7 @@ const IMAGE_DETAIL_URL = RoutePath.API_IMAGE_DETAIL;
 const APPROVE_URL = RoutePath.API_TAG_SUGGESTION_APPROVE;
 const REJECT_URL = RoutePath.API_TAG_SUGGESTION_REJECT;
 
-export function createTagQueueView({session, query}) {
+export function createTagQueueView({session, query, signal = null, onCleanup = () => {}}) {
     if (!hasAccessLevel(session.getUser(), AccessLevel.MOD)) {
         return el('section', {
             className: 'page review-page review-denied-page',
@@ -33,6 +33,7 @@ export function createTagQueueView({session, query}) {
 
     const status = createMessageBox();
     const imageViewer = createImageViewer();
+    onCleanup(() => imageViewer.destroy());
     imageViewer.showStatus('Loading tag suggestion queue…');
     const imageHolder = imageViewer.element;
     const metadataList = imageViewer.metadata;
@@ -237,6 +238,7 @@ export function createTagQueueView({session, query}) {
         shouldEvictDetails: (suggestion, remainingSuggestions) => (
             !remainingSuggestions.some((item) => item.imageId === suggestion.imageId)
         ),
+        signal,
     });
 
     approveButton.addEventListener('click', () => moderationQueue.act('approve'));

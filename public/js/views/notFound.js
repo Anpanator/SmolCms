@@ -4,7 +4,8 @@
  */
 import { el } from '../dom.js';
 
-export function createNotFoundView() {
+/** Static error page: it owns no async work or listeners. */
+export function createNotFoundView(_context = {}) {
     return el('section', {
         className: 'page not-found-page',
         children: [

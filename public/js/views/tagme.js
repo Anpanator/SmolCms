@@ -13,8 +13,15 @@ import {createTagList} from '../tagList.js';
 const RANDOM_IMAGE_URL = RoutePath.API_TAGME_RANDOM;
 const EMPTY_QUEUE_MESSAGE = 'No images are waiting for tags right now. Try again later.';
 
-/** @param {{session?: *, query?: URLSearchParams}} [context] */
-export function createTagmeView({session, query: _query} = {}) {
+/**
+ * @param {{
+ *   session?: *,
+ *   query?: URLSearchParams,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ * }} [context]
+ */
+export function createTagmeView({session, query: _query, signal = null} = {}) {
     const status = createMessageBox();
     const imageDetails = createImageDetails();
     const nextButton = el('button', {
@@ -82,6 +89,9 @@ export function createTagmeView({session, query: _query} = {}) {
         clearMessage(status);
         try {
             const data = await get(RANDOM_IMAGE_URL);
+            if (signal?.aborted) {
+                return;
+            }
             const image = data?.image ?? null;
             if (!image) {
                 imageDetails.update(null);
@@ -92,6 +102,9 @@ export function createTagmeView({session, query: _query} = {}) {
             imageDetails.update(image);
             tagList.update(image);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             if (error?.status === 404) {
                 imageDetails.update(null);
                 tagList.update(null);
@@ -101,7 +114,9 @@ export function createTagmeView({session, query: _query} = {}) {
             showMessage(status, messageForStatus(error?.status ?? 0));
         } finally {
             isLoading = false;
-            nextButton.disabled = false;
+            if (!signal?.aborted) {
+                nextButton.disabled = false;
+            }
         }
     }
 }

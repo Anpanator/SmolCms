@@ -48,7 +48,9 @@ const FIELD_TYPE_LABELS = Object.freeze({
 export function createProjectEditView({
     session,
     query = new URLSearchParams(window.location.search),
+    signal = null,
 } = {}) {
+    const isStale = () => signal?.aborted === true;
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const projectId = parseEntityId(params.get('project') ?? params.get('projectId'));
     const currentUserId = parseEntityId(session?.getUser?.()?.id);
@@ -315,10 +317,16 @@ export function createProjectEditView({
     async function loadProjects() {
         try {
             const data = await get(RoutePath.API_PROJECTS);
+            if (isStale()) {
+                return;
+            }
             const {owned, assigned} = normalizeProjectList(data);
             sidebar.setProjects(owned, assigned);
             sidebar.setActive(projectId);
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, pageMessage);
         }
     }
@@ -343,12 +351,18 @@ export function createProjectEditView({
         }
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT, {projectId}));
+            if (isStale()) {
+                return;
+            }
             detail = normalizeProjectDetail(data);
             renderDetail();
             clearMessage(pageMessage);
             loadingStatus.hidden = true;
             content.hidden = false;
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, pageMessage);
             if (initial || detail === null) {
                 loadingStatus.textContent = 'Could not load this project.';
@@ -402,12 +416,23 @@ export function createProjectEditView({
                 method: 'PATCH',
                 body: {name},
             });
+            if (isStale()) {
+                return;
+            }
             await refreshAfterChange();
+            if (isStale()) {
+                return;
+            }
             showMessage(renameMessage, `Project renamed to "${name}".`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, renameMessage);
         } finally {
-            renameButton.disabled = false;
+            if (!isStale()) {
+                renameButton.disabled = false;
+            }
         }
     }
 
@@ -466,17 +491,28 @@ export function createProjectEditView({
                 projectApiPath(RoutePath.API_PROJECT_MEMBERS, {projectId}),
                 {userId},
             );
+            if (isStale()) {
+                return;
+            }
             memberField.input.value = '';
             await refreshAfterChange();
+            if (isStale()) {
+                return;
+            }
             showMessage(memberMessage, `User #${userId} added to the project.`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             if (error?.status === 404) {
                 showMessage(memberMessage, 'No user with that ID exists.');
             } else {
                 handleApiError(error, memberMessage, 'That user is already a member.');
             }
         } finally {
-            memberButton.disabled = false;
+            if (!isStale()) {
+                memberButton.disabled = false;
+            }
         }
     }
 
@@ -492,9 +528,18 @@ export function createProjectEditView({
                 projectApiPath(RoutePath.API_PROJECT_MEMBER_REMOVE, {projectId}),
                 {userId},
             );
+            if (isStale()) {
+                return;
+            }
             await refreshAfterChange();
+            if (isStale()) {
+                return;
+            }
             showMessage(memberMessage, `User #${userId} removed from the project.`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, memberMessage);
             button.disabled = false;
         }
@@ -524,7 +569,7 @@ export function createProjectEditView({
                 confirmLabel: 'Transfer ownership',
                 cancelLabel: 'Cancel',
             });
-            if (!(await dialog.result)) {
+            if (!(await dialog.result) || isStale()) {
                 return;
             }
             transferButton.disabled = true;
@@ -532,14 +577,25 @@ export function createProjectEditView({
                 projectApiPath(RoutePath.API_PROJECT_TRANSFER, {projectId}),
                 {userId: ownerId},
             );
+            if (isStale()) {
+                return;
+            }
             ownerField.input.value = '';
             await refreshAfterChange();
+            if (isStale()) {
+                return;
+            }
             showMessage(pageMessage, `Ownership transferred to user #${ownerId}.`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, transferMessage, 'That user cannot become the owner.');
         } finally {
             transferPending = false;
-            transferButton.disabled = false;
+            if (!isStale()) {
+                transferButton.disabled = false;
+            }
         }
     }
 
@@ -637,15 +693,26 @@ export function createProjectEditView({
                 projectApiPath(RoutePath.API_PROJECT_STATES_POST, {projectId}),
                 {name},
             );
+            if (isStale()) {
+                return;
+            }
             stateField.input.value = '';
             if (!applyStatesResponse(data)) {
                 await loadDetail();
             }
+            if (isStale()) {
+                return;
+            }
             showMessage(stateMessage, `State "${name}" added.`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, stateMessage, 'A state with that name already exists.');
         } finally {
-            stateButton.disabled = false;
+            if (!isStale()) {
+                stateButton.disabled = false;
+            }
         }
     }
 
@@ -668,11 +735,20 @@ export function createProjectEditView({
                 projectApiPath(RoutePath.API_PROJECT_STATE_REMOVE, {projectId}),
                 {stateId, replacementStateId},
             );
+            if (isStale()) {
+                return;
+            }
             if (!applyStatesResponse(data)) {
                 await loadDetail();
             }
+            if (isStale()) {
+                return;
+            }
             showMessage(stateMessage, `State "${stateName}" removed.`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(
                 error,
                 stateMessage,
@@ -827,17 +903,28 @@ export function createProjectEditView({
                     required: fieldRequiredInput.checked,
                 },
             );
+            if (isStale()) {
+                return;
+            }
             fieldNameField.input.value = '';
             fieldOptionsField.input.value = '';
             fieldRequiredInput.checked = false;
             if (!applyFieldsResponse(data)) {
                 await loadDetail();
             }
+            if (isStale()) {
+                return;
+            }
             showMessage(fieldsMessage, `Field "${name}" added.`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, fieldsMessage, 'A field with that name already exists.');
         } finally {
-            fieldButton.disabled = false;
+            if (!isStale()) {
+                fieldButton.disabled = false;
+            }
         }
     }
 
@@ -874,8 +961,14 @@ export function createProjectEditView({
                     },
                 },
             );
+            if (isStale()) {
+                return;
+            }
             if (!applyFieldsResponse(data)) {
                 await loadDetail();
+            }
+            if (isStale()) {
+                return;
             }
             showMessage(
                 fieldsMessage,
@@ -883,9 +976,14 @@ export function createProjectEditView({
                 'success',
             );
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, fieldsMessage, 'That field name is already taken.');
         } finally {
-            button.disabled = false;
+            if (!isStale()) {
+                button.disabled = false;
+            }
         }
     }
 
@@ -901,11 +999,20 @@ export function createProjectEditView({
                 projectApiPath(RoutePath.API_PROJECT_FIELD_REMOVE, {projectId}),
                 {fieldId},
             );
+            if (isStale()) {
+                return;
+            }
             if (!applyFieldsResponse(data)) {
                 await loadDetail();
             }
+            if (isStale()) {
+                return;
+            }
             showMessage(fieldsMessage, `Field "${fieldName}" removed.`, 'success');
         } catch (error) {
+            if (isStale()) {
+                return;
+            }
             handleApiError(error, fieldsMessage);
             button.disabled = false;
         }

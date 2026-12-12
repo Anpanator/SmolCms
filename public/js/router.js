@@ -4,15 +4,37 @@
  * Maps client routes (URL pathnames) to view factory functions, renders the
  * active view into a container element, intercepts clicks on internal links
  * and handles popstate. Unknown paths render the notFound view.
- * Importing this module has no side effects; everything happens in factories.
+ *
+ * Every render owns an AbortController and a cleanup registry. The view factory
+ * receives { navigate, path, signal, onCleanup }; the navigate passed to the
+ * view is scoped to that render, so it becomes a no-op after teardown. Cleanup
+ * callbacks run once before the old view is removed and before the signal is
+ * aborted. Importing this module has no side effects; everything happens in
+ * factories.
  */
+
+const defaultReportError = (error) => {
+    console.error('View cleanup failed.', error);
+};
 
 /**
  * @param {{
  *   container: HTMLElement,
- *   routes: Record<string, (ctx: { navigate: Function, path: string }) => Node>,
- *   notFound: (ctx: { navigate: Function, path: string }) => Node,
+ *   routes: Record<string, (ctx: {
+ *     navigate: (path: string, options?: {replace?: boolean}) => string|undefined,
+ *     path: string,
+ *     signal: AbortSignal,
+ *     onCleanup: (cleanup: () => void) => void,
+ *   }) => Node>,
+ *   notFound: (ctx: {
+ *     navigate: (path: string, options?: {replace?: boolean}) => string|undefined,
+ *     path: string,
+ *     signal: AbortSignal,
+ *     onCleanup: (cleanup: () => void) => void,
+ *   }) => Node,
  *   onNavigate?: (path: string) => void,
+ *   onTeardown?: (() => void)|null,
+ *   reportError?: (error: *) => void,
  *   titles?: Record<string, string>|null,
  *   titleSuffix?: string,
  *   notFoundTitle?: string,
@@ -23,12 +45,15 @@ export function createRouter({
     routes,
     notFound,
     onNavigate,
+    onTeardown = null,
+    reportError = defaultReportError,
     titles = null,
     titleSuffix = 'SmolCms',
     notFoundTitle = 'Page not found',
 }) {
     let started = false;
     let currentPath = null;
+    let activeView = null;
 
     // Programmatic navigation moves focus to this container so keyboard and
     // screen-reader users start at the new page instead of the old content.
@@ -48,14 +73,71 @@ export function createRouter({
         document.title = pageTitle === '' ? titleSuffix : `${pageTitle} · ${titleSuffix}`;
     }
 
+    /**
+     * Runs the previous view's cleanup callbacks once, aborts its signal, and
+     * lets the shell close page-scoped overlays before the DOM is replaced.
+     * Cleanup failures are reported but never stop navigation.
+     */
+    function teardown() {
+        const view = activeView;
+        if (view === null) {
+            return;
+        }
+        activeView = null;
+        const cleanups = view.cleanups.splice(0).reverse();
+        for (const cleanup of cleanups) {
+            try {
+                cleanup();
+            } catch (error) {
+                reportError(error);
+            }
+        }
+        view.controller.abort();
+        if (onTeardown !== null) {
+            try {
+                onTeardown();
+            } catch (error) {
+                reportError(error);
+            }
+        }
+        container.replaceChildren();
+    }
+
     function render(path) {
         const pathname = normalizePath(path);
         const factory = resolve(pathname);
+        teardown();
+
+        const controller = new AbortController();
+        const cleanups = [];
+        const view = {
+            controller,
+            cleanups,
+            navigate(target, options) {
+                if (controller.signal.aborted || activeView !== view) {
+                    return undefined;
+                }
+                return navigate(target, options);
+            },
+            onCleanup(cleanup) {
+                if (typeof cleanup === 'function' && !controller.signal.aborted && activeView === view) {
+                    cleanups.push(cleanup);
+                }
+            },
+        };
+        activeView = view;
         currentPath = pathname;
-        container.replaceChildren();
-        container.append(factory({ navigate, path: pathname }));
+
+        const node = factory({
+            navigate: (target, options) => view.navigate(target, options),
+            path: pathname,
+            signal: controller.signal,
+            onCleanup: (cleanup) => view.onCleanup(cleanup),
+        });
+        container.append(node);
+
         updateTitle(pathname);
-        container.focus({ preventScroll: true });
+        container.focus({preventScroll: true});
         if (onNavigate) {
             onNavigate(pathname);
         }
@@ -132,12 +214,12 @@ export function createRouter({
             render(location.pathname + location.search);
         },
         stop() {
-            if (!started) {
-                return;
+            if (started) {
+                document.removeEventListener('click', handleClick);
+                window.removeEventListener('popstate', handlePopState);
+                started = false;
             }
-            document.removeEventListener('click', handleClick);
-            window.removeEventListener('popstate', handlePopState);
-            started = false;
+            teardown();
         },
         getPath: () => currentPath,
     };

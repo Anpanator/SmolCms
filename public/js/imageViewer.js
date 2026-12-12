@@ -12,7 +12,8 @@ import {createImageMetadataItems} from './imageMetadata.js';
  *   metadata: HTMLDListElement,
  *   update: (image: object, options?: {status?: string|null}) => void,
  *   showStatus: (message: string) => void,
- *   clear: (message?: string|null) => void
+ *   clear: (message?: string|null) => void,
+ *   destroy: () => void
  * }}
  */
 export function createImageViewer({image = null} = {}) {
@@ -28,7 +29,7 @@ export function createImageViewer({image = null} = {}) {
         update(image);
     }
 
-    return {element, metadata, update, showStatus, clear};
+    return {element, metadata, update, showStatus, clear, destroy};
 
     function update(nextImage, {status = null} = {}) {
         renderMetadata(nextImage);
@@ -175,6 +176,11 @@ export function createImageViewer({image = null} = {}) {
         document.removeEventListener('pointermove', moveImage);
         document.removeEventListener('pointerup', finishImagePan);
         document.removeEventListener('pointercancel', cancelImagePan);
+    }
+
+    /** Releases document-level pan listeners when the owning view is torn down. */
+    function destroy() {
+        resetImageFrame();
     }
 
     function resetImageFrame() {

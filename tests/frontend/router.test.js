@@ -1,5 +1,8 @@
 import { assertEqual, assertTrue, settle } from './assert.js';
-import { muteNavigation, withHistoryStub } from './mocks.js';
+import { deferred, muteNavigation, mockFetch, testUser, useFetch, withHistoryStub } from './mocks.js';
+import { createHomeView } from '../../public/js/views/home.js';
+import { createImageView } from '../../public/js/views/image.js';
+import { createTagsView } from '../../public/js/views/tags.js';
 import { createRouter } from '../../public/js/router.js';
 
 function textView(tag, label) {
@@ -128,7 +131,7 @@ export async function testNavigateUpdatesHistoryAndRenders() {
     });
 }
 
-export async function testRouteFactoryReceivesNavigateAndPath() {
+export async function testRouteFactoryReceivesNavigatePathSignalAndCleanup() {
     const container = document.createElement('div');
     let factoryContext = null;
     const router = createRouter({
@@ -147,9 +150,151 @@ export async function testRouteFactoryReceivesNavigateAndPath() {
         router.render('/settings');
         assertTrue(typeof factoryContext.navigate === 'function', 'factory should receive navigate');
         assertEqual(factoryContext.path, '/settings');
+        assertTrue(factoryContext.signal instanceof AbortSignal, 'factory should receive an AbortSignal');
+        assertEqual(factoryContext.signal.aborted, false, 'the current view signal should be live');
+        assertTrue(typeof factoryContext.onCleanup === 'function', 'factory should receive onCleanup');
     } finally {
         router.stop();
     }
+}
+
+export async function testNextRenderRunsCleanupOnceAbortsTheSignalAndScopesNavigate() {
+    const container = document.createElement('div');
+    const navigations = [];
+    let cleanupCount = 0;
+    let firstContext = null;
+    const router = createRouter({
+        container,
+        routes: {
+            '/first': (context) => {
+                firstContext = context;
+                context.onCleanup(() => {
+                    cleanupCount++;
+                });
+                const node = document.createElement('div');
+                node.dataset.view = 'first';
+                return node;
+            },
+            '/second': textView('section', 'second'),
+            '/third': textView('section', 'third'),
+        },
+        notFound: textView('section', 'not-found'),
+        onNavigate: (path) => navigations.push(path),
+    });
+    try {
+        router.render('/first');
+        const firstNavigate = firstContext.navigate;
+        const firstSignal = firstContext.signal;
+
+        router.render('/second');
+
+        assertEqual(cleanupCount, 1, 'the previous view cleanup should run exactly once');
+        assertTrue(firstSignal.aborted, 'the previous view signal should be aborted');
+        assertEqual(firstNavigate('/third'), undefined, 'a stale scoped navigate must be a no-op');
+        assertEqual(router.getPath(), '/second', 'a stale navigate must not change the route');
+        assertEqual(navigations.join('|'), '/first|/second', 'stale navigation must not render or notify');
+
+        router.render('/third');
+        assertEqual(cleanupCount, 1, 'the first view cleanup must not run again');
+    } finally {
+        router.stop();
+    }
+}
+
+export async function testStopRunsCleanupAndAbortsTheCurrentSignal() {
+    const container = document.createElement('div');
+    const order = [];
+    let context = null;
+    const router = createRouter({
+        container,
+        routes: {
+            '/first': (viewContext) => {
+                context = viewContext;
+                viewContext.onCleanup(() => order.push('first'));
+                viewContext.onCleanup(() => order.push('second'));
+                const node = document.createElement('div');
+                node.dataset.view = 'first';
+                return node;
+            },
+        },
+        notFound: textView('section', 'not-found'),
+    });
+
+    router.render('/first');
+    const navigate = context.navigate;
+    router.stop();
+
+    assertEqual(order.join('|'), 'second|first', 'cleanups should run once in reverse registration order');
+    assertTrue(context.signal.aborted, 'stop should abort the current view signal');
+    assertEqual(container.childElementCount, 0, 'stop should remove the current view');
+    assertEqual(navigate('/first'), undefined, 'navigation after stop must be a no-op');
+
+    router.stop();
+    assertEqual(order.join('|'), 'second|first', 'repeated stop calls must not rerun cleanup');
+}
+
+export async function testCleanupErrorsAreReportedAndNavigationContinues() {
+    const container = document.createElement('div');
+    const errors = [];
+    let survivingCleanup = 0;
+    const router = createRouter({
+        container,
+        routes: {
+            '/first': (context) => {
+                context.onCleanup(() => {
+                    throw new Error('cleanup exploded');
+                });
+                context.onCleanup(() => {
+                    survivingCleanup++;
+                });
+                return textView('section', 'first')(context);
+            },
+            '/second': textView('section', 'second'),
+        },
+        notFound: textView('section', 'not-found'),
+        reportError: (error) => errors.push(error),
+    });
+    try {
+        router.render('/first');
+        router.render('/second');
+
+        assertEqual(container.querySelector('[data-view]')?.textContent, 'second',
+            'a failing cleanup must not stop navigation');
+        assertEqual(errors.length, 1, 'cleanup failures should be reported');
+        assertEqual(errors[0].message, 'cleanup exploded');
+        assertEqual(survivingCleanup, 1, 'remaining cleanup callbacks should still run');
+    } finally {
+        router.stop();
+    }
+}
+
+export async function testTeardownHookRunsBeforeTheNextFactoryAndOnStop() {
+    const container = document.createElement('div');
+    const events = [];
+    const router = createRouter({
+        container,
+        routes: {
+            '/first': (context) => {
+                events.push('first');
+                return textView('section', 'first')(context);
+            },
+            '/second': (context) => {
+                events.push('second');
+                return textView('section', 'second')(context);
+            },
+        },
+        notFound: textView('section', 'not-found'),
+        onTeardown: () => events.push('teardown'),
+    });
+    router.render('/first');
+    router.render('/second');
+
+    assertEqual(events.join('|'), 'first|teardown|second',
+        'the teardown hook should run before the next factory (but not before the first)');
+
+    router.stop();
+    assertEqual(events.join('|'), 'first|teardown|second|teardown',
+        'stop should run the teardown hook once for the active view');
 }
 
 export async function testInternalLinkClickIsIntercepted() {
@@ -220,11 +365,17 @@ export async function testExternalLinkClickIsNotIntercepted() {
     }
 }
 
-export async function testPopstateRendersCurrentLocation() {
+export async function testPopstateRendersCurrentLocationAndTearsDownTheOldView() {
     const container = document.createElement('div');
     let renders = 0;
-    const selfView = () => {
+    let cleanups = 0;
+    let previousSignal = null;
+    const selfView = (context) => {
         renders++;
+        previousSignal = context.signal;
+        context.onCleanup(() => {
+            cleanups++;
+        });
         const node = document.createElement('div');
         node.dataset.view = 'self';
         return node;
@@ -243,13 +394,88 @@ export async function testPopstateRendersCurrentLocation() {
         router.start();
         assertEqual(container.querySelector('[data-view]')?.dataset.view, 'self');
         const rendersBefore = renders;
+        const firstSignal = previousSignal;
 
         window.dispatchEvent(new PopStateEvent('popstate'));
         assertEqual(renders, rendersBefore + 1, 'popstate should re-render the current location');
+        assertEqual(cleanups, 1, 'popstate should run the previous view cleanup once');
+        assertTrue(firstSignal.aborted, 'popstate should abort the previous view signal');
         assertEqual(container.querySelector('[data-view]')?.dataset.view, 'self');
     } finally {
         router.stop();
     }
+}
+
+export async function testDeferredHomeResponseAfterNavigationCannotChangeTheRouteOrPage() {
+    const response = deferred();
+    const fetchMock = mockFetch(() => response.promise);
+    const restoreFetch = useFetch(fetchMock);
+    const container = document.createElement('div');
+    const cleanupErrors = [];
+    const router = createRouter({
+        container,
+        routes: {
+            '/': (context) => createHomeView(context),
+            '/login': textView('section', 'login'),
+        },
+        notFound: textView('section', 'not-found'),
+        reportError: (error) => cleanupErrors.push(error),
+    });
+    try {
+        router.render('/');
+        router.render('/login');
+
+        response.resolve({
+            status: 200,
+            body: {images: [{id: 7}], page: 2, total: 21, perPage: 20, tags: []},
+        });
+        await settle();
+
+        assertEqual(router.getPath(), '/login', 'a stale home response must not change the route');
+        assertEqual(container.querySelector('[data-view]')?.textContent, 'login',
+            'a stale home response must not replace the current view');
+        assertEqual(fetchMock.calls.length, 1, 'home should only have started one request');
+        assertEqual(cleanupErrors.length, 0, 'leaving home must not report cleanup errors');
+    } finally {
+        router.stop();
+        restoreFetch();
+    }
+
+    assertEqual(cleanupErrors.length, 0, 'stopping after home teardown must not report cleanup errors');
+}
+
+export async function testNavigatingAwayFromImageAndTagsDoesNotReportCleanupErrors() {
+    const fetchMock = mockFetch(() => ({status: 200, body: null}));
+    const restoreFetch = useFetch(fetchMock);
+    const container = document.createElement('div');
+    const cleanupErrors = [];
+    const session = {getUser: () => testUser({accessLevel: 600})};
+    const router = createRouter({
+        container,
+        routes: {
+            '/image': (context) => createImageView({
+                session,
+                ...context,
+                query: new URLSearchParams('id=7'),
+            }),
+            '/tags': (context) => createTagsView({session, ...context}),
+            '/login': textView('section', 'login'),
+        },
+        notFound: textView('section', 'not-found'),
+        reportError: (error) => cleanupErrors.push(error),
+    });
+    try {
+        router.render('/image');
+        router.render('/tags');
+        router.render('/login');
+
+        assertEqual(cleanupErrors.length, 0, 'leaving image and tags must not report cleanup errors');
+    } finally {
+        router.stop();
+        restoreFetch();
+    }
+
+    assertEqual(cleanupErrors.length, 0, 'stopping after the search views must not report cleanup errors');
 }
 
 export async function testStopRemovesListeners() {

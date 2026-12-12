@@ -713,6 +713,38 @@ export async function testAutoRefreshStopsWhenTheViewIsRemoved() {
     }
 }
 
+export async function testViewCleanupClearsAutoRefreshTimerImmediately() {
+    const intervals = manualIntervals();
+    const cleanups = [];
+    const {view, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        setIntervalFn: intervals.setIntervalFn,
+        clearIntervalFn: intervals.clearIntervalFn,
+        onCleanup: (cleanup) => cleanups.push(cleanup),
+    });
+    try {
+        toggleAutoRefresh(view, true);
+        assertEqual(intervals.entries.size, 1, 'enabling auto-refresh should start one timer');
+        assertEqual(cleanups.length, 1, 'the board should register its timer teardown');
+
+        cleanups[0]();
+        assertEqual(intervals.entries.size, 0, 'lifecycle cleanup should clear the timer before the DOM is replaced');
+
+        cleanups[0]();
+        assertEqual(intervals.entries.size, 0, 'repeated cleanup should stay safe');
+    } finally {
+        restore();
+    }
+}
+
 export async function testOpeningTaskShowsTheLatestApiDetailNotTheBoardCard() {
     const {view, fetchMock, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;

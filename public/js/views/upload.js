@@ -81,7 +81,7 @@ function completeByteProgress(progress, status, file) {
     status.textContent = `${file.name}: upload complete (${file.size} image bytes).`;
 }
 
-export function createUploadView() {
+export function createUploadView({signal = null} = {}) {
     const fields = {
         image: createField({
             label: 'Images',
@@ -207,20 +207,31 @@ export function createUploadView() {
         const failures = [];
         try {
             for (const [index, file] of files.entries()) {
+                if (signal?.aborted) {
+                    return;
+                }
                 setCurrentFile(fileByteProgress, currentFileStatus, currentByteStatus, file, index, files.length);
 
                 try {
                     const formData = new FormData();
                     formData.append('image[]', file);
                     await postFormWithProgress(RoutePath.UPLOAD_IMAGE_POST, formData, (uploadEvent) => {
-                        updateByteProgress(fileByteProgress, currentByteStatus, file, uploadEvent);
+                        if (!signal?.aborted) {
+                            updateByteProgress(fileByteProgress, currentByteStatus, file, uploadEvent);
+                        }
                     });
+                    if (signal?.aborted) {
+                        return;
+                    }
 
                     completed++;
                     setFileCountProgress(fileCountProgress, fileCountStatus, completed, files.length);
                     completeByteProgress(fileByteProgress, currentByteStatus, file);
                     currentFileStatus.textContent = `${file.name} uploaded.`;
                 } catch (error) {
+                    if (signal?.aborted) {
+                        return;
+                    }
                     if (isAuthError(error)) {
                         showErrors(`${file.name}: ${messageForStatus(401)}`);
                         return;
@@ -254,10 +265,12 @@ export function createUploadView() {
             }
         } finally {
             uploading = false;
-            fields.image.input.disabled = false;
-            submit.disabled = false;
-            submit.textContent = 'Upload';
-            form.setAttribute('aria-busy', 'false');
+            if (!signal?.aborted) {
+                fields.image.input.disabled = false;
+                submit.disabled = false;
+                submit.textContent = 'Upload';
+                form.setAttribute('aria-busy', 'false');
+            }
         }
     });
 

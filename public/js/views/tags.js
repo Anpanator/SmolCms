@@ -29,11 +29,18 @@ const DELETE_TAG_URL = RoutePath.API_TAG_DELETE;
 const PER_PAGE = 25;
 
 /**
- * @param {{ session: *, query?: URLSearchParams|string }} [context]
+ * @param {{
+ *   session: *,
+ *   query?: URLSearchParams|string,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ * }} [context]
  */
 export function createTagsView({
     session,
     query = new URLSearchParams(window.location.search),
+    signal = null,
+    onCleanup = () => {},
 } = {}) {
     if (!hasAccessLevel(session?.getUser?.(), AccessLevel.MOD)) {
         return el('section', {
@@ -101,6 +108,7 @@ export function createTagsView({
             paginatedTable.setQuery(firstSearchSegment(searchTags));
         },
     });
+    onCleanup(() => search.close());
     const tableBody = el('tbody', {
         children: createTableStatusRow('Loading tags…'),
     });
@@ -220,6 +228,7 @@ export function createTagsView({
         defaultPerPage: PER_PAGE,
         initialPage,
         initialQuery,
+        signal,
     });
 
     refreshCategories();
@@ -230,7 +239,7 @@ export function createTagsView({
         const requestId = ++categoryRequestId;
         try {
             const data = await get(CATEGORIES_URL);
-            if (requestId !== categoryRequestId) {
+            if (signal?.aborted || requestId !== categoryRequestId) {
                 return;
             }
             const categories = Array.isArray(data?.categories)
@@ -239,7 +248,7 @@ export function createTagsView({
             updateCategoryOptions(categories, preferredCategory);
             clearMessage(categoryLoadMessage);
         } catch (error) {
-            if (requestId !== categoryRequestId) {
+            if (signal?.aborted || requestId !== categoryRequestId) {
                 return;
             }
             showMessage(categoryLoadMessage, messageForStatus(error?.status ?? 0));
@@ -292,6 +301,9 @@ export function createTagsView({
                 name,
                 category: categorySelectField.input.value,
             });
+            if (signal?.aborted) {
+                return;
+            }
             tagNameField.input.value = '';
             setFieldErrors({tagName: tagNameField, tagCategory: categorySelectField}, {
                 tagName: null,
@@ -304,12 +316,17 @@ export function createTagsView({
             showMessage(tagMessage, `Tag "${createdName}" created.`, 'success');
             await paginatedTable.reload();
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(tagMessage, messageForStatus(
                 error?.status ?? 0,
                 'A tag with that name already exists.',
             ));
         } finally {
-            tagSubmit.disabled = false;
+            if (!signal?.aborted) {
+                tagSubmit.disabled = false;
+            }
         }
     }
 
@@ -331,18 +348,26 @@ export function createTagsView({
         categorySubmit.disabled = true;
         try {
             const data = await postJson(CATEGORIES_URL, {name});
+            if (signal?.aborted) {
+                return;
+            }
             categoryNameField.input.value = '';
             setFieldErrors({categoryName: categoryNameField}, {categoryName: null});
             const createdCategory = typeof data?.category === 'string' ? data.category : name;
             showMessage(categoryMessage, `Category "${createdCategory}" created.`, 'success');
             await refreshCategories(createdCategory);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(categoryMessage, messageForStatus(
                 error?.status ?? 0,
                 'A category with that name already exists.',
             ));
         } finally {
-            categorySubmit.disabled = false;
+            if (!signal?.aborted) {
+                categorySubmit.disabled = false;
+            }
         }
     }
 
@@ -357,23 +382,37 @@ export function createTagsView({
                 confirmLabel: 'Delete tag',
                 cancelLabel: 'Keep tag',
             });
-            if (!(await dialog.result)) {
+            if (!(await dialog.result) || signal?.aborted) {
                 return;
             }
 
             clearMessage(listMessage);
             await postJson(DELETE_TAG_URL, {name: tagName});
+            if (signal?.aborted) {
+                return;
+            }
             await paginatedTable.reload();
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(listMessage, `Tag "${tagName}" deleted.`, 'success');
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             await paginatedTable.reload().catch(() => {
             });
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(listMessage, messageForStatus(
                 error?.status ?? 0,
                 'Protected tags such as "tagme" cannot be deleted.',
             ));
         } finally {
-            button.disabled = false;
+            if (!signal?.aborted) {
+                button.disabled = false;
+            }
         }
     }
 }

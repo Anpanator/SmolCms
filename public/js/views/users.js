@@ -35,11 +35,17 @@ const ACCESS_LEVELS = [
 ];
 
 /**
- * @param {{session: *, query?: URLSearchParams|string}} [context]
+ * @param {{
+ *   session: *,
+ *   query?: URLSearchParams|string,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ * }} [context]
  */
 export function createUsersView({
     session,
     query = new URLSearchParams(window.location.search),
+    signal = null,
 } = {}) {
     const currentUser = session?.getUser?.() ?? null;
     if (!hasAccessLevel(currentUser, AccessLevel.MOD)) {
@@ -150,6 +156,7 @@ export function createUsersView({
         onItems: (loadedUsers) => {
             users = loadedUsers;
         },
+        signal,
     });
     paginatedTable.load();
     return page;
@@ -283,6 +290,9 @@ export function createUsersView({
             saveButton.disabled = true;
             try {
                 const data = await postJson(`${UPDATE_USER_URL}?id=${user.id}`, {loginName, displayName, accessLevel});
+                if (signal?.aborted) {
+                    return;
+                }
                 const savedUser = data?.user ?? {};
                 const updatedUser = {
                     ...user,
@@ -300,6 +310,9 @@ export function createUsersView({
                 showMessage(listMessage, `User #${user.id} updated.`, 'success');
                 modal.close();
             } catch (error) {
+                if (signal?.aborted) {
+                    return;
+                }
                 if (error?.status === 409) {
                     showMessage(modalMessage, messageForStatus(409, LOGIN_NAME_TAKEN_MESSAGE));
                     return;
@@ -318,7 +331,9 @@ export function createUsersView({
                 showMessage(modalMessage, messageForStatus(error?.status ?? 0));
             } finally {
                 savePending = false;
-                saveButton.disabled = false;
+                if (!signal?.aborted) {
+                    saveButton.disabled = false;
+                }
             }
         });
     }

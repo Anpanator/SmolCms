@@ -18,7 +18,7 @@ const IMAGE_DETAIL_URL = RoutePath.API_IMAGE_DETAIL;
 const APPROVE_URL = RoutePath.API_REVIEW_APPROVE;
 const REJECT_URL = RoutePath.API_REVIEW_REJECT;
 
-export function createReviewView({ session }) {
+export function createReviewView({session, signal = null, onCleanup = () => {}}) {
     if (!hasAccessLevel(session.getUser(), AccessLevel.MOD)) {
         return el('section', {
             className: 'page review-page review-denied-page',
@@ -35,6 +35,7 @@ export function createReviewView({ session }) {
 
     const status = createMessageBox();
     const imageViewer = createImageViewer();
+    onCleanup(() => imageViewer.destroy());
     imageViewer.showStatus('Loading moderation queue…');
     const imageHolder = imageViewer.element;
     const metadataList = imageViewer.metadata;
@@ -213,6 +214,7 @@ export function createReviewView({ session }) {
         },
         setActionsDisabled: setActionButtonsDisabled,
         shouldCacheDetails: (details) => Boolean(details?.downloadSrc),
+        signal,
     });
 
     approveButton.addEventListener('click', () => moderationQueue.act('approve'));

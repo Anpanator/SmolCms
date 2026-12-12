@@ -11,7 +11,12 @@ import { validateLoginName, validatePassword } from '../validation.js';
 
 const INVALID_CREDENTIALS_MESSAGE = 'Incorrect login name or password.';
 
-export function createLoginView({ session, navigate, query = new URLSearchParams(window.location.search) }) {
+export function createLoginView({
+    session,
+    navigate,
+    query = new URLSearchParams(window.location.search),
+    signal = null,
+}) {
     const noticeText = query.get('registered');
     const notice = noticeText
         ? el('p', { className: 'notice notice--success', children: 'Registration successful. Please log in.' })
@@ -52,9 +57,18 @@ export function createLoginView({ session, navigate, query = new URLSearchParams
                 loginName: fields.loginName.input.value.trim(),
                 password: fields.password.input.value,
             });
+            if (signal?.aborted) {
+                return;
+            }
             await session.refresh();
+            if (signal?.aborted) {
+                return;
+            }
             navigate(RoutePath.START_PAGE);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(message, error?.status === 401
                 ? INVALID_CREDENTIALS_MESSAGE
                 : messageForStatus(error?.status ?? 0));

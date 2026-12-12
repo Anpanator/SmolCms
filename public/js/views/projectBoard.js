@@ -38,6 +38,8 @@ function boardUrl(projectId, doneOffset = 0, filters = {q: ''}) {
  *   autoRefreshIntervalMs?: number,
  *   setIntervalFn?: (callback: () => void, delay: number) => *,
  *   clearIntervalFn?: (timerId: *) => void,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
  * }} [context]
  * @returns {HTMLElement}
  */
@@ -47,6 +49,8 @@ export function createProjectBoardView({
     autoRefreshIntervalMs = AUTO_REFRESH_INTERVAL_MS,
     setIntervalFn = (callback, delay) => window.setInterval(callback, delay),
     clearIntervalFn = (timerId) => window.clearInterval(timerId),
+    signal = null,
+    onCleanup = () => {},
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const projectId = parseProjectId(params.get('project'));
@@ -90,6 +94,7 @@ export function createProjectBoardView({
         children: layout,
     });
 
+    onCleanup(stopAutoRefreshTimer);
     void loadSidebar();
     if (projectId === null) {
         board.setMessage('Choose a project to view its board.');
@@ -114,10 +119,19 @@ export function createProjectBoardView({
                 projectIds: [projectId],
                 initialStates: {[projectId]: stateId},
             });
+            if (signal?.aborted) {
+                return;
+            }
             await loadBoard();
             await loadSidebar();
+            if (signal?.aborted) {
+                return;
+            }
             openTask(task?.id);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showError(error);
         }
     }
@@ -129,8 +143,14 @@ export function createProjectBoardView({
     async function loadSidebar() {
         try {
             const data = await get(RoutePath.API_PROJECTS);
+            if (signal?.aborted) {
+                return;
+            }
             sidebar.setProjects(data?.owned, data?.assigned);
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             showError(error);
         }
     }
@@ -160,7 +180,7 @@ export function createProjectBoardView({
     }
 
     async function autoRefreshTick() {
-        if (!autoRefreshEnabled) {
+        if (signal?.aborted || !autoRefreshEnabled) {
             stopAutoRefreshTimer();
             return;
         }
@@ -191,12 +211,12 @@ export function createProjectBoardView({
                 board.setLoading();
             }
             const data = await get(boardUrl(projectId, 0, filters));
-            if (currentRequest !== boardRequestId || (silent && board.isBusy())) {
+            if (signal?.aborted || currentRequest !== boardRequestId || (silent && board.isBusy())) {
                 return;
             }
             board.render(data, {activeTaskId});
         } catch (error) {
-            if (currentRequest !== boardRequestId) {
+            if (signal?.aborted || currentRequest !== boardRequestId) {
                 return;
             }
             showError(error);
@@ -207,8 +227,12 @@ export function createProjectBoardView({
 
     async function loadColumnPage(offset) {
         try {
-            return await get(boardUrl(projectId, offset, filters));
+            const data = await get(boardUrl(projectId, offset, filters));
+            return signal?.aborted ? null : data;
         } catch (error) {
+            if (signal?.aborted) {
+                return null;
+            }
             showError(error);
             return null;
         }
@@ -223,6 +247,9 @@ export function createProjectBoardView({
                 projectId,
                 taskId,
             }), {stateId: Number(stateId)});
+            if (signal?.aborted) {
+                return false;
+            }
             await loadBoard();
             await loadSidebar();
             if (panel !== null) {
@@ -230,6 +257,9 @@ export function createProjectBoardView({
             }
             return true;
         } catch (error) {
+            if (signal?.aborted) {
+                return false;
+            }
             board.setMessage(messageForStatus(
                 error?.status ?? 0,
                 'This transition is blocked by unfinished dependencies.',

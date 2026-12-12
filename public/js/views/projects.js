@@ -21,9 +21,14 @@ import {
 import {PROJECT_API_SPEC_HREF, projectBoardHref, projectEditHref, RoutePath} from '../routes.js';
 
 /**
- * @param {{session?: *, navigate?: (path: string) => void}} [context]
+ * @param {{
+ *   session?: *,
+ *   navigate?: (path: string) => void,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ * }} [context]
  */
-export function createProjectsView({navigate = () => {}} = {}) {
+export function createProjectsView({navigate = () => {}, signal = null} = {}) {
     const sidebar = createProjectsSidebar({owned: [], assigned: [], activeProjectId: null});
     const listMessage = createMessageBox();
     const loadingStatus = el('p', {
@@ -119,6 +124,9 @@ export function createProjectsView({navigate = () => {}} = {}) {
         groups.hidden = true;
         try {
             const data = await get(RoutePath.API_PROJECTS);
+            if (signal?.aborted) {
+                return;
+            }
             const {owned, assigned} = normalizeProjectList(data);
             sidebar.setProjects(owned, assigned);
             groups.replaceChildren(
@@ -128,6 +136,9 @@ export function createProjectsView({navigate = () => {}} = {}) {
             groups.hidden = false;
             loadingStatus.hidden = true;
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             loadingStatus.hidden = true;
             handleApiError(error, listMessage);
             groups.hidden = true;
@@ -224,6 +235,9 @@ export function createProjectsView({navigate = () => {}} = {}) {
         createButton.disabled = true;
         try {
             const data = await postJson(RoutePath.API_PROJECTS_POST, {name, slug, taskShort});
+            if (signal?.aborted) {
+                return;
+            }
             const createdId = projectIdOf(data?.project) ?? projectIdOf(data);
             showMessage(createMessage, 'Project created.', 'success');
             if (createdId !== null) {
@@ -235,6 +249,9 @@ export function createProjectsView({navigate = () => {}} = {}) {
             taskShortField.input.value = '';
             await loadProjects();
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             handleApiError(
                 error,
                 createMessage,
