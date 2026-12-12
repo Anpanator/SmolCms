@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
@@ -645,7 +646,12 @@ class AuthControllerTest extends FunctionalTestCase
         $sessionId = session_id();
         self::assertNotNull($userId);
         self::assertNotSame('', $sessionId);
-        $this->sessionEntityService->upsert($sessionId, 'logout-rollback-session', new DateTime());
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $sessionId,
+            created: new DateTime(),
+            data: 'logout-rollback-session',
+        ));
         $this->pdo->exec(
             "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
              BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"

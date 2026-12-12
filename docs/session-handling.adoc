@@ -37,10 +37,14 @@ An absolute 30-day lifetime is stored inside the session data. Once it has
 elapsed, the session is destroyed even if it was active recently; the sliding
 cookie therefore acts as an idle timeout, not as an unlimited extension.
 
-Session data changes are a single atomic database upsert, so concurrent
-requests cannot interleave a read-modify-write cycle and lose the row. There is
-still no cross-request session lock, so concurrent writers use last-write-wins
-semantics.
+A changed session write is an existence-checked update: it writes only while
+the row still exists. A write that races a logout or an identifier rotation
+therefore discards its data instead of recreating the deleted row, so the
+logged-out cookie stays invalid on every later request. New identifiers created
+by login or rotation are inserted normally. There is still no cross-request
+session lock, so concurrent writes to a live row use last-write-wins semantics.
+The response of a request that was already in flight when the logout committed
+may still finish, but it cannot carry the old session into the next request.
 
 The session user snapshot includes `AccessLevel`, the role used for
 authorization. Every request that carries a valid session reloads the current

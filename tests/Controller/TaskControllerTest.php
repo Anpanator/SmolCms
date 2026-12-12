@@ -11,6 +11,7 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ProjectFieldType;
+use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
@@ -669,7 +670,12 @@ class TaskControllerTest extends FunctionalTestCase
 
         $sentinelSessionId = 'sentinel-' . bin2hex(random_bytes(8));
         $sentinelCreated = new DateTime('2026-01-02 03:04:05');
-        $this->sessionEntityService->upsert($sentinelSessionId, 'sentinel-data', $sentinelCreated);
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $sentinelSessionId,
+            created: $sentinelCreated,
+            data: 'sentinel-data',
+        ));
         $sessionBefore = $_SESSION;
         $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey];
 

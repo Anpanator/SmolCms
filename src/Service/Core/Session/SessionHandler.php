@@ -14,10 +14,12 @@ use SmolCms\Service\Validation\Validator;
 /**
  * Database-backed PHP session handler.
  *
- * Writes are a single atomic upsert, so two concurrent requests using the same
- * session cannot interleave a read-modify-write cycle or lose the row. The
- * handler still does not hold a cross-request lock, so concurrent writers use
- * last-write-wins semantics.
+ * Changed writes are existence-checked: a session that this request read is
+ * updated only while its row still exists, so a write that races a logout or
+ * identifier rotation cannot recreate the deleted row. The missing row is a
+ * silent discard, not an insert; only a genuinely new identifier created by
+ * login or rotation is inserted. No cross-request lock is held, so concurrent
+ * writers for a live row use last-write-wins semantics.
  *
  * The row found by validateId() is cached for read(), so a resumed request
  * performs one session lookup instead of separate existence and data reads.
@@ -31,6 +33,9 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
 
     private ?string $cachedSessionId = null;
     private ?SessionEntity $cachedSession = null;
+
+    /** @var array<string, true> Sessions known to be deleted; their writes must not re-insert. */
+    private array $discardedSessionIds = [];
 
     public function __construct(
         private SessionEntityService $sessionEntityService,
@@ -51,6 +56,7 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
     public function destroy(string $id): bool
     {
         $this->sessionEntityService->deleteBySessionId($id);
+        $this->discardedSessionIds[$id] = true;
         if ($this->cachedSessionId === $id) {
             $this->cachedSession = null;
         }
@@ -95,6 +101,12 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
             $this->refreshActivityIfDue($cached, $created);
             return true;
         }
+        if (isset($this->discardedSessionIds[$id])) {
+            // The row was deleted while this request was in flight. Discard the
+            // stale write instead of resurrecting the logged-out session.
+            $this->forgetCachedSession();
+            return true;
+        }
 
         $session = new SessionEntity(
             id: $cached?->getId(),
@@ -107,7 +119,16 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
         if (!$validationResult->isValid()) {
             throw new RuntimeException("Invalid Session: {$validationResult->getMessagesAsString()}");
         }
-        $this->sessionEntityService->upsert($id, $data, $created);
+        if ($cached !== null) {
+            if (!$this->sessionEntityService->updateBySessionId($id, $data, $created)) {
+                $this->discardWrite($id);
+                return true;
+            }
+        } else {
+            // A missing cached row means this request created the identifier
+            // (login or rotation); resumed sessions always have a cached row.
+            $this->sessionEntityService->insert($id, $data, $created);
+        }
         $this->cachedSessionId = $id;
         $this->cachedSession = $session;
 
@@ -122,10 +143,13 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
     public function updateTimestamp(string $id, string $data): bool
     {
         if ($this->cachedSessionId !== $id) {
-            return $this->sessionEntityService->touchBySessionId($id);
+            // Report success even when the row is gone: a discarded activity
+            // refresh must not make PHP emit a shutdown warning.
+            $this->sessionEntityService->touchBySessionId($id);
+            return true;
         }
         if ($this->cachedSession === null) {
-            return false;
+            return true;
         }
 
         $now = new DateTime();
@@ -133,7 +157,10 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
             return true;
         }
         if (!$this->sessionEntityService->touchBySessionId($id)) {
-            return false;
+            // The row was deleted while this request was in flight; ignore the
+            // touch and remember that a later write must not insert it again.
+            $this->discardWrite($id);
+            return true;
         }
         $this->cachedSession->setCreated($now);
 
@@ -157,9 +184,12 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
         if (!$this->isActivityRefreshDue($session, $now)) {
             return;
         }
-        if ($this->sessionEntityService->touchBySessionId($session->getSessionId())) {
+        $sessionId = $session->getSessionId();
+        if ($this->sessionEntityService->touchBySessionId($sessionId)) {
             $session->setCreated($now);
+            return;
         }
+        $this->discardWrite($sessionId);
     }
 
     private function isActivityRefreshDue(SessionEntity $session, DateTime $now): bool
@@ -168,6 +198,12 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
 
         return $lastActivity === null
             || $now->getTimestamp() - $lastActivity->getTimestamp() >= self::ACTIVITY_REFRESH_INTERVAL_SECONDS;
+    }
+
+    private function discardWrite(string $sessionId): void
+    {
+        $this->discardedSessionIds[$sessionId] = true;
+        $this->forgetCachedSession();
     }
 
     private function forgetCachedSession(): void

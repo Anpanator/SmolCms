@@ -57,9 +57,9 @@ class SessionHandlerTest extends FunctionalTestCase
         self::assertSame('second', $updatedSession->getData());
     }
 
-    public function testWrite_IsAnAtomicUpsertThatKeepsExactlyOneRow(): void
+    public function testWrite_KeepsExactlyOneRowAcrossRepeatedWrites(): void
     {
-        $sessionId = $this->trackSession('handler-atomic-upsert');
+        $sessionId = $this->trackSession('handler-repeated-writes');
 
         for ($index = 0; $index < 5; $index++) {
             self::assertTrue($this->sessionHandler->write($sessionId, 'value-' . $index));
@@ -80,6 +80,7 @@ class SessionHandlerTest extends FunctionalTestCase
             created: new DateTime('2000-01-01 00:00:00'),
             data: 'old-data',
         ));
+        self::assertTrue($this->sessionHandler->validateId($sessionId));
 
         self::assertTrue($this->sessionHandler->write($sessionId, 'new-data'));
 
@@ -110,9 +111,13 @@ class SessionHandlerTest extends FunctionalTestCase
         self::assertGreaterThan(time() - 5, $created->getTimestamp());
     }
 
-    public function testUpdateTimestamp_ReturnsFalseForMissingSession(): void
+    public function testUpdateTimestamp_DiscardsForMissingSession(): void
     {
-        self::assertFalse($this->sessionHandler->updateTimestamp('handler-missing-update', 'data'));
+        self::assertTrue(
+            $this->sessionHandler->updateTimestamp('handler-missing-update', 'data'),
+            'A missing activity row reports success so PHP does not warn at shutdown.',
+        );
+        self::assertNull($this->sessionEntityService->findOneBySessionId('handler-missing-update'));
     }
 
     public function testDestroy_DeletesSession(): void
@@ -122,6 +127,38 @@ class SessionHandlerTest extends FunctionalTestCase
 
         self::assertTrue($this->sessionHandler->destroy($sessionId));
         self::assertSame('', $this->sessionHandler->read($sessionId));
+    }
+
+    public function testWrite_DoesNotRecreateASessionDestroyedByTheSameHandler(): void
+    {
+        $sessionId = $this->trackSession('handler-destroy-then-write');
+        $this->sessionHandler->write($sessionId, 'original-data');
+
+        self::assertTrue($this->sessionHandler->destroy($sessionId));
+        self::assertTrue(
+            $this->sessionHandler->write($sessionId, 'stale-data'),
+            'A discarded stale write reports success so PHP does not warn at shutdown.',
+        );
+        self::assertNull($this->sessionEntityService->findOneBySessionId($sessionId));
+    }
+
+    public function testUpdateTimestamp_DoesNotRecreateASessionDestroyedByTheSameHandler(): void
+    {
+        $sessionId = $this->trackSession('handler-destroy-then-touch');
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $sessionId,
+            created: new DateTime('2000-01-01 00:00:00'),
+            data: 'old-data',
+        ));
+        self::assertTrue($this->sessionHandler->validateId($sessionId));
+
+        self::assertTrue($this->sessionHandler->destroy($sessionId));
+        self::assertTrue(
+            $this->sessionHandler->updateTimestamp($sessionId, 'old-data'),
+            'A discarded activity refresh reports success so PHP does not warn at shutdown.',
+        );
+        self::assertNull($this->sessionEntityService->findOneBySessionId($sessionId));
     }
 
     public function testValidateId_ReportsWhetherSessionExists(): void

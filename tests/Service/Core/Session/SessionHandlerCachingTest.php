@@ -45,7 +45,7 @@ class SessionHandlerCachingTest extends SimpleTestCase
         self::assertSame('data', $this->sessionHandler->read('cached-session'));
     }
 
-    public function testUnchangedWriteDoesNotUpsertOrTouchARecentSession(): void
+    public function testUnchangedWriteDoesNotUpdateOrTouchARecentSession(): void
     {
         $session = $this->createSession('unchanged-session', 'data', new DateTime());
         $this->sessionEntityService
@@ -53,7 +53,8 @@ class SessionHandlerCachingTest extends SimpleTestCase
             ->method('findOneBySessionId')
             ->with('unchanged-session')
             ->willReturn($session);
-        $this->sessionEntityService->expects(self::never())->method('upsert');
+        $this->sessionEntityService->expects(self::never())->method('updateBySessionId');
+        $this->sessionEntityService->expects(self::never())->method('insert');
         $this->sessionEntityService->expects(self::never())->method('touchBySessionId')->seal();
         $this->validator->expects(self::never())->method('validate');
 
@@ -61,7 +62,7 @@ class SessionHandlerCachingTest extends SimpleTestCase
         self::assertTrue($this->sessionHandler->write('unchanged-session', 'data'));
     }
 
-    public function testChangedWriteStillUpserts(): void
+    public function testChangedWriteUpdatesTheExistingRowWhileItStillExists(): void
     {
         $session = $this->createSession('changed-session', 'old-data', new DateTime());
         $this->sessionEntityService
@@ -71,21 +72,73 @@ class SessionHandlerCachingTest extends SimpleTestCase
             ->willReturn($session);
         $this->sessionEntityService
             ->expects(self::once())
-            ->method('upsert')
+            ->method('updateBySessionId')
             ->with(
                 'changed-session',
                 'new-data',
                 self::isInstanceOf(DateTime::class),
             )
-            ->seal();
+            ->willReturn(true);
+        $this->sessionEntityService->expects(self::never())->method('insert');
         $this->validator
             ->expects(self::once())
             ->method('validate')
-            ->willReturn(new ValidationResult(true))
-            ->seal();
+            ->willReturn(new ValidationResult(true));
 
         self::assertTrue($this->sessionHandler->validateId('changed-session'));
         self::assertTrue($this->sessionHandler->write('changed-session', 'new-data'));
+    }
+
+    public function testChangedWriteAfterDeleteIsDiscardedAndClearsTheCache(): void
+    {
+        $session = $this->createSession('deleted-session', 'old-data', new DateTime());
+        $this->sessionEntityService
+            ->expects(self::exactly(2))
+            ->method('findOneBySessionId')
+            ->with('deleted-session')
+            ->willReturnOnConsecutiveCalls($session, null);
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('updateBySessionId')
+            ->with(
+                'deleted-session',
+                'new-data',
+                self::isInstanceOf(DateTime::class),
+            )
+            ->willReturn(false);
+        $this->sessionEntityService->expects(self::never())->method('insert');
+        $this->validator
+            ->expects(self::once())
+            ->method('validate')
+            ->willReturn(new ValidationResult(true));
+
+        self::assertTrue($this->sessionHandler->validateId('deleted-session'));
+        self::assertTrue(
+            $this->sessionHandler->write('deleted-session', 'new-data'),
+            'A deliberate discard reports success so PHP does not warn at shutdown.',
+        );
+        self::assertSame('', $this->sessionHandler->read('deleted-session'));
+    }
+
+    public function testWriteAfterDestroyDoesNotInsertTheDeletedSession(): void
+    {
+        $session = $this->createSession('destroyed-write-session', 'old-data', new DateTime());
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('findOneBySessionId')
+            ->with('destroyed-write-session')
+            ->willReturn($session);
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('deleteBySessionId')
+            ->with('destroyed-write-session');
+        $this->sessionEntityService->expects(self::never())->method('insert');
+        $this->sessionEntityService->expects(self::never())->method('updateBySessionId');
+        $this->validator->expects(self::never())->method('validate');
+
+        self::assertTrue($this->sessionHandler->validateId('destroyed-write-session'));
+        self::assertTrue($this->sessionHandler->destroy('destroyed-write-session'));
+        self::assertTrue($this->sessionHandler->write('destroyed-write-session', 'new-data'));
     }
 
     public function testUpdateTimestampSkipsARecentSession(): void
@@ -123,6 +176,64 @@ class SessionHandlerCachingTest extends SimpleTestCase
         $before = time();
         self::assertTrue($this->sessionHandler->updateTimestamp('stale-session', 'data'));
         self::assertGreaterThanOrEqual($before, $session->getCreated()?->getTimestamp() ?? 0);
+    }
+
+    public function testWriteForANewSessionInserts(): void
+    {
+        $this->sessionEntityService->expects(self::never())->method('updateBySessionId');
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('insert')
+            ->with(
+                'new-session',
+                'data',
+                self::isInstanceOf(DateTime::class),
+            )
+            ->seal();
+        $this->validator
+            ->expects(self::once())
+            ->method('validate')
+            ->willReturn(new ValidationResult(true))
+            ->seal();
+
+        self::assertTrue($this->sessionHandler->write('new-session', 'data'));
+    }
+
+    public function testUpdateTimestampForAMissingSessionIsADiscard(): void
+    {
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('touchBySessionId')
+            ->with('missing-touch-session')
+            ->willReturn(false)
+            ->seal();
+        $this->validator->expects(self::never())->method('validate');
+
+        self::assertTrue(
+            $this->sessionHandler->updateTimestamp('missing-touch-session', 'data'),
+            'A missing activity row reports success so PHP does not warn at shutdown.',
+        );
+    }
+
+    public function testUpdateTimestampDiscardsWhenTheCachedRowWasDeleted(): void
+    {
+        $session = $this->createSession('deleted-touch-session', 'data', new DateTime('2000-01-01 00:00:00'));
+        $this->sessionEntityService
+            ->expects(self::exactly(2))
+            ->method('findOneBySessionId')
+            ->with('deleted-touch-session')
+            ->willReturnOnConsecutiveCalls($session, null);
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('touchBySessionId')
+            ->with('deleted-touch-session')
+            ->willReturn(false)
+            ->seal();
+        $this->validator->expects(self::never())->method('validate');
+
+        self::assertTrue($this->sessionHandler->validateId('deleted-touch-session'));
+        self::assertTrue($this->sessionHandler->updateTimestamp('deleted-touch-session', 'data'));
+        self::assertSame('', $this->sessionHandler->read('deleted-touch-session'));
     }
 
     public function testCloseForgetsTheCachedSession(): void
