@@ -52,6 +52,8 @@ readonly class UserManagementController
         $displayName = $request->displayName;
         $requestedAccessLevel = AccessLevel::from($request->accessLevel);
 
+        // Fast-fail before related lookups; UserService::updateUser repeats the
+        // same policy check inside its transaction for direct service callers.
         $target = $this->userService->findOneById($id);
         if ($target === null) {
             return new Response(HttpStatus::NOT_FOUND);

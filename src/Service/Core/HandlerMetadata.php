@@ -9,7 +9,6 @@ use ReflectionMethod;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Attribute\Authenticated;
-use SmolCms\Service\Core\Attribute\AuthorizedResource;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use Throwable;
 
@@ -24,7 +23,6 @@ class HandlerMetadata
     /**
      * @var array<string, array{
      *     authenticated: ?Authenticated,
-     *     authorizedResource: ?AuthorizedResource,
      *     corsEnabled: bool
      * }>
      */
@@ -50,11 +48,6 @@ class HandlerMetadata
         return $this->resolve($controller, $handler)['corsEnabled'];
     }
 
-    public function getAuthorizedResource(object|string $controller, string $handler): ?AuthorizedResource
-    {
-        return $this->resolve($controller, $handler)['authorizedResource'];
-    }
-
     /**
      * Resolves a configured route handler so the whole route table can be
      * validated during startup. Reflection failures are configuration errors,
@@ -68,7 +61,6 @@ class HandlerMetadata
     /**
      * @return array{
      *     authenticated: ?Authenticated,
-     *     authorizedResource: ?AuthorizedResource,
      *     corsEnabled: bool
      * }
      */
@@ -106,11 +98,6 @@ class HandlerMetadata
             $authenticated = $authenticatedAttributes === []
                 ? null
                 : $authenticatedAttributes[0]->newInstance();
-
-            $authorizedResourceAttributes = $method->getAttributes(AuthorizedResource::class);
-            $authorizedResource = $authorizedResourceAttributes === []
-                ? null
-                : $authorizedResourceAttributes[0]->newInstance();
         } catch (Throwable $exception) {
             throw $this->invalidHandlerException(
                 $routeName,
@@ -123,7 +110,6 @@ class HandlerMetadata
 
         return $this->metadata[$cacheKey] = [
             'authenticated' => $authenticated,
-            'authorizedResource' => $authorizedResource,
             'corsEnabled' => $method->getAttributes(CorsEnabled::class) !== [],
         ];
     }

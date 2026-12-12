@@ -55,7 +55,6 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\AvifImageTypeDetector;
 use SmolCms\Service\Image\GdImageProcessor;
-use SmolCms\Service\Image\ImageDetailResourcePolicy;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageProcessorFacade;
 use SmolCms\Service\Image\ImageQueryService;
@@ -306,9 +305,6 @@ class CoreServiceConfiguration
                     UserService::class,
                     TagService::class,
                 ]
-            ),
-            new Service(
-                identifier: ImageDetailResourcePolicy::class,
             ),
             new Service(
                 identifier: ImageReviewService::class,

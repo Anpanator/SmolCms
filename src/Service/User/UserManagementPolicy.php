@@ -11,8 +11,9 @@ use SmolCms\Data\Constant\AccessLevel;
  *
  * A moderator may change neither their own account nor a user at or above their
  * own access level, and may not grant a level at or above their own. The
- * controller calls this before loading related data; UserService repeats the
- * check inside its transaction so a direct service call cannot bypass it.
+ * controller loads the target, calls this as a fast-fail before related
+ * lookups, and UserService repeats the check inside its transaction so a direct
+ * service call cannot bypass it.
  */
 final readonly class UserManagementPolicy
 {

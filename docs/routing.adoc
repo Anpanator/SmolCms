@@ -29,9 +29,10 @@ controller, a missing or non-public method, or unreadable handler attributes
 aborts startup with `InvalidStateException` naming the route, controller, and
 handler. Resolution failures never fall back to public/no-CORS metadata, so a
 misspelled handler cannot silently become an unauthenticated route. A handler
-is public only when it genuinely lacks `#[Authenticated]`; `#[CorsEnabled]`,
-`#[AuthorizedResource]`, and access-level attributes are read from the method
-itself.
+is public only when it genuinely lacks `#[Authenticated]`; `#[CorsEnabled]` and
+access-level attributes are read from the method itself. Object-level resource
+checks are explicit handler code rather than route metadata; see
+<<_security_considerations>> for the image route matrix.
 
 An unmatched path returns `404`. If the path exists for another method, the
 router answers `405 Method Not Allowed` with an `Allow` header instead. The
