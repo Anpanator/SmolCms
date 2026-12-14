@@ -115,14 +115,99 @@ export async function testUserTableRendersAccessNamesAndProtectsHigherLevelRows(
         assertEqual(row.querySelector('.users-display-name-cell a')?.getAttribute('href'), '/user?id=2');
         assertEqual(row.querySelector('.users-access-level-cell').textContent, 'Wizard');
         assertEqual(row.querySelector('.users-register-date-cell').textContent, '2026-10-12 09:30:00');
-        assertTrue(row.querySelector('.users-edit-button') !== null, 'users at or below the current level can be edited');
+        assertTrue(row.querySelector('.users-edit-button') !== null, 'users below the current level can be edited');
 
         const adminRow = view.querySelector('.users-table-row[data-user-id="3"]');
         assertEqual(adminRow.querySelector('.users-access-level-cell').textContent, 'Admin');
         assertEqual(adminRow.querySelector('.users-edit-button'), null, 'a MOD must not be able to edit ADMIN rows');
+
+        const modRow = view.querySelector('.users-table-row[data-user-id="4"]');
+        assertEqual(modRow.querySelector('.users-edit-button'), null, 'a MOD must not be able to edit another MOD');
         assertEqual(userListCalls(fetchMock).length, 1);
     } finally {
         restore();
+    }
+}
+
+export async function testEditControlsMatchIdentityAndStrictlyLowerAccessLevels() {
+    const users = [
+        {id: 1, loginName: 'self', displayName: 'Current User', accessLevel: 500, registerDate: '2026-10-14 00:00:00'},
+        {id: 2, loginName: 'wizard', displayName: 'Wizard User', accessLevel: 400, registerDate: '2026-10-13 00:00:00'},
+        {id: 3, loginName: 'other-mod', displayName: 'Other Mod', accessLevel: 500, registerDate: '2026-10-12 00:00:00'},
+        {id: 4, loginName: 'admin', displayName: 'Admin User', accessLevel: 600, registerDate: '2026-10-11 00:00:00'},
+    ];
+    const listHandler = (url) => {
+        if (url.startsWith('/api/users')) {
+            return {status: 200, body: {users, page: 1, perPage: 30, total: users.length}};
+        }
+        return undefined;
+    };
+
+    const moderator = await createLoadedView(listHandler, {accessLevel: 500});
+    try {
+        assertEqual(
+            moderator.view.querySelector('.users-table-row[data-user-id="1"] .users-edit-button'),
+            null,
+            'a moderator must not see Edit on their own row',
+        );
+        assertTrue(
+            moderator.view.querySelector('.users-table-row[data-user-id="2"] .users-edit-button') !== null,
+            'a moderator should see Edit on a lower-level row',
+        );
+        assertEqual(
+            moderator.view.querySelector('.users-table-row[data-user-id="3"] .users-edit-button'),
+            null,
+            'a moderator must not see Edit on another moderator row',
+        );
+        assertEqual(
+            moderator.view.querySelector('.users-table-row[data-user-id="4"] .users-edit-button'),
+            null,
+            'a moderator must not see Edit on an administrator row',
+        );
+        moderator.view.querySelector('.users-table-row[data-user-id="2"] .users-edit-button').click();
+        const modal = document.querySelector('.modal-backdrop');
+        assertEqual(
+            [...modal.querySelectorAll('select[name="accessLevel"] option')].map((option) => option.value).join('|'),
+            '100|200|300|400',
+        );
+        modal.querySelector('.modal-cancel').click();
+    } finally {
+        moderator.restore();
+    }
+
+    const admin = await createLoadedView(listHandler, {accessLevel: 600});
+    try {
+        assertEqual(
+            admin.view.querySelector('.users-table-row[data-user-id="1"] .users-edit-button'),
+            null,
+            'an administrator must not see Edit on their own row',
+        );
+        assertTrue(
+            admin.view.querySelector('.users-table-row[data-user-id="2"] .users-edit-button') !== null,
+        );
+        assertTrue(
+            admin.view.querySelector('.users-table-row[data-user-id="3"] .users-edit-button') !== null,
+        );
+        assertEqual(
+            admin.view.querySelector('.users-table-row[data-user-id="4"] .users-edit-button'),
+            null,
+            'an administrator must not see Edit on another administrator row',
+        );
+        admin.view.querySelector('.users-table-row[data-user-id="3"] .users-edit-button').click();
+        const modal = document.querySelector('.modal-backdrop');
+        assertEqual(
+            [...modal.querySelectorAll('select[name="accessLevel"] option')].map((option) => option.value).join('|'),
+            '100|200|300|400|500',
+            'an administrator should not be offered the ADMIN level',
+        );
+        assertEqual(
+            modal.querySelector('select[name="accessLevel"]').value,
+            '500',
+            'the edit form should still display the target user current level',
+        );
+        modal.querySelector('.modal-cancel').click();
+    } finally {
+        admin.restore();
     }
 }
 
@@ -176,7 +261,8 @@ export async function testEditUserModalPostsAndUpdatesTheTableRow() {
         assertTrue(modal.querySelector('input[name="registerDate"]').readOnly, 'the register date is read-only');
         assertEqual(
             [...modal.querySelectorAll('select[name="accessLevel"] option')].map((option) => option.value).join('|'),
-            '100|200|300|400|500|600',
+            '100|200|300|400',
+            'the access-level select should offer only levels strictly below a MOD',
         );
 
         modal.querySelector('input[name="loginName"]').value = 'amy-updated';

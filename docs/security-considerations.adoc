@@ -270,7 +270,10 @@ User management keeps a single rule source, `UserManagementPolicy`.
 `UserManagementController::updateAction` calls it as a fast-fail before loading
 the login-name owner, and `UserService::updateUser` calls the same policy inside
 the write transaction so a direct service call cannot bypass it. The repeated
-check is deliberate layering, not a second rule implementation.
+check is deliberate layering, not a second rule implementation. The user
+management UI mirrors the same policy: Edit appears only for other users with a
+strictly lower access level, and the edit form offers only levels strictly below
+the current user's level while still showing the target's current level.
 
 `ProfileController::getUserAction` compares access levels inline only to shape
 the returned moderation actions and recent-upload fields. That comparison is

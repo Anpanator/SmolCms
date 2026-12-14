@@ -189,7 +189,11 @@ export function createUsersView({
             ],
         });
         const actions = el('td', {className: 'users-actions-cell'});
-        if (Number(user?.accessLevel ?? 0) <= Number(currentUser?.accessLevel ?? 0)) {
+        const currentUserId = currentUser?.id ?? currentUser?.userId;
+        const isSelf = currentUserId !== undefined
+            && user?.id !== undefined
+            && String(user.id) === String(currentUserId);
+        if (!isSelf && Number(user?.accessLevel ?? 0) < Number(currentUser?.accessLevel ?? 0)) {
             const editButton = el('button', {
                 className: 'button users-edit-button',
                 attributes: {
@@ -218,7 +222,7 @@ export function createUsersView({
             name: 'displayName',
             value: user.displayName ?? '',
         });
-        const accessLevelField = createAccessLevelField(user.accessLevel);
+        const accessLevelField = createAccessLevelField(user.accessLevel, currentUser?.accessLevel);
         const modalMessage = createMessageBox();
         const saveButton = el('button', {
             className: 'button button--primary',
@@ -353,11 +357,18 @@ function createReadOnlyField(label, name, value) {
     }).wrapper;
 }
 
-function createAccessLevelField(value) {
+function createAccessLevelField(value, actorAccessLevel) {
+    const actorLevel = Number(actorAccessLevel ?? 0);
+    const offeredLevels = ACCESS_LEVELS.filter((accessLevel) => accessLevel < actorLevel);
+    const targetLevel = Number(value);
+    if (Number.isFinite(targetLevel) && !offeredLevels.includes(targetLevel)) {
+        offeredLevels.push(targetLevel);
+        offeredLevels.sort((left, right) => left - right);
+    }
     const input = el('select', {
         className: 'field-input',
         attributes: {name: 'accessLevel'},
-        children: ACCESS_LEVELS.map((accessLevel) => el('option', {
+        children: offeredLevels.map((accessLevel) => el('option', {
             attributes: {value: String(accessLevel)},
             children: accessLevelName(accessLevel),
         })),
