@@ -70,7 +70,11 @@ these limitations before deploying it:
   Login failures allow five attempts per login name and per client address,
   then cool down for 60 seconds and double on repeated lockouts up to one hour.
   A successful login clears only that login name's counter; the shared per-client
-  counter is retained so failures across accounts keep accumulating.
+  counter is retained so failures across accounts keep accumulating. Login limits
+  are checked before password verification and failures are recorded after it,
+  so simultaneous requests that pass the check before the first failure commits
+  can exceed the configured threshold within a single burst; accounting is not
+  serialized across workers.
   The client address is `REMOTE_ADDR` unless that peer is listed in
   `TRUSTED_PROXIES`, in which case the right-most `X-Forwarded-For` entry is
   used; forwarded values from any other peer are ignored, and missing or
