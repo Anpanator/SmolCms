@@ -84,7 +84,10 @@ recency exception: they load the ten most recently state-changed tasks and
 offer "Load more"; other columns show all tasks. Each column's `+` action
 creates a blank task in that state at the lowest priority and opens it for
 editing. Cards can be dragged between columns; dropping one moves the task to
-the target state under the same dependency rules as the panel. Clicking a card
+the target state under the same dependency rules as the panel. Dragging keeps
+the open task panel in place: an unrelated drag leaves its draft and conflict
+state untouched, while dragging the open task updates only that membership's
+state display. Clicking a card
 or a search row opens the same closable task panel on the right for editing,
 state changes, dependencies, project memberships, comments, and deletion.
 Cards for tasks with at least one unresolved decision show a "Decision needed"

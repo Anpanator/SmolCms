@@ -1009,6 +1009,191 @@ export async function testDraggingCardToAnotherColumnUpdatesStateAndDoesNotOpenP
     }
 }
 
+export async function testDraggingUnrelatedCardDoesNotReloadTheOpenTaskPanel() {
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/1/tasks/102/state' && options.method === 'POST') {
+            return {status: 200, body: {}};
+        }
+        return {status: 204};
+    });
+    try {
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+        const panel = view.querySelector('.project-task-panel');
+        const titleInput = panel.querySelector('input[name="title"]');
+        titleInput.value = 'Unsaved panel draft';
+
+        const card = view.querySelector('.project-board-card[data-task-id="102"]');
+        const rejectedColumn = view.querySelector('.project-board-column[data-state-id="16"]');
+        dragCardToColumn(card, rejectedColumn);
+        await settle();
+        await settle();
+
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+            )).length,
+            1,
+            'dragging an unrelated task must not reload the open task detail',
+        );
+        assertEqual(view.querySelector('.project-task-panel'), panel, 'the open panel should stay in place');
+        assertEqual(
+            panel.querySelector('input[name="title"]').value,
+            'Unsaved panel draft',
+            'dragging an unrelated task must not discard the open draft',
+        );
+        assertTrue(
+            fetchMock.calls.some((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/1/tasks/102/state'
+            )),
+            'the dragged card should still update its state',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheDraft() {
+    const detail = taskDetail({
+        availableFields: [{
+            id: 21,
+            projectId: 1,
+            name: 'Notes',
+            fieldType: 'text',
+            options: null,
+            required: 0,
+            position: 0,
+        }],
+        fieldValues: [{fieldId: 21, value: 'Original note'}],
+    });
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 200, body: taskDetail({memberships: [{
+                projectId: 1,
+                projectName: 'Alpha',
+                projectIdValue: 'ALP-101',
+                stateId: 15,
+                stateName: 'Done',
+                states: [
+                    {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                    {id: 15, name: 'Done', kind: 'done', position: 5},
+                ],
+            }]})};
+        }
+        return {status: 204};
+    });
+    try {
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+        const panel = view.querySelector('.project-task-panel');
+        const form = panel.querySelector('.project-task-edit-form');
+        form.querySelector('input[name="title"]').value = 'Draft title';
+        form.querySelector('textarea[name="description"]').value = 'Draft description';
+        form.querySelector('input[name="priority"]').value = '3';
+        form.querySelector('[data-field-id="21"] input').value = 'Draft note';
+
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, doneColumn);
+        await settle();
+        await settle();
+
+        assertEqual(view.querySelector('.project-task-panel'), panel, 'the open panel should not be replaced');
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+            )).length,
+            1,
+            'moving the open task must not refetch and rerender the task detail',
+        );
+        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(form.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(form.querySelector('input[name="priority"]').value, '3');
+        assertEqual(form.querySelector('[data-field-id="21"] input').value, 'Draft note');
+        const membership = panel.querySelector('.project-task-membership[data-project-id="1"]');
+        assertEqual(membership.querySelector('.project-task-state-name').textContent, 'Done');
+        assertEqual(membership.querySelector('.project-task-state-select').value, '15');
+    } finally {
+        restore();
+    }
+}
+
+export async function testDraggingOpenTaskPreservesAConflictBanner() {
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 200, body: {}};
+        }
+        return {status: 204};
+    });
+    try {
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+        const panel = view.querySelector('.project-task-panel');
+        const form = panel.querySelector('.project-task-edit-form');
+        form.querySelector('input[name="title"]').value = 'Draft after conflict';
+        await submitForm(form);
+        const banner = panel.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
+
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, doneColumn);
+        await settle();
+        await settle();
+
+        assertEqual(view.querySelector('.project-task-panel'), panel, 'the conflict panel should not be replaced');
+        assertEqual(banner.hidden, false, 'dragging the open task must keep the conflict banner visible');
+        assertEqual(
+            form.querySelector('input[name="title"]').value,
+            'Draft after conflict',
+            'the draft should remain after dragging the open task',
+        );
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+                && (call.options.method ?? 'GET') === 'GET'
+            )).length,
+            1,
+            'dragging the open task must not reload the task detail',
+        );
+    } finally {
+        restore();
+    }
+}
+
 export async function testDraggingCardWithinItsOwnColumnIsANoOp() {
     const {view, fetchMock, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;

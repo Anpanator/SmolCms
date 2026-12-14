@@ -467,7 +467,7 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  *   onClose?: () => void,
  *   onChanged?: () => void,
  * }} [options]
- * @returns {{element: HTMLElement, close: () => void}}
+ * @returns {{element: HTMLElement, close: () => void, reload: () => Promise<void>, syncState: Function}}
  */
 export function createTaskPanel({
     taskId = null,
@@ -571,7 +571,7 @@ export function createTaskPanel({
     discardButton.addEventListener('click', () => void loadLatestAfterDiscard());
     void loadTask();
 
-    return {element, close, reload: loadTask};
+    return {element, close, reload: loadTask, syncState};
 
     function close() {
         if (closed) {
@@ -611,6 +611,59 @@ export function createTaskPanel({
         conflictConfirm.hidden = true;
         conflictBusy = false;
         setConflictBusy(false);
+    }
+
+    function syncState(taskIdToSync, projectIdToSync, stateId, responseData = null) {
+        if (closed || currentTask === null || String(currentTask.id) !== String(taskIdToSync)) {
+            return;
+        }
+        const membership = currentTask.memberships.find(
+            (entry) => String(entry.projectId) === String(projectIdToSync),
+        );
+        if (membership === undefined) {
+            return;
+        }
+
+        let state = membership.states.find((entry) => String(entry.id) === String(stateId));
+        let stateName = state?.name ?? '';
+        if (responseData !== null && typeof responseData === 'object') {
+            const updatedTask = normalizeTaskDetail(responseData, projectId);
+            const updatedMembership = updatedTask.memberships.find(
+                (entry) => String(entry.projectId) === String(projectIdToSync),
+            );
+            if (updatedMembership !== undefined) {
+                const updatedState = updatedMembership.states.find(
+                    (entry) => String(entry.id) === String(stateId),
+                ) ?? updatedMembership.states.find(
+                    (entry) => String(entry.id) === String(updatedMembership.stateId),
+                );
+                if (updatedState !== undefined && state === undefined) {
+                    state = updatedState;
+                }
+                if (updatedMembership.stateName !== '') {
+                    stateName = updatedMembership.stateName;
+                }
+            }
+        }
+        membership.stateId = state?.id ?? stateId;
+        if (stateName !== '') {
+            membership.stateName = stateName;
+        }
+
+        for (const row of element.querySelectorAll('.project-task-membership')) {
+            if (row.getAttribute('data-project-id') !== String(projectIdToSync)) {
+                continue;
+            }
+            const stateNameElement = row.querySelector('.project-task-state-name');
+            if (stateNameElement !== null) {
+                stateNameElement.textContent = membership.stateName;
+            }
+            const stateSelect = row.querySelector('.project-task-state-select');
+            if (stateSelect !== null) {
+                stateSelect.value = String(membership.stateId);
+            }
+            break;
+        }
     }
 
     async function loadTask() {

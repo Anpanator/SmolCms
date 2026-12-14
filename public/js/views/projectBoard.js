@@ -243,7 +243,7 @@ export function createProjectBoardView({
             return false;
         }
         try {
-            await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
+            const data = await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
                 projectId,
                 taskId,
             }), {stateId: Number(stateId)});
@@ -252,8 +252,8 @@ export function createProjectBoardView({
             }
             await loadBoard();
             await loadSidebar();
-            if (panel !== null) {
-                await panel.reload();
+            if (panel !== null && String(activeTaskId) === String(taskId)) {
+                panel.syncState(taskId, projectId, stateId, data);
             }
             return true;
         } catch (error) {
