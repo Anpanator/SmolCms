@@ -898,7 +898,7 @@ export function createProjectEditView({
                 projectApiPath(RoutePath.API_PROJECT_FIELDS, {projectId}),
                 {
                     name,
-                    type,
+                    fieldType: type,
                     options: type === 'select' ? options : null,
                     required: fieldRequiredInput.checked,
                 },
@@ -955,7 +955,7 @@ export function createProjectEditView({
                     method: 'PATCH',
                     body: {
                         name,
-                        type,
+                        fieldType: type,
                         options: type === 'select' ? options : null,
                         required: requiredInput.checked,
                     },

@@ -29,8 +29,8 @@ const STATES = [
     {id: 25, name: 'Rejected', kind: 'rejected', position: 5},
 ];
 const FIELDS = [
-    {id: 30, name: 'Estimate', type: 'number', options: null, required: true, position: 1},
-    {id: 31, name: 'Platform', type: 'select', options: 'Web, iOS', required: false, position: 2},
+    {id: 30, name: 'Estimate', fieldType: 'number', options: null, required: true, position: 1},
+    {id: 31, name: 'Platform', fieldType: 'select', options: 'Web, iOS', required: false, position: 2},
 ];
 
 function defaultDetail(overrides = {}) {
@@ -330,11 +330,11 @@ export async function testFieldCreateUpdateRemovePayloads() {
     let fields = [...FIELDS];
     const {view, fetchMock, restore} = await createView((url, options) => {
         if (url === '/api/projects/7/fields' && options.method === 'POST') {
-            const {name, type, options: fieldOptions, required} = JSON.parse(options.body);
+            const {name, fieldType, options: fieldOptions, required} = JSON.parse(options.body);
             fields = [...fields, {
                 id: 32,
                 name,
-                type,
+                fieldType,
                 options: Array.isArray(fieldOptions) ? fieldOptions.join(',') : fieldOptions,
                 required,
                 position: fields.length + 1,
@@ -370,7 +370,7 @@ export async function testFieldCreateUpdateRemovePayloads() {
             JSON.stringify(jsonBody(createCalls[0])),
             JSON.stringify({
                 name: 'Severity',
-                type: 'select',
+                fieldType: 'select',
                 options: ['Low', 'High'],
                 required: true,
             }),
@@ -394,7 +394,7 @@ export async function testFieldCreateUpdateRemovePayloads() {
             JSON.stringify(jsonBody(updateCalls[0])),
             JSON.stringify({
                 name: 'Story points',
-                type: 'select',
+                fieldType: 'select',
                 options: ['1', '2', '3'],
                 required: true,
             }),
@@ -411,6 +411,55 @@ export async function testFieldCreateUpdateRemovePayloads() {
         assertEqual(removeCalls.length, 1);
         assertEqual(JSON.stringify(jsonBody(removeCalls[0])), JSON.stringify({fieldId: 31}));
         assertEqual(view.querySelector('.project-field-row[data-field-id="31"]'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testFieldCreatePayloadUsesFieldTypeForEveryType() {
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/projects/7/fields' && options.method === 'POST') {
+            const body = JSON.parse(options.body);
+            return {
+                status: 200,
+                body: {
+                    fields: [{
+                        id: 32,
+                        name: body.name,
+                        fieldType: body.fieldType,
+                        options: body.options ?? null,
+                        required: body.required,
+                        position: 1,
+                    }],
+                },
+            };
+        }
+        return undefined;
+    });
+    try {
+        const createForm = view.querySelector('.project-field-create-form');
+        for (const fieldType of ['text', 'number', 'date', 'select', 'checkbox']) {
+            createForm.querySelector('input[name="fieldName"]').value = 'Field ' + fieldType;
+            const typeSelect = createForm.querySelector('select[name="fieldType"]');
+            typeSelect.value = fieldType;
+            typeSelect.dispatchEvent(new Event('change', {bubbles: true}));
+            if (fieldType === 'select') {
+                createForm.querySelector('input[name="fieldOptions"]').value = 'One, Two';
+            }
+            await submit(createForm);
+        }
+
+        const createCalls = requests(fetchMock, 'POST', '/api/projects/7/fields');
+        assertEqual(createCalls.length, 5);
+        assertEqual(
+            createCalls.map((call) => jsonBody(call).fieldType).join(','),
+            'text,number,date,select,checkbox',
+        );
+        assertTrue(createCalls.every((call) => !Object.hasOwn(jsonBody(call), 'type')));
+        assertEqual(
+            JSON.stringify(jsonBody(createCalls[3]).options),
+            JSON.stringify(['One', 'Two']),
+        );
     } finally {
         restore();
     }
