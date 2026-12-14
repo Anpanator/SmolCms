@@ -66,9 +66,7 @@ readonly class AuthController
             return new Response(HttpStatus::UNAUTHORIZED);
         }
 
-        foreach ($rateLimitKeys as $rateLimitKey) {
-            $this->rateLimitService->reset($rateLimitKey);
-        }
+        $this->rateLimitService->reset($this->loginNameRateLimitKey($loginName));
 
         $this->sessionService->startSession();
         $this->sessionService->regenerateId();
@@ -117,9 +115,19 @@ readonly class AuthController
     private function loginRateLimitKeys(string $loginName, ?string $clientAddress): array
     {
         return [
-            'login:name:' . $loginName,
-            'login:client:' . ($clientAddress ?? 'unknown'),
+            $this->loginNameRateLimitKey($loginName),
+            $this->loginClientRateLimitKey($clientAddress),
         ];
+    }
+
+    private function loginNameRateLimitKey(string $loginName): string
+    {
+        return 'login:name:' . $loginName;
+    }
+
+    private function loginClientRateLimitKey(?string $clientAddress): string
+    {
+        return 'login:client:' . ($clientAddress ?? 'unknown');
     }
 
     /** @param list<string> $rateLimitKeys */

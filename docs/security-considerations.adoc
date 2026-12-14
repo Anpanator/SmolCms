@@ -69,6 +69,8 @@ these limitations before deploying it:
   Requests` with `Retry-After`, and the block is recorded in the audit log.
   Login failures allow five attempts per login name and per client address,
   then cool down for 60 seconds and double on repeated lockouts up to one hour.
+  A successful login clears only that login name's counter; the shared per-client
+  counter is retained so failures across accounts keep accumulating.
   The client address is `REMOTE_ADDR` unless that peer is listed in
   `TRUSTED_PROXIES`, in which case the right-most `X-Forwarded-For` entry is
   used; forwarded values from any other peer are ignored, and missing or

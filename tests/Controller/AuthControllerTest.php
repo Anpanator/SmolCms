@@ -356,7 +356,7 @@ class AuthControllerTest extends FunctionalTestCase
         self::assertStringContainsString('client=' . $clientAddress, $rateLimited[0]['context']);
     }
 
-    public function testPostAction_SuccessfulLoginClearsRateLimitCounters(): void
+    public function testPostAction_SuccessfulLoginOnlyClearsTheLoginNameCounter(): void
     {
         $loginName = 'rate-limit-reset-' . bin2hex(random_bytes(4));
         $password = 'secure-password-123';
@@ -372,32 +372,50 @@ class AuthControllerTest extends FunctionalTestCase
             accessLevel: AccessLevel::NOVICE,
         );
         $this->userService->saveAsNew($user);
-        $keys = ['login:name:' . $loginName, 'login:client:' . $clientAddress];
+        $nameKey = 'login:name:' . $loginName;
+        $clientKey = 'login:client:' . $clientAddress;
 
-        for ($attempt = 0; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES - 1; $attempt++) {
-            $failed = $this->login($loginName, 'wrong-password-123', $clientAddress);
-            self::assertSame(HttpStatus::UNAUTHORIZED, $failed->getStatus());
+        $failedForName = $this->login($loginName, 'wrong-password-123', $clientAddress);
+        self::assertSame(HttpStatus::UNAUTHORIZED, $failedForName->getStatus());
+        for ($attempt = 1; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES - 1; $attempt++) {
+            $failedForOtherName = $this->login(
+                'other-rate-limit-name-' . bin2hex(random_bytes(4)),
+                'wrong-password-123',
+                $clientAddress,
+            );
+            self::assertSame(HttpStatus::UNAUTHORIZED, $failedForOtherName->getStatus());
         }
+        self::assertSame(1, $this->rateLimitService->getCounter($nameKey));
         self::assertSame(
             RATE_LIMIT_LOGIN_MAX_FAILURES - 1,
-            $this->rateLimitService->getCounter($keys[0]),
-        );
-        self::assertSame(
-            RATE_LIMIT_LOGIN_MAX_FAILURES - 1,
-            $this->rateLimitService->getCounter($keys[1]),
+            $this->rateLimitService->getCounter($clientKey),
         );
 
         $login = $this->login($loginName, $password, $clientAddress);
         self::assertSame(HttpStatus::OK, $login->getStatus());
 
-        self::assertSame(0, $this->rateLimitService->getCounter($keys[0]));
-        self::assertSame(0, $this->rateLimitService->getCounter($keys[1]));
+        self::assertSame(0, $this->rateLimitService->getCounter($nameKey));
+        self::assertSame(
+            RATE_LIMIT_LOGIN_MAX_FAILURES - 1,
+            $this->rateLimitService->getCounter($clientKey),
+            'a successful login must not clear the shared per-client counter',
+        );
 
-        // Without the reset these two failures would exceed the threshold.
-        for ($attempt = 0; $attempt < 2; $attempt++) {
-            $failedAgain = $this->login($loginName, 'wrong-password-123', $clientAddress);
-            self::assertSame(HttpStatus::UNAUTHORIZED, $failedAgain->getStatus());
-        }
+        // The failed attempts made before the successful login still count for
+        // the client. The next failure escalates the block, and following
+        // attempts from the same client are rejected.
+        $failedAgain = $this->login(
+            'another-rate-limit-name-' . bin2hex(random_bytes(4)),
+            'wrong-password-123',
+            $clientAddress,
+        );
+        self::assertSame(HttpStatus::UNAUTHORIZED, $failedAgain->getStatus());
+        $blocked = $this->login(
+            'blocked-after-success-' . bin2hex(random_bytes(4)),
+            'wrong-password-123',
+            $clientAddress,
+        );
+        self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $blocked->getStatus());
     }
 
     public function testSessionCsrfTokenIsRequiredWithoutFetchMetadataAndAcceptedWhenPresent(): void
