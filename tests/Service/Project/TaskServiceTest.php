@@ -388,7 +388,7 @@ class TaskServiceTest extends FunctionalTestCase
         $afterRemoval = $this->taskService->removeProject($owner->getId(), $taskId, $firstProjectId);
         self::assertCount(1, $afterRemoval['projects']);
         self::assertSame($secondProjectId, $afterRemoval['projects'][0]['projectId']);
-        self::assertSame('kept value', $afterRemoval['fieldValues'][$field->getId()]);
+        self::assertSame([], $afterRemoval['fieldValues']);
         self::assertSame([], $afterRemoval['availableFields']);
 
         $this->assertThrowsConflict(
@@ -830,6 +830,113 @@ class TaskServiceTest extends FunctionalTestCase
             fn() => $this->taskService->search($owner->getId(), [
                 'fieldValues' => [$summary->getId() => 'needle'],
             ]),
+        );
+    }
+
+    public function testTaskDetailHidesRelatedTasksFromInvisibleProjects(): void
+    {
+        $owner = $this->createUserFixture('task-hidden-related-owner', 'Task Test User');
+        $member = $this->createUserFixture('task-hidden-related-member', 'Task Test User');
+        $visible = $this->createProjectFixture($owner->getId(), 'HDV');
+        $hidden = $this->createProjectFixture($owner->getId(), 'HDH');
+        $visibleProjectId = $visible['project']->getId();
+        $hiddenProjectId = $hidden['project']->getId();
+        $this->addProjectMemberFixture($visibleProjectId, $member->getId());
+
+        $visibleTask = $this->taskService->createTask($owner->getId(), 'Visible task', '', 5, [$visibleProjectId]);
+        $hiddenDependency = $this->taskService->createTask(
+            $owner->getId(),
+            'Hidden dependency title',
+            '',
+            5,
+            [$hiddenProjectId],
+        );
+        $hiddenDependent = $this->taskService->createTask(
+            $owner->getId(),
+            'Hidden dependent title',
+            '',
+            5,
+            [$hiddenProjectId],
+        );
+        $this->taskService->addDependency($owner->getId(), $visibleTask['id'], $hiddenDependency['id']);
+        $this->taskService->addDependency($owner->getId(), $hiddenDependent['id'], $visibleTask['id']);
+
+        $ownerDetail = $this->taskService->getTask($owner->getId(), $visibleTask['id']);
+        self::assertSame([$hiddenDependency['id']], array_column($ownerDetail['dependencies'], 'id'));
+        self::assertSame([$hiddenDependent['id']], array_column($ownerDetail['dependents'], 'id'));
+
+        $memberDetail = $this->taskService->getTask($member->getId(), $visibleTask['id']);
+        self::assertNotNull($memberDetail);
+        self::assertSame([], $memberDetail['dependencies']);
+        self::assertSame([], $memberDetail['dependents']);
+    }
+
+    public function testTaskDetailAndSearchHideFieldValuesFromInvisibleProjects(): void
+    {
+        $owner = $this->createUserFixture('task-hidden-field-owner', 'Task Test User');
+        $member = $this->createUserFixture('task-hidden-field-member', 'Task Test User');
+        $visible = $this->createProjectFixture($owner->getId(), 'HFV');
+        $hidden = $this->createProjectFixture($owner->getId(), 'HFH');
+        $visibleProjectId = $visible['project']->getId();
+        $hiddenProjectId = $hidden['project']->getId();
+        $this->addProjectMemberFixture($visibleProjectId, $member->getId());
+        $visibleField = $this->createTaskFieldFixture($visibleProjectId, 'Visible', ProjectFieldType::TEXT);
+        $hiddenField = $this->createTaskFieldFixture($hiddenProjectId, 'Hidden', ProjectFieldType::TEXT);
+
+        $visibleTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Visible field task',
+            '',
+            5,
+            [$visibleProjectId],
+            fieldValues: [$visibleField->getId() => 'visible value'],
+        );
+        $sharedTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Shared field task',
+            '',
+            5,
+            [$visibleProjectId, $hiddenProjectId],
+            fieldValues: [
+                $visibleField->getId() => 'shared visible value',
+                $hiddenField->getId() => 'hidden value',
+            ],
+        );
+
+        $ownerShared = $this->taskService->getTask($owner->getId(), $sharedTask['id']);
+        self::assertSame('hidden value', $ownerShared['fieldValues'][$hiddenField->getId()]);
+
+        $memberShared = $this->taskService->getTask($member->getId(), $sharedTask['id']);
+        self::assertNotNull($memberShared);
+        self::assertCount(1, $memberShared['projects']);
+        self::assertSame($visibleProjectId, $memberShared['projects'][0]['projectId']);
+        self::assertSame(
+            [$visibleField->getId() => 'shared visible value'],
+            $memberShared['fieldValues'],
+        );
+        self::assertSame([$visibleField->getId()], array_column($memberShared['availableFields'], 'id'));
+
+        $memberVisible = $this->taskService->getTask($member->getId(), $visibleTask['id']);
+        self::assertNotNull($memberVisible);
+        self::assertSame(
+            [$visibleField->getId() => 'visible value'],
+            $memberVisible['fieldValues'],
+        );
+
+        $search = $this->taskService->search($member->getId(), []);
+        $tasksById = [];
+        foreach ($search['tasks'] as $task) {
+            $tasksById[$task['id']] = $task;
+        }
+        self::assertArrayHasKey($visibleTask['id'], $tasksById);
+        self::assertArrayHasKey($sharedTask['id'], $tasksById);
+        self::assertSame(
+            [$visibleField->getId() => 'visible value'],
+            $tasksById[$visibleTask['id']]['fieldValues'],
+        );
+        self::assertSame(
+            [$visibleField->getId() => 'shared visible value'],
+            $tasksById[$sharedTask['id']]['fieldValues'],
         );
     }
 

@@ -883,7 +883,7 @@ readonly class TaskService extends EntityService
         foreach ($orderedTasks as $relatedTask) {
             $relatedTaskId = $this->requireTaskId($relatedTask);
             $summary = $summaries[$relatedTaskId] ?? null;
-            if ($summary === null) {
+            if ($summary === null || $summary['projects'] === []) {
                 continue;
             }
             $result[] = [
@@ -943,16 +943,31 @@ readonly class TaskService extends EntityService
         );
 
         $membershipsByTask = [];
+        $projectIdsByTask = [];
         $stateProjectIds = [];
         foreach ($this->projectTaskEntityService->findForTaskIds($taskIds) as $membership) {
             if (!isset($visibleProjects[$membership->getProjectId()])) {
                 continue;
             }
-            $membershipsByTask[$membership->getTaskId()][] = $membership;
+            $taskId = $membership->getTaskId();
+            $membershipsByTask[$taskId][] = $membership;
+            $projectIdsByTask[$taskId][$membership->getProjectId()] = true;
             $stateProjectIds[$membership->getProjectId()] = true;
+        }
+        $fieldProjectIds = [];
+        if ($stateProjectIds !== []) {
+            foreach ($this->projectTaskFieldEntityService->findForProjects(array_keys($stateProjectIds)) as $field) {
+                if ($field->getId() !== null) {
+                    $fieldProjectIds[$field->getId()] = $field->getProjectId();
+                }
+            }
         }
         $valuesByTask = [];
         foreach ($this->taskFieldValueEntityService->findForTasks($taskIds) as $value) {
+            $fieldProjectId = $fieldProjectIds[$value->getFieldId()] ?? null;
+            if ($fieldProjectId === null || !isset($projectIdsByTask[$value->getTaskId()][$fieldProjectId])) {
+                continue;
+            }
             $valuesByTask[$value->getTaskId()][] = $value;
         }
         $statesByProject = $this->loadStatesForProjects(array_keys($stateProjectIds));

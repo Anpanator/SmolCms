@@ -516,8 +516,7 @@ class TaskControllerTest extends FunctionalTestCase
         );
         self::assertSame(HttpStatus::OK, $removed->getStatus());
         $remaining = $this->decode($removed);
-        self::assertSame('Hello', $remaining['fieldValues'][$text->getId()]);
-        self::assertSame('Acme', $remaining['fieldValues'][$secondText->getId()]);
+        self::assertSame([$secondText->getId() => 'Acme'], $remaining['fieldValues']);
         self::assertCount(1, $remaining['availableFields']);
         self::assertSame($secondText->getId(), $remaining['availableFields'][0]['id']);
         self::assertArrayNotHasKey($checkbox->getId(), array_column($remaining['availableFields'], 'id', 'id'));
