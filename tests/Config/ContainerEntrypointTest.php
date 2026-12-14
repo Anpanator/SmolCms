@@ -39,4 +39,17 @@ class ContainerEntrypointTest extends SimpleTestCase
         self::assertIsInt($migrationsPosition);
         self::assertLessThan($migrationsPosition, $initPosition);
     }
+
+    public function testEntrypointTrapsTheImageStopSignalAndForwardsItToChildren(): void
+    {
+        $script = $this->entrypoint();
+        $dockerfile = file_get_contents(dirname(__DIR__, 2) . '/docker/Dockerfile');
+        self::assertIsString($dockerfile);
+
+        self::assertMatchesRegularExpression('/^STOPSIGNAL SIGTERM$/m', $dockerfile);
+        self::assertMatchesRegularExpression('/trap\s+[^\n]*\bshutdown INT\b[^\n]*\bINT\b/', $script);
+        self::assertMatchesRegularExpression('/trap\s+[^\n]*\bshutdown TERM\b[^\n]*\bTERM\b/', $script);
+        self::assertMatchesRegularExpression('/trap\s+[^\n]*\bshutdown QUIT\b[^\n]*\bQUIT\b/', $script);
+        self::assertStringContainsString('kill -s "$signal" "$php_fpm_pid" "$nginx_pid" "$image_worker_pid"', $script);
+    }
 }

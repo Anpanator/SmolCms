@@ -38,16 +38,28 @@ php_fpm_pid=$!
 nginx -g 'daemon off;' -c /etc/nginx/nginx.conf &
 nginx_pid=$!
 
+shutting_down=0
+
 shutdown() {
-    kill -TERM "$php_fpm_pid" "$nginx_pid" "$image_worker_pid" 2>/dev/null || true
+    local signal=${1:-TERM}
+    if [[ $shutting_down -eq 1 ]]; then
+        return
+    fi
+    shutting_down=1
+    kill -s "$signal" "$php_fpm_pid" "$nginx_pid" "$image_worker_pid" 2>/dev/null || true
 }
 
-trap shutdown INT TERM
+trap 'shutdown INT' INT
+trap 'shutdown TERM' TERM
+trap 'shutdown QUIT' QUIT
 
 if wait -n "$php_fpm_pid" "$nginx_pid"; then
     status=0
 else
     status=$?
+fi
+if [[ $shutting_down -eq 1 ]]; then
+    status=0
 fi
 
 shutdown

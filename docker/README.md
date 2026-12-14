@@ -60,7 +60,12 @@ unless `APP_DEBUG` is explicitly enabled.
 On startup the container initializes an empty database, applies pending
 migrations, and starts a long-running background worker that processes up to 100 pending
 images periodically. Nginx and PHP errors are written to the mounted logs
-directory. `deploy.sh` keeps the previous build as `smolcms:dev-previous` for a
+directory. Containers stop with `SIGTERM` (`STOPSIGNAL SIGTERM`): the
+entrypoint traps `INT`, `TERM`, and `QUIT`, forwards the received signal to
+PHP-FPM, nginx, and the image worker, waits for them to exit, and exits cleanly.
+The explicit `SIGTERM` stop signal is also forwarded correctly through Compose's
+`init` process.
+`deploy.sh` keeps the previous build as `smolcms:dev-previous` for a
 rollback and Compose polls `/healthz` through its healthcheck.
 
 After preparing the host directories, Compose can also be run directly with
