@@ -12,7 +12,7 @@ use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageQueryService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
@@ -32,7 +32,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
     private UserService $userService;
 
     #[Autowire]
-    private TagService $tagService;
+    private TagAssociationService $tagAssociationService;
 
     protected function setUp(): void
     {
@@ -71,7 +71,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             uploadDate: new DateTime('2026-10-01 12:00:00'),
         );
         foreach ([$older, $newer, $pending] as $image) {
-            $this->tagService->attachTagToImage($image->getId(), $tagName);
+            $this->tagAssociationService->attachTagToImage($image->getId(), $tagName);
         }
 
         $result = $this->imageQueryService->getImagePage(1, [$tagName, strtoupper($tagName), '']);
@@ -106,7 +106,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
         );
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
         $tagName = 'image-detail-tag-' . bin2hex(random_bytes(3));
-        $this->tagService->attachTagToImage($image->getId(), $tagName);
+        $this->tagAssociationService->attachTagToImage($image->getId(), $tagName);
 
         self::assertSame(
             [

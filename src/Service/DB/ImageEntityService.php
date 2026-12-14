@@ -8,7 +8,7 @@ use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\CaseConverter;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 
 readonly class ImageEntityService extends EntityService
 {
@@ -17,7 +17,7 @@ readonly class ImageEntityService extends EntityService
         CaseConverter            $caseConverter,
         QueryBuilder             $queryBuilder,
         EntityAttributeProcessor $entityAttributeProcessor,
-        private TagService       $tagService,
+        private TagAssociationService $tagAssociationService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -509,7 +509,7 @@ readonly class ImageEntityService extends EntityService
     public function deleteById(int $id): void
     {
         $this->withinTransaction(function () use ($id): void {
-            $this->tagService->detachAllFromImage($id);
+            $this->tagAssociationService->detachAllFromImage($id);
 
             $qc = new QueryCriteria();
             $qc->delete(ImageEntity::class)

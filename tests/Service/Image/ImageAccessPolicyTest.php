@@ -13,7 +13,7 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -27,15 +27,15 @@ class ImageAccessPolicyTest extends SimpleTestCase
     #[StubAttribute(ImageEntityService::class)]
     private ImageEntityService|Stub $imageEntityService;
 
-    #[Mock(TagService::class)]
-    private TagService|MockObject $tagService;
+    #[Mock(TagAssociationService::class)]
+    private TagAssociationService|MockObject $tagAssociationService;
 
     private ImageAccessPolicy $policy;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->policy = new ImageAccessPolicy($this->imageEntityService, $this->tagService);
+        $this->policy = new ImageAccessPolicy($this->imageEntityService, $this->tagAssociationService);
     }
 
     /**
@@ -116,7 +116,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
             && !$owner
             ? 1
             : 0;
-        $this->tagService
+        $this->tagAssociationService
             ->expects(self::exactly($tagLookups))
             ->method('getTagsForImage')
             ->willReturn($tagme ? ['tagme'] : ['other']);
@@ -139,7 +139,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
 
     public function testCanViewAllPendingRequiresModerator(): void
     {
-        $this->tagService->expects(self::never())->method('getTagsForImage');
+        $this->tagAssociationService->expects(self::never())->method('getTagsForImage');
         self::assertFalse($this->policy->canViewAllPending(AccessLevel::NOVICE));
         self::assertFalse($this->policy->canViewAllPending(AccessLevel::FELLOW));
         self::assertFalse($this->policy->canViewAllPending(AccessLevel::WIZARD));
@@ -157,7 +157,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
             checksum: str_repeat('b', 64),
             originalExtension: 'jpeg',
         );
-        $this->tagService->expects(self::never())->method('getTagsForImage');
+        $this->tagAssociationService->expects(self::never())->method('getTagsForImage');
         self::assertTrue($this->policy->canViewDetail($accepted, AccessLevel::NOVICE));
 
         $ownPending = new ImageEntity(
@@ -181,7 +181,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
             checksum: str_repeat('d', 64),
             originalExtension: 'jpeg',
         );
-        $this->tagService->expects(self::once())
+        $this->tagAssociationService->expects(self::once())
             ->method('getTagsForImage')
             ->with(self::IMAGE_ID)
             ->willReturn([]);

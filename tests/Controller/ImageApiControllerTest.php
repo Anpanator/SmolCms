@@ -17,6 +17,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -35,6 +36,9 @@ class ImageApiControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private TagAssociationService $tagAssociationService;
 
     #[Autowire]
     private UserService $userService;
@@ -85,8 +89,8 @@ class ImageApiControllerTest extends FunctionalTestCase
         );
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $olderThumbFilename);
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $newerThumbFilename);
-        $this->tagService->attachTagToImage($olderAccepted->getId(), $markerTag);
-        $this->tagService->attachTagToImage($newerAccepted->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($olderAccepted->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($newerAccepted->getId(), $markerTag);
         $pendingReview = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -100,8 +104,8 @@ class ImageApiControllerTest extends FunctionalTestCase
             status: ImageStatus::PENDING,
             uploadDate: new DateTime('2026-10-19 13:00:00'),
         );
-        $this->tagService->attachTagToImage($pendingReview->getId(), $markerTag);
-        $this->tagService->attachTagToImage($pending->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($pendingReview->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($pending->getId(), $markerTag);
 
         $response = $this->simulateListRequest(['tags' => $markerTag]);
 
@@ -139,7 +143,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             thumbFilename: $thumbFilename,
         );
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
-        $this->tagService->attachTagToImage($image->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($image->getId(), $markerTag);
 
         $response = $this->simulateListRequest(['tags' => $markerTag]);
 
@@ -188,7 +192,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             uploadDate: new DateTime('2026-10-19 13:00:00'),
         );
         foreach ([$accepted, $ownPending, $otherPending] as $image) {
-            $this->tagService->attachTagToImage($image->getId(), $markerTag);
+            $this->tagAssociationService->attachTagToImage($image->getId(), $markerTag);
         }
 
         $response = $this->simulateListRequest(['tags' => $markerTag]);
@@ -227,7 +231,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             uploadDate: new DateTime('2026-10-19 11:00:00'),
         );
         foreach ([$olderPending, $newerPending] as $image) {
-            $this->tagService->attachTagToImage($image->getId(), $markerTag);
+            $this->tagAssociationService->attachTagToImage($image->getId(), $markerTag);
         }
 
         $response = $this->simulateListRequest(['tags' => $markerTag]);
@@ -260,7 +264,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             status: ImageStatus::PENDING_REVIEW,
             uploadDate: new DateTime('2026-10-19 10:00:00'),
         );
-        $this->tagService->attachTagToImage($pending->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($pending->getId(), $markerTag);
 
         $moderatorResponse = $this->simulateListRequest(['tags' => $markerTag]);
         self::assertSame(HttpStatus::OK, $moderatorResponse->getStatus());
@@ -296,7 +300,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             deletedAt: new DateTime('2026-10-20 09:00:00'),
         );
-        $this->tagService->attachTagToImage($queued->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($queued->getId(), $markerTag);
 
         $anonymousResponse = $this->simulateListRequest(['tags' => $markerTag]);
         $this->assertSame(HttpStatus::OK, $anonymousResponse->getStatus());
@@ -465,7 +469,7 @@ class ImageApiControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::OK, $ownResponse->getStatus());
         self::assertSame('pending_review', json_decode((string)$ownResponse->getContent(), true, JSON_THROW_ON_ERROR)['image']['status']);
 
-        $this->tagService->attachTagToImage($foreignPending->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($foreignPending->getId(), 'tagme');
         $response = $this->simulateDetailRequest((string)$foreignPending->getId());
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
 

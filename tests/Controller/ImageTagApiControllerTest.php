@@ -14,7 +14,7 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\DB\ImageEntityService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
@@ -28,7 +28,7 @@ class ImageTagApiControllerTest extends FunctionalTestCase
     private ImageEntityService $imageEntityService;
 
     #[Autowire]
-    private TagService $tagService;
+    private TagAssociationService $tagAssociationService;
 
     public static function invalidPageProvider(): array
     {
@@ -49,11 +49,11 @@ class ImageTagApiControllerTest extends FunctionalTestCase
         $both = $this->createAcceptedImage('2026-10-04 10:00:00');
         $onlyAlpha = $this->createAcceptedImage('2026-10-04 11:00:00');
         $alphaAndGamma = $this->createAcceptedImage('2026-10-04 12:00:00');
-        $this->tagService->attachTagToImage($both->getId(), $alpha);
-        $this->tagService->attachTagToImage($both->getId(), $beta);
-        $this->tagService->attachTagToImage($onlyAlpha->getId(), $alpha);
-        $this->tagService->attachTagToImage($alphaAndGamma->getId(), $alpha);
-        $this->tagService->attachTagToImage($alphaAndGamma->getId(), $gamma);
+        $this->tagAssociationService->attachTagToImage($both->getId(), $alpha);
+        $this->tagAssociationService->attachTagToImage($both->getId(), $beta);
+        $this->tagAssociationService->attachTagToImage($onlyAlpha->getId(), $alpha);
+        $this->tagAssociationService->attachTagToImage($alphaAndGamma->getId(), $alpha);
+        $this->tagAssociationService->attachTagToImage($alphaAndGamma->getId(), $gamma);
 
         $bothResponse = $this->simulateImageList([
             'tags' => ' ' . mb_strtoupper($alpha, 'UTF-8') . ' , ' . $beta . ',,' . $alpha . ' ',
@@ -86,7 +86,7 @@ class ImageTagApiControllerTest extends FunctionalTestCase
         $tagName = 'Äimage-search-' . bin2hex(random_bytes(4));
         $normalizedName = mb_strtolower($tagName, 'UTF-8');
         $image = $this->createAcceptedImage('2026-10-04 13:00:00');
-        $this->tagService->attachTagToImage($image->getId(), $tagName);
+        $this->tagAssociationService->attachTagToImage($image->getId(), $tagName);
 
         $response = $this->simulateImageList(['tags' => mb_strtoupper($tagName, 'UTF-8')]);
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
@@ -112,12 +112,12 @@ class ImageTagApiControllerTest extends FunctionalTestCase
             if ($index === 0) {
                 $oldest = $image;
             }
-            $this->tagService->attachTagToImage($image->getId(), $marker);
-            $this->tagService->attachTagToImage($image->getId(), $alpha);
+            $this->tagAssociationService->attachTagToImage($image->getId(), $marker);
+            $this->tagAssociationService->attachTagToImage($image->getId(), $alpha);
             if ($index > 0) {
-                $this->tagService->attachTagToImage($image->getId(), $beta);
+                $this->tagAssociationService->attachTagToImage($image->getId(), $beta);
             } else {
-                $this->tagService->attachTagToImage($image->getId(), $zeta);
+                $this->tagAssociationService->attachTagToImage($image->getId(), $zeta);
             }
         }
 
@@ -176,8 +176,8 @@ class ImageTagApiControllerTest extends FunctionalTestCase
         $image = $this->createAcceptedImage('2026-10-06 10:00:00');
         $zeta = 'detail-zeta-' . bin2hex(random_bytes(4));
         $alpha = 'detail-alpha-' . bin2hex(random_bytes(4));
-        $this->tagService->attachTagToImage($image->getId(), $zeta);
-        $this->tagService->attachTagToImage($image->getId(), $alpha);
+        $this->tagAssociationService->attachTagToImage($image->getId(), $zeta);
+        $this->tagAssociationService->attachTagToImage($image->getId(), $alpha);
 
         $response = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/image/detail'),

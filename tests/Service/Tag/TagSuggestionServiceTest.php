@@ -12,6 +12,7 @@ use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\TagSuggestionService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -28,6 +29,9 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private TagAssociationService $tagAssociationService;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -162,7 +166,7 @@ class TagSuggestionServiceTest extends FunctionalTestCase
             }
 
             self::assertNull($this->tagService->getUsageCount($tagName));
-            self::assertSame([], $this->tagService->getTagsForImage($image->getId()));
+            self::assertSame([], $this->tagAssociationService->getTagsForImage($image->getId()));
             self::assertContains($tagName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
             self::assertSame(0, (int)$this->pdo->query('SELECT COUNT(*) FROM tag_approval')->fetchColumn());
         } finally {
@@ -221,7 +225,7 @@ class TagSuggestionServiceTest extends FunctionalTestCase
         self::assertFalse($this->tagSuggestionService->reject($suggestionId));
         self::assertNotContains($tagName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
         self::assertNull($this->tagService->getUsageCount($tagName));
-        self::assertSame([], $this->tagService->getTagsForImage($image->getId()));
+        self::assertSame([], $this->tagAssociationService->getTagsForImage($image->getId()));
     }
 
     public function testApproveRecordsExactlyOneAuditEntryForTheModerator(): void

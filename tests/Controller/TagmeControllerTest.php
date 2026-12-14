@@ -13,7 +13,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Image\ImageQueryService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
@@ -30,7 +30,7 @@ class TagmeControllerTest extends FunctionalTestCase
     private ImageQueryService $imageQueryService;
 
     #[Autowire]
-    private TagService $tagService;
+    private TagAssociationService $tagAssociationService;
 
     public function testRandomTagmeImageRequiresAuthenticationAndReturnsAnEligibleImageDetail(): void
     {
@@ -44,21 +44,21 @@ class TagmeControllerTest extends FunctionalTestCase
             $userId,
             status: ImageStatus::ACCEPTED,
         );
-        $this->tagService->attachTagToImage($acceptedTagged->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($acceptedTagged->getId(), 'tagme');
 
         $acceptedUntagged = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             $userId,
             status: ImageStatus::ACCEPTED,
         );
-        $this->tagService->attachTagToImage($acceptedUntagged->getId(), 'not-tagme-' . bin2hex(random_bytes(3)));
+        $this->tagAssociationService->attachTagToImage($acceptedUntagged->getId(), 'not-tagme-' . bin2hex(random_bytes(3)));
 
         $pendingTagged = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             $userId,
             status: ImageStatus::PENDING_REVIEW,
         );
-        $this->tagService->attachTagToImage($pendingTagged->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($pendingTagged->getId(), 'tagme');
 
         $response = $this->simulateRandomRequest();
 
@@ -78,7 +78,7 @@ class TagmeControllerTest extends FunctionalTestCase
             $userId,
             status: ImageStatus::PENDING_REVIEW,
         );
-        $this->tagService->attachTagToImage($pendingTagged->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($pendingTagged->getId(), 'tagme');
 
         $response = $this->simulateRandomRequest();
 
@@ -113,7 +113,7 @@ class TagmeControllerTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             deletedAt: new \DateTime('2026-10-20 09:00:00'),
         );
-        $this->tagService->attachTagToImage($queued->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($queued->getId(), 'tagme');
 
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateRandomRequest()->getStatus());
     }
@@ -131,7 +131,7 @@ class TagmeControllerTest extends FunctionalTestCase
         foreach (ImageStatus::cases() as $status) {
             foreach ($this->imageEntityService->findByStatus($status, includeDeleted: true) as $image) {
                 if ($image->getId() !== null) {
-                    $this->tagService->detachTagFromImage($image->getId(), 'tagme');
+                    $this->tagAssociationService->detachTagFromImage($image->getId(), 'tagme');
                 }
             }
         }

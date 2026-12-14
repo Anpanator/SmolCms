@@ -18,9 +18,46 @@ class TagNameTest extends SimpleTestCase
         self::assertSame('strasse', TagName::normalize('Straße'));
     }
 
+    public function testNormalizeTagCollapsesWhitespaceFoldsCaseAndRejectsInvalidNames(): void
+    {
+        self::assertSame('multi word tag', TagName::normalizeTag("  multi\tword\n tag  "));
+        self::assertSame('ätag', TagName::normalizeTag(' ÄTAG '));
+        self::assertSame('strasse', TagName::normalizeTag('Straße'));
+        self::assertSame('σοσ', TagName::normalizeTag('Σος'));
+        self::assertSame('σοσ', TagName::normalizeTag('ΣΟΣ'));
+        self::assertSame('σοσ', TagName::normalizeTag('σος'));
+
+        $rejectedNames = 0;
+        foreach (['', '  ', 'not,a,tag', str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1)] as $invalidName) {
+            try {
+                TagName::normalizeTag($invalidName);
+                self::fail('Expected an invalid tag name to be rejected.');
+            } catch (InvalidArgumentException) {
+                $rejectedNames++;
+            }
+        }
+        self::assertSame(4, $rejectedNames);
+    }
+
     public function testNormalizeCategoryCollapsesWhitespaceAndKeepsCase(): void
     {
         self::assertSame('Zzz Category', TagName::normalizeCategory(" Zzz   Category "));
+    }
+
+    public function testNormalizeCategoryNameCollapsesWhitespaceKeepsCaseAndRejectsInvalidNames(): void
+    {
+        self::assertSame('Zzz Category', TagName::normalizeCategoryName(" Zzz   Category "));
+
+        $rejectedNames = 0;
+        foreach (['', '  ', 'not,a,category', str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1)] as $invalidName) {
+            try {
+                TagName::normalizeCategoryName($invalidName);
+                self::fail('Expected an invalid category name to be rejected.');
+            } catch (InvalidArgumentException) {
+                $rejectedNames++;
+            }
+        }
+        self::assertSame(4, $rejectedNames);
     }
 
     public function testNormalizationRejectsInvalidUtf8(): void

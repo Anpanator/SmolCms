@@ -15,6 +15,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -31,6 +32,9 @@ class ImageTagControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private TagAssociationService $tagAssociationService;
 
     #[Autowire]
     private AuditLogQueryService $auditLogService;
@@ -68,7 +72,7 @@ class ImageTagControllerTest extends FunctionalTestCase
             ['applied' => [$tagName], 'unknown' => [$unknownName]],
             json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
         );
-        self::assertSame([$tagName], $this->tagService->getTagsForImage($image->getId()));
+        self::assertSame([$tagName], $this->tagAssociationService->getTagsForImage($image->getId()));
         $usage = $this->userTagUsageService->findUsageForUserAndTag($userId, $tagName);
         self::assertNotNull($usage, 'a newly attached tag should be tracked for the active user');
         self::assertSame(1, $usage->getUsageCount());
@@ -200,14 +204,14 @@ class ImageTagControllerTest extends FunctionalTestCase
 
         $gameTag = 'game-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($gameTag);
-        $this->tagService->attachTagToImage($image->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($image->getId(), 'tagme');
 
         $addResponse = $this->simulateImageTagsPost('/api/image/tags', [
             'imageId' => $image->getId(),
             'tags' => $gameTag,
         ]);
         self::assertSame(HttpStatus::OK, $addResponse->getStatus());
-        $tags = $this->tagService->getTagsForImage($image->getId());
+        $tags = $this->tagAssociationService->getTagsForImage($image->getId());
         self::assertContains($gameTag, $tags);
         self::assertContains('tagme', $tags);
 
@@ -236,14 +240,14 @@ class ImageTagControllerTest extends FunctionalTestCase
             'tags' => $tagName,
         ]);
         self::assertSame(HttpStatus::OK, $added->getStatus());
-        self::assertSame([$tagName], $this->tagService->getTagsForImage($image->getId()));
+        self::assertSame([$tagName], $this->tagAssociationService->getTagsForImage($image->getId()));
 
         $removed = $this->simulateImageTagsPost('/api/image/tags/remove', [
             'imageId' => $image->getId(),
             'tag' => $tagName,
         ]);
         self::assertSame(HttpStatus::NO_CONTENT, $removed->getStatus());
-        self::assertSame([], $this->tagService->getTagsForImage($image->getId()));
+        self::assertSame([], $this->tagAssociationService->getTagsForImage($image->getId()));
     }
 
     public function testRemoveActionEnforcesTagmeMinimumAuditsRemovalAndMapsMissingRows(): void
@@ -273,7 +277,7 @@ class ImageTagControllerTest extends FunctionalTestCase
         ]);
         self::assertSame(HttpStatus::NO_CONTENT, $removed->getStatus());
         self::assertNull($removed->getContent());
-        self::assertSame([], $this->tagService->getTagsForImage($image->getId()));
+        self::assertSame([], $this->tagAssociationService->getTagsForImage($image->getId()));
         $usageAfterRemoval = $this->userTagUsageService->findUsageForUserAndTag($userId, $ordinaryTag);
         self::assertNotNull($usageAfterRemoval);
         self::assertSame(0, $usageAfterRemoval->getUsageCount());
@@ -328,26 +332,26 @@ class ImageTagControllerTest extends FunctionalTestCase
         );
 
         $blockedImage = ImageTestUtils::createImageEntity($this->imageEntityService, $userId);
-        $this->tagService->attachTagToImage($blockedImage->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($blockedImage->getId(), 'tagme');
         $blocked = $this->simulateImageTagsPost('/api/image/tags/remove', [
             'imageId' => $blockedImage->getId(),
             'tag' => 'TAGME',
         ]);
         self::assertSame(HttpStatus::CONFLICT, $blocked->getStatus());
-        self::assertContains('tagme', $this->tagService->getTagsForImage($blockedImage->getId()));
+        self::assertContains('tagme', $this->tagAssociationService->getTagsForImage($blockedImage->getId()));
 
         $allowedImage = ImageTestUtils::createImageEntity($this->imageEntityService, $userId);
-        $this->tagService->attachTagToImage($allowedImage->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($allowedImage->getId(), 'tagme');
         for ($index = 0; $index < 10; $index++) {
-            $this->tagService->attachTagToImage($allowedImage->getId(), 'other-' . $index . '-' . bin2hex(random_bytes(2)));
+            $this->tagAssociationService->attachTagToImage($allowedImage->getId(), 'other-' . $index . '-' . bin2hex(random_bytes(2)));
         }
-        self::assertSame(11, $this->tagService->countTagsForImage($allowedImage->getId()));
+        self::assertSame(11, $this->tagAssociationService->countTagsForImage($allowedImage->getId()));
         $allowed = $this->simulateImageTagsPost('/api/image/tags/remove', [
             'imageId' => $allowedImage->getId(),
             'tag' => 'tagme',
         ]);
         self::assertSame(HttpStatus::NO_CONTENT, $allowed->getStatus());
-        self::assertSame(10, $this->tagService->countTagsForImage($allowedImage->getId()));
+        self::assertSame(10, $this->tagAssociationService->countTagsForImage($allowedImage->getId()));
         self::assertNull($this->userTagUsageService->findUsageForUserAndTag($userId, 'tagme'));
     }
 

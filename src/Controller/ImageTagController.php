@@ -14,14 +14,14 @@ use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagName;
-use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 
 readonly class ImageTagController
 {
     public function __construct(
-        private TagService                $tagService,
+        private TagAssociationService     $tagAssociationService,
         private ImageAccessPolicy         $imageAccessPolicy,
         private RequestIdentityService    $requestIdentityService,
         private UserTagUsageService       $userTagUsageService,
@@ -43,7 +43,7 @@ readonly class ImageTagController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $result = $this->tagService->addTagsToImageWithChanges($imageId, $tagNames, $user->id);
+        $result = $this->tagAssociationService->addTagsToImageWithChanges($imageId, $tagNames, $user->id);
         foreach ($result['newlyAttached'] as $tagName) {
             $this->userTagUsageService->recordTagAdded($user->id, $tagName);
         }
@@ -68,9 +68,9 @@ readonly class ImageTagController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $normalizedTagName = TagService::normalizeName($tagName);
+        $normalizedTagName = TagName::normalizeTag($tagName);
         try {
-            $removed = $this->tagService->removeTagFromImage($imageId, $normalizedTagName, $user->id);
+            $removed = $this->tagAssociationService->removeTagFromImage($imageId, $normalizedTagName, $user->id);
         } catch (TagmeRemovalBlockedException) {
             return new Response(HttpStatus::CONFLICT);
         }

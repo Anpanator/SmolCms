@@ -16,6 +16,8 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Tag\TagName;
+use SmolCms\Service\Tag\TagQueryService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 
@@ -23,6 +25,7 @@ readonly class TagApiController
 {
     public function __construct(
         private TagService                $tagService,
+        private TagQueryService           $tagQueryService,
         private RequestIdentityService    $requestIdentityService,
         private UserTagUsageService       $userTagUsageService,
     )
@@ -31,7 +34,7 @@ readonly class TagApiController
 
     public function getSuggestionsAction(TagSuggestionSearchRequest $request): Response
     {
-        return new JsonResponse(['tags' => $this->tagService->suggestTags($request->q ?? '')]);
+        return new JsonResponse(['tags' => $this->tagQueryService->suggestTagNames($request->q ?? '')]);
     }
 
     #[Authenticated(AccessLevel::MOD)]
@@ -39,7 +42,7 @@ readonly class TagApiController
     {
         $page = $request->page === null ? 1 : (int)$request->page;
         $query = $request->q ?? '';
-        return new JsonResponse($this->tagService->browseTags($page, $query));
+        return new JsonResponse($this->tagQueryService->browseTags($page, $query));
     }
 
     #[Authenticated(AccessLevel::NOVICE)]
@@ -81,7 +84,7 @@ readonly class TagApiController
     #[Authenticated(AccessLevel::ADMIN)]
     public function deleteTagAction(TagDeleteRequest $request): Response
     {
-        $tagName = TagService::normalizeName($request->name);
+        $tagName = TagName::normalizeTag($request->name);
         if ($this->tagService->getUsageCount($tagName) === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }

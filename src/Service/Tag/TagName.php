@@ -8,9 +8,9 @@ use InvalidArgumentException;
 use SmolCms\Data\Constant\TagInputLimits;
 
 /**
- * The single definition of a well-formed tag or category name. TagService and
- * the validation attributes on request classes both delegate here, so a request
- * that passes validation is guaranteed to be accepted by the service.
+ * The single definition of a well-formed tag or category name. Tag services
+ * and the validation attributes on request classes both delegate here, so a
+ * request that passes validation is guaranteed to be accepted by the services.
  */
 final class TagName
 {
@@ -32,6 +32,18 @@ final class TagName
     }
 
     /**
+     * Normalizes and validates a tag name for writes and lookups.
+     *
+     * @throws InvalidArgumentException When the name is not valid UTF-8 or violates the name rule.
+     */
+    public static function normalizeTag(string $name): string
+    {
+        $normalized = self::normalize($name);
+        self::assertValid($normalized);
+        return $normalized;
+    }
+
+    /**
      * Normalizes whitespace only: category names keep their case.
      *
      * @throws InvalidArgumentException When the name is not valid UTF-8.
@@ -39,6 +51,18 @@ final class TagName
     public static function normalizeCategory(string $name): string
     {
         return self::collapseWhitespace($name) ?? throw new InvalidArgumentException(self::UTF8_MESSAGE);
+    }
+
+    /**
+     * Normalizes and validates a category name for writes and lookups.
+     *
+     * @throws InvalidArgumentException When the name is not valid UTF-8 or violates the name rule.
+     */
+    public static function normalizeCategoryName(string $name): string
+    {
+        $normalized = self::normalizeCategory($name);
+        self::assertValid($normalized);
+        return $normalized;
     }
 
     /**

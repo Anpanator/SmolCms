@@ -7,6 +7,7 @@ use DateTime;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -18,6 +19,9 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private TagAssociationService $tagAssociationService;
 
     private function makeEntity(
         ImageStatus $status = ImageStatus::PENDING,
@@ -264,7 +268,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
         );
         foreach ([$olderAccepted, $ownPending, $otherPending, $unprocessed, $rejected] as $image) {
             $this->imageEntityService->saveAsNew($image);
-            $this->tagService->attachTagToImage($image->getId(), $markerTag);
+            $this->tagAssociationService->attachTagToImage($image->getId(), $markerTag);
         }
 
         self::assertSame(1, $this->imageEntityService->countVisible([$markerTag]));
@@ -465,10 +469,10 @@ class ImageEntityServiceTest extends FunctionalTestCase
         );
         foreach ([$active, $queued, $ownQueuedPendingReview] as $image) {
             $this->imageEntityService->saveAsNew($image);
-            $this->tagService->attachTagToImage($image->getId(), $markerTag);
+            $this->tagAssociationService->attachTagToImage($image->getId(), $markerTag);
         }
-        $this->tagService->attachTagToImage($queued->getId(), 'tagme');
-        $this->tagService->attachTagToImage($ownQueuedPendingReview->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($queued->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($ownQueuedPendingReview->getId(), 'tagme');
 
         self::assertSame(1, $this->imageEntityService->countVisible([$markerTag]));
         self::assertSame(

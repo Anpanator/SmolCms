@@ -31,6 +31,7 @@ readonly class TagSuggestionService extends EntityService
         EntityAttributeProcessor $entityAttributeProcessor,
         private ImageEntityService $imageEntityService,
         private TagService $tagService,
+        private TagAssociationService $tagAssociationService,
         private TagApprovalService $tagApprovalService,
         private UserService $userService,
         private AuditLogService $auditLogService,
@@ -63,7 +64,7 @@ readonly class TagSuggestionService extends EntityService
             $seenNames = [];
 
             foreach ($tagNames as $tagName) {
-                $normalizedName = TagService::normalizeName($tagName);
+                $normalizedName = TagName::normalizeTag($tagName);
                 if (isset($seenNames[$normalizedName])) {
                     continue;
                 }
@@ -142,7 +143,7 @@ readonly class TagSuggestionService extends EntityService
             }
 
             $tagId = $this->tagService->findOrCreateTagId($suggestion->getTagName(), 'General');
-            $this->tagService->attachTagToImage($suggestion->getImageId(), $suggestion->getTagName());
+            $this->tagAssociationService->attachTagToImage($suggestion->getImageId(), $suggestion->getTagName());
             $this->tagApprovalService->saveAsNew(new TagApprovalEntity(
                 id: null,
                 tagId: $tagId,

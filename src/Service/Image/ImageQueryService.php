@@ -10,7 +10,9 @@ use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
+use SmolCms\Service\Tag\TagName;
+use SmolCms\Service\Tag\TagQueryService;
 
 /**
  * Read-only queries for image display: builds the JSON-ready view data for the
@@ -21,9 +23,10 @@ readonly class ImageQueryService
     public const int IMAGES_PER_PAGE = 20;
 
     public function __construct(
-        private ImageEntityService $imageEntityService,
-        private UserService        $userService,
-        private TagService         $tagService,
+        private ImageEntityService    $imageEntityService,
+        private UserService           $userService,
+        private TagQueryService       $tagQueryService,
+        private TagAssociationService $tagAssociationService,
     )
     {
     }
@@ -71,7 +74,7 @@ readonly class ImageQueryService
             'page' => $page,
             'perPage' => self::IMAGES_PER_PAGE,
             'total' => $total,
-            'tags' => $this->tagService->getTopTagsForImages($imageIds, self::IMAGES_PER_PAGE),
+            'tags' => $this->tagQueryService->getTopTagsForImages($imageIds, self::IMAGES_PER_PAGE),
         ];
     }
 
@@ -145,7 +148,7 @@ readonly class ImageQueryService
             'fileSize' => $entity->getFileSize(),
             'sampleSrc' => $this->getSampleSrc($entity),
             'downloadSrc' => $this->getDownloadSrc($entity),
-            'tags' => $imageId === null ? [] : $this->tagService->getTagsForImage($imageId),
+            'tags' => $imageId === null ? [] : $this->tagAssociationService->getTagsForImage($imageId),
         ];
     }
 
@@ -157,7 +160,7 @@ readonly class ImageQueryService
             if (!is_string($tagName)) {
                 continue;
             }
-            $tagName = TagService::normalizeTagName($tagName);
+            $tagName = TagName::normalize($tagName);
             if ($tagName === '') {
                 continue;
             }

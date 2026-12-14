@@ -17,6 +17,7 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\TagApprovalService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\TagSuggestionService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -33,6 +34,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private TagAssociationService $tagAssociationService;
 
     #[Autowire]
     private TagSuggestionService $tagSuggestionService;
@@ -157,7 +161,7 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             'tags' => $tags,
         ])->getStatus());
 
-        $this->tagService->attachTagToImage($foreignImage->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($foreignImage->getId(), 'tagme');
         self::assertSame(HttpStatus::CREATED, $this->simulateSuggestionPost('/api/tag-suggestions', [
             'imageId' => $foreignImage->getId(),
             'tags' => $tags,
@@ -257,7 +261,7 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
         self::assertNull($response->getContent());
         self::assertSame(1, $this->tagService->getUsageCount($tagName));
-        self::assertContains($tagName, $this->tagService->getTagsForImage($image->getId()));
+        self::assertContains($tagName, $this->tagAssociationService->getTagsForImage($image->getId()));
 
         self::assertSame(1, $this->tagApprovalService->countForUser($suggesterId));
         self::assertNull($this->findSuggestion($image->getId(), $tagName));

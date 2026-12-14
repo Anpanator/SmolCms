@@ -53,9 +53,13 @@ removals decrement counts to a zero floor without changing the last-use time.
 "Your recent" quick tags are the user's most recently applied tags that are
 still attached (positive usage count); the list may overlap "Your most used"
 and excludes `tagme`.
-`TagService` coordinates tags, categories, image associations, and usage
-counts; suggestion and approval records are handled by the tag-suggestion
-services. Duplicate races are detected by
+Tag persistence is split by responsibility: `TagService` owns the tag and
+tag-category catalog, `TagAssociationService` owns image/tag associations, the
+global `tag.usage_count` invariant, and tagme removal, and `TagQueryService`
+supplies suggestion, browse, most-used/quick-tag summary, and tag-cloud read
+models. `TagName` owns
+tag and category normalization and validation. Suggestion and approval records
+are handled by the tag-suggestion services. Duplicate races are detected by
 `SqlHelper::isUniqueConstraintViolation()`. MySQL driver code 1062, SQL Server
 2601/2627, and PostgreSQL SQLSTATE 23505 are structural. SQLite reports every
 constraint as SQLSTATE 23000/driver code 19, so uniqueness there additionally

@@ -9,7 +9,7 @@ use SmolCms\Service\Tag\TagName;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
- * Accepts a name that TagService will store as a tag: 1–100 characters after
+ * Accepts a name that the tag services will store: 1–100 characters after
  * whitespace normalization and case folding, without commas. Null is allowed
  * unless a ValidateNotNull attribute rejects it.
  */

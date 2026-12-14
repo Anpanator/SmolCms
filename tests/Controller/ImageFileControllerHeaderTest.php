@@ -23,7 +23,7 @@ use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageAccessPolicy;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -37,8 +37,8 @@ class ImageFileControllerHeaderTest extends SimpleTestCase
     #[StubAttribute(FileSystemAccessService::class)]
     private FileSystemAccessService|Stub $fileSystemAccessService;
 
-    #[StubAttribute(TagService::class)]
-    private TagService|Stub $tagService;
+    #[StubAttribute(TagAssociationService::class)]
+    private TagAssociationService|Stub $tagAssociationService;
 
     private RequestIdentityService $requestIdentityService;
 
@@ -50,7 +50,7 @@ class ImageFileControllerHeaderTest extends SimpleTestCase
         $this->requestIdentityService = new RequestIdentityService(new ContextService());
         $this->controller = new ImageFileController(
             $this->imageEntityService,
-            new ImageAccessPolicy($this->imageEntityService, $this->tagService),
+            new ImageAccessPolicy($this->imageEntityService, $this->tagAssociationService),
             $this->requestIdentityService,
             $this->fileSystemAccessService,
         );

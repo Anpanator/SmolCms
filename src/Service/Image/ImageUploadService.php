@@ -23,7 +23,7 @@ use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use Throwable;
 
@@ -46,7 +46,7 @@ readonly class ImageUploadService
         private ImageProcessorFacade     $imageProcessorFacade,
         private ImageStorageService      $imageStorageService,
         private ImageEntityService       $imageEntityService,
-        private TagService               $tagService,
+        private TagAssociationService    $tagAssociationService,
         private AuditLogService          $auditLogService,
         private ContextService           $contextService,
         private LoggingService           $loggingService,
@@ -268,7 +268,7 @@ readonly class ImageUploadService
                         $upload->height,
                         $upload->checksum,
                     );
-                    $this->tagService->attachTagToImage($entityId, 'tagme');
+                    $this->tagAssociationService->attachTagToImage($entityId, 'tagme');
                     $context = 'image_id=' . $entityId;
                     if ($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API) === true) {
                         $context .= ';via=api';

@@ -67,6 +67,8 @@ use SmolCms\Service\Image\ImageVariantGenerator;
 use SmolCms\Service\Image\JpegImageTypeDetector;
 use SmolCms\Service\Image\PngImageTypeDetector;
 use SmolCms\Service\Image\WebpImageTypeDetector;
+use SmolCms\Service\Tag\TagAssociationService;
+use SmolCms\Service\Tag\TagQueryService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\TagSuggestionService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -306,7 +308,8 @@ class CoreServiceConfiguration
                 parameters: [
                     ImageEntityService::class,
                     UserService::class,
-                    TagService::class,
+                    TagQueryService::class,
+                    TagAssociationService::class,
                 ]
             ),
             new Service(
@@ -422,6 +425,7 @@ class CoreServiceConfiguration
                     EntityAttributeProcessor::class,
                     ImageEntityService::class,
                     TagService::class,
+                    TagAssociationService::class,
                     TagApprovalService::class,
                     UserService::class,
                     AuditLogService::class,

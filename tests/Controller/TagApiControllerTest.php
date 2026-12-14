@@ -17,6 +17,8 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\Tag\TagAssociationService;
+use SmolCms\Service\Tag\TagQueryService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -29,6 +31,12 @@ class TagApiControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private TagAssociationService $tagAssociationService;
+
+    #[Autowire]
+    private TagQueryService $tagQueryService;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -129,9 +137,9 @@ class TagApiControllerTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-03 11:00:00'),
         );
-        $this->tagService->attachTagToImage($firstImage->getId(), $tagNames[14]);
-        $this->tagService->attachTagToImage($secondImage->getId(), $tagNames[14]);
-        $this->tagService->attachTagToImage($firstImage->getId(), $tagNames[13]);
+        $this->tagAssociationService->attachTagToImage($firstImage->getId(), $tagNames[14]);
+        $this->tagAssociationService->attachTagToImage($secondImage->getId(), $tagNames[14]);
+        $this->tagAssociationService->attachTagToImage($firstImage->getId(), $tagNames[13]);
 
         $response = $this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', [
             'q' => mb_strtoupper($prefix, 'UTF-8'),
@@ -200,7 +208,7 @@ class TagApiControllerTest extends FunctionalTestCase
 
         self::assertSame(
             1,
-            $this->tagService->browseTags(1, mb_strtolower($tagName, 'UTF-8'))['total'],
+            $this->tagQueryService->browseTags(1, mb_strtolower($tagName, 'UTF-8'))['total'],
         );
     }
 
@@ -331,7 +339,7 @@ class TagApiControllerTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-03 10:00:00'),
         );
-        $this->tagService->attachTagToImage($image->getId(), $tagName);
+        $this->tagAssociationService->attachTagToImage($image->getId(), $tagName);
         self::assertSame(1, $this->tagService->getUsageCount($tagName));
 
         $response = $this->simulateApiRequest(HttpMethod::POST, '/api/tags/delete', [
@@ -342,7 +350,7 @@ class TagApiControllerTest extends FunctionalTestCase
         self::assertNull($response->getContent());
         self::assertNull($this->tagService->getUsageCount($tagName));
 
-        self::assertSame(0, $this->tagService->countTagsForImage($image->getId()));
+        self::assertSame(0, $this->tagAssociationService->countTagsForImage($image->getId()));
 
         $entries = array_values(array_filter(
             $this->auditLogService->getEntries(1, $loginName)['entries'],

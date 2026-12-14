@@ -29,7 +29,7 @@ use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -54,7 +54,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
     private ImageEntityService $imageEntityService;
 
     #[Autowire]
-    private TagService $tagService;
+    private TagAssociationService $tagAssociationService;
 
     #[Autowire]
     private ApiKeyService $apiKeyService;
@@ -817,7 +817,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $this->assertNull($entity->getThumbFilename());
         $this->assertNull($entity->getSampleFilename());
         $this->assertNull($entity->getDownloadFilename());
-        $this->assertContains('tagme', $this->tagService->getTagsForImage($entity->getId()));
+        $this->assertContains('tagme', $this->tagAssociationService->getTagsForImage($entity->getId()));
     }
 
     public function testPostAction_duplicateImage_returnsConflictAndDoesNotStoreIt(): void

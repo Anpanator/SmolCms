@@ -14,7 +14,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ImageEntityService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
@@ -31,7 +31,7 @@ class ImageFileControllerTest extends FunctionalTestCase
     private ImageEntityService $imageEntityService;
 
     #[Autowire]
-    private TagService $tagService;
+    private TagAssociationService $tagAssociationService;
 
     #[Autowire]
     private SessionService $sessionService;
@@ -364,7 +364,7 @@ class ImageFileControllerTest extends FunctionalTestCase
             status: ImageStatus::PENDING_REVIEW,
             sampleFilename: $sampleFilename,
         );
-        $this->tagService->attachTagToImage($image->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($image->getId(), 'tagme');
         ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
 
         $response = $this->simulateSampleRequest($sampleFilename);
@@ -381,7 +381,7 @@ class ImageFileControllerTest extends FunctionalTestCase
             status: ImageStatus::PENDING_REVIEW,
             sampleFilename: $sampleFilename,
         );
-        $this->tagService->attachTagToImage($image->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($image->getId(), 'tagme');
         ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
 
         $response = $this->simulateSampleRequest($sampleFilename);
@@ -402,7 +402,7 @@ class ImageFileControllerTest extends FunctionalTestCase
             status: ImageStatus::PENDING_REVIEW,
             downloadFilename: $downloadFilename,
         );
-        $this->tagService->attachTagToImage($image->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($image->getId(), 'tagme');
         ImageTestUtils::writeImageFile(IMAGE_DOWNLOAD_DIR, $downloadFilename);
 
         $response = $this->simulateDownloadRequest($downloadFilename);

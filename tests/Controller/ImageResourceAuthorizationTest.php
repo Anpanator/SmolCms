@@ -16,6 +16,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -43,6 +44,9 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
 
     #[Autowire]
     private TagService $tagService;
+
+    #[Autowire]
+    private TagAssociationService $tagAssociationService;
 
     #[Autowire]
     private PDO $pdo;
@@ -99,8 +103,8 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
 
         $markerTag = 'resource-matrix-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($markerTag);
-        $this->tagService->attachTagToImage($accepted->getId(), $markerTag);
-        $this->tagService->attachTagToImage($pending->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($accepted->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($pending->getId(), $markerTag);
 
         self::assertSame(HttpStatus::OK, $this->simulateDetailRequest($accepted)->getStatus());
         self::assertSame(HttpStatus::FORBIDDEN, $this->simulateDetailRequest($pending)->getStatus());
@@ -146,7 +150,7 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
 
         $markerTag = 'resource-matrix-viewer-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($markerTag);
-        $this->tagService->attachTagToImage($foreignPending->getId(), $markerTag);
+        $this->tagAssociationService->attachTagToImage($foreignPending->getId(), $markerTag);
 
         self::assertSame(HttpStatus::FORBIDDEN, $this->simulateDetailRequest($foreignPending)->getStatus());
         self::assertSame(HttpStatus::FORBIDDEN, $this->simulateNeighborRequest($foreignPending, 'next')->getStatus());
@@ -184,7 +188,7 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
         );
         ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
         ImageTestUtils::writeImageFile(IMAGE_DOWNLOAD_DIR, $downloadFilename);
-        $this->tagService->attachTagToImage($pending->getId(), 'tagme');
+        $this->tagAssociationService->attachTagToImage($pending->getId(), 'tagme');
         $this->tagService->createTag('matrix-tag');
 
         self::assertSame(HttpStatus::FORBIDDEN, $this->simulateDetailRequest($pending)->getStatus());

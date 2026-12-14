@@ -34,7 +34,7 @@ use SmolCms\Service\Image\ImageResizer;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageUploadService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
@@ -114,7 +114,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
                     CaseConverter::class,
                     QueryBuilder::class,
                     EntityAttributeProcessor::class,
-                    TagService::class,
+                    TagAssociationService::class,
                     self::$hook,
                 ],
             ),

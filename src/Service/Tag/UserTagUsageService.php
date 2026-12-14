@@ -28,6 +28,7 @@ readonly class UserTagUsageService extends EntityService
         QueryBuilder $queryBuilder,
         EntityAttributeProcessor $entityAttributeProcessor,
         private TagService $tagService,
+        private TagQueryService $tagQueryService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -93,10 +94,10 @@ readonly class UserTagUsageService extends EntityService
      */
     public function getQuickTags(int $userId): array
     {
-        $global = $this->tagService->getMostUsedTags(self::GLOBAL_LIMIT, self::EXCLUDED_TAG);
+        $global = $this->tagQueryService->getMostUsedTags(self::GLOBAL_LIMIT, self::EXCLUDED_TAG);
 
         $usageRows = $this->findUsageForUser($userId);
-        $tagSummaries = $this->tagService->getTagSummariesByIds(array_values(array_unique(
+        $tagSummaries = $this->tagQueryService->getTagSummariesByIds(array_values(array_unique(
             array_map(static fn(UserTagUsageEntity $usage): int => $usage->getTagId(), $usageRows),
         )));
 
@@ -127,7 +128,7 @@ readonly class UserTagUsageService extends EntityService
     private function findTrackableTagId(string $tagName): ?int
     {
         try {
-            $normalizedName = TagService::normalizeName($tagName);
+            $normalizedName = TagName::normalizeTag($tagName);
         } catch (InvalidArgumentException) {
             return null;
         }
@@ -186,7 +187,7 @@ readonly class UserTagUsageService extends EntityService
             $summary = $tagSummaries[$usage->getTagId()] ?? null;
             if ($usage->getUsageCount() < 1
                 || $summary === null
-                || TagService::normalizeTagName($summary['name']) === self::EXCLUDED_TAG) {
+                || TagName::normalize($summary['name']) === self::EXCLUDED_TAG) {
                 continue;
             }
             $rows[] = [
@@ -223,7 +224,7 @@ readonly class UserTagUsageService extends EntityService
             if ($usage->getUsageCount() < 1
                 || $usage->getLastUsedAt() === null
                 || $summary === null
-                || TagService::normalizeTagName($summary['name']) === self::EXCLUDED_TAG) {
+                || TagName::normalize($summary['name']) === self::EXCLUDED_TAG) {
                 continue;
             }
             $rows[] = [

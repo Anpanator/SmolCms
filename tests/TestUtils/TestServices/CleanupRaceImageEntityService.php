@@ -10,7 +10,7 @@ use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\QueryBuilder;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 
 /**
  * ImageEntityService with hooks at each point whose transaction ownership the
@@ -24,11 +24,11 @@ readonly class CleanupRaceImageEntityService extends ImageEntityService
         CaseConverter            $caseConverter,
         QueryBuilder             $queryBuilder,
         EntityAttributeProcessor $entityAttributeProcessor,
-        TagService               $tagService,
+        TagAssociationService    $tagAssociationService,
         private CleanupRaceHook  $hook,
     )
     {
-        parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor, $tagService);
+        parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor, $tagAssociationService);
     }
 
     public function findByOriginalChecksum(string $checksum, string $extension): array

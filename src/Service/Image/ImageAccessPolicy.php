@@ -8,7 +8,7 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
-use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\TagAssociationService;
 
 /**
  * Central image authorization policy.
@@ -36,7 +36,7 @@ final readonly class ImageAccessPolicy
 
     public function __construct(
         private ImageEntityService $imageEntityService,
-        private TagService $tagService,
+        private TagAssociationService $tagAssociationService,
     )
     {
     }
@@ -174,6 +174,6 @@ final readonly class ImageAccessPolicy
         if ($imageId === null) {
             return false;
         }
-        return in_array(self::TAGME_TAG, $this->tagService->getTagsForImage($imageId), true);
+        return in_array(self::TAGME_TAG, $this->tagAssociationService->getTagsForImage($imageId), true);
     }
 }
