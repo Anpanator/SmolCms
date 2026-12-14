@@ -118,7 +118,6 @@ readonly class TaskService extends EntityService
             $dependencyIds,
             $fieldValues,
             $initialStates,
-            $visibleProjects,
         ): int {
             $now = new DateTime();
             $task = new TaskEntity(
@@ -135,7 +134,7 @@ readonly class TaskService extends EntityService
 
             foreach ($projectIds as $projectId) {
                 $this->createMembership(
-                    $visibleProjects[$projectId],
+                    $projectId,
                     $taskId,
                     $initialStates[$projectId] ?? null,
                 );
@@ -303,8 +302,8 @@ readonly class TaskService extends EntityService
             throw new ProjectTaskConflictException('Task already belongs to the project.');
         }
 
-        $this->withinTransaction(function () use ($project, $taskId): void {
-            $this->createMembership($project, $taskId, null);
+        $this->withinTransaction(function () use ($projectId, $taskId): void {
+            $this->createMembership($projectId, $taskId, null);
         });
 
         return $this->buildTaskDetailForActor($actorId, $taskId)
@@ -582,10 +581,10 @@ readonly class TaskService extends EntityService
         return $task;
     }
 
-    private function createMembership(ProjectEntity $project, int $taskId, ?int $stateId): void
+    private function createMembership(int $projectId, int $taskId, ?int $stateId): void
     {
-        $projectId = $project->getId()
-            ?? throw new InvalidStateException('Project ID must be set.');
+        $project = $this->projectEntityService->findOneById($projectId)
+            ?? throw new InvalidStateException('Project not found.');
         $state = $this->resolveState($projectId, $stateId);
         $stateIdValue = $state->getId()
             ?? throw new InvalidStateException('Project state ID must be set.');
