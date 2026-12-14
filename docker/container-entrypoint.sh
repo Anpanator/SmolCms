@@ -29,8 +29,9 @@ do
 done
 
 # Long-running background worker: one process, one database connection, and
-# the same processing lock as an operator-triggered batch.
-php "$APP_ROOT/src/app.php" --worker 100 >/dev/null 2>&1 &
+# the same processing lock as an operator-triggered batch. Its stdout/stderr
+# stays attached so bootstrap failures and diagnostics reach the container logs.
+php "$APP_ROOT/src/app.php" --worker 100 &
 image_worker_pid=$!
 
 php-fpm -F --fpm-config /usr/local/etc/php-fpm.conf &
@@ -53,13 +54,20 @@ trap 'shutdown INT' INT
 trap 'shutdown TERM' TERM
 trap 'shutdown QUIT' QUIT
 
-if wait -n "$php_fpm_pid" "$nginx_pid"; then
+if wait -n "$php_fpm_pid" "$nginx_pid" "$image_worker_pid"; then
     status=0
 else
     status=$?
 fi
 if [[ $shutting_down -eq 1 ]]; then
     status=0
+elif ! kill -0 "$image_worker_pid" 2>/dev/null; then
+    # The worker is not expected to exit while the container runs: force a
+    # non-zero exit so the container restart policy restarts it instead of
+    # leaving uploads pending silently.
+    if [[ $status -eq 0 ]]; then
+        status=1
+    fi
 fi
 
 shutdown

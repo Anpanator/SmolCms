@@ -52,4 +52,18 @@ class ContainerEntrypointTest extends SimpleTestCase
         self::assertMatchesRegularExpression('/trap\s+[^\n]*\bshutdown QUIT\b[^\n]*\bQUIT\b/', $script);
         self::assertStringContainsString('kill -s "$signal" "$php_fpm_pid" "$nginx_pid" "$image_worker_pid"', $script);
     }
+
+    public function testEntrypointSupervisesTheWorkerAndPreservesItsOutput(): void
+    {
+        $script = $this->entrypoint();
+
+        self::assertStringContainsString('php "$APP_ROOT/src/app.php" --worker 100 &', $script);
+        self::assertMatchesRegularExpression('/^\s*php[^\n]*--worker 100 &$/m', $script);
+        self::assertDoesNotMatchRegularExpression('/--worker 100[^\n]*\/dev\/null/', $script);
+        self::assertMatchesRegularExpression(
+            '/wait -n "\$php_fpm_pid" "\$nginx_pid" "\$image_worker_pid"/',
+            $script,
+        );
+        self::assertStringContainsString('kill -0 "$image_worker_pid"', $script);
+    }
 }

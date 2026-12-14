@@ -59,8 +59,11 @@ unless `APP_DEBUG` is explicitly enabled.
 
 On startup the container initializes an empty database, applies pending
 migrations, and starts a long-running background worker that processes up to 100 pending
-images periodically. Nginx and PHP errors are written to the mounted logs
-directory. Containers stop with `SIGTERM` (`STOPSIGNAL SIGTERM`): the
+images periodically. The entrypoint supervises PHP-FPM, nginx, and the worker;
+if the worker exits unexpectedly the container stops non-zero so the Compose
+restart policy restarts it, and the worker's stdout/stderr stays attached to the
+container logs instead of being discarded. Nginx and PHP errors are written to
+the mounted logs directory. Containers stop with `SIGTERM` (`STOPSIGNAL SIGTERM`): the
 entrypoint traps `INT`, `TERM`, and `QUIT`, forwards the received signal to
 PHP-FPM, nginx, and the image worker, waits for them to exit, and exits cleanly.
 The explicit `SIGTERM` stop signal is also forwarded correctly through Compose's
