@@ -471,32 +471,49 @@ export function createProjectSearchView({
         pagination.element.hidden = false;
         searchButton.disabled = true;
 
+        let requestedPage = pageNumber;
         try {
-            const data = await get(buildSearchUrl(filters, pageNumber));
-            if (isStale() || request !== requestId) {
+            while (true) {
+                const data = await get(buildSearchUrl(filters, requestedPage));
+                if (isStale() || request !== requestId) {
+                    return;
+                }
+                const rawTasks = Array.isArray(data?.tasks)
+                    ? data.tasks
+                    : Array.isArray(data?.results)
+                        ? data.results
+                        : Array.isArray(data?.items) ? data.items : [];
+                const tasks = rawTasks.map(normalizeTask);
+                const total = Number.isSafeInteger(data?.total) && data.total >= 0
+                    ? data.total
+                    : tasks.length;
+                const perPage = parsePositiveInteger(data?.perPage, PER_PAGE);
+                const pageCount = Math.max(1, Math.ceil(total / perPage));
+                const responsePage = parsePositiveInteger(data?.page, requestedPage);
+                if (total > 0
+                    && tasks.length === 0
+                    && (requestedPage > pageCount || responsePage > pageCount)
+                    && requestedPage !== pageCount) {
+                    requestedPage = pageCount;
+                    pagination.loading(requestedPage);
+                    continue;
+                }
+                pagination.update({
+                    page: Math.min(responsePage, pageCount),
+                    total,
+                    perPage,
+                });
+                if (tasks.length === 0) {
+                    tableBody.replaceChildren(createStatusRow(
+                        total === 0
+                            ? 'No tasks match these filters.'
+                            : 'No tasks on this page.',
+                    ));
+                    return;
+                }
+                tableBody.replaceChildren(...tasks.map(createTaskRow));
                 return;
             }
-            const rawTasks = Array.isArray(data?.tasks)
-                ? data.tasks
-                : Array.isArray(data?.results)
-                    ? data.results
-                    : Array.isArray(data?.items) ? data.items : [];
-            const tasks = rawTasks.map(normalizeTask);
-            const total = Number.isSafeInteger(data?.total) && data.total >= 0
-                ? data.total
-                : tasks.length;
-            const perPage = parsePositiveInteger(data?.perPage, PER_PAGE);
-            const pageCount = Math.max(1, Math.ceil(total / perPage));
-            const responsePage = Math.min(
-                parsePositiveInteger(data?.page, pageNumber),
-                pageCount,
-            );
-            pagination.update({page: responsePage, total, perPage});
-            if (tasks.length === 0) {
-                tableBody.replaceChildren(createStatusRow('No tasks match these filters.'));
-                return;
-            }
-            tableBody.replaceChildren(...tasks.map(createTaskRow));
         } catch (error) {
             if (isStale() || request !== requestId) {
                 return;

@@ -117,7 +117,8 @@ Project ID in its own row below the numeric task ID.
 
 Task search filters by exact Project ID, partial title (`q`), state, priority
 range, and creation date; results are newest first, and priority only filters
-them. Selecting a project loads that project's dynamic
+them. A page beyond the result set refetches the last valid page instead of
+showing a false empty state; the no-results message is only for a zero total. Selecting a project loads that project's dynamic
 fields as additional filters; "Any project" removes them. Custom field filters
 use `fieldValues[<fieldId>]=<value>` and match the stored value: text fields
 search partially and case-insensitively, number fields compare numerically, and

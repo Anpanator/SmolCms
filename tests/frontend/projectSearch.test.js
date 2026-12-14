@@ -275,6 +275,31 @@ export async function testSearchEmptyAndErrorStates() {
     }
 }
 
+export async function testOutOfRangeSearchPageRefetchesTheLastValidPage() {
+    const requestedPages = [];
+    const {view, restore} = await createView((url) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname !== '/api/projects/tasks/search') {
+            return undefined;
+        }
+        const page = Number(parsed.searchParams.get('page') ?? 1);
+        requestedPages.push(page);
+        if (page === 99) {
+            return {status: 200, body: {tasks: [], page: 99, perPage: 25, total: 3}};
+        }
+        return {status: 200, body: {tasks: TASKS, page, perPage: 25, total: 3}};
+    }, 'q=fix&page=99');
+    try {
+        assertEqual(requestedPages.join(','), '99,1', 'an out-of-range page should refetch the valid page');
+        assertEqual(view.querySelectorAll('.project-search-row').length, 2);
+        assertEqual(view.querySelector('.project-search-status'), null, 'no false empty state should be rendered');
+        assertEqual(view.querySelector('.pagination-label').textContent, 'Page 1 of 1');
+        assertEqual(view.querySelector('.pagination-button--next').disabled, true);
+    } finally {
+        restore();
+    }
+}
+
 export async function testSearchRejectsAnInvertedPriorityRangeAndResets() {
     const {view, fetchMock, restore} = await createView();
     try {
