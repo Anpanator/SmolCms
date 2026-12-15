@@ -16,6 +16,7 @@ use SmolCms\Service\Project\Exception\ProjectForbiddenException;
 use SmolCms\Service\Project\Exception\ProjectNotFoundException;
 use SmolCms\Service\Project\ProjectService;
 use SmolCms\Service\Project\TaskCommentService;
+use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
@@ -23,6 +24,7 @@ use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 
 class ProjectServiceTest extends FunctionalTestCase
 {
+    use AssertThrowsTrait;
     use ProjectTaskFixtureTrait;
 
     #[Autowire]
@@ -393,6 +395,199 @@ class ProjectServiceTest extends FunctionalTestCase
 
         $this->expectException(ProjectNotFoundException::class);
         $this->projectService->removeField($ownerId, $projectId, $fieldId);
+    }
+
+    public function testFieldDefinitionChangesRequireAllStoredValuesToRemainValid(): void
+    {
+        $ownerId = $this->loginUserWithSuffix('field-change-owner');
+        $created = $this->createProject($ownerId, 'field-change-project');
+        $projectId = self::projectId($created);
+        $states = self::stateIds($created['project']['states']);
+
+        $firstTask = $this->createTaskFixture('First value holder', 5);
+        $firstTaskId = IdTestUtils::requireId($firstTask->getId());
+        $this->addTaskToProjectFixture($projectId, $firstTaskId, $states['TODO'], 'FC-1');
+        $secondTask = $this->createTaskFixture('Second value holder', 5);
+        $secondTaskId = IdTestUtils::requireId($secondTask->getId());
+        $this->addTaskToProjectFixture($projectId, $secondTaskId, $states['TODO'], 'FC-2');
+
+        $fields = $this->projectService->createField(
+            $ownerId,
+            $projectId,
+            'Value',
+            ProjectFieldType::TEXT,
+            null,
+            false,
+        );
+        $fieldId = $fields[0]['id'];
+        $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+            id: null,
+            taskId: $firstTaskId,
+            fieldId: $fieldId,
+            value: 'not-a-number',
+        ));
+        $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+            id: null,
+            taskId: $secondTaskId,
+            fieldId: $fieldId,
+            value: '42',
+        ));
+
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            'Renamed',
+            ProjectFieldType::NUMBER,
+        ));
+        $unchanged = $this->projectService->getProjectDetail($ownerId, $projectId)['project']['fields'][0];
+        self::assertSame('Value', $unchanged['name']);
+        self::assertSame('text', $unchanged['fieldType']);
+        self::assertSame(
+            'not-a-number',
+            $this->taskFieldValueEntityService->findOne($firstTaskId, $fieldId)?->getValue(),
+        );
+
+        $this->setStoredFieldValue($firstTaskId, $fieldId, '12.5');
+        $numberFields = $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::NUMBER,
+        );
+        self::assertSame('number', $numberFields[0]['fieldType']);
+        self::assertSame(
+            '12.5',
+            $this->taskFieldValueEntityService->findOne($firstTaskId, $fieldId)?->getValue(),
+        );
+        self::assertSame(
+            '42',
+            $this->taskFieldValueEntityService->findOne($secondTaskId, $fieldId)?->getValue(),
+        );
+        $this->taskFieldValueEntityService->deleteOne($secondTaskId, $fieldId);
+
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::DATE,
+        ));
+        $this->setStoredFieldValue($firstTaskId, $fieldId, '2026-02-30');
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::DATE,
+        ));
+        $this->setStoredFieldValue($firstTaskId, $fieldId, '2026-12-06');
+        $dateFields = $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::DATE,
+        );
+        self::assertSame('date', $dateFields[0]['fieldType']);
+
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::CHECKBOX,
+        ));
+        $this->setStoredFieldValue($firstTaskId, $fieldId, 'true');
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::CHECKBOX,
+        ));
+        $this->setStoredFieldValue($firstTaskId, $fieldId, '1');
+        $checkboxFields = $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::CHECKBOX,
+        );
+        self::assertSame('checkbox', $checkboxFields[0]['fieldType']);
+
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::SELECT,
+            ['Yes', 'No'],
+        ));
+        $this->setStoredFieldValue($firstTaskId, $fieldId, 'Yes');
+        $selectFields = $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::SELECT,
+            ['Yes', 'No'],
+        );
+        self::assertSame('select', $selectFields[0]['fieldType']);
+        self::assertSame(['Yes', 'No'], $selectFields[0]['options']);
+
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            null,
+            ['No'],
+        ));
+        $updatedSelect = $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            null,
+            ['Yes', 'Maybe'],
+        );
+        self::assertSame(['Yes', 'Maybe'], $updatedSelect[0]['options']);
+
+        $this->setStoredFieldValue($firstTaskId, $fieldId, 'Maybe');
+        $this->assertThrows(ProjectConflictException::class, fn() => $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            null,
+            ['Yes'],
+        ));
+        self::assertSame(
+            'Maybe',
+            $this->taskFieldValueEntityService->findOne($firstTaskId, $fieldId)?->getValue(),
+        );
+        self::assertSame(
+            ['Yes', 'Maybe'],
+            $this->projectService->getProjectDetail($ownerId, $projectId)['project']['fields'][0]['options'],
+        );
+
+        $this->setStoredFieldValue($firstTaskId, $fieldId, 'Yes');
+        $this->projectService->updateField($ownerId, $projectId, $fieldId, null, null, ['Yes']);
+        $textFields = $this->projectService->updateField(
+            $ownerId,
+            $projectId,
+            $fieldId,
+            null,
+            ProjectFieldType::TEXT,
+        );
+        self::assertSame('text', $textFields[0]['fieldType']);
+        self::assertSame([], $textFields[0]['options']);
+        self::assertSame(
+            'Yes',
+            $this->taskFieldValueEntityService->findOne($firstTaskId, $fieldId)?->getValue(),
+        );
     }
 
     public function testBoardOrdersColumnsAndPaginatesDoneTasks(): void
@@ -819,4 +1014,11 @@ class ProjectServiceTest extends FunctionalTestCase
         return (int)$detail['project']['id'];
     }
 
+    private function setStoredFieldValue(int $taskId, int $fieldId, string $value): void
+    {
+        $stored = $this->taskFieldValueEntityService->findOne($taskId, $fieldId);
+        self::assertNotNull($stored);
+        $stored->setValue($value);
+        $this->taskFieldValueEntityService->update($stored);
+    }
 }

@@ -8,7 +8,6 @@ use DateTime;
 use DateTimeImmutable;
 use PDO;
 use SmolCms\Data\Constant\DateTimeFormat;
-use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Constant\ProjectStateKind;
 use SmolCms\Data\Persistence\ProjectEntity;
 use SmolCms\Data\Persistence\ProjectStateEntity;
@@ -45,7 +44,6 @@ readonly class TaskService extends EntityService
 {
     private const int MAX_TITLE_LENGTH = 255;
     private const int MAX_DESCRIPTION_LENGTH = 10000;
-    private const int MAX_DYNAMIC_TEXT_LENGTH = 1000;
     private const int DEFAULT_PER_PAGE = 25;
     private const int MAX_PER_PAGE = 100;
     private const int MAX_PAGE = 1_000_000_000;
@@ -683,80 +681,11 @@ readonly class TaskService extends EntityService
 
     private function normalizeFieldValue(ProjectTaskFieldEntity $field, mixed $value): ?string
     {
-        if ($value === null || $value === '') {
-            return null;
-        }
-
-        return match ($field->getFieldType()) {
-            ProjectFieldType::TEXT => $this->normalizeTextFieldValue($value),
-            ProjectFieldType::NUMBER => $this->normalizeNumberFieldValue($value),
-            ProjectFieldType::DATE => $this->normalizeDateFieldValue($value),
-            ProjectFieldType::SELECT => $this->normalizeSelectFieldValue($field, $value),
-            ProjectFieldType::CHECKBOX => $this->normalizeCheckboxFieldValue($value),
-        };
-    }
-
-    private function normalizeTextFieldValue(mixed $value): string
-    {
-        if (is_bool($value) || (!is_string($value) && !is_int($value) && !is_float($value))) {
-            throw new ProjectTaskValidationException('Text field value must be text.');
-        }
-        $normalized = is_string($value) ? $value : (string)$value;
-        if (mb_strlen($normalized) > self::MAX_DYNAMIC_TEXT_LENGTH) {
-            throw new ProjectTaskValidationException('Text field value is too long.');
-        }
-        return $normalized;
-    }
-
-    private function normalizeNumberFieldValue(mixed $value): string
-    {
-        if (is_bool($value) || (!is_string($value) && !is_int($value) && !is_float($value))) {
-            throw new ProjectTaskValidationException('Number field value must be numeric.');
-        }
-        $normalized = is_string($value) ? trim($value) : (string)$value;
-        if ($normalized === '' || !is_numeric($normalized)) {
-            throw new ProjectTaskValidationException('Number field value must be numeric.');
-        }
-        return $normalized;
-    }
-
-    private function normalizeDateFieldValue(mixed $value): string
-    {
-        if (!is_string($value)) {
-            throw new ProjectTaskValidationException('Date field value must use Y-m-d.');
-        }
-        $normalized = trim($value);
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $normalized);
-        if ($date === false || $date->format('Y-m-d') !== $normalized) {
-            throw new ProjectTaskValidationException('Date field value must use Y-m-d.');
-        }
-        return $normalized;
-    }
-
-    private function normalizeSelectFieldValue(ProjectTaskFieldEntity $field, mixed $value): string
-    {
-        if (is_bool($value) || (!is_string($value) && !is_int($value) && !is_float($value))) {
-            throw new ProjectTaskValidationException('Select field value must be one of the options.');
-        }
-        $normalized = (string)$value;
-        if (!in_array($normalized, $this->parseFieldOptions($field->getOptions()), true)) {
-            throw new ProjectTaskValidationException('Select field value must be one of the options.');
-        }
-        return $normalized;
-    }
-
-    private function normalizeCheckboxFieldValue(mixed $value): string
-    {
-        if (is_bool($value)) {
-            return $value ? '1' : '0';
-        }
-        if ($value === 1 || $value === '1') {
-            return '1';
-        }
-        if ($value === 0 || $value === '0') {
-            return '0';
-        }
-        throw new ProjectTaskValidationException('Checkbox field value must be 0 or 1.');
+        return ProjectFieldValueRules::normalize(
+            $field->getFieldType(),
+            $value,
+            $this->parseFieldOptions($field->getOptions()),
+        );
     }
 
     /** @return list<string> */

@@ -416,6 +416,42 @@ export async function testFieldCreateUpdateRemovePayloads() {
     }
 }
 
+export async function testFieldUpdateConflictShowsStoredValueMessage() {
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/projects/7/fields/31' && options.method === 'PATCH') {
+            return {status: 409, body: null};
+        }
+        return undefined;
+    });
+    try {
+        const platform = view.querySelector('.project-field-row[data-field-id="31"]');
+        platform.querySelector('.project-field-options').value = 'Web';
+        await submit(platform.querySelector('.project-field-form'));
+
+        const updateCalls = requests(fetchMock, 'PATCH', '/api/projects/7/fields/31');
+        assertEqual(updateCalls.length, 1);
+        assertEqual(
+            JSON.stringify(jsonBody(updateCalls[0])),
+            JSON.stringify({
+                name: 'Platform',
+                fieldType: 'select',
+                options: ['Web'],
+                required: false,
+            }),
+        );
+        const message = view.querySelector('.project-fields-section .form-message');
+        assertTrue(!message.hidden);
+        assertTrue(
+            message.textContent.includes('stored task values'),
+            'the conflict should explain that stored task values do not match the new definition',
+        );
+        assertTrue(!platform.querySelector('.project-field-save').disabled);
+        assertEqual(platform.querySelector('.project-field-options').value, 'Web');
+    } finally {
+        restore();
+    }
+}
+
 export async function testFieldCreatePayloadUsesFieldTypeForEveryType() {
     const {view, fetchMock, restore} = await createView((url, options) => {
         if (url === '/api/projects/7/fields' && options.method === 'POST') {

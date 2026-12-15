@@ -85,4 +85,15 @@ readonly class TaskFieldValueEntityService extends EntityService
             ->withParameters(['field_id' => $fieldId]);
         $this->execute($criteria);
     }
+
+    /** @return list<TaskFieldValueEntity> */
+    public function findForField(int $fieldId): array
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(TaskFieldValueEntity::class)
+            ->andWhereColumn('field_id', QueryCriteria::OPERATOR_EQUALS, 'field_id')
+            ->withParameters(['field_id' => $fieldId])
+            ->orderByColumn('id');
+        return $this->execute($criteria) ?? [];
+    }
 }

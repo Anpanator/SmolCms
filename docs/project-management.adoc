@@ -33,7 +33,15 @@ Dynamic project fields support text, number, date, select, and checkbox values.
 A task inherits the fields of all projects it belongs to. Field values and
 related tasks are filtered to the viewer's visible projects; stored field values
 survive removing the task from a project and return if the project is added
-again. Deleting a field deletes its values.
+again. Deleting a field deletes its values. Changing a field's type or select
+options validates every stored task value against the new definition in the
+same transaction: if any value would become invalid (for example non-numeric
+text on a number field, an invalid date, a select value outside the remaining
+options, or a checkbox value other than `0`/`1`), the change returns
+`409 Conflict` and nothing is written. Stored values are never silently
+converted, cleared, or orphaned; update or clear the affected task values before
+changing the definition. The project edit page shows the conflict and keeps the
+previous field definition.
 
 === Task revisions and stale saves
 

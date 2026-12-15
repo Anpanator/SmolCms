@@ -370,6 +370,10 @@ readonly class ProjectService extends EntityService
     }
 
     /**
+     * Type and option changes must leave every stored task value valid for the
+     * new definition. Incompatible stored values reject the change with a
+     * conflict instead of being silently converted, orphaned, or deleted.
+     *
      * @param list<string>|null $options Null keeps the existing options unless the type changes.
      * @return list<array{id: int, name: string, fieldType: string, options: list<string>, required: bool, position: int}>
      */
@@ -384,34 +388,75 @@ readonly class ProjectService extends EntityService
     ): array {
         $this->requireVisibleProject($actorId, $projectId);
 
-        $field = $this->projectTaskFieldEntityService->findOneForProject($projectId, $fieldId);
-        if ($field === null) {
-            throw new ProjectNotFoundException('The field does not exist in this project.');
+        return $this->withinTransaction(function () use (
+            $projectId,
+            $fieldId,
+            $name,
+            $fieldType,
+            $options,
+            $required,
+        ): array {
+            $field = $this->projectTaskFieldEntityService->findOneForProject($projectId, $fieldId);
+            if ($field === null) {
+                throw new ProjectNotFoundException('The field does not exist in this project.');
+            }
+
+            $normalizedName = $name === null
+                ? $field->getName()
+                : self::normalizeName($name, self::FIELD_NAME_MAX_LENGTH);
+            $duplicate = $this->projectTaskFieldEntityService->findOneByName($projectId, $normalizedName);
+            if ($duplicate !== null && $duplicate->getId() !== $fieldId) {
+                throw new ProjectConflictException('A field with this name already exists in the project.');
+            }
+
+            $newFieldType = $fieldType ?? $field->getFieldType();
+            $encodedOptions = self::encodeOptions(
+                $options ?? self::decodeOptions($field->getOptions()),
+                $newFieldType,
+            );
+            if ($newFieldType !== $field->getFieldType() || $encodedOptions !== $field->getOptions()) {
+                $this->assertStoredValuesCompatible(
+                    $fieldId,
+                    $newFieldType,
+                    self::decodeOptions($encodedOptions),
+                );
+            }
+
+            $field->setName($normalizedName);
+            $field->setFieldType($newFieldType);
+            $field->setOptions($encodedOptions);
+            if ($required !== null) {
+                $field->setRequired($required ? 1 : 0);
+            }
+            $this->projectTaskFieldEntityService->update($field);
+
+            return $this->buildFields($projectId);
+        });
+    }
+
+    /** @param list<string> $options */
+    private function assertStoredValuesCompatible(
+        int              $fieldId,
+        ProjectFieldType $fieldType,
+        array            $options,
+    ): void {
+        $invalidCount = 0;
+        foreach ($this->taskFieldValueEntityService->findForField($fieldId) as $storedValue) {
+            if (!ProjectFieldValueRules::isValidStoredValue(
+                $fieldType,
+                $storedValue->getValue(),
+                $options,
+            )) {
+                $invalidCount++;
+            }
         }
-
-        $normalizedName = $name === null
-            ? $field->getName()
-            : self::normalizeName($name, self::FIELD_NAME_MAX_LENGTH);
-        $duplicate = $this->projectTaskFieldEntityService->findOneByName($projectId, $normalizedName);
-        if ($duplicate !== null && $duplicate->getId() !== $fieldId) {
-            throw new ProjectConflictException('A field with this name already exists in the project.');
+        if ($invalidCount > 0) {
+            throw new ProjectConflictException(
+                $invalidCount === 1
+                    ? '1 stored task value is not valid for the new field definition.'
+                    : $invalidCount . ' stored task values are not valid for the new field definition.',
+            );
         }
-
-        $newFieldType = $fieldType ?? $field->getFieldType();
-        $encodedOptions = self::encodeOptions(
-            $options ?? self::decodeOptions($field->getOptions()),
-            $newFieldType,
-        );
-
-        $field->setName($normalizedName);
-        $field->setFieldType($newFieldType);
-        $field->setOptions($encodedOptions);
-        if ($required !== null) {
-            $field->setRequired($required ? 1 : 0);
-        }
-        $this->projectTaskFieldEntityService->update($field);
-
-        return $this->buildFields($projectId);
     }
 
     /**

@@ -534,6 +534,71 @@ class ProjectControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NOT_FOUND, $unknownField->getStatus());
     }
 
+    public function testFieldUpdateReturnsConflictWhenStoredValuesWouldBecomeInvalid(): void
+    {
+        $this->loginUser('project-controller-field-change', 'Field Change');
+        $created = $this->createProject('field-change-conflict', 'FC');
+        $projectId = $created['project']['id'];
+        $todoStateId = self::stateIds($created['project']['states'])['TODO'];
+        $task = $this->createTaskFixture('Stored value task', 5);
+        $taskId = IdTestUtils::requireId($task->getId());
+        $this->addTaskToProjectFixture($projectId, $taskId, $todoStateId, 'FC-1');
+
+        $field = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/' . $projectId . '/fields',
+            ['name' => 'Estimate', 'fieldType' => 'text'],
+        ))['fields'][0];
+        $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+            id: null,
+            taskId: $taskId,
+            fieldId: $field['id'],
+            value: 'not-a-number',
+        ));
+
+        $conflict = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/' . $projectId . '/fields/' . $field['id'],
+            ['name' => 'Renamed', 'fieldType' => 'number'],
+        );
+        self::assertSame(HttpStatus::CONFLICT, $conflict->getStatus());
+        self::assertNull($conflict->getContent());
+
+        $detail = $this->decode($this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/' . $projectId,
+        ));
+        self::assertSame('Estimate', $detail['project']['fields'][0]['name']);
+        self::assertSame('text', $detail['project']['fields'][0]['fieldType']);
+        self::assertSame(
+            'not-a-number',
+            $this->taskFieldValueEntityService->findOne($taskId, $field['id'])?->getValue(),
+        );
+
+        $select = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/' . $projectId . '/fields',
+            ['name' => 'Platform', 'fieldType' => 'select', 'options' => ['Web', 'iOS']],
+        ))['fields'][1];
+        $this->taskFieldValueEntityService->saveAsNew(new TaskFieldValueEntity(
+            id: null,
+            taskId: $taskId,
+            fieldId: $select['id'],
+            value: 'iOS',
+        ));
+        $optionConflict = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/' . $projectId . '/fields/' . $select['id'],
+            ['options' => ['Web']],
+        );
+        self::assertSame(HttpStatus::CONFLICT, $optionConflict->getStatus());
+        self::assertNull($optionConflict->getContent());
+        self::assertSame(
+            'iOS',
+            $this->taskFieldValueEntityService->findOne($taskId, $select['id'])?->getValue(),
+        );
+    }
+
     public function testBoardReturnsOrderedColumnsAndPaginatesDoneTasks(): void
     {
         $this->loginUser('project-controller-board-owner', 'Board Owner');

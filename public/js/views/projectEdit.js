@@ -979,7 +979,11 @@ export function createProjectEditView({
             if (isStale()) {
                 return;
             }
-            handleApiError(error, fieldsMessage, 'That field name is already taken.');
+            handleApiError(
+                error,
+                fieldsMessage,
+                'The field was not changed because its name is already taken or the stored task values do not match the new definition.',
+            );
         } finally {
             if (!isStale()) {
                 button.disabled = false;
