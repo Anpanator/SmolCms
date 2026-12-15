@@ -67,7 +67,7 @@ final readonly class TaskDecisionPayload
             }
             $label = self::normalizeText($rawOption['label'] ?? null, TaskCommentDecisionLimits::MAX_LABEL_LENGTH);
             $text = self::normalizeText($rawOption['text'] ?? null, TaskCommentDecisionLimits::MAX_TEXT_LENGTH);
-            $labelKey = mb_strtolower($label);
+            $labelKey = mb_convert_case($label, MB_CASE_FOLD, 'UTF-8');
             if (array_key_exists($labelKey, $seenLabels)) {
                 throw new InvalidArgumentException('Decision option labels must be unique.');
             }
