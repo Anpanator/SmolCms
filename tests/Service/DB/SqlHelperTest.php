@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\DB;
 
 use PDO;
 use PDOException;
+use Pdo\Sqlite;
 use RuntimeException;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\DB\SqlHelper;
@@ -20,6 +21,27 @@ class SqlHelperTest extends SimpleTestCase
         self::assertSame('a\\_b', SqlHelper::escapeLikePattern('a_b'));
         self::assertSame('a\\\\b', SqlHelper::escapeLikePattern('a\\b'));
         self::assertSame('\\\\\\%\\_', SqlHelper::escapeLikePattern('\\%_'));
+    }
+
+    public function testFoldCaseUsesUnicodeFoldingAndEscapesLiteralLikePatterns(): void
+    {
+        self::assertSame('ärger éclair strasse', SqlHelper::foldCase('Ärger Éclair Straße'));
+        self::assertSame('%100\\%\\_ä%', SqlHelper::foldCaseLikePattern('100%_Ä'));
+        self::assertSame('smolcms_unicode_fold(title)', SqlHelper::foldCaseSql('title'));
+    }
+
+    public function testRegisterSqliteFunctionsRegistersUnicodeCaseFold(): void
+    {
+        $pdo = $this->createSqliteConnection();
+        SqlHelper::registerSqliteFunctions($pdo);
+
+        self::assertSame(
+            'ärger éclair strasse',
+            $pdo->query("SELECT smolcms_unicode_fold('Ärger Éclair Straße')")->fetchColumn(),
+        );
+        self::assertNull(
+            $pdo->query('SELECT smolcms_unicode_fold(NULL)')->fetchColumn(),
+        );
     }
 
     public function testQuoteIdentifierDoublesEmbeddedDoubleQuotes(): void
@@ -165,7 +187,7 @@ class SqlHelperTest extends SimpleTestCase
 
     private function createSqliteConnection(): PDO
     {
-        $pdo = new PDO('sqlite::memory:');
+        $pdo = new Sqlite('sqlite::memory:');
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->exec('PRAGMA foreign_keys = ON');
         return $pdo;

@@ -218,6 +218,14 @@ hatch for SQL the typed helpers cannot express (subqueries, collations,
 column/operator validation, and are only used where that complexity is
 required.
 
+Partial text search on task titles and text custom-field values uses Unicode
+full case folding rather than SQLite's ASCII-only `LIKE` folding.
+`DatabaseConnection` registers the deterministic connection-local function
+`smolcms_unicode_fold`, and both the stored column and the search term are
+folded with it; escaped `LIKE` wildcards stay literal. Non-ASCII case variants
+such as `Ärger`/`ärger` and `Straße`/`STRASSE` therefore match consistently in
+board search and task search without a schema migration.
+
 `--init-db` loads the flat schema and records every migration file currently
 shipped in `private/sql` with its SHA-256 checksum, because the flat schema is
 kept current by convention. A fresh install therefore has nothing left to

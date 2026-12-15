@@ -1053,6 +1053,84 @@ class TaskServiceTest extends FunctionalTestCase
         );
     }
 
+    public function testSearchMatchesUnicodeCaseInsensitivelyForTitlesAndTextFields(): void
+    {
+        $owner = $this->createUserFixture('task-unicode-search-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'UNI');
+        $projectId = $fixture['project']->getId();
+        $summary = $this->createTaskFieldFixture($projectId, 'Summary', ProjectFieldType::TEXT);
+
+        $umlautTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Ärger im System',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summary->getId() => 'Éclair Überraschung'],
+        );
+        $esszettTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Straße nach Hause',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summary->getId() => 'GROSSE Straße'],
+        );
+        $literalTask = $this->taskService->createTask(
+            $owner->getId(),
+            '100%_sicher richtig',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summary->getId() => '100%_notiert'],
+        );
+        $this->taskService->createTask(
+            $owner->getId(),
+            '1000X sicher falsch',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summary->getId() => '100Xnotiert'],
+        );
+
+        foreach (['ärger', 'ÄRGER', 'im sys'] as $query) {
+            $result = $this->taskService->search($owner->getId(), ['q' => $query]);
+            self::assertSame([$umlautTask['id']], array_column($result['tasks'], 'id'), $query);
+            self::assertSame(1, $result['total'], $query);
+        }
+        self::assertSame(
+            [$esszettTask['id']],
+            array_column($this->taskService->search($owner->getId(), ['q' => 'STRASSE'])['tasks'], 'id'),
+        );
+        self::assertSame(
+            [$literalTask['id']],
+            array_column($this->taskService->search($owner->getId(), ['q' => '100%_'])['tasks'], 'id'),
+        );
+
+        foreach (['éclair', 'ÉCLAIR', 'überraschung', 'ÜBERRASCHUNG'] as $filter) {
+            $result = $this->taskService->search($owner->getId(), [
+                'projectId' => $projectId,
+                'fieldValues' => [$summary->getId() => $filter],
+            ]);
+            self::assertSame([$umlautTask['id']], array_column($result['tasks'], 'id'), $filter);
+            self::assertSame(1, $result['total'], $filter);
+        }
+        self::assertSame(
+            [$esszettTask['id']],
+            array_column($this->taskService->search($owner->getId(), [
+                'projectId' => $projectId,
+                'fieldValues' => [$summary->getId() => 'grosse strasse'],
+            ])['tasks'], 'id'),
+        );
+        self::assertSame(
+            [$literalTask['id']],
+            array_column($this->taskService->search($owner->getId(), [
+                'projectId' => $projectId,
+                'fieldValues' => [$summary->getId() => '100%_'],
+            ])['tasks'], 'id'),
+        );
+    }
+
     public function testTaskDetailHidesRelatedTasksFromInvisibleProjects(): void
     {
         $owner = $this->createUserFixture('task-hidden-related-owner', 'Task Test User');

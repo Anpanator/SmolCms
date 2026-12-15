@@ -99,8 +99,8 @@ readonly class ProjectTaskEntityService extends EntityService
      * Board column query with an optional text search (task title or Project ID)
      * and custom field value filters. Each field filter is matched against the
      * task's field value using the field type's semantics: text is a partial,
-     * case-insensitive match; numbers compare numerically; every other type
-     * matches exactly.
+     * Unicode-aware case-insensitive match; numbers compare numerically; every
+     * other type matches exactly.
      *
      * @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters
      * @return list<ProjectTaskEntity>
@@ -153,11 +153,13 @@ readonly class ProjectTaskEntityService extends EntityService
             ->andWhereColumn('state_id', QueryCriteria::OPERATOR_EQUALS, 'state_id');
 
         if ($query !== null && $query !== '') {
-            $parameters['board_query'] = '%' . SqlHelper::escapeLikePattern($query) . '%';
+            $parameters['board_query'] = SqlHelper::foldCaseLikePattern($query);
             $criteria->andWhereRaw(
                 '(EXISTS (SELECT 1 FROM task board_task WHERE board_task.id = project_task.task_id'
-                . " AND board_task.title LIKE :board_query ESCAPE '\\')"
-                . " OR project_task.project_id_value LIKE :board_query ESCAPE '\\')"
+                . ' AND ' . SqlHelper::foldCaseSql('board_task.title')
+                . " LIKE :board_query ESCAPE '\\')"
+                . ' OR ' . SqlHelper::foldCaseSql('project_task.project_id_value')
+                . " LIKE :board_query ESCAPE '\\')"
             );
         }
 
@@ -171,8 +173,9 @@ readonly class ProjectTaskEntityService extends EntityService
                 . ' WHERE ' . $alias . '.task_id = project_task.task_id'
                 . ' AND ' . $alias . '.field_id = :' . $idParameter;
             if ($filter['fieldType'] === 'text') {
-                $parameters[$valueParameter] = '%' . SqlHelper::escapeLikePattern($filter['value']) . '%';
-                $condition .= ' AND ' . $alias . ".value LIKE :$valueParameter ESCAPE '\\'";
+                $parameters[$valueParameter] = SqlHelper::foldCaseLikePattern($filter['value']);
+                $condition .= ' AND ' . SqlHelper::foldCaseSql($alias . '.value')
+                    . " LIKE :$valueParameter ESCAPE '\\'";
             } elseif ($filter['fieldType'] === 'number') {
                 $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
             } else {

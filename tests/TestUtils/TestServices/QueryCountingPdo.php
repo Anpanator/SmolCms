@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace SmolCms\TestUtils\TestServices;
 
-use PDO;
 use PDOStatement;
+use Pdo\Sqlite;
 
 /**
- * PDO connection that records every prepared statement, so tests can assert how
- * many session and user queries a request performs.
+ * SQLite connection that records every prepared statement, so tests can assert
+ * how many session and user queries a request performs.
  */
-final class QueryCountingPdo extends PDO
+final class QueryCountingPdo extends Sqlite
 {
     /** @var list<string> */
     private array $queries = [];

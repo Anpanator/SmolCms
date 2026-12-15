@@ -5,17 +5,20 @@ declare(strict_types=1);
 namespace SmolCms\Service\Core;
 
 use PDO;
+use Pdo\Sqlite;
+use SmolCms\Service\DB\SqlHelper;
 
 /**
- * PDO connection with the SQLite settings the application relies on:
+ * SQLite connection with the settings the application relies on:
  * WAL for concurrent reads while the worker writes, a short busy timeout so a
  * collision fails instead of blocking a request for PDO's 60-second default,
- * NORMAL synchronous writes, and enforced foreign keys. Write transactions
- * begin IMMEDIATE so the write lock is taken before the first read instead of
+ * NORMAL synchronous writes, enforced foreign keys, and the Unicode case
+ * folding function used by partial text search. Write transactions begin
+ * IMMEDIATE so the write lock is taken before the first read instead of
  * upgrading a read snapshot later, which WAL rejects immediately when another
  * connection has committed in the meantime.
  */
-final class DatabaseConnection extends PDO
+final class DatabaseConnection extends Sqlite
 {
     private const int BUSY_TIMEOUT_MILLISECONDS = 5000;
 
@@ -40,6 +43,7 @@ final class DatabaseConnection extends PDO
         $this->exec('PRAGMA journal_mode = WAL');
         $this->exec('PRAGMA synchronous = NORMAL');
         $this->exec('PRAGMA foreign_keys = ON');
+        SqlHelper::registerSqliteFunctions($this);
     }
 
     /**

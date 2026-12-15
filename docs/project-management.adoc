@@ -135,7 +135,8 @@ clears on the next board render after the decision is resolved.
 
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done/Rejected pagination; the search box (`q`) matches part of
-a task title or Project ID. The sidebar's Auto-refresh board toggle reloads the
+a task title or Project ID using Unicode case-insensitive matching, so `ärger`
+matches `Ärger` and `STRASSE` matches `Straße`. The sidebar's Auto-refresh board toggle reloads the
 board every 10 seconds while enabled, so status and content changes from other
 users appear without a manual reload. A refresh keeps the columns' horizontal
 scroll position and reapplies the open task's card highlight from the current
@@ -156,7 +157,8 @@ Project ID in its own row below the numeric task ID.
 
 Task search filters by exact Project ID, partial title (`q`), state, priority
 range, and creation date; results are newest first, and priority only filters
-them. A page beyond the result set refetches the last valid page instead of
+them. Title and text-field partial matching uses the same Unicode
+case-insensitive matching as the board. A page beyond the result set refetches the last valid page instead of
 showing a false empty state; the no-results message is only for a zero total. Selecting a project loads that project's dynamic
 fields as additional filters; "Any project" removes them. Custom field filters
 use `fieldValues[<fieldId>]=<value>` and match the stored value: text fields

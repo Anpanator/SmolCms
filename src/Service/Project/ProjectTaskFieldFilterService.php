@@ -13,8 +13,8 @@ use SmolCms\Service\DB\ProjectTaskFieldEntityService;
 /**
  * Normalizes custom-field filter values against one project's field
  * definitions. Both the board and task search use the same semantics: text
- * matches partially and case-insensitively, numbers compare numerically, and
- * date, select, and checkbox values match exactly.
+ * matches partially and Unicode-aware case-insensitively, numbers compare
+ * numerically, and date, select, and checkbox values match exactly.
  */
 readonly class ProjectTaskFieldFilterService
 {

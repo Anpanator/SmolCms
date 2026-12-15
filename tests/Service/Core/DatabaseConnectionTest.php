@@ -69,6 +69,16 @@ class DatabaseConnectionTest extends SimpleTestCase
         self::assertSame(5000, (int)$connection->query('PRAGMA busy_timeout')->fetchColumn());
     }
 
+    public function testConnectionRegistersUnicodeCaseFoldFunction(): void
+    {
+        $connection = new DatabaseConnection('sqlite::memory:');
+
+        self::assertSame(
+            'ärger éclair strasse',
+            $connection->query("SELECT smolcms_unicode_fold('Ärger Éclair Straße')")->fetchColumn(),
+        );
+    }
+
     public function testWriteTransactionTakesTheWriteLockBeforeReading(): void
     {
         $this->connection->exec('CREATE TABLE counter (value INTEGER NOT NULL)');

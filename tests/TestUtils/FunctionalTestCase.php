@@ -7,6 +7,7 @@ namespace SmolCms\TestUtils;
 
 use DateTime;
 use PDO;
+use Pdo\Sqlite;
 use ReflectionObject;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Data\Business\Service;
@@ -26,6 +27,7 @@ use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
+use SmolCms\Service\DB\SqlHelper;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\TestServices\TestContextService;
@@ -55,7 +57,7 @@ class FunctionalTestCase extends SimpleTestCase
         self::registerTestServices(
             new Service(
                 identifier: PDO::class,
-                class: null,
+                class: Sqlite::class,
                 parameters: [
                     'sqlite::memory:',
                 ]
@@ -301,6 +303,7 @@ class FunctionalTestCase extends SimpleTestCase
         self::$applicationCore = self::$serviceBuilder->getService(ApplicationCore::class);
         self::$applicationCore->init();
         $pdo = self::$serviceBuilder->getService(PDO::class);
+        SqlHelper::registerSqliteFunctions($pdo);
         $pdo->exec(file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
     }
 }

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\DB;
 
+use PDO;
 use PDOException;
+use Pdo\Sqlite;
 use Throwable;
 
 /**
@@ -14,6 +16,12 @@ use Throwable;
  */
 final class SqlHelper
 {
+    /**
+     * SQLite connection-local function that applies Unicode full case folding.
+     * SQLite's built-in LOWER() and LIKE only fold ASCII characters.
+     */
+    public const string SQLITE_CASE_FOLD_FUNCTION = 'smolcms_unicode_fold';
+
     private function __construct()
     {
     }
@@ -25,6 +33,48 @@ final class SqlHelper
     public static function escapeLikePattern(string $value): string
     {
         return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
+    /**
+     * Applies Unicode full case folding for case-insensitive text matching.
+     */
+    public static function foldCase(string $value): string
+    {
+        return mb_convert_case($value, MB_CASE_FOLD, 'UTF-8');
+    }
+
+    /**
+     * Builds a literal case-folded substring LIKE pattern.
+     */
+    public static function foldCaseLikePattern(string $value): string
+    {
+        return '%' . self::escapeLikePattern(self::foldCase($value)) . '%';
+    }
+
+    /**
+     * Wraps an SQL expression with the registered Unicode case-folding function.
+     */
+    public static function foldCaseSql(string $expression): string
+    {
+        return self::SQLITE_CASE_FOLD_FUNCTION . '(' . $expression . ')';
+    }
+
+    /**
+     * Registers connection-local SQLite functions required by queries on $pdo.
+     */
+    public static function registerSqliteFunctions(PDO $pdo): void
+    {
+        if (!$pdo instanceof Sqlite) {
+            return;
+        }
+        $pdo->createFunction(
+            self::SQLITE_CASE_FOLD_FUNCTION,
+            static fn(mixed $value): ?string => $value === null
+                ? null
+                : self::foldCase((string)$value),
+            1,
+            Sqlite::DETERMINISTIC,
+        );
     }
 
     /**

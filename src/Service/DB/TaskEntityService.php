@@ -174,8 +174,10 @@ readonly class TaskEntityService extends EntityService
         }
 
         if ($titleQuery !== null && $titleQuery !== '') {
-            $parameters['search_title'] = '%' . SqlHelper::escapeLikePattern($titleQuery) . '%';
-            $criteria->andWhereRaw("title LIKE :search_title ESCAPE '\\'");
+            $parameters['search_title'] = SqlHelper::foldCaseLikePattern($titleQuery);
+            $criteria->andWhereRaw(
+                SqlHelper::foldCaseSql('title') . " LIKE :search_title ESCAPE '\\'"
+            );
         }
         if ($priorityMin !== null) {
             $parameters['search_priority_min'] = $priorityMin;
@@ -216,8 +218,9 @@ readonly class TaskEntityService extends EntityService
                 . ' WHERE ' . $alias . '.task_id = task.id'
                 . ' AND ' . $alias . '.field_id = :' . $idParameter;
             if ($filter['fieldType'] === 'text') {
-                $parameters[$valueParameter] = '%' . SqlHelper::escapeLikePattern($filter['value']) . '%';
-                $condition .= ' AND ' . $alias . ".value LIKE :$valueParameter ESCAPE '\\'";
+                $parameters[$valueParameter] = SqlHelper::foldCaseLikePattern($filter['value']);
+                $condition .= ' AND ' . SqlHelper::foldCaseSql($alias . '.value')
+                    . " LIKE :$valueParameter ESCAPE '\\'";
             } elseif ($filter['fieldType'] === 'number') {
                 $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
             } else {

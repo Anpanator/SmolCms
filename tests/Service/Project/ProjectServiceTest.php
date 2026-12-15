@@ -1041,6 +1041,95 @@ class ProjectServiceTest extends FunctionalTestCase
         }
     }
 
+    public function testBoardSearchMatchesUnicodeCaseInsensitivelyForTitlesAndTextFields(): void
+    {
+        $ownerId = $this->loginUserWithSuffix('board-unicode-owner');
+        $projectId = self::projectId($this->createProject($ownerId, 'board-unicode-project'));
+        $fields = $this->projectService->createField(
+            $ownerId,
+            $projectId,
+            'Summary',
+            ProjectFieldType::TEXT,
+            null,
+            false,
+        );
+        $summaryFieldId = $fields[0]['id'];
+
+        $umlautTask = $this->taskService->createTask(
+            $ownerId,
+            'Ärger auf dem Board',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summaryFieldId => 'Éclair Überraschung'],
+        );
+        $esszettTask = $this->taskService->createTask(
+            $ownerId,
+            'Straße zum Ziel',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summaryFieldId => 'GROSSE Straße'],
+        );
+        $literalTask = $this->taskService->createTask(
+            $ownerId,
+            '100%_sicher richtig',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summaryFieldId => '100%_notiert'],
+        );
+        $this->taskService->createTask(
+            $ownerId,
+            '1000X sicher falsch',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$summaryFieldId => '100Xnotiert'],
+        );
+
+        $todoTaskIds = function (array $board): array {
+            return array_column($board['columns'][1]['tasks'], 'id');
+        };
+        $todoTotal = function (array $board): int {
+            return $board['columns'][1]['total'];
+        };
+
+        foreach (['ärger', 'ÄRGER', 'auf dem'] as $query) {
+            $board = $this->projectService->getBoard($ownerId, $projectId, 10, 0, $query);
+            self::assertSame([$umlautTask['id']], $todoTaskIds($board), $query);
+            self::assertSame(1, $todoTotal($board), $query);
+        }
+        self::assertSame(
+            [$esszettTask['id']],
+            $todoTaskIds($this->projectService->getBoard($ownerId, $projectId, 10, 0, 'STRASSE')),
+        );
+        self::assertSame(
+            [$literalTask['id']],
+            $todoTaskIds($this->projectService->getBoard($ownerId, $projectId, 10, 0, '100%_')),
+        );
+
+        foreach (['éclair', 'ÉCLAIR', 'überraschung', 'ÜBERRASCHUNG'] as $filter) {
+            $board = $this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $summaryFieldId => $filter,
+            ]);
+            self::assertSame([$umlautTask['id']], $todoTaskIds($board), $filter);
+            self::assertSame(1, $todoTotal($board), $filter);
+        }
+        self::assertSame(
+            [$esszettTask['id']],
+            $todoTaskIds($this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $summaryFieldId => 'grosse strasse',
+            ])),
+        );
+        self::assertSame(
+            [$literalTask['id']],
+            $todoTaskIds($this->projectService->getBoard($ownerId, $projectId, 10, 0, null, [
+                $summaryFieldId => '100%_',
+            ])),
+        );
+    }
+
     /** @return array<int, bool> */
     private function boardDecisionFlags(array $board): array
     {
