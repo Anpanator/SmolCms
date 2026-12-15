@@ -337,6 +337,8 @@ readonly class TaskCommentService extends EntityService
     {
         $authorId = $comment->getAuthorId();
         $isAuthor = $authorId === $actorId;
+        $created = $comment->getCreated()->format(DateTimeFormat::SQL);
+        $updated = $comment->getUpdated()->format(DateTimeFormat::SQL);
 
         return [
             'id' => $comment->getId(),
@@ -344,9 +346,11 @@ readonly class TaskCommentService extends EntityService
             'authorId' => $authorId,
             'authorDisplayName' => $author?->getDisplayName() ?? 'Unknown',
             'body' => $comment->getBody(),
-            'created' => $comment->getCreated()->format(DateTimeFormat::SQL),
-            'updated' => $comment->getUpdated()->format(DateTimeFormat::SQL),
-            'edited' => $comment->getUpdated() > $comment->getCreated(),
+            'created' => $created,
+            'updated' => $updated,
+            // Compare the persisted/API representation so a fresh edit response
+            // matches a reload. In-memory DateTime values keep full precision.
+            'edited' => strcmp($updated, $created) > 0,
             'canEdit' => $isAuthor,
             'canDelete' => $isAuthor,
             'decision' => $decision === null

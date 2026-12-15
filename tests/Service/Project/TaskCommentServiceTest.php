@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\Project;
 
 use DateTime;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
+use SmolCms\Data\Persistence\TaskCommentEntity;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
@@ -85,8 +86,11 @@ class TaskCommentServiceTest extends FunctionalTestCase
         );
         self::assertNotNull($updated);
         self::assertSame('Updated comment', $updated['body']);
-        self::assertTrue($updated['edited']);
         self::assertSame($comment['created'], $updated['created']);
+        $listedAfterUpdate = $this->taskCommentService->listComments($owner->getId(), $taskId);
+        self::assertNotNull($listedAfterUpdate);
+        self::assertCount(1, $listedAfterUpdate);
+        self::assertSame($updated, $listedAfterUpdate[0]);
 
         self::assertTrue($this->taskCommentService->deleteComment(
             $owner->getId(),
@@ -99,6 +103,59 @@ class TaskCommentServiceTest extends FunctionalTestCase
             $taskId,
             $comment['id'],
         ));
+    }
+
+    public function testEditedFlagIsDerivedFromPersistedSecondResolutionTimestamps(): void
+    {
+        $owner = $this->createUserFixture('comment-timestamps-owner', 'Comment Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'EDT');
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Timestamp task',
+            '',
+            5,
+            [$fixture['project']->getId()],
+        );
+        $taskId = $task['id'];
+
+        $this->waitForFreshSecond();
+        $comment = $this->taskCommentService->createComment($owner->getId(), $taskId, 'Original');
+        self::assertNotNull($comment);
+        $updated = $this->taskCommentService->updateComment(
+            $owner->getId(),
+            $taskId,
+            $comment['id'],
+            'Same-second edit',
+        );
+        self::assertNotNull($updated);
+        self::assertSame($comment['created'], $updated['created']);
+        self::assertSame($updated['created'], $updated['updated']);
+        self::assertFalse($updated['edited']);
+        $reloaded = $this->taskCommentService->listComments($owner->getId(), $taskId);
+        self::assertNotNull($reloaded);
+        self::assertSame($updated, $reloaded[0]);
+
+        $past = new DateTime('2000-01-01 12:00:00.900000');
+        $oldComment = new TaskCommentEntity(
+            id: null,
+            taskId: $taskId,
+            authorId: $owner->getId(),
+            body: 'Older body',
+            created: $past,
+            updated: $past,
+        );
+        $this->taskCommentEntityService->saveAsNew($oldComment);
+        $oldUpdated = $this->taskCommentService->updateComment(
+            $owner->getId(),
+            $taskId,
+            (int)$oldComment->getId(),
+            'Later edit',
+        );
+        self::assertNotNull($oldUpdated);
+        self::assertTrue($oldUpdated['edited']);
+        $reloadedWithLaterEdit = $this->taskCommentService->listComments($owner->getId(), $taskId);
+        self::assertNotNull($reloadedWithLaterEdit);
+        self::assertSame($oldUpdated, $reloadedWithLaterEdit[1]);
     }
 
     public function testAuthorOnlyEditAndDeleteWhileMembersCanReadAndAdd(): void
@@ -669,4 +726,11 @@ class TaskCommentServiceTest extends FunctionalTestCase
         self::assertNull($this->taskCommentEntityService->findDecisionForComment($taskDecision['id']));
     }
 
+    private function waitForFreshSecond(): void
+    {
+        $microseconds = (int)(new DateTime())->format('u');
+        if ($microseconds > 100_000) {
+            usleep(1_050_000 - $microseconds);
+        }
+    }
 }

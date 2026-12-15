@@ -91,6 +91,11 @@ the task belongs to. Only the author can edit or delete a comment; deleting the
 task deletes its comments. The API exposes
 `GET`/`POST /api/projects/tasks/{taskId}/comments` and
 `PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`.
+The `edited` flag is derived from the persisted second-resolution `created` and
+`updated` timestamps, so an immediate edit response and a later reload agree.
+An edit within the same second as creation leaves both timestamps equal and
+reports `edited: false`; an edit in a later second reports `edited: true`.
+In-memory write timestamps keep their full precision.
 
 A comment can also be created as a decision; the flag is creation-only and
 cannot be added or removed by editing. Simple decisions offer Approve/Reject.

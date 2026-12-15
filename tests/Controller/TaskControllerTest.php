@@ -919,7 +919,8 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::OK, $updated->getStatus());
         $updatedComment = $this->decode($updated);
         self::assertSame('Updated comment', $updatedComment['body']);
-        self::assertTrue($updatedComment['edited']);
+        $reloadedComments = $this->decode($this->simulateApiRequest(HttpMethod::GET, $commentsPath));
+        self::assertSame($updatedComment, $reloadedComments['comments'][0]);
 
         $deleted = $this->simulateApiRequest(
             HttpMethod::DELETE,
