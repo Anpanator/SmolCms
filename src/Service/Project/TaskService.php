@@ -659,8 +659,14 @@ readonly class TaskService extends EntityService
             $existingValues[$value->getFieldId()] = $value;
         }
 
+        // Raw keys such as 5 and "05" normalize to the same field ID. Apply
+        // last-wins semantics so each field is written or deleted once.
+        $normalizedFieldValues = [];
         foreach ($fieldValues as $rawFieldId => $rawValue) {
-            $fieldId = $this->normalizeFieldId($rawFieldId);
+            $normalizedFieldValues[$this->normalizeFieldId($rawFieldId)] = $rawValue;
+        }
+
+        foreach ($normalizedFieldValues as $fieldId => $rawValue) {
             $field = $fields[$fieldId] ?? null;
             if ($field === null) {
                 throw new ProjectTaskValidationException(

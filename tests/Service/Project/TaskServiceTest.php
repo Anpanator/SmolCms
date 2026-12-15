@@ -789,6 +789,98 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertArrayNotHasKey($text->getId(), $updated['fieldValues']);
     }
 
+    public function testDuplicateNormalizedFieldKeysUseLastValueOnCreateAndUpdate(): void
+    {
+        $owner = $this->createUserFixture('task-field-keys-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'FKY');
+        $projectId = $fixture['project']->getId();
+        $text = $this->createTaskFieldFixture($projectId, 'Summary', ProjectFieldType::TEXT);
+        $fieldId = IdTestUtils::requireId($text->getId());
+        $leadingZeroKey = '0' . $fieldId;
+
+        $perturbedKeyTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Perturbed key task',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [$leadingZeroKey => 'perturbed'],
+        );
+        self::assertSame([$fieldId => 'perturbed'], $perturbedKeyTask['fieldValues']);
+
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Duplicate key task',
+            '',
+            5,
+            [$projectId],
+            fieldValues: [
+                $fieldId => 'first',
+                $leadingZeroKey => 'last',
+            ],
+        );
+        self::assertSame([$fieldId => 'last'], $task['fieldValues']);
+        $taskId = $task['id'];
+
+        $restored = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            1,
+            null,
+            null,
+            null,
+            [
+                $fieldId => null,
+                $leadingZeroKey => 'restored',
+            ],
+        );
+        self::assertSame('restored', $restored['fieldValues'][$fieldId]);
+
+        $cleared = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            2,
+            null,
+            null,
+            null,
+            [
+                $leadingZeroKey => 'ignored',
+                $fieldId => null,
+            ],
+        );
+        self::assertArrayNotHasKey($fieldId, $cleared['fieldValues']);
+
+        $updated = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            3,
+            null,
+            null,
+            null,
+            [$leadingZeroKey => 'again'],
+        );
+        self::assertSame('again', $updated['fieldValues'][$fieldId]);
+
+        $this->assertThrowsValidation(
+            fn() => $this->taskService->updateTask(
+                $owner->getId(),
+                $taskId,
+                4,
+                null,
+                null,
+                null,
+                [
+                    $leadingZeroKey => 'kept',
+                    'not-a-field' => 'invalid',
+                ],
+            ),
+        );
+        self::assertSame(
+            'again',
+            $this->taskService->getTask($owner->getId(), $taskId)['fieldValues'][$fieldId],
+        );
+    }
+
     public function testSearchFiltersAndPagination(): void
     {
         $owner = $this->createUserFixture('task-search-owner', 'Task Test User');

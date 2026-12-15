@@ -42,7 +42,9 @@ dependencies the viewer cannot see. Only a viewer of both projects can resolve
 it by removing the dependency or adding the blocker to the visible project.
 
 Dynamic project fields support text, number, date, select, and checkbox values.
-A task inherits the fields of all projects it belongs to. Field values and
+A task inherits the fields of all projects it belongs to. Field value keys are
+normalized to positive integer field IDs before writing; if raw keys normalize
+to the same ID (for example `5` and `"05"`), the last value wins. Field values and
 related tasks are filtered to the viewer's visible projects; stored field values
 survive removing the task from a project and return if the project is added
 again. Deleting a field deletes its values. Changing a field's type or select

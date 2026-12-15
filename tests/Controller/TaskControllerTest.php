@@ -21,6 +21,7 @@ use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 
 class TaskControllerTest extends FunctionalTestCase
@@ -567,6 +568,66 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertCount(1, $remaining['availableFields']);
         self::assertSame($secondText->getId(), $remaining['availableFields'][0]['id']);
         self::assertArrayNotHasKey($checkbox->getId(), array_column($remaining['availableFields'], 'id', 'id'));
+    }
+
+    public function testDuplicateNormalizedFieldKeysUseLastValueOverApi(): void
+    {
+        $ownerId = $this->loginTaskUser('field-keys');
+        $fixture = $this->createProjectFixture($ownerId, 'FKY');
+        $projectId = $fixture['project']->getId();
+        $text = $this->createTaskFieldFixture($projectId, 'Summary', ProjectFieldType::TEXT);
+        $fieldId = IdTestUtils::requireId($text->getId());
+        $leadingZeroKey = '0' . $fieldId;
+
+        $task = $this->createTaskViaApi('Duplicate key task', [$projectId], [
+            'fieldValues' => [
+                $fieldId => 'first',
+                $leadingZeroKey => 'last',
+            ],
+        ]);
+        self::assertSame([$fieldId => 'last'], $task['fieldValues']);
+
+        $invalid = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $task['id'],
+            [
+                'revision' => 1,
+                'fieldValues' => [
+                    $leadingZeroKey => 'kept',
+                    'not-a-field' => 'invalid',
+                ],
+            ],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $invalid->getStatus());
+        self::assertNull($invalid->getContent());
+
+        $updated = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $task['id'],
+            [
+                'revision' => 1,
+                'fieldValues' => [
+                    $fieldId => null,
+                    $leadingZeroKey => 'restored',
+                ],
+            ],
+        );
+        self::assertSame(HttpStatus::OK, $updated->getStatus());
+        self::assertSame([$fieldId => 'restored'], $this->decode($updated)['fieldValues']);
+
+        $cleared = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $task['id'],
+            [
+                'revision' => 2,
+                'fieldValues' => [
+                    $leadingZeroKey => 'ignored',
+                    $fieldId => null,
+                ],
+            ],
+        );
+        self::assertSame(HttpStatus::OK, $cleared->getStatus());
+        self::assertSame([], $this->decode($cleared)['fieldValues']);
     }
 
     public function testSearchFiltersPaginationAndShape(): void
