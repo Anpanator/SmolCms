@@ -85,6 +85,34 @@ class ImagePathLayoutTest extends SimpleTestCase
         );
     }
 
+    public function testIsTemporaryFileName_acceptsTemporaryVariantNames(): void
+    {
+        self::assertTrue(ImagePathLayout::isTemporaryFileName(self::CHECKSUM . '.avif.tmp-0123456789abcdef'));
+        self::assertTrue(ImagePathLayout::isTemporaryFileName(self::CHECKSUM . '.webp.tmp-AbC123'));
+        self::assertTrue(ImagePathLayout::isTemporaryFileName(self::CHECKSUM . '.jpeg.tmp-' . str_repeat('a', 32)));
+    }
+
+    public static function nonTemporaryFileNameProvider(): array
+    {
+        return [
+            'final variant' => [self::CHECKSUM . '.avif'],
+            'empty' => [''],
+            'uppercase checksum' => [strtoupper(self::CHECKSUM) . '.avif.tmp-token'],
+            'unsupported extension' => [self::CHECKSUM . '.gif.tmp-token'],
+            'missing token' => [self::CHECKSUM . '.avif.tmp-'],
+            'invalid token character' => [self::CHECKSUM . '.avif.tmp-token_1'],
+            'token too long' => [self::CHECKSUM . '.avif.tmp-' . str_repeat('a', 33)],
+            'extra suffix' => [self::CHECKSUM . '.avif.tmp-token.extra'],
+            'path separator' => ['aa/' . self::CHECKSUM . '.avif.tmp-token'],
+        ];
+    }
+
+    #[DataProvider('nonTemporaryFileNameProvider')]
+    public function testIsTemporaryFileName_rejectsOtherNames(string $fileName): void
+    {
+        self::assertFalse(ImagePathLayout::isTemporaryFileName($fileName));
+    }
+
     public static function malformedStoredFileNameProvider(): array
     {
         return [

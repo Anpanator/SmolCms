@@ -416,6 +416,45 @@ readonly class FileSystemAccessService
         return $resultFiles;
     }
 
+    /**
+     * @param string $path
+     * @return array The immediate subdirectories in the directory; symbolic links are excluded.
+     */
+    public function listDirectories(string $path): array
+    {
+        $resolvedPath = realpath($path);
+        if ($resolvedPath === false) {
+            throw new FileAccessException("Could not list directories at path '$path'.");
+        }
+        $this->isPathAllowed($resolvedPath) ?: $this->throwNotAllowed($path);
+        if (!is_dir($resolvedPath)) {
+            throw new FileAccessException("'$path' is not a directory.");
+        }
+        $directories = scandir($resolvedPath, SCANDIR_SORT_ASCENDING);
+        if ($directories === false) {
+            throw new FileAccessException("Could not list directories at path '$path'.");
+        }
+        $resultDirectories = [];
+        foreach ($directories as $directory) {
+            if ($directory === '.' || $directory === '..') {
+                continue;
+            }
+            $directoryPath = "$resolvedPath/$directory";
+            if (is_link($directoryPath)) {
+                continue;
+            }
+            $normalizedDirectory = realpath($directoryPath);
+            if ($normalizedDirectory === false) {
+                continue;
+            }
+            if (!$this->isPathAllowed($normalizedDirectory) || !is_dir($normalizedDirectory)) {
+                continue;
+            }
+            $resultDirectories[] = $directory;
+        }
+        return $resultDirectories;
+    }
+
     public function isPathAllowed(string $path): bool
     {
         $normalizedPath = realpath($path);

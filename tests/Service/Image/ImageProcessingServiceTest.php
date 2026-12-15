@@ -74,6 +74,16 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         parent::setUp();
         FileSystemTestUtils::removeDirectoryContents(IMAGE_STORAGE_DIR, preserveHidden: true);
         FileSystemTestUtils::removeDirectoryRecursive(ROOT_DIR . self::TEST_BASE_DIR);
+        foreach (['thumb', 'sample', 'download'] as $variantDirectory) {
+            self::createDirectory(ROOT_DIR . self::TEST_BASE_DIR . '/' . $variantDirectory);
+        }
+    }
+
+    private static function createDirectory(string $path): void
+    {
+        if (!is_dir($path) && !mkdir($path, 0777, true) && !is_dir($path)) {
+            self::fail("Could not create test directory $path.");
+        }
     }
 
     protected function tearDown(): void
@@ -381,6 +391,59 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertFileDoesNotExist($this->originalPath($second));
         self::assertSame(ImageStatus::ACCEPTED, $this->imageEntityService->findOneById($first->getId())->getStatus());
         self::assertNull($this->imageEntityService->findOneById($second->getId()));
+    }
+
+    public function testProcessBatch_deletesStaleTemporaryVariantsAndKeepsFinalVariants(): void
+    {
+        $thumbChecksum = hash('sha256', 'stale-thumb');
+        $sampleChecksum = hash('sha256', 'stale-sample');
+        $downloadChecksum = hash('sha256', 'stale-download');
+        $finalChecksum = hash('sha256', 'final-thumb');
+        $staleTempPaths = [
+            self::createVariantFile(
+                'thumb',
+                ImagePathLayout::relativePath($thumbChecksum, 'avif') . '.tmp-0123456789abcdef',
+            ),
+            self::createVariantFile(
+                'sample',
+                ImagePathLayout::relativePath($sampleChecksum, 'webp') . '.tmp-AbC123',
+            ),
+            self::createVariantFile(
+                'download',
+                ImagePathLayout::relativePath($downloadChecksum, 'webp') . '.tmp-0000',
+            ),
+        ];
+        $finalThumbPath = self::createVariantFile(
+            'thumb',
+            ImagePathLayout::relativePath($finalChecksum, 'avif'),
+        );
+        $unrelatedPath = self::createVariantFile('thumb', 'aa/unrelated.txt');
+        $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($logBefore);
+
+        self::assertSame(0, $this->testee->processBatch(10));
+
+        foreach ($staleTempPaths as $staleTempPath) {
+            self::assertFileDoesNotExist($staleTempPath);
+        }
+        self::assertFileExists($finalThumbPath);
+        self::assertFileExists($unrelatedPath);
+        $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($logAfter);
+        $newLogEntries = substr($logAfter, strlen($logBefore));
+        self::assertStringContainsString('[WARNING]', $newLogEntries);
+        self::assertStringContainsString('Stale temporary image variant', $newLogEntries);
+        foreach ($staleTempPaths as $staleTempPath) {
+            self::assertStringContainsString($staleTempPath, $newLogEntries);
+        }
+    }
+
+    private static function createVariantFile(string $store, string $relativePath): string
+    {
+        $path = ROOT_DIR . self::TEST_BASE_DIR . '/' . $store . '/' . $relativePath;
+        self::createDirectory(dirname($path));
+        file_put_contents($path, 'variant bytes');
+        return $path;
     }
 
     public function testProcessBatch_orphanedOriginalLogsWarningAndDeletesIt(): void

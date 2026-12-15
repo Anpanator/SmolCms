@@ -676,6 +676,45 @@ class FileSystemAccessServiceTest extends SimpleTestCase
         self::assertSame(['target.txt', 'test.txt'], $this->testee->listFiles(ROOT_DIR . self::TEST_DIR));
     }
 
+    public function testListDirectories_returnsSubdirectoriesOnlyInSortedOrder(): void
+    {
+        self::ensureDirectory(ROOT_DIR . self::TEST_DIR . '/sub-b');
+        self::ensureDirectory(ROOT_DIR . self::TEST_DIR . '/sub-a');
+
+        $result = $this->testee->listDirectories(ROOT_DIR . self::TEST_DIR);
+
+        self::assertSame(['empty', 'sub-a', 'sub-b'], $result);
+    }
+
+    public function testListDirectories_skipsSymlinks(): void
+    {
+        self::ensureDirectory(ROOT_DIR . self::TEST_DIR . '/real');
+        symlink(ROOT_DIR . self::EMPTY_DIR, ROOT_DIR . self::TEST_DIR . '/allowed-link');
+        symlink(self::FORBIDDEN_FILE_THAT_EXISTS, ROOT_DIR . self::TEST_DIR . '/outside-link');
+
+        $result = $this->testee->listDirectories(ROOT_DIR . self::TEST_DIR);
+
+        self::assertSame(['empty', 'real'], $result);
+    }
+
+    public function testListDirectories_throwsWhenNotADirectory(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->listDirectories(ROOT_DIR . self::TEST_FILE);
+    }
+
+    public function testListDirectories_throwsWhenPathNotAllowed(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->listDirectories(self::FORBIDDEN_PATH);
+    }
+
+    public function testListDirectories_throwsWhenPathDoesNotExist(): void
+    {
+        $this->expectException(FileAccessException::class);
+        $this->testee->listDirectories(ROOT_DIR . '/nonexistent-dir-12345');
+    }
+
     public function testFileExists_throwsWhenResolvedPathNotAllowed(): void
     {
         $symlinkPath = ROOT_DIR . self::TEST_DIR . '/escape.link';

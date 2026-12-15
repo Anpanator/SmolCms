@@ -74,6 +74,18 @@ final class ImagePathLayout
         return $subdir . '/' . $fileName;
     }
 
+    /**
+     * Whether the basename is a temporary variant file written by
+     * ImageStorageService::storeTemporaryBytes(): `<stored file name>.tmp-<token>`.
+     */
+    public static function isTemporaryFileName(string $fileName): bool
+    {
+        if (preg_match('/\A[0-9a-f]{64}\.([a-z]+)\.tmp-[a-zA-Z0-9]{1,32}\z/', $fileName, $matches) !== 1) {
+            return false;
+        }
+        return ImageType::tryFrom($matches[1]) !== null;
+    }
+
     private static function assertChecksum(string $checksum): void
     {
         if (strlen($checksum) < self::SUBDIR_PREFIX_LENGTH) {
