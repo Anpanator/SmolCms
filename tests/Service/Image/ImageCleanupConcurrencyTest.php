@@ -555,6 +555,87 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
         self::assertFileExists($originalPath, 'A row committed after cleanup writes the original again.');
     }
 
+    public function testWorkerOrphanVariantCleanupReferenceCheckAndUnlinkHoldWriteLock(): void
+    {
+        $thumbFilename = ImageTestUtils::storedFileName('orphan-variant');
+        $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
+        ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
+        $checksum = hash('sha256', 'concurrent-variant-row');
+
+        $checked = false;
+        $checkBlocked = false;
+        self::$hook->setAfterVariantReferenceCheck(function () use (
+            $checksum,
+            $thumbFilename,
+            &$checked,
+            &$checkBlocked,
+        ): void {
+            $checked = true;
+            try {
+                $this->insertConcurrentImageByChecksum($checksum, 'png', $thumbFilename);
+            } catch (PDOException $exception) {
+                if (!str_contains($exception->getMessage(), 'database is locked')) {
+                    throw $exception;
+                }
+                $checkBlocked = true;
+            }
+        });
+
+        $unlinkStarted = false;
+        $unlinkBlocked = false;
+        self::$hook->setBeforeDeleteFile(function (string $path) use (
+            $thumbPath,
+            $checksum,
+            $thumbFilename,
+            &$unlinkStarted,
+            &$unlinkBlocked,
+        ): void {
+            if ($path !== $thumbPath) {
+                return;
+            }
+            $unlinkStarted = true;
+            try {
+                $this->insertConcurrentImageByChecksum($checksum, 'png', $thumbFilename);
+            } catch (PDOException $exception) {
+                if (!str_contains($exception->getMessage(), 'database is locked')) {
+                    throw $exception;
+                }
+                $unlinkBlocked = true;
+            }
+        });
+
+        self::assertSame(0, $this->imageProcessingService->processBatch(1));
+        self::assertTrue($checked, 'The variant reference check must run inside a transaction.');
+        self::assertTrue($checkBlocked, 'The variant reference check must hold the write lock.');
+        self::assertTrue($unlinkStarted, 'The orphaned variant must be unlinked.');
+        self::assertTrue($unlinkBlocked, 'The variant unlink must hold the write lock.');
+        self::assertFileDoesNotExist($thumbPath);
+    }
+
+    public function testWorkerOrphanVariantCleanupSkipsWhileOuterTransactionOpen(): void
+    {
+        $thumbFilename = ImageTestUtils::storedFileName('outer-transaction-variant');
+        $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
+        ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
+
+        $this->pdo->beginTransaction();
+        try {
+            self::assertSame(0, $this->imageProcessingService->processBatch(1));
+            self::assertFileExists(
+                $thumbPath,
+                'Variant cleanup must not unlink before the outer transaction commits.',
+            );
+        } finally {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+        }
+
+        self::assertFileExists($thumbPath);
+        self::assertSame(0, $this->imageProcessingService->processBatch(1));
+        self::assertFileDoesNotExist($thumbPath, 'A later non-nested pass cleans the orphaned variant.');
+    }
+
     public function testWorkerProcessedCleanupUnlinkHoldsWriteLockAgainstSameChecksumRow(): void
     {
         $content = file_get_contents(ROOT_DIR . '/tests/TestUtils/TestFiles/image.png');

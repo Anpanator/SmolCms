@@ -47,6 +47,27 @@ readonly class CleanupRaceImageEntityService extends ImageEntityService
         return $result;
     }
 
+    public function hasThumbFilenameReference(string $thumbFilename): bool
+    {
+        $result = parent::hasThumbFilenameReference($thumbFilename);
+        $this->hook->afterVariantReferenceCheck();
+        return $result;
+    }
+
+    public function hasSampleFilenameReference(string $sampleFilename): bool
+    {
+        $result = parent::hasSampleFilenameReference($sampleFilename);
+        $this->hook->afterVariantReferenceCheck();
+        return $result;
+    }
+
+    public function hasDownloadFilenameReference(string $downloadFilename): bool
+    {
+        $result = parent::hasDownloadFilenameReference($downloadFilename);
+        $this->hook->afterVariantReferenceCheck();
+        return $result;
+    }
+
     public function saveOrUpdate(object $entity): void
     {
         parent::saveOrUpdate($entity);

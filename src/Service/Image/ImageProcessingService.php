@@ -23,9 +23,9 @@ use Throwable;
  * The executor's process lock is always taken before this service runs, so the
  * lock order is process lock -> DB write lock. A failure on one original is logged
  * and the rest of the batch is still processed. Every pass first runs bounded
- * cleanup batches for completed and orphaned originals and for stale temporary
- * variant files, even while candidates are pending or fail, so cleanup never
- * starves behind a busy or broken queue.
+ * cleanup batches for completed and orphaned originals and for orphaned variant
+ * files, even while candidates are pending or fail, so cleanup never starves
+ * behind a busy or broken queue.
  */
 class ImageProcessingService
 {
@@ -35,7 +35,7 @@ class ImageProcessingService
         private ImageVariantGenerator $variantGenerator,
         private ImageVariantCommitter $variantCommitter,
         private ImageOriginalCleanupService $originalCleanupService,
-        private ImageTemporaryVariantCleanupService $temporaryVariantCleanupService,
+        private ImageVariantCleanupService $variantCleanupService,
         private ImageProcessingPolicy $processingPolicy,
         private LoggingService $loggingService,
     ) {
@@ -53,7 +53,7 @@ class ImageProcessingService
         }
 
         $this->originalCleanupService->cleanupOriginals($batchSize);
-        $this->temporaryVariantCleanupService->cleanupTemporaryFiles($batchSize);
+        $this->variantCleanupService->cleanupVariants($batchSize);
 
         $candidates = $this->candidateFinder->findOriginalCandidates($batchSize);
         $processed = 0;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
+use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
@@ -224,6 +225,32 @@ class ImageEntityServiceTest extends FunctionalTestCase
         );
         self::assertSame([], $this->imageEntityService->findAllBySampleFilename('unknown.webp'));
         self::assertSame([], $this->imageEntityService->findAllByDownloadFilename('unknown.jpeg'));
+    }
+
+    public function testFindReferencedVariantFileNamesReturnsReferencedNamesPerVariantIncludingQueuedRows(): void
+    {
+        $sharedThumb = hash('sha256', 'referenced-thumb') . '.avif';
+        $sample = hash('sha256', 'referenced-sample') . '.webp';
+        $queuedDownload = hash('sha256', 'queued-download') . '.webp';
+        $first = $this->makeEntity(status: ImageStatus::ACCEPTED, thumbFilename: $sharedThumb);
+        $second = $this->makeEntity(
+            status: ImageStatus::PENDING_REVIEW,
+            thumbFilename: $sharedThumb,
+            deletedAt: new DateTime('2026-01-02 00:00:00'),
+        );
+        $second->setSampleFilename($sample);
+        $second->setDownloadFilename($queuedDownload);
+        $noVariants = $this->makeEntity(status: ImageStatus::PENDING);
+        foreach ([$first, $second, $noVariants] as $entity) {
+            $this->imageEntityService->saveAsNew($entity);
+        }
+
+        self::assertSame([$sharedThumb], $this->imageEntityService->findReferencedVariantFileNames(ImageFileVariant::THUMB));
+        self::assertSame([$sample], $this->imageEntityService->findReferencedVariantFileNames(ImageFileVariant::SAMPLE));
+        self::assertSame(
+            [$queuedDownload],
+            $this->imageEntityService->findReferencedVariantFileNames(ImageFileVariant::DOWNLOAD),
+        );
     }
 
     public function testFindByOriginalChecksumReturnsAllRowsForChecksumAndExtension(): void

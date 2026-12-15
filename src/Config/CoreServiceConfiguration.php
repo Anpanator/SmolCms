@@ -61,8 +61,8 @@ use SmolCms\Service\Image\ImageProcessorFacade;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\Service\Image\ImageStorageService;
-use SmolCms\Service\Image\ImageTemporaryVariantCleanupService;
 use SmolCms\Service\Image\ImageTypeDetectionFacade;
+use SmolCms\Service\Image\ImageVariantCleanupService;
 use SmolCms\Service\Image\ImageVariantCommitter;
 use SmolCms\Service\Image\ImageVariantGenerator;
 use SmolCms\Service\Image\JpegImageTypeDetector;
@@ -372,7 +372,7 @@ class CoreServiceConfiguration
                 ]
             ),
             new Service(
-                identifier: ImageTemporaryVariantCleanupService::class,
+                identifier: ImageVariantCleanupService::class,
                 parameters: [
                     'thumbStorage' => Service::identifierFor(ImageStorageService::class, 'thumb'),
                     'sampleStorage' => Service::identifierFor(ImageStorageService::class, 'sample'),

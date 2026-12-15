@@ -29,6 +29,11 @@ class CleanupRaceHookTest extends SimpleTestCase
             'afterReferenceCheck',
         );
         $this->assertOneShot(
+            $hook->setAfterVariantReferenceCheck(...),
+            $hook->afterVariantReferenceCheck(...),
+            'afterVariantReferenceCheck',
+        );
+        $this->assertOneShot(
             $hook->setAfterOriginalReferenceCheck(...),
             $hook->afterOriginalReferenceCheck(...),
             'afterOriginalReferenceCheck',

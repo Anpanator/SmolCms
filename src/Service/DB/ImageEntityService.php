@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\DB;
 
+use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
@@ -69,6 +70,42 @@ readonly class ImageEntityService extends EntityService
     public function hasDownloadFilenameReference(string $downloadFilename): bool
     {
         return $this->hasFilenameReference('download_filename', $downloadFilename);
+    }
+
+    /**
+     * File names of every variant still referenced by an image record, including
+     * rows queued for deletion so their files can be restored.
+     *
+     * @return list<string>
+     */
+    public function findReferencedVariantFileNames(ImageFileVariant $variant): array
+    {
+        $column = match ($variant) {
+            ImageFileVariant::THUMB => 'thumb_filename',
+            ImageFileVariant::SAMPLE => 'sample_filename',
+            ImageFileVariant::DOWNLOAD => 'download_filename',
+            ImageFileVariant::ORIGINAL => throw new InvalidArgumentException(
+                'Original files are referenced by checksum, not by variant filename.'
+            ),
+        };
+
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class)
+            ->andWhereColumn($column, QueryCriteria::OPERATOR_IS_NOT_NULL);
+        $entities = $this->execute($qc) ?? [];
+        $fileNames = [];
+        foreach ($entities as $entity) {
+            $fileName = match ($variant) {
+                ImageFileVariant::THUMB => $entity->getThumbFilename(),
+                ImageFileVariant::SAMPLE => $entity->getSampleFilename(),
+                ImageFileVariant::DOWNLOAD => $entity->getDownloadFilename(),
+                ImageFileVariant::ORIGINAL => null,
+            };
+            if ($fileName !== null) {
+                $fileNames[$fileName] = true;
+            }
+        }
+        return array_keys($fileNames);
     }
 
     /**

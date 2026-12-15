@@ -69,16 +69,19 @@ inside that transaction, so an image deleted or queued during encoding stays
 deleted or queued. After that commit, a separate immediate transaction rechecks
 references and removes the original; cleanup failures leave it for a later pass.
 Temporary variants use random tokens, so an abrupt termination can leave
-`.tmp-*` files that a retry does not overwrite. If every matching record is
-already complete, the worker warns and deletes the redundant original without
-reprocessing it. Every worker pass also runs bounded cleanup batches that warn
-about and delete stale temporary variants from the variant directories, plus
-completed leftovers and originals with no matching database record, even while
-pending rows remain or fail. Originals retained for queued or unprocessed rows
-are skipped without consuming their cleanup batch, so later orphans are still
-reached. Already-moved content-addressed variants are overwritten when a retry
-generates the same output; a moved variant for a row deleted or queued before a
-retry can remain unreferenced.
+`.tmp-*` files that a retry does not overwrite. Already-moved content-addressed
+variants are overwritten when a retry generates the same output; files moved
+before an interrupted commit that no row references are removed by the cleanup
+below. If every matching record is already complete, the worker warns and
+deletes the redundant original without reprocessing it. Every worker pass also
+runs bounded cleanup batches that warn about and delete stale temporary variants
+and unreferenced final variants from the variant directories, plus completed
+leftovers and originals with no matching database record, even while pending
+rows remain or fail. Final-variant references are rechecked inside the write-lock
+transaction before unlinking. Variant files still referenced by any image row,
+including queued rows, and originals retained for queued or unprocessed rows are
+skipped without consuming their cleanup batch, so later orphans are still
+reached.
 Processing creates a public AVIF thumbnail, a private WebP viewing sample, and
 a private download. Downloads remain in the source format except PNG, which becomes
 pixel-lossless WebP; JPEG downloads are re-encoded at quality 90 rather than 100

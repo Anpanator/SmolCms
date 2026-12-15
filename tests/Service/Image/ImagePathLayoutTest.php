@@ -85,6 +85,22 @@ class ImagePathLayoutTest extends SimpleTestCase
         );
     }
 
+    public function testIsStoredFileName_acceptsValidStoredImageNames(): void
+    {
+        self::assertTrue(ImagePathLayout::isStoredFileName(self::CHECKSUM . '.png'));
+        self::assertTrue(ImagePathLayout::isStoredFileName(self::CHECKSUM . '.jpeg'));
+        self::assertTrue(ImagePathLayout::isStoredFileName(self::CHECKSUM . '.avif'));
+        self::assertTrue(ImagePathLayout::isStoredFileName(self::CHECKSUM . '.webp'));
+    }
+
+    public function testIsStoredFileName_rejectsNonStoredNames(): void
+    {
+        self::assertFalse(ImagePathLayout::isStoredFileName(self::CHECKSUM . '.avif.tmp-token'));
+        self::assertFalse(ImagePathLayout::isStoredFileName(strtoupper(self::CHECKSUM) . '.png'));
+        self::assertFalse(ImagePathLayout::isStoredFileName(self::CHECKSUM . '.gif'));
+        self::assertFalse(ImagePathLayout::isStoredFileName('aa/' . self::CHECKSUM . '.png'));
+    }
+
     public function testIsTemporaryFileName_acceptsTemporaryVariantNames(): void
     {
         self::assertTrue(ImagePathLayout::isTemporaryFileName(self::CHECKSUM . '.avif.tmp-0123456789abcdef'));

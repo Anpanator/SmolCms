@@ -393,12 +393,61 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertNull($this->imageEntityService->findOneById($second->getId()));
     }
 
-    public function testProcessBatch_deletesStaleTemporaryVariantsAndKeepsFinalVariants(): void
+    public function testProcessBatch_deletesOrphanedVariantsAndKeepsReferencedOnes(): void
     {
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
+        $referencedThumbFilename = ImagePathLayout::fileName(hash('sha256', 'referenced-thumb'), 'avif');
+        $referencedSampleFilename = ImagePathLayout::fileName(hash('sha256', 'referenced-sample'), 'webp');
+        $referencedDownloadFilename = ImagePathLayout::fileName(hash('sha256', 'referenced-download'), 'webp');
+        $referencedThumbPath = self::createVariantFile(
+            'thumb',
+            ImagePathLayout::relativePathForFileName($referencedThumbFilename),
+        );
+        $referencedSamplePath = self::createVariantFile(
+            'sample',
+            ImagePathLayout::relativePathForFileName($referencedSampleFilename),
+        );
+        self::createVariantFile(
+            'download',
+            ImagePathLayout::relativePathForFileName($referencedDownloadFilename),
+        );
+        $accepted = new ImageEntity(
+            id: null,
+            userId: $wizard->getId(),
+            uploadDate: new DateTime(),
+            status: ImageStatus::ACCEPTED,
+            checksum: hash('sha256', 'accepted-original'),
+            originalExtension: 'png',
+            thumbFilename: $referencedThumbFilename,
+            sampleFilename: $referencedSampleFilename,
+            downloadFilename: $referencedDownloadFilename,
+            width: 100,
+            height: 50,
+            format: 'webp',
+            fileSize: 1234,
+        );
+        $this->imageEntityService->saveAsNew($accepted);
+
+        $queuedSampleFilename = ImagePathLayout::fileName(hash('sha256', 'queued-sample'), 'webp');
+        $queuedSamplePath = self::createVariantFile(
+            'sample',
+            ImagePathLayout::relativePathForFileName($queuedSampleFilename),
+        );
+        $queued = new ImageEntity(
+            id: null,
+            userId: $wizard->getId(),
+            uploadDate: new DateTime(),
+            status: ImageStatus::ACCEPTED,
+            checksum: hash('sha256', 'queued-original'),
+            originalExtension: 'png',
+            sampleFilename: $queuedSampleFilename,
+            deletedAt: new DateTime(),
+        );
+        $this->imageEntityService->saveAsNew($queued);
+
         $thumbChecksum = hash('sha256', 'stale-thumb');
         $sampleChecksum = hash('sha256', 'stale-sample');
         $downloadChecksum = hash('sha256', 'stale-download');
-        $finalChecksum = hash('sha256', 'final-thumb');
         $staleTempPaths = [
             self::createVariantFile(
                 'thumb',
@@ -413,28 +462,41 @@ class ImageProcessingServiceTest extends FunctionalTestCase
                 ImagePathLayout::relativePath($downloadChecksum, 'webp') . '.tmp-0000',
             ),
         ];
-        $finalThumbPath = self::createVariantFile(
-            'thumb',
-            ImagePathLayout::relativePath($finalChecksum, 'avif'),
-        );
+        $orphanFinalPaths = [
+            self::createVariantFile(
+                'thumb',
+                ImagePathLayout::relativePath(hash('sha256', 'orphan-thumb'), 'avif'),
+            ),
+            self::createVariantFile(
+                'sample',
+                ImagePathLayout::relativePath(hash('sha256', 'orphan-sample'), 'webp'),
+            ),
+            self::createVariantFile(
+                'download',
+                ImagePathLayout::relativePath(hash('sha256', 'orphan-download'), 'webp'),
+            ),
+        ];
         $unrelatedPath = self::createVariantFile('thumb', 'aa/unrelated.txt');
         $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logBefore);
 
-        self::assertSame(0, $this->testee->processBatch(10));
+        self::assertSame(0, $this->testee->processBatch(20));
 
-        foreach ($staleTempPaths as $staleTempPath) {
-            self::assertFileDoesNotExist($staleTempPath);
+        foreach ([...$staleTempPaths, ...$orphanFinalPaths] as $orphanedPath) {
+            self::assertFileDoesNotExist($orphanedPath);
         }
-        self::assertFileExists($finalThumbPath);
+        self::assertFileExists($referencedThumbPath);
+        self::assertFileExists($referencedSamplePath);
+        self::assertFileExists($queuedSamplePath, 'Queued images keep their variant files for restore.');
         self::assertFileExists($unrelatedPath);
         $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
         $newLogEntries = substr($logAfter, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
         self::assertStringContainsString('Stale temporary image variant', $newLogEntries);
-        foreach ($staleTempPaths as $staleTempPath) {
-            self::assertStringContainsString($staleTempPath, $newLogEntries);
+        self::assertStringContainsString('has no matching database image', $newLogEntries);
+        foreach ([...$staleTempPaths, ...$orphanFinalPaths] as $orphanedPath) {
+            self::assertStringContainsString($orphanedPath, $newLogEntries);
         }
     }
 

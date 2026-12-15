@@ -75,6 +75,18 @@ final class ImagePathLayout
     }
 
     /**
+     * Whether the basename follows the stored image naming contract:
+     * `<sha-256 hex checksum>.<supported extension>`.
+     */
+    public static function isStoredFileName(string $fileName): bool
+    {
+        if (preg_match('/\A[0-9a-f]{64}\.([a-z]+)\z/', $fileName, $matches) !== 1) {
+            return false;
+        }
+        return ImageType::tryFrom($matches[1]) !== null;
+    }
+
+    /**
      * Whether the basename is a temporary variant file written by
      * ImageStorageService::storeTemporaryBytes(): `<stored file name>.tmp-<token>`.
      */
