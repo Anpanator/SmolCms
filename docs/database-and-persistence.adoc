@@ -65,9 +65,11 @@ are handled by the tag-suggestion services. Duplicate races are detected by
 constraint as SQLSTATE 23000/driver code 19, so uniqueness there additionally
 requires SQLite's stable `UNIQUE constraint failed` /
 `PRIMARY KEY constraint failed` message; other integrity failures return
-false. Services that insert dependent rows still verify their parents inside
-the write transaction; the tag-suggestion service checks the image and user
-before inserting.
+false. Project member, state, and field creation, task-project membership
+insertion, and tag writes translate these unique-constraint races into their
+existing conflict results inside the write transaction. Services that insert
+dependent rows still verify their parents inside the write transaction; the
+tag-suggestion service checks the image and user before inserting.
 
 SQLite is the only supported runtime database. The checked-in migrations use
 SQLite-specific SQL, and `private/init/init_sqlite.sql` is the authoritative

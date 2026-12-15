@@ -17,6 +17,7 @@ use SmolCms\Data\Persistence\TaskDependencyEntity;
 use SmolCms\Data\Persistence\TaskEntity;
 use SmolCms\Data\Persistence\TaskFieldValueEntity;
 use SmolCms\Exception\InvalidStateException;
+use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
@@ -28,6 +29,7 @@ use SmolCms\Service\DB\ProjectStateEntityService;
 use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
 use SmolCms\Service\DB\QueryBuilder;
+use SmolCms\Service\DB\SqlHelper;
 use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\TaskDependencyEntityService;
 use SmolCms\Service\DB\TaskEntityService;
@@ -314,12 +316,19 @@ readonly class TaskService extends EntityService
         if ($project === null) {
             throw new ProjectTaskNotFoundException('Project not found.');
         }
-        if ($this->projectTaskEntityService->findOne($projectId, $taskId) !== null) {
-            throw new ProjectTaskConflictException('Task already belongs to the project.');
-        }
-
         $this->withinTransaction(function () use ($projectId, $taskId): void {
-            $this->createMembership($projectId, $taskId, null);
+            if ($this->projectTaskEntityService->findOne($projectId, $taskId) !== null) {
+                throw new ProjectTaskConflictException('Task already belongs to the project.');
+            }
+
+            try {
+                $this->createMembership($projectId, $taskId, null);
+            } catch (PersistenceException $exception) {
+                if (SqlHelper::isUniqueConstraintViolation($exception)) {
+                    throw new ProjectTaskConflictException('Task already belongs to the project.');
+                }
+                throw $exception;
+            }
         });
 
         return $this->buildTaskDetailForActor($actorId, $taskId)

@@ -9,7 +9,11 @@ search, and project administration. Every project and task endpoint requires
 A project is visible to its owner and its assigned members. Members can edit
 project content, but only the owner can transfer ownership. Transferring adds
 the previous owner as a member. A project is created with an immutable slug and
-task short; renaming changes only the display name.
+task short; renaming changes only the display name. Adding a member, state, or
+field, and adding a task to a project, check duplicates inside the write
+transaction; a unique-constraint race during the insert returns the same
+`409 Conflict` response as the normal duplicate check instead of an internal
+error.
 
 === Tasks and Project IDs
 

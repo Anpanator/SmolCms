@@ -16,6 +16,7 @@ use SmolCms\Data\Persistence\ProjectTaskFieldEntity;
 use SmolCms\Data\Persistence\TaskEntity;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\InvalidStateException;
+use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\EntityService;
@@ -25,6 +26,7 @@ use SmolCms\Service\DB\ProjectStateEntityService;
 use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
 use SmolCms\Service\DB\QueryBuilder;
+use SmolCms\Service\DB\SqlHelper;
 use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
@@ -183,16 +185,26 @@ readonly class ProjectService extends EntityService
         if ($project->getOwnerId() === $userId) {
             throw new ProjectConflictException('The project owner cannot also be an assigned member.');
         }
-        if ($this->projectMemberEntityService->findOne($projectId, $userId) !== null) {
-            throw new ProjectConflictException('The user is already assigned to this project.');
-        }
 
-        $this->projectMemberEntityService->saveAsNew(new ProjectMemberEntity(
-            id: null,
-            projectId: $projectId,
-            userId: $userId,
-            added: new DateTime(),
-        ));
+        $this->withinTransaction(function () use ($projectId, $userId): void {
+            if ($this->projectMemberEntityService->findOne($projectId, $userId) !== null) {
+                throw new ProjectConflictException('The user is already assigned to this project.');
+            }
+
+            try {
+                $this->projectMemberEntityService->saveAsNew(new ProjectMemberEntity(
+                    id: null,
+                    projectId: $projectId,
+                    userId: $userId,
+                    added: new DateTime(),
+                ));
+            } catch (PersistenceException $exception) {
+                if (SqlHelper::isUniqueConstraintViolation($exception)) {
+                    throw new ProjectConflictException('The user is already assigned to this project.');
+                }
+                throw $exception;
+            }
+        });
 
         return $this->buildDetail($project, $actorId);
     }
@@ -265,28 +277,41 @@ readonly class ProjectService extends EntityService
         $this->requireVisibleProject($actorId, $projectId);
         $normalizedName = self::normalizeName($name, self::STATE_NAME_MAX_LENGTH);
 
-        if ($this->projectStateEntityService->findOneByName($projectId, $normalizedName) !== null) {
-            throw new ProjectConflictException('A state with this name already exists in the project.');
-        }
-        if ($kind->isMandatory()
-            && $this->projectStateEntityService->findOneByKind($projectId, $kind) !== null
-        ) {
-            throw new ProjectConflictException('This mandatory state kind already exists in the project.');
-        }
+        $this->withinTransaction(function () use ($projectId, $normalizedName, $kind): void {
+            if ($this->projectStateEntityService->findOneByName($projectId, $normalizedName) !== null) {
+                throw new ProjectConflictException('A state with this name already exists in the project.');
+            }
+            if ($kind->isMandatory()
+                && $this->projectStateEntityService->findOneByKind($projectId, $kind) !== null
+            ) {
+                throw new ProjectConflictException('This mandatory state kind already exists in the project.');
+            }
 
-        $states = $this->projectStateEntityService->findForProject($projectId);
-        $position = 1;
-        foreach ($states as $state) {
-            $position = max($position, $state->getPosition() + 1);
-        }
+            $states = $this->projectStateEntityService->findForProject($projectId);
+            $position = 1;
+            foreach ($states as $state) {
+                $position = max($position, $state->getPosition() + 1);
+            }
 
-        $this->projectStateEntityService->saveAsNew(new ProjectStateEntity(
-            id: null,
-            projectId: $projectId,
-            name: $normalizedName,
-            kind: $kind,
-            position: $position,
-        ));
+            try {
+                $this->projectStateEntityService->saveAsNew(new ProjectStateEntity(
+                    id: null,
+                    projectId: $projectId,
+                    name: $normalizedName,
+                    kind: $kind,
+                    position: $position,
+                ));
+            } catch (PersistenceException $exception) {
+                if (!SqlHelper::isUniqueConstraintViolation($exception)) {
+                    throw $exception;
+                }
+                throw new ProjectConflictException(
+                    self::isMandatoryStateKindConflict($exception)
+                        ? 'This mandatory state kind already exists in the project.'
+                        : 'A state with this name already exists in the project.',
+                );
+            }
+        });
 
         return $this->buildStates($projectId);
     }
@@ -346,26 +371,41 @@ readonly class ProjectService extends EntityService
         $this->requireVisibleProject($actorId, $projectId);
         $normalizedName = self::normalizeName($name, self::FIELD_NAME_MAX_LENGTH);
 
-        if ($this->projectTaskFieldEntityService->findOneByName($projectId, $normalizedName) !== null) {
-            throw new ProjectConflictException('A field with this name already exists in the project.');
-        }
-        $encodedOptions = self::encodeOptions($options, $fieldType);
+        $this->withinTransaction(function () use (
+            $projectId,
+            $normalizedName,
+            $fieldType,
+            $options,
+            $required,
+        ): void {
+            if ($this->projectTaskFieldEntityService->findOneByName($projectId, $normalizedName) !== null) {
+                throw new ProjectConflictException('A field with this name already exists in the project.');
+            }
+            $encodedOptions = self::encodeOptions($options, $fieldType);
 
-        $fields = $this->projectTaskFieldEntityService->findForProject($projectId);
-        $position = 1;
-        foreach ($fields as $field) {
-            $position = max($position, $field->getPosition() + 1);
-        }
+            $fields = $this->projectTaskFieldEntityService->findForProject($projectId);
+            $position = 1;
+            foreach ($fields as $field) {
+                $position = max($position, $field->getPosition() + 1);
+            }
 
-        $this->projectTaskFieldEntityService->saveAsNew(new ProjectTaskFieldEntity(
-            id: null,
-            projectId: $projectId,
-            name: $normalizedName,
-            fieldType: $fieldType,
-            options: $encodedOptions,
-            required: $required ? 1 : 0,
-            position: $position,
-        ));
+            try {
+                $this->projectTaskFieldEntityService->saveAsNew(new ProjectTaskFieldEntity(
+                    id: null,
+                    projectId: $projectId,
+                    name: $normalizedName,
+                    fieldType: $fieldType,
+                    options: $encodedOptions,
+                    required: $required ? 1 : 0,
+                    position: $position,
+                ));
+            } catch (PersistenceException $exception) {
+                if (SqlHelper::isUniqueConstraintViolation($exception)) {
+                    throw new ProjectConflictException('A field with this name already exists in the project.');
+                }
+                throw $exception;
+            }
+        });
 
         return $this->buildFields($projectId);
     }
@@ -841,6 +881,19 @@ readonly class ProjectService extends EntityService
         $decoded = json_decode($options, true);
 
         return is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
+    }
+
+    private static function isMandatoryStateKindConflict(PersistenceException $exception): bool
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            $message = $current->getMessage();
+            if (str_contains($message, 'project_state.kind')
+                || str_contains($message, 'idx_project_state_mandatory_kind')
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function requireProjectId(ProjectEntity $project): int
