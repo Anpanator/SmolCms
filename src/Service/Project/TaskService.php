@@ -71,6 +71,9 @@ readonly class TaskService extends EntityService
     }
 
     /**
+     * Creating a task directly in WIP or a later state in any of its projects
+     * applies the same dependency gate as updateState().
+     *
      * @param list<int|string> $projectIds
      * @param list<int|string> $dependencyIds
      * @param array<int|string, mixed> $fieldValues
@@ -119,6 +122,21 @@ readonly class TaskService extends EntityService
             $fieldValues,
             $initialStates,
         ): int {
+            foreach ($projectIds as $projectId) {
+                $initialState = $this->resolveState($projectId, $initialStates[$projectId] ?? null);
+                $wipState = $this->projectStateEntityService->findOneByKind(
+                    $projectId,
+                    ProjectStateKind::WIP,
+                );
+                if ($wipState === null) {
+                    throw new InvalidStateException('Project has no WIP state.');
+                }
+                if ($initialState->getPosition() >= $wipState->getPosition()) {
+                    $states = $this->loadStatesForProjects([$projectId])[$projectId] ?? [];
+                    $this->assertDependenciesDoneInProject($projectId, $dependencyIds, $states);
+                }
+            }
+
             $now = new DateTime();
             $task = new TaskEntity(
                 id: null,
@@ -388,8 +406,8 @@ readonly class TaskService extends EntityService
     }
 
     /**
-     * Moves a task inside one project. Entering WIP or a later state from before
-     * WIP requires every dependency to be Done in that same project.
+     * Moves a task inside one project. Moving a task into or within WIP or a
+     * later state requires every dependency to be Done in that same project.
      *
      * @return array<string, mixed>|null Task detail.
      */
@@ -429,26 +447,12 @@ readonly class TaskService extends EntityService
                 throw new InvalidStateException('Project has no WIP state.');
             }
 
-            if ($targetState->getPosition() >= $wipState->getPosition()
-                && $currentState->getPosition() < $wipState->getPosition()) {
-                foreach ($this->taskDependencyEntityService->findForTask($taskId) as $dependency) {
-                    $dependencyMembership = $this->projectTaskEntityService->findOne(
-                        $projectId,
-                        $dependency->getDependsOnTaskId(),
-                    );
-                    if ($dependencyMembership === null) {
-                        throw new ProjectTaskConflictException(
-                            'A dependency does not belong to the transition project.'
-                        );
-                    }
-                    $dependencyState = $states[$dependencyMembership->getStateId()] ?? null;
-                    if ($dependencyState === null
-                        || $dependencyState->getKind() !== ProjectStateKind::DONE) {
-                        throw new ProjectTaskConflictException(
-                            'All dependencies must be Done in the transition project.'
-                        );
-                    }
-                }
+            if ($targetState->getPosition() >= $wipState->getPosition()) {
+                $dependencyIds = array_map(
+                    static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
+                    $this->taskDependencyEntityService->findForTask($taskId),
+                );
+                $this->assertDependenciesDoneInProject($projectId, $dependencyIds, $states);
             }
 
             if ($membership->getStateId() !== $stateId) {
@@ -1057,6 +1061,33 @@ readonly class TaskService extends EntityService
             }
         }
         return $states;
+    }
+
+    /**
+     * @param list<int> $dependencyIds
+     * @param array<int, ProjectStateEntity> $states Project state ID => state.
+     */
+    private function assertDependenciesDoneInProject(
+        int   $projectId,
+        array $dependencyIds,
+        array $states,
+    ): void
+    {
+        foreach ($dependencyIds as $dependencyId) {
+            $dependencyMembership = $this->projectTaskEntityService->findOne($projectId, $dependencyId);
+            if ($dependencyMembership === null) {
+                throw new ProjectTaskConflictException(
+                    'A dependency does not belong to the project.'
+                );
+            }
+            $dependencyState = $states[$dependencyMembership->getStateId()] ?? null;
+            if ($dependencyState === null
+                || $dependencyState->getKind() !== ProjectStateKind::DONE) {
+                throw new ProjectTaskConflictException(
+                    'All dependencies must be Done in the project.'
+                );
+            }
+        }
     }
 
     private function wouldCreateCycle(int $taskId, int $dependsOnTaskId): bool

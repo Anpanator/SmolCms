@@ -381,6 +381,52 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::BAD_REQUEST, $foreignState->getStatus());
     }
 
+    public function testDependencyGateAppliesToWipPlusMovesAndWipPlusCreation(): void
+    {
+        $ownerId = $this->loginTaskUser('wip-gate');
+        $fixture = $this->createProjectFixture($ownerId, 'WPG');
+        $projectId = $fixture['project']->getId();
+        $blocker = $this->createTaskViaApi('Blocker', [$projectId]);
+
+        $inWip = $this->createTaskViaApi('In WIP', [$projectId], [
+            'initialStates' => [$projectId => $fixture['states']['WIP']->getId()],
+        ]);
+        $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $inWip['id'] . '/dependencies',
+            ['dependsOnTaskId' => $blocker['id']],
+        );
+        $doneConflict = $this->transitionState($projectId, $inWip['id'], $fixture['states']['Done']->getId());
+        self::assertSame(HttpStatus::CONFLICT, $doneConflict->getStatus());
+        self::assertNull($doneConflict->getContent());
+
+        $done = $this->createTaskViaApi('Done task', [$projectId], [
+            'initialStates' => [$projectId => $fixture['states']['Done']->getId()],
+        ]);
+        $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $done['id'] . '/dependencies',
+            ['dependsOnTaskId' => $blocker['id']],
+        );
+        self::assertSame(
+            HttpStatus::CONFLICT,
+            $this->transitionState($projectId, $done['id'], $fixture['states']['WIP']->getId())->getStatus(),
+        );
+
+        foreach (['WIP', 'Done'] as $stateName) {
+            $response = $this->simulateApiRequest(HttpMethod::POST, '/api/projects/tasks', [
+                'title' => 'Blocked create',
+                'priority' => 5,
+                'projectIds' => [$projectId],
+                'dependencyIds' => [$blocker['id']],
+                'initialStates' => [$projectId => $fixture['states'][$stateName]->getId()],
+            ]);
+            self::assertSame(HttpStatus::CONFLICT, $response->getStatus(), $stateName);
+            self::assertNull($response->getContent(), $stateName);
+        }
+        self::assertSame(3, $this->searchTasks([])['total']);
+    }
+
     public function testDependencyConflictsAreRejected(): void
     {
         $ownerId = $this->loginTaskUser('dependency');

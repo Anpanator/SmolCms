@@ -563,6 +563,133 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame('TODO', $backwards['projects'][0]['stateName']);
     }
 
+    public function testWipTaskWithUnfinishedDependencyCannotMoveToLaterState(): void
+    {
+        $owner = $this->createUserFixture('task-wip-gate-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'WGT');
+        $projectId = $fixture['project']->getId();
+
+        $blocked = $this->taskService->createTask(
+            $owner->getId(),
+            'In progress',
+            '',
+            5,
+            [$projectId],
+            initialStates: [$projectId => $fixture['states']['WIP']->getId()],
+        );
+        $blocker = $this->taskService->createTask(
+            $owner->getId(),
+            'Unfinished blocker',
+            '',
+            5,
+            [$projectId],
+        );
+        $this->taskService->addDependency($owner->getId(), $blocked['id'], $blocker['id']);
+
+        foreach (['QA', 'Done'] as $stateName) {
+            $this->assertThrowsConflict(fn() => $this->taskService->updateState(
+                $owner->getId(),
+                $projectId,
+                $blocked['id'],
+                $fixture['states'][$stateName]->getId(),
+            ));
+        }
+        self::assertSame(
+            'WIP',
+            $this->taskService->getTask($owner->getId(), $blocked['id'])['projects'][0]['stateName'],
+        );
+    }
+
+    public function testDoneTaskWithUnfinishedDependencyCannotMoveBackToWip(): void
+    {
+        $owner = $this->createUserFixture('task-done-gate-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DGT');
+        $projectId = $fixture['project']->getId();
+
+        $done = $this->taskService->createTask($owner->getId(), 'Completed', '', 5, [$projectId]);
+        $this->taskService->updateState(
+            $owner->getId(),
+            $projectId,
+            $done['id'],
+            $fixture['states']['Done']->getId(),
+        );
+        $blocker = $this->taskService->createTask(
+            $owner->getId(),
+            'Unfinished blocker',
+            '',
+            5,
+            [$projectId],
+        );
+        $this->taskService->addDependency($owner->getId(), $done['id'], $blocker['id']);
+
+        $this->assertThrowsConflict(fn() => $this->taskService->updateState(
+            $owner->getId(),
+            $projectId,
+            $done['id'],
+            $fixture['states']['WIP']->getId(),
+        ));
+        self::assertSame(
+            'Done',
+            $this->taskService->getTask($owner->getId(), $done['id'])['projects'][0]['stateName'],
+        );
+    }
+
+    public function testCreateTaskInWipOrLaterStateRequiresDoneDependencies(): void
+    {
+        $owner = $this->createUserFixture('task-create-gate-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'CGT');
+        $projectId = $fixture['project']->getId();
+        $blocker = $this->taskService->createTask(
+            $owner->getId(),
+            'Unfinished blocker',
+            '',
+            5,
+            [$projectId],
+        );
+
+        foreach (['WIP', 'QA', 'Done'] as $stateName) {
+            $this->assertThrowsConflict(fn() => $this->taskService->createTask(
+                $owner->getId(),
+                'Blocked ' . $stateName,
+                '',
+                5,
+                [$projectId],
+                dependencyIds: [$blocker['id']],
+                initialStates: [$projectId => $fixture['states'][$stateName]->getId()],
+            ));
+        }
+        self::assertSame(1, $this->taskService->search($owner->getId(), [])['total']);
+        self::assertSame(2, $this->projectEntityService->findOneById($projectId)?->getNextTaskNumber());
+
+        $beforeWip = $this->taskService->createTask(
+            $owner->getId(),
+            'Before WIP',
+            '',
+            5,
+            [$projectId],
+            dependencyIds: [$blocker['id']],
+        );
+        self::assertSame('TODO', $beforeWip['projects'][0]['stateName']);
+
+        $this->taskService->updateState(
+            $owner->getId(),
+            $projectId,
+            $blocker['id'],
+            $fixture['states']['Done']->getId(),
+        );
+        $created = $this->taskService->createTask(
+            $owner->getId(),
+            'Ready for WIP',
+            '',
+            5,
+            [$projectId],
+            dependencyIds: [$blocker['id']],
+            initialStates: [$projectId => $fixture['states']['WIP']->getId()],
+        );
+        self::assertSame('WIP', $created['projects'][0]['stateName']);
+        self::assertSame([$blocker['id']], array_column($created['dependencies'], 'id'));
+    }
+
     public function testDynamicFieldsInheritAcrossProjectsAndValidateTypes(): void
     {
         $owner = $this->createUserFixture('task-fields-owner', 'Task Test User');

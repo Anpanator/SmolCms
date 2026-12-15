@@ -19,9 +19,12 @@ allocated per project and shown on board cards and in search results.
 
 Project states default to Refinement, TODO, WIP, QA, Done, and Rejected. TODO,
 WIP, Done, and Rejected are mandatory; removing a custom state requires a
-replacement state, and affected tasks are reassigned. Moving a task to WIP or a
-later state is blocked until all of its dependencies are Done in that project;
-a Rejected dependency does not satisfy this gate.
+replacement state, and affected tasks are reassigned. Moving a task into or
+within WIP or a later state is blocked until all of its dependencies are Done in
+that project, even when the task is already in WIP or a later state; a Rejected
+dependency does not satisfy this gate. Moving a task back to a state before WIP
+remains allowed. Creating a task directly in WIP or a later state through
+`initialStates` applies the same gate.
 
 Dynamic project fields support text, number, date, select, and checkbox values.
 A task inherits the fields of all projects it belongs to. Field values and
