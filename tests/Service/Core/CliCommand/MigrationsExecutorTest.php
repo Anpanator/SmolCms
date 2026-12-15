@@ -302,6 +302,33 @@ class MigrationsExecutorTest extends FunctionalTestCase
         self::assertSame(1, (int)$stmt->fetchColumn());
     }
 
+    public function testExecute_legacyBaselineEffectWithColonInValueIsRecognized(): void
+    {
+        $tableName = 'effect_colon_' . $this->testToken . ':table';
+        $filename = '2026-10-28_00-00-00__add_image_deleted_at.sql';
+        $this->pdo->exec('CREATE TABLE "' . $tableName . '" (id INTEGER PRIMARY KEY)');
+
+        try {
+            $this->createMigration($filename, "-- effect: table:$tableName\nTHIS IS NOT VALID SQL;");
+
+            ob_start();
+            $this->testee->execute([], true);
+            $output = ob_get_clean();
+
+            self::assertIsString($output);
+            self::assertStringContainsString(
+                "Skipped migration (effects already present): $filename",
+                $output,
+            );
+            $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM migration WHERE filename = :filename');
+            $stmt->execute(['filename' => $filename]);
+            self::assertSame(1, (int)$stmt->fetchColumn());
+            $stmt->closeCursor();
+        } finally {
+            $this->pdo->exec('DROP TABLE IF EXISTS "' . $tableName . '"');
+        }
+    }
+
     public function testExecute_missingMigrationDirectory_outputsError(): void
     {
         $missingDirectory = $this->migrationDir . '/missing';

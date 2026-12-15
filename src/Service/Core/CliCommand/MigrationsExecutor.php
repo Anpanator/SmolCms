@@ -370,7 +370,7 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
     private function effectSatisfied(string $effect): bool
     {
         [$type, $value] = $effect
-            |> explode(':', ?)
+            |> explode(':', ?, 2)
             |> array_pad(?, 2, null);
         if ($value === null || $value === '') {
             return false;

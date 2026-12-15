@@ -49,12 +49,8 @@ readonly class ImageFileController
     {
         return $this->serveFile(
             $request->name,
-            findEntities: fn(string $name) => $this->imageEntityService->findAllBySampleFilename($name),
-            findVisibleEntity: fn(
-                array $entities,
-                AccessLevel $accessLevel,
-                ?int $userId,
-            ) => $this->imageAccessPolicy->findVisibleSampleForTagme($entities, $accessLevel, $userId),
+            findEntities: $this->imageEntityService->findAllBySampleFilename(...),
+            findVisibleEntity: $this->imageAccessPolicy->findVisibleSampleForTagme(...),
             baseDir: IMAGE_SAMPLE_DIR,
             internalLocation: '/internal/img/sample/',
             asAttachment: false,
@@ -66,12 +62,8 @@ readonly class ImageFileController
     {
         return $this->serveFile(
             $request->name,
-            findEntities: fn(string $name) => $this->imageEntityService->findAllByDownloadFilename($name),
-            findVisibleEntity: fn(
-                array $entities,
-                AccessLevel $accessLevel,
-                ?int $userId,
-            ) => $this->imageAccessPolicy->findVisibleDownload($entities, $accessLevel, $userId),
+            findEntities: $this->imageEntityService->findAllByDownloadFilename(...),
+            findVisibleEntity: $this->imageAccessPolicy->findVisibleDownload(...),
             baseDir: IMAGE_DOWNLOAD_DIR,
             internalLocation: '/internal/img/dl/',
             asAttachment: true,

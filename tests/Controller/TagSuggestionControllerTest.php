@@ -113,8 +113,8 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             $this->simulateSuggestionPost('/api/tag-suggestions', [
                 'imageId' => $image->getId(),
                 'tags' => (TagInputLimits::MAX_TAG_COUNT + 1)
-                |> array_fill(0, ?, 'tag')
-                |> implode(',', ?),
+                    |> array_fill(0, ?, 'tag')
+                    |> implode(',', ?),
             ])->getStatus(),
         );
         self::assertSame(

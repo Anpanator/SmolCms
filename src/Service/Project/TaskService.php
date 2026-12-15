@@ -949,10 +949,7 @@ readonly class TaskService extends EntityService
         if ($tasks === []) {
             return [];
         }
-        $taskIds = array_map(
-            fn(TaskEntity $task): int => $this->requireTaskId($task),
-            $tasks,
-        );
+        $taskIds = array_map($this->requireTaskId(...), $tasks);
 
         $membershipsByTask = [];
         $projectIdsByTask = [];

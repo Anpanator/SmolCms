@@ -335,10 +335,10 @@ class ImageUploadValidatorTest extends SimpleTestCase
             method: HttpMethod::POST,
             files: [
                 'image' => [
-                    'name' => array_fill(0, count($sizes), 'test.png'),
-                    'tmp_name' => array_fill(0, count($sizes), self::VALID_IMAGE_PATH),
+                    'name' => count($sizes) |> array_fill(0, ?, 'test.png'),
+                    'tmp_name' => count($sizes) |> array_fill(0, ?, self::VALID_IMAGE_PATH),
                     'size' => $sizes,
-                    'error' => array_fill(0, count($sizes), UPLOAD_ERR_OK),
+                    'error' => count($sizes) |> array_fill(0, ?, UPLOAD_ERR_OK),
                 ],
             ],
         );

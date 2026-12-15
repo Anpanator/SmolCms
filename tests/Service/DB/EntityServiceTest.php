@@ -42,14 +42,10 @@ class EntityServiceTest extends SimpleTestCase
         $metadataProcessor = new EntityAttributeProcessor(new CaseConverter());
         $this->entityAttributeProcessor
             ->method('getEntityPropertyTypes')
-            ->willReturnCallback(
-                static fn(string $entityClass): array => $metadataProcessor->getEntityPropertyTypes($entityClass)
-            );
+            ->willReturnCallback($metadataProcessor->getEntityPropertyTypes(...));
         $this->entityAttributeProcessor
             ->method('getEntityEnumBackingTypes')
-            ->willReturnCallback(
-                static fn(string $entityClass): array => $metadataProcessor->getEntityEnumBackingTypes($entityClass)
-            );
+            ->willReturnCallback($metadataProcessor->getEntityEnumBackingTypes(...));
 
         $this->entityService = new TestEntityService(
             $this->pdo,
