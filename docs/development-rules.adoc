@@ -1,6 +1,6 @@
 == Development rules
 
-* Require PHP 8.5 or newer; every PHP file uses `declare(strict_types=1);`.
+* Require PHP 8.6 or newer; every PHP file uses `declare(strict_types=1);`.
 * Do not use `@` to suppress warnings or notices anywhere in the project, or
   rely on deprecated functionality.
 * Keep the test suite free of failures, warnings, notices, risky tests, and

@@ -2,7 +2,7 @@
 
 ## Working Rules
 
-- Keep responses brief. PHP requires `>=8.5`; every PHP file uses `declare(strict_types=1);`. Extensions: `pdo`, `mbstring`, `pdo_sqlite`, `gd`, `ctype`.
+- Keep responses brief. PHP requires `>=8.6`; every PHP file uses `declare(strict_types=1);`. Extensions: `pdo`, `mbstring`, `pdo_sqlite`, `gd`, `ctype`.
 - Never use `@` to suppress warnings/notices or rely on deprecated functionality.
 - All database access goes through an `EntityService` subclass. Add or extend `QueryCriteria` methods instead of raw SQL/PDO in controllers, services, or CLI code; only the `EntityService` base and CLI DDL executors (`--init-db`, migrations) are exceptions.
 - Tests must have no failures, errors, warnings, notices, risky tests, or skips. Prefer `#[Mock(...)]`/`#[Stub(...)]` over hand-built doubles.

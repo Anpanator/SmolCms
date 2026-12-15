@@ -5,7 +5,7 @@
 - Docker Engine with a reachable daemon and Docker Compose v2; Compose builds
   the Dockerfile target used by the development service.
 - POSIX shell, GNU coreutils, and findutils for `deploy.sh` (`stat`, `chgrp`, `chmod`, `find`).
-- Network access to pull `php:8.5-fpm` and `composer:2` and install build packages.
+- Network access to pull `php:8.6-fpm` and `composer:2` and install build packages.
 - The tracked `composer.lock`; the image runs a locked `composer install` so
   repeated builds resolve the same dependency versions.
 

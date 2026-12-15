@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\Core\Session;
 
 use DateTime;
 use RuntimeException;
+use SessionIdInterface;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\DB\SessionEntityService;
@@ -29,6 +30,17 @@ class SessionHandlerTest extends FunctionalTestCase
             $this->sessionHandler->destroy($sessionId);
         }
         parent::tearDown();
+    }
+
+    public function testCreateSidReturnsAUniqueLowercaseHexIdentifier(): void
+    {
+        self::assertInstanceOf(SessionIdInterface::class, $this->sessionHandler);
+
+        $first = $this->sessionHandler->create_sid();
+        $second = $this->sessionHandler->create_sid();
+
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $first);
+        self::assertNotSame($first, $second);
     }
 
     public function testWriteAndRead_RoundTrip(): void

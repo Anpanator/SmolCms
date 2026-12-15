@@ -6,7 +6,7 @@ namespace SmolCms\Data\Constant;
 /**
  * Single source of truth for server route keys and paths.
  *
- * This is deliberately a pure enum: PHP 8.5 forbids duplicate backed values,
+ * This is deliberately a pure enum: PHP forbids duplicate backed values,
  * while several routes share a path across HTTP methods. Use path() for the URL
  * and ->name for routing-configuration keys.
  */

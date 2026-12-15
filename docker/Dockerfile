@@ -1,4 +1,4 @@
-FROM php:8.5-fpm AS app-base
+FROM php:8.6-fpm AS app-base
 
 ARG APP_UID=10001
 ARG APP_GID=10001
@@ -12,6 +12,7 @@ RUN apt-get update \
         libavif-dev \
         libfreetype6-dev \
         libjpeg62-turbo-dev \
+        libonig-dev \
         libpng-dev \
         libwebp-dev \
         nginx \
@@ -20,7 +21,7 @@ RUN apt-get update \
         --with-freetype \
         --with-jpeg \
         --with-webp \
-    && docker-php-ext-install -j"$(nproc)" gd \
+    && docker-php-ext-install -j"$(nproc)" gd mbstring \
     && php -r 'foreach (["mbstring", "pdo_sqlite"] as $extension) { if (!extension_loaded($extension)) { fwrite(STDERR, "Missing PHP extension: {$extension}\n"); exit(1); } }' \
     && rm -rf /var/lib/apt/lists/*
 

@@ -6,6 +6,7 @@ namespace SmolCms\Service\Core\Session;
 use DateTime;
 use RuntimeException;
 use SessionHandlerInterface;
+use SessionIdInterface;
 use SessionUpdateTimestampHandlerInterface;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\DB\SessionEntityService;
@@ -27,7 +28,7 @@ use SmolCms\Service\Validation\Validator;
  * activity timestamp is refreshed with one targeted UPDATE at most once per
  * interval.
  */
-class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampHandlerInterface
+class SessionHandler implements SessionHandlerInterface, SessionIdInterface, SessionUpdateTimestampHandlerInterface
 {
     private const int ACTIVITY_REFRESH_INTERVAL_SECONDS = 300;
 
@@ -51,6 +52,11 @@ class SessionHandler implements SessionHandlerInterface, SessionUpdateTimestampH
         // do not let a row cached for the previous request leak into the next.
         $this->forgetCachedSession();
         return true;
+    }
+
+    public function create_sid(): string
+    {
+        return bin2hex(random_bytes(32));
     }
 
     public function destroy(string $id): bool

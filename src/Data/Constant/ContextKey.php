@@ -8,7 +8,7 @@ namespace SmolCms\Data\Constant;
  * value must match a gettype() return value: "string", "integer", "double",
  * "boolean", "array", or "object".
  *
- * This is a pure enum because PHP 8.5 rejects duplicate backed values and
+ * This is a pure enum because PHP rejects duplicate backed values and
  * several context keys share the same value type.
  */
 enum ContextKey
