@@ -393,7 +393,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
         }
     }
 
-    public function testQueueForDeletionRecordsAuditForDirectServiceCall(): void
+    public function testQueueForDeletionRecordsSingleAuditEntryForRepeatedCalls(): void
     {
         $actor = $this->createUserFixture('image-review-audit-' . bin2hex(random_bytes(4)), 'Audit Moderator');
         $image = ImageTestUtils::createImageEntity(
@@ -403,8 +403,29 @@ class ImageReviewServiceTest extends FunctionalTestCase
         );
 
         self::assertTrue($this->imageReviewService->queueForDeletion($image->getId(), $actor->getId()));
+        self::assertTrue($this->imageReviewService->queueForDeletion($image->getId(), $actor->getId()));
 
+        self::assertTrue($this->imageEntityService->findOneById($image->getId())?->isDeleted());
         $entries = $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_QUEUED_FOR_DELETION);
+        self::assertCount(1, $entries);
+        self::assertSame('image_id=' . $image->getId(), $entries[0]['context']);
+    }
+
+    public function testRestoreRecordsSingleAuditEntryForRepeatedCalls(): void
+    {
+        $actor = $this->createUserFixture('image-restore-audit-' . bin2hex(random_bytes(4)), 'Restore Moderator');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+            deletedAt: new DateTime('2026-10-20 09:00:00'),
+        );
+
+        self::assertTrue($this->imageReviewService->restore($image->getId(), $actor->getId()));
+        self::assertTrue($this->imageReviewService->restore($image->getId(), $actor->getId()));
+
+        self::assertFalse($this->imageEntityService->findOneById($image->getId())?->isDeleted());
+        $entries = $this->auditEntriesFor($actor->getId(), AuditActionType::IMAGE_RESTORED);
         self::assertCount(1, $entries);
         self::assertSame('image_id=' . $image->getId(), $entries[0]['context']);
     }

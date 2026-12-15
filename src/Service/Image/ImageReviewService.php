@@ -29,7 +29,9 @@ use Throwable;
  *
  * queueForDeletion() hides an image from every regular view while keeping its
  * row and files so it can be restored; deleteQueued() removes it for real and
- * requires the deletion marker.
+ * requires the deletion marker. Queueing an already queued image and restoring
+ * an unqueued image are idempotent no-ops; only actual state changes write an
+ * audit entry.
  */
 readonly class ImageReviewService
 {
@@ -78,7 +80,8 @@ readonly class ImageReviewService
     /**
      * Moves an image to the delete queue without deleting its row or files.
      * Returns false only for an unknown id; queueing an already queued image is
-     * an idempotent no-op success.
+     * an idempotent no-op success. Only an actual state change writes an audit
+     * entry.
      */
     public function queueForDeletion(int $id, ?int $actorId = null): bool
     {
@@ -87,10 +90,11 @@ readonly class ImageReviewService
             if ($entity === null) {
                 return false;
             }
-            if (!$entity->isDeleted()) {
-                $entity->queueForDeletion();
-                $this->imageEntityService->update($entity);
+            if ($entity->isDeleted()) {
+                return true;
             }
+            $entity->queueForDeletion();
+            $this->imageEntityService->update($entity);
             $this->recordImageAudit($actorId, AuditActionType::IMAGE_QUEUED_FOR_DELETION, $id);
             return true;
         });
@@ -100,6 +104,7 @@ readonly class ImageReviewService
      * Restores an image from the delete queue, making it visible again
      * according to its lifecycle status. Returns false only for an unknown id;
      * restoring an image that is not queued is an idempotent no-op success.
+     * Only an actual state change writes an audit entry.
      */
     public function restore(int $id, ?int $actorId = null): bool
     {
@@ -108,10 +113,11 @@ readonly class ImageReviewService
             if ($entity === null) {
                 return false;
             }
-            if ($entity->isDeleted()) {
-                $entity->restoreFromDeletionQueue();
-                $this->imageEntityService->update($entity);
+            if (!$entity->isDeleted()) {
+                return true;
             }
+            $entity->restoreFromDeletionQueue();
+            $this->imageEntityService->update($entity);
             $this->recordImageAudit($actorId, AuditActionType::IMAGE_RESTORED, $id);
             return true;
         });

@@ -545,9 +545,17 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $storedEntity = $this->imageEntityService->findOneById($entity->getId());
         $this->assertNotNull($storedEntity);
         $this->assertSame('2026-10-20 10:00:00', $storedEntity->getDeletedAt()?->format('Y-m-d H:i:s'));
+        $this->assertSame(
+            [],
+            array_filter(
+                $this->auditLogService->getEntries(1, '')['entries'],
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value
+                    && $entry['context'] === "image_id={$entity->getId()}",
+            ),
+        );
     }
 
-    public function testDeleteAction_WritesQueueAuditLogEntryForTheMod(): void
+    public function testDeleteAction_WritesSingleQueueAuditLogEntryForTheMod(): void
     {
         $this->loginUserWithAccessLevel('audit-mod-user', 'Audit Mod User', AccessLevel::MOD);
         $mod = $this->sessionService->getUserData();
@@ -558,9 +566,12 @@ class ImageReviewControllerTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
         );
 
-        $response = $this->simulateReviewPostRequest('/api/image/delete', (string)$entity->getId());
+        $route = '/api/image/delete';
+        $firstResponse = $this->simulateReviewPostRequest($route, (string)$entity->getId());
+        $secondResponse = $this->simulateReviewPostRequest($route, (string)$entity->getId());
 
-        $this->assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        $this->assertSame(HttpStatus::NO_CONTENT, $firstResponse->getStatus());
+        $this->assertSame(HttpStatus::NO_CONTENT, $secondResponse->getStatus());
         $entries = array_values(array_filter(
             $this->auditLogService->getEntries(1, '')['entries'],
             static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value

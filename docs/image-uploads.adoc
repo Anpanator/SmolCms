@@ -179,4 +179,7 @@ access. `GET /api/delete-queue`
 lists them for `MOD` and higher; `POST /api/delete-queue/restore` makes an image
 visible again according to its review status, while
 `POST /api/delete-queue/delete` permanently deletes the row and unreferenced
-files and records an `IMAGE_DELETED` audit entry.
+files and records an `IMAGE_DELETED` audit entry. Queueing and restoring are
+idempotent: repeating either request returns `204` without changing the stored
+state, and only a request that actually changes the queue state records its
+`IMAGE_QUEUED_FOR_DELETION` or `IMAGE_RESTORED` audit entry.

@@ -202,7 +202,7 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $this->assertNull($response->getContent());
     }
 
-    public function testRestoreAction_RestoresQueuedImageAndWritesAuditLog(): void
+    public function testRestoreAction_RestoresQueuedImageAndWritesSingleAuditLogEntry(): void
     {
         $this->loginUserWithAccessLevel('restore-mod-user', 'Restore Mod User', AccessLevel::MOD);
         $mod = $this->sessionService->getUserData();
@@ -214,10 +214,13 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
             deletedAt: new DateTime('2026-10-20 09:00:00'),
         );
 
-        $response = $this->simulateRestoreRequest((string)$entity->getId());
+        $firstResponse = $this->simulateRestoreRequest((string)$entity->getId());
+        $secondResponse = $this->simulateRestoreRequest((string)$entity->getId());
 
-        $this->assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
-        $this->assertNull($response->getContent());
+        $this->assertSame(HttpStatus::NO_CONTENT, $firstResponse->getStatus());
+        $this->assertNull($firstResponse->getContent());
+        $this->assertSame(HttpStatus::NO_CONTENT, $secondResponse->getStatus());
+        $this->assertNull($secondResponse->getContent());
         $storedEntity = $this->imageEntityService->findOneById($entity->getId());
         $this->assertNotNull($storedEntity);
         $this->assertFalse($storedEntity->isDeleted());
@@ -243,6 +246,14 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $response = $this->simulateRestoreRequest((string)$entity->getId());
 
         $this->assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        $this->assertSame(
+            [],
+            array_filter(
+                $this->auditLogService->getEntries(1, '')['entries'],
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_RESTORED->value
+                    && $entry['context'] === "image_id={$entity->getId()}",
+            ),
+        );
         $storedEntity = $this->imageEntityService->findOneById($entity->getId());
         $this->assertNotNull($storedEntity);
         $this->assertFalse($storedEntity->isDeleted());
