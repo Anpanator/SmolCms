@@ -87,7 +87,7 @@ RUN php src/app.php --generate-openapi \
     && nginx -t -c /etc/nginx/nginx.conf
 
 EXPOSE 8080
-STOPSIGNAL SIGTERM
+STOPSIGNAL SIGQUIT
 ENTRYPOINT ["/usr/local/bin/smolcms-entrypoint"]
 
 FROM app-base AS dev

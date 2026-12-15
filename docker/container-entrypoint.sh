@@ -42,17 +42,20 @@ nginx_pid=$!
 shutting_down=0
 
 shutdown() {
-    local signal=${1:-TERM}
     if [[ $shutting_down -eq 1 ]]; then
         return
     fi
     shutting_down=1
-    kill -s "$signal" "$php_fpm_pid" "$nginx_pid" "$image_worker_pid" 2>/dev/null || true
+    # PHP-FPM and nginx treat SIGQUIT as graceful shutdown: in-flight requests
+    # finish within the container stop grace period. The image worker has no
+    # graceful mode, so it stops immediately.
+    kill -s QUIT "$php_fpm_pid" "$nginx_pid" 2>/dev/null || true
+    kill -s TERM "$image_worker_pid" 2>/dev/null || true
 }
 
-trap 'shutdown INT' INT
-trap 'shutdown TERM' TERM
-trap 'shutdown QUIT' QUIT
+trap 'shutdown' INT
+trap 'shutdown' TERM
+trap 'shutdown' QUIT
 
 if wait -n "$php_fpm_pid" "$nginx_pid" "$image_worker_pid"; then
     status=0
