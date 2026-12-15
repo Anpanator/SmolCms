@@ -140,7 +140,10 @@ these limitations before deploying it:
   Filesystem cleanup is not transactional: failed-upload cleanup rechecks
   references and unlinks inside an immediate write transaction, and permanent
   image deletion removes files only after the row deletion and audit entry
-  commit. Review rejection permanently deletes only an unqueued pending-review
+  commit. Stored variant filenames are validated against the content-addressed
+  `<sha-256>.<extension>` contract before a URL or deletion path is derived, so a
+  malformed legacy or imported name cannot resolve outside the variant directory.
+  Review rejection permanently deletes only an unqueued pending-review
   image: it looks up the row, verifies the status inside the transaction,
   collects its current files, and deletes the row in one immediate transaction,
   so the collected list cannot miss a worker save. Every other status is left

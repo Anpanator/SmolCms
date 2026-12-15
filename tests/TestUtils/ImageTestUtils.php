@@ -71,7 +71,7 @@ final class ImageTestUtils
 
     public static function storedFileName(string $label): string
     {
-        return bin2hex(random_bytes(16)) . '-' . $label . '.jpeg';
+        return hash('sha256', $label . bin2hex(random_bytes(8))) . '.jpeg';
     }
 
     /**

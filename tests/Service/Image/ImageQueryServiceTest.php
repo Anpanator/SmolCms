@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Image;
 
 use DateTime;
+use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\ImageEntity;
@@ -148,12 +149,23 @@ class ImageQueryServiceTest extends FunctionalTestCase
         );
     }
 
-    public function testThumbSrcIsNullWhenTheStoredFilenameIsNotABasename(): void
+    public static function malformedThumbFilenameProvider(): array
+    {
+        return [
+            'path traversal' => ['../escape.avif'],
+            'dot-prefixed basename' => ['..escape.avif'],
+            'leading dot' => ['.hidden.avif'],
+            'unsupported extension' => [str_repeat('a', 64) . '.gif'],
+        ];
+    }
+
+    #[DataProvider('malformedThumbFilenameProvider')]
+    public function testThumbSrcIsNullWhenTheStoredFilenameIsMalformed(string $thumbFilename): void
     {
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
-            thumbFilename: '../escape.avif',
+            thumbFilename: $thumbFilename,
         );
 
         self::assertNull($this->imageQueryService->getThumbSrc($image));

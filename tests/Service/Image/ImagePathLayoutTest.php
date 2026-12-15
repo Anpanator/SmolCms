@@ -65,4 +65,54 @@ class ImagePathLayoutTest extends SimpleTestCase
 
         ImagePathLayout::relativePathForFileName($fileName);
     }
+
+    public static function storedFileNameProvider(): array
+    {
+        return [
+            'png' => [self::CHECKSUM . '.png'],
+            'jpeg' => [self::CHECKSUM . '.jpeg'],
+            'avif' => [self::CHECKSUM . '.avif'],
+            'webp' => [self::CHECKSUM . '.webp'],
+        ];
+    }
+
+    #[DataProvider('storedFileNameProvider')]
+    public function testRelativePathForFileName_acceptsStoredFileNames(string $fileName): void
+    {
+        self::assertSame(
+            substr($fileName, 0, ImagePathLayout::SUBDIR_PREFIX_LENGTH) . '/' . $fileName,
+            ImagePathLayout::relativePathForFileName($fileName),
+        );
+    }
+
+    public static function malformedStoredFileNameProvider(): array
+    {
+        return [
+            'parent directory' => ['..'],
+            'dot-prefixed segment' => ['..abc'],
+            'leading dot' => ['.' . self::CHECKSUM . '.png'],
+            'hidden name' => ['.hidden'],
+            'empty' => [''],
+            'single character' => ['a'],
+            'short checksum' => ['abc.png'],
+            'long checksum' => [self::CHECKSUM . '0.png'],
+            'uppercase checksum' => [strtoupper(self::CHECKSUM) . '.png'],
+            'non-hex checksum' => [str_repeat('z', 64) . '.png'],
+            'missing extension' => [self::CHECKSUM],
+            'uppercase extension' => [self::CHECKSUM . '.PNG'],
+            'unsupported extension' => [self::CHECKSUM . '.gif'],
+            'extra dot' => [self::CHECKSUM . '.png.jpg'],
+            'space in name' => [self::CHECKSUM . ' .png'],
+            'non-ascii extension' => [self::CHECKSUM . '.pñg'],
+        ];
+    }
+
+    #[DataProvider('malformedStoredFileNameProvider')]
+    public function testRelativePathForFileName_rejectsMalformedStoredFileNames(string $fileName): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageIsOrContains('File name must be a stored image name');
+
+        ImagePathLayout::relativePathForFileName($fileName);
+    }
 }

@@ -939,7 +939,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
             IMAGE_STORAGE_DIR,
             $image->getChecksum() . '.' . $image->getOriginalExtension(),
         );
-        $thumbFilename = bin2hex(random_bytes(16)) . '.jpeg';
+        $thumbFilename = ImageTestUtils::storedFileName('concurrency-thumb');
         $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
 
         $variantCommitBlocked = false;
@@ -1016,7 +1016,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
             IMAGE_STORAGE_DIR,
             $image->getChecksum() . '.' . $image->getOriginalExtension(),
         );
-        $thumbFilename = bin2hex(random_bytes(16)) . '.jpeg';
+        $thumbFilename = ImageTestUtils::storedFileName('concurrency-thumb');
         $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
 
         $variantCommitted = false;
@@ -1307,9 +1307,9 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: $this->userId,
             status: $status,
-            thumbFilename: bin2hex(random_bytes(16)) . '.jpeg',
-            sampleFilename: bin2hex(random_bytes(16)) . '.jpeg',
-            downloadFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            thumbFilename: ImageTestUtils::storedFileName('concurrency-image-thumb'),
+            sampleFilename: ImageTestUtils::storedFileName('concurrency-image-sample'),
+            downloadFilename: ImageTestUtils::storedFileName('concurrency-image-download'),
         );
         foreach ($this->imageFileDescriptors($image) as [$baseDir, $fileName]) {
             ImageTestUtils::writeImageFile($baseDir, $fileName);

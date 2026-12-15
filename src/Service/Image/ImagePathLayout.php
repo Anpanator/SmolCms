@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Image;
 
 use InvalidArgumentException;
+use SmolCms\Data\Image\ImageType;
 
 /**
  * Single source of truth for the on-disk image file naming contract:
@@ -61,9 +62,12 @@ final class ImagePathLayout
         if (str_contains($fileName, '/') || str_contains($fileName, '\\')) {
             throw new InvalidArgumentException('File name must be a basename without path separators.');
         }
-        if (strlen($fileName) <= self::SUBDIR_PREFIX_LENGTH) {
+        if (preg_match('/\A[0-9a-f]{64}\.([a-z]+)\z/', $fileName, $matches) !== 1
+            || ImageType::tryFrom($matches[1]) === null
+        ) {
             throw new InvalidArgumentException(
-                'File name must be at least ' . (self::SUBDIR_PREFIX_LENGTH + 1) . ' characters long.'
+                'File name must be a stored image name with a 64-character lowercase SHA-256 checksum '
+                . 'and a supported extension.'
             );
         }
         $subdir = substr($fileName, 0, self::SUBDIR_PREFIX_LENGTH);

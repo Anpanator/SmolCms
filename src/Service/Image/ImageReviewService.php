@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Image;
 
+use InvalidArgumentException;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageFileVariant;
@@ -301,12 +302,28 @@ readonly class ImageReviewService
             IMAGE_DOWNLOAD_DIR => [$entity->getDownloadFilename(), ImageFileVariant::DOWNLOAD],
         ];
         foreach ($variantFileNames as $baseDir => [$fileName, $variant]) {
-            if ($fileName !== null) {
-                $files[] = [
-                    'path' => $baseDir . '/' . ImagePathLayout::relativePathForFileName($fileName),
-                    'variant' => $variant,
-                ];
+            if ($fileName === null) {
+                continue;
             }
+            try {
+                $relativePath = ImagePathLayout::relativePathForFileName($fileName);
+            } catch (InvalidArgumentException) {
+                // A malformed stored name has no safe path below the variant directory.
+                $this->loggingService->log(
+                    LogLevel::WARNING,
+                    sprintf(
+                        'Skipped image %d variant %s because its stored filename is not a valid '
+                        . 'content-addressed name.',
+                        $entity->getId() ?? 0,
+                        $variant->name,
+                    ),
+                );
+                continue;
+            }
+            $files[] = [
+                'path' => $baseDir . '/' . $relativePath,
+                'variant' => $variant,
+            ];
         }
 
         $paths = [];

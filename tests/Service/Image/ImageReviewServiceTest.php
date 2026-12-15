@@ -211,6 +211,31 @@ class ImageReviewServiceTest extends FunctionalTestCase
         self::assertNull($this->imageEntityService->findOneById($queued->getId()));
     }
 
+    public function testDeleteQueuedSkipsMalformedStoredVariantName(): void
+    {
+        $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($logBefore);
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            thumbFilename: '..escape.avif',
+            deletedAt: new DateTime('2026-10-20 09:00:00'),
+        );
+
+        self::assertTrue($this->imageReviewService->deleteQueued($image->getId()));
+        self::assertNull($this->imageEntityService->findOneById($image->getId()));
+
+        $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($logAfter);
+        $newLogEntries = substr($logAfter, strlen($logBefore));
+        self::assertStringContainsString('[WARNING]', $newLogEntries);
+        self::assertStringContainsString(
+            'variant THUMB because its stored filename is not a valid content-addressed name.',
+            $newLogEntries,
+        );
+    }
+
     /** @return iterable<string, array{ImageStatus, bool}> */
     public static function nonRejectableImageProvider(): iterable
     {
@@ -368,9 +393,9 @@ class ImageReviewServiceTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: 1,
             status: ImageStatus::PENDING_REVIEW,
-            thumbFilename: bin2hex(random_bytes(16)) . '.jpeg',
-            sampleFilename: bin2hex(random_bytes(16)) . '.jpeg',
-            downloadFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            thumbFilename: ImageTestUtils::storedFileName('stored-variant'),
+            sampleFilename: ImageTestUtils::storedFileName('stored-variant'),
+            downloadFilename: ImageTestUtils::storedFileName('stored-variant'),
         );
         $files = $this->writeImageFiles($image);
         $this->pdo->exec(
@@ -480,9 +505,9 @@ class ImageReviewServiceTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: $actor->getId(),
             status: ImageStatus::ACCEPTED,
-            thumbFilename: bin2hex(random_bytes(16)) . '.jpeg',
-            sampleFilename: bin2hex(random_bytes(16)) . '.jpeg',
-            downloadFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            thumbFilename: ImageTestUtils::storedFileName('stored-variant'),
+            sampleFilename: ImageTestUtils::storedFileName('stored-variant'),
+            downloadFilename: ImageTestUtils::storedFileName('stored-variant'),
             deletedAt: new DateTime('2026-10-20 09:00:00'),
         );
         $files = $this->writeImageFiles($image);
@@ -511,7 +536,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: $actor->getId(),
             status: ImageStatus::ACCEPTED,
-            thumbFilename: bin2hex(random_bytes(16)) . '.jpeg',
+            thumbFilename: ImageTestUtils::storedFileName('stored-variant'),
             deletedAt: new DateTime('2026-10-20 09:00:00'),
         );
         $second = ImageTestUtils::createImageEntity(
