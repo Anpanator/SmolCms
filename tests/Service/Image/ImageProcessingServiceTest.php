@@ -454,6 +454,97 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertStringContainsString('already fully processed', $newLogEntries);
     }
 
+    public function testProcessBatch_cleansOrphanWhenFailingPendingOriginalSortsFirst(): void
+    {
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
+        $contents = ['this is not decodable image data', 'orphan original bytes'];
+        usort($contents, static fn(string $left, string $right): int => strcmp(
+            hash('sha256', $left),
+            hash('sha256', $right),
+        ));
+        $corruptContent = $contents[0];
+        $orphanContent = $contents[1];
+        $corruptChecksum = hash('sha256', $corruptContent);
+        $orphanChecksum = hash('sha256', $orphanContent);
+        self::assertLessThan(0, strcmp($corruptChecksum, $orphanChecksum));
+        $corruptPath = $this->originalStorage->getStoragePath() . '/'
+            . ImagePathLayout::fileName($corruptChecksum, 'png');
+        $orphanPath = $this->originalStorage->getStoragePath() . '/'
+            . ImagePathLayout::fileName($orphanChecksum, 'png');
+        $this->originalStorage->storeBytes(
+            $corruptContent,
+            ImagePathLayout::originalRelativePath($corruptChecksum, 'png'),
+        );
+        $this->originalStorage->storeBytes(
+            $orphanContent,
+            ImagePathLayout::originalRelativePath($orphanChecksum, 'png'),
+        );
+        $corruptEntity = new ImageEntity(
+            id: null,
+            userId: $wizard->getId(),
+            uploadDate: new DateTime('2026-01-01 00:00:00'),
+            status: ImageStatus::PENDING,
+            checksum: $corruptChecksum,
+            originalExtension: 'png',
+        );
+        $this->imageEntityService->saveAsNew($corruptEntity);
+
+        self::assertSame(0, $this->testee->processBatch(1));
+
+        self::assertFileExists($corruptPath, 'A pending row keeps its original for retry.');
+        self::assertFileDoesNotExist($orphanPath, 'Cleanup must progress past the retained original.');
+        $reloaded = $this->imageEntityService->findOneById($corruptEntity->getId());
+        self::assertNotNull($reloaded);
+        self::assertSame(ImageStatus::PENDING, $reloaded->getStatus());
+    }
+
+    public function testProcessBatch_cleansOrphanWhileBacklogHasRetainedOriginalFirst(): void
+    {
+        $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
+        $contents = ['retained pending original', 'orphan original bytes'];
+        usort($contents, static fn(string $left, string $right): int => strcmp(
+            hash('sha256', $left),
+            hash('sha256', $right),
+        ));
+        $retainedContent = $contents[0];
+        $orphanContent = $contents[1];
+        $processedImage = $this->createPendingImage(
+            self::createTestImage(8, 8),
+            ImageType::PNG,
+            $wizard->getId(),
+            new DateTime('2026-01-01 00:00:00'),
+        );
+        $retainedImage = $this->createPendingImageFromContent(
+            $retainedContent,
+            ImageType::PNG,
+            $wizard->getId(),
+            new DateTime('2026-01-02 00:00:00'),
+        );
+        $orphanChecksum = hash('sha256', $orphanContent);
+        self::assertLessThan(0, strcmp((string)$retainedImage->getChecksum(), $orphanChecksum));
+        $orphanPath = $this->originalStorage->getStoragePath() . '/'
+            . ImagePathLayout::fileName($orphanChecksum, 'png');
+        $this->originalStorage->storeBytes(
+            $orphanContent,
+            ImagePathLayout::originalRelativePath($orphanChecksum, 'png'),
+        );
+
+        self::assertSame(1, $this->testee->processBatch(1));
+
+        self::assertFileDoesNotExist($this->originalPath($processedImage));
+        self::assertFileExists(
+            $this->originalPath($retainedImage),
+            'A still-pending backlog row keeps its original.',
+        );
+        self::assertFileDoesNotExist(
+            $orphanPath,
+            'Cleanup must run during a busy processing pass and progress past retained originals.',
+        );
+        $reloaded = $this->imageEntityService->findOneById($retainedImage->getId());
+        self::assertNotNull($reloaded);
+        self::assertSame(ImageStatus::PENDING, $reloaded->getStatus());
+    }
+
     public function testProcessBatch_corruptOriginal_staysPendingAndBatchContinues(): void
     {
         $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);

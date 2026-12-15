@@ -35,17 +35,39 @@ readonly class ImageOriginalCleanupService
      * Bounded cleanup for originals that no processable row selects: completed rows
      * whose file deletion was interrupted, and files with no database row at all.
      * Keeps originals for queued, unprocessed rows so a restore can still process them.
+     * Retained originals are skipped without consuming the batch budget so an orphan
+     * or completed leftover sorting after them is still reached in the same pass.
      */
     public function cleanupOriginals(int $batchSize): void
     {
-        $examinedFiles = 0;
+        if ($batchSize < 1) {
+            return;
+        }
+
+        /** @var array<string, array{checksum: string, extension: string}> $parsedFiles */
+        $parsedFiles = [];
         foreach ($this->fileSystemAccessService->listFiles($this->originalStoragePath) as $fileName) {
-            if ($examinedFiles >= $batchSize) {
-                return;
-            }
             $parsed = $this->parseOriginalFileName($fileName);
             if ($parsed === null) {
                 continue;
+            }
+            $parsedFiles[$fileName] = $parsed;
+        }
+        if ($parsedFiles === []) {
+            return;
+        }
+
+        $retainedFileNames = array_fill_keys(
+            $this->imageEntityService->findRetainedOriginalFileNames(),
+            true,
+        );
+        $examinedFiles = 0;
+        foreach ($parsedFiles as $fileName => $parsed) {
+            if (isset($retainedFileNames[$fileName])) {
+                continue;
+            }
+            if ($examinedFiles >= $batchSize) {
+                return;
             }
             $examinedFiles++;
             $this->cleanupOriginal($fileName, $parsed['checksum'], $parsed['extension']);

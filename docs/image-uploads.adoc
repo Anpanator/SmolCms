@@ -68,9 +68,11 @@ deleted or queued. After that commit, a separate immediate transaction rechecks
 references and removes the original; cleanup failures leave it for a later pass.
 An abrupt termination can leave temporary or already-moved variant files, but a
 retry overwrites the same content-addressed paths. If every matching record is already complete, the
-worker warns and deletes the redundant original without reprocessing it. When no
-records are pending, one bounded pass warns about and deletes completed leftovers
-and originals with no matching database record.
+worker warns and deletes the redundant original without reprocessing it. Every
+worker pass also runs one bounded cleanup batch that warns about and deletes
+completed leftovers and originals with no matching database record, even while
+pending rows remain or fail. Originals retained for queued or unprocessed rows
+are skipped without consuming that batch, so later orphans are still reached.
 Processing creates a public AVIF thumbnail, a private WebP viewing sample, and
 a private download. Downloads remain in the source format except PNG, which becomes
 pixel-lossless WebP; JPEG downloads are re-encoded at quality 90 rather than 100

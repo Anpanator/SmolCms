@@ -64,6 +64,7 @@ class ImageOriginalCleanupServiceTest extends SimpleTestCase
             ->method('listFiles')
             ->with(self::STORAGE_PATH)
             ->willReturn($fileNames);
+        $this->imageEntityService->method('findRetainedOriginalFileNames')->willReturn([]);
         $this->imageEntityService->expects(self::exactly(2))
             ->method('findByOriginalChecksum')
             ->willReturn([]);
@@ -98,6 +99,7 @@ class ImageOriginalCleanupServiceTest extends SimpleTestCase
         $this->fileSystemAccessService->expects(self::once())
             ->method('listFiles')
             ->willReturn(['not-an-image.txt', $orphan]);
+        $this->imageEntityService->method('findRetainedOriginalFileNames')->willReturn([]);
         $this->imageEntityService->expects(self::once())
             ->method('findByOriginalChecksum')
             ->willReturn([]);
@@ -111,6 +113,94 @@ class ImageOriginalCleanupServiceTest extends SimpleTestCase
         $this->testee->cleanupOriginals(1);
 
         self::assertSame([self::STORAGE_PATH . '/' . $orphan], $deletedPaths);
+    }
+
+    public function testCleanupOriginalsSkipsRetainedOriginalsWithoutConsumingTheBatch(): void
+    {
+        $checksums = [];
+        for ($index = 0; $index < 5; $index++) {
+            $checksums[] = hash('sha256', 'cleanup-order-' . $index);
+        }
+        sort($checksums);
+        $retainedChecksums = array_slice($checksums, 0, 3);
+        $orphanChecksums = array_slice($checksums, 3);
+        $fileNames = array_map(
+            static fn(string $checksum): string => ImagePathLayout::fileName($checksum, 'png'),
+            $checksums,
+        );
+        $retainedFileNames = array_map(
+            static fn(string $checksum): string => ImagePathLayout::fileName($checksum, 'png'),
+            $retainedChecksums,
+        );
+        $deletedPaths = [];
+
+        $this->imageEntityService->expects(self::once())
+            ->method('findRetainedOriginalFileNames')
+            ->willReturn($retainedFileNames);
+        $this->imageEntityService->expects(self::once())
+            ->method('runInTransaction')
+            ->willReturnCallback(static fn(callable $operation): mixed => $operation());
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('listFiles')
+            ->with(self::STORAGE_PATH)
+            ->willReturn($fileNames);
+        $this->imageEntityService->expects(self::once())
+            ->method('findByOriginalChecksum')
+            ->with($orphanChecksums[0], 'png')
+            ->willReturn([]);
+        $this->fileSystemAccessService->method('fileExists')->willReturn(true);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
+                $deletedPaths[] = $path;
+            });
+
+        $this->testee->cleanupOriginals(1);
+
+        self::assertSame(
+            [self::STORAGE_PATH . '/' . ImagePathLayout::fileName($orphanChecksums[0], 'png')],
+            $deletedPaths,
+        );
+    }
+
+    public function testCleanupOriginalsDeletesCompletedLeftoverAfterRetainedOriginal(): void
+    {
+        $checksums = [
+            hash('sha256', 'retained-before-leftover'),
+            hash('sha256', 'completed-leftover'),
+        ];
+        sort($checksums);
+        $retainedName = ImagePathLayout::fileName($checksums[0], 'png');
+        $leftoverName = ImagePathLayout::fileName($checksums[1], 'png');
+        $accepted = $this->createImage(1, ImageStatus::ACCEPTED);
+        $accepted->setChecksum($checksums[1]);
+        $deletedPaths = [];
+
+        $this->imageEntityService->expects(self::once())
+            ->method('findRetainedOriginalFileNames')
+            ->willReturn([$retainedName]);
+        $this->imageEntityService->expects(self::once())
+            ->method('runInTransaction')
+            ->willReturnCallback(static fn(callable $operation): mixed => $operation());
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('listFiles')
+            ->with(self::STORAGE_PATH)
+            ->willReturn([$retainedName, $leftoverName]);
+        $this->imageEntityService->expects(self::once())
+            ->method('findByOriginalChecksum')
+            ->with($checksums[1], 'png')
+            ->willReturn([$accepted]);
+        $this->processingPolicy->method('isFullyProcessed')->willReturn(true);
+        $this->fileSystemAccessService->method('fileExists')->willReturn(true);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
+                $deletedPaths[] = $path;
+            });
+
+        $this->testee->cleanupOriginals(1);
+
+        self::assertSame([self::STORAGE_PATH . '/' . $leftoverName], $deletedPaths);
     }
 
     public function testCleanupOriginalSkipsWhileOuterTransactionIsOpen(): void

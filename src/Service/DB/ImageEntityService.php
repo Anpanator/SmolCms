@@ -105,6 +105,35 @@ readonly class ImageEntityService extends EntityService
     }
 
     /**
+     * File names of originals that must be kept because at least one matching
+     * record is queued, pending, or only partially processed.
+     *
+     * @return list<string>
+     */
+    public function findRetainedOriginalFileNames(): array
+    {
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class)
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_status')
+                    ->orWhereColumn('thumb_filename', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('sample_filename', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('download_filename', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('width', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('height', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('format', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn('file_size', QueryCriteria::OPERATOR_IS_NULL);
+            })
+            ->withParameters(['pending_status' => ImageStatus::PENDING->value]);
+        $entities = $this->execute($qc) ?? [];
+        $fileNames = [];
+        foreach ($entities as $entity) {
+            $fileNames[$entity->getChecksum() . '.' . $entity->getOriginalExtension()] = true;
+        }
+        return array_keys($fileNames);
+    }
+
+    /**
      * @param ImageStatus $status
      * @param int|null $limit
      * @param bool $includeDeleted Whether images queued for deletion are included

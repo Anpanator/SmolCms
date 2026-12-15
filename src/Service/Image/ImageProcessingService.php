@@ -22,8 +22,9 @@ use Throwable;
  *
  * The executor's process lock is always taken before this service runs, so the
  * lock order is process lock -> DB write lock. A failure on one original is logged
- * and the rest of the batch is still processed. When no processable rows remain,
- * one bounded pass cleans up completed and orphaned originals.
+ * and the rest of the batch is still processed. Every pass first runs one bounded
+ * cleanup batch for completed and orphaned originals, even while candidates are
+ * pending or fail, so cleanup never starves behind a busy or broken queue.
  */
 class ImageProcessingService
 {
@@ -49,6 +50,8 @@ class ImageProcessingService
             throw new InvalidArgumentException('Batch size must be a positive integer.');
         }
 
+        $this->originalCleanupService->cleanupOriginals($batchSize);
+
         $candidates = $this->candidateFinder->findOriginalCandidates($batchSize);
         $processed = 0;
         foreach ($candidates as $candidate) {
@@ -62,9 +65,6 @@ class ImageProcessingService
             }
         }
 
-        if ($candidates === []) {
-            $this->originalCleanupService->cleanupOriginals($batchSize);
-        }
         return $processed;
     }
 

@@ -245,6 +245,51 @@ class ImageEntityServiceTest extends FunctionalTestCase
         self::assertSame([], $this->imageEntityService->findByOriginalChecksum($checksum, 'avif'));
     }
 
+    public function testFindRetainedOriginalFileNamesReturnsOnlyQueuedPendingOrPartialOriginals(): void
+    {
+        $pendingChecksum = hash('sha256', 'retained-pending');
+        $pending = $this->makeEntity(status: ImageStatus::PENDING, checksum: $pendingChecksum, originalExtension: 'png');
+        $duplicatePending = $this->makeEntity(
+            status: ImageStatus::PENDING,
+            checksum: $pendingChecksum,
+            originalExtension: 'png',
+        );
+        $partial = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            checksum: hash('sha256', 'retained-partial'),
+            originalExtension: 'jpeg',
+            thumbFilename: 'partial.avif',
+        );
+        $queued = $this->makeEntity(
+            status: ImageStatus::PENDING,
+            checksum: hash('sha256', 'retained-queued'),
+            originalExtension: 'jpeg',
+            deletedAt: new DateTime('2026-01-02 00:00:00'),
+        );
+        $complete = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            checksum: hash('sha256', 'complete'),
+            originalExtension: 'webp',
+            thumbFilename: 'complete.avif',
+        );
+        $complete->setSampleFilename('complete-sample.webp');
+        $complete->setDownloadFilename('complete-download.webp');
+        foreach ([$pending, $duplicatePending, $partial, $queued, $complete] as $entity) {
+            $this->imageEntityService->saveAsNew($entity);
+        }
+
+        $retainedFileNames = $this->imageEntityService->findRetainedOriginalFileNames();
+
+        self::assertEqualsCanonicalizing(
+            [
+                $pendingChecksum . '.png',
+                $partial->getChecksum() . '.jpeg',
+                $queued->getChecksum() . '.jpeg',
+            ],
+            $retainedFileNames,
+        );
+    }
+
     public function testFindOneByChecksumMatchesContentRegardlessOfExtension(): void
     {
         $checksum = hash('sha256', 'find-one-by-checksum-' . bin2hex(random_bytes(8)));
