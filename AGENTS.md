@@ -22,7 +22,7 @@
 
 - Main agent: orchestrator only; move tasks to `TODO` and delegate to subagents, nothing else.
 - Implementation subagent: move the task from `TODO` to `WIP`, implement, commit, and move it to `QA`; push changes once done.
-- Independent review subagent: review the changes, post issues as a task comment, and move the task back to `TODO`. Its STOP message states only whether further work is needed, without duplicating the comment.
+- Independent review subagent: review the changes. When issues are found, post them as a task comment and move the task back to `TODO`; when the review passes with no issues, move the task to `Done`. `QA` is a handoff to review, not a resting state after a passing review. Its STOP message states only whether further work is needed, without duplicating the comment.
 - Main agent resumes the implementation subagent when needed; the implementation subagent reads the review comment itself and acts on it.
 - Limit review/implementation loops to 5; after that, post an owner decision comment and stop work.
 
