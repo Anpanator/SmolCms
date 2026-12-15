@@ -106,8 +106,16 @@ class ContainerEntrypointTest extends SimpleTestCase
                 BASH);
 
             $path = $binDir . ':' . (string)getenv('PATH');
+            // Model launchers such as IDE runners that inherit ignored stop
+            // signals; the entrypoint must reset them before trapping.
             $process = proc_open(
-                [dirname(__DIR__, 2) . '/docker/container-entrypoint.sh'],
+                [
+                    '/bin/bash',
+                    '-c',
+                    'trap "" INT TERM QUIT; exec "$1"',
+                    'entrypoint-test',
+                    dirname(__DIR__, 2) . '/docker/container-entrypoint.sh',
+                ],
                 [
                     0 => ['pipe', 'r'],
                     1 => ['file', $stdoutLog, 'a'],

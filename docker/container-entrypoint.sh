@@ -1,4 +1,6 @@
-#!/usr/bin/env bash
+#!/usr/bin/env -S --default-signal=INT --default-signal=TERM --default-signal=QUIT bash
+# POSIX non-interactive bash cannot trap signals ignored on entry, so reset
+# stop signals inherited from launchers such as IDE test runners before bash starts.
 set -eu
 
 umask 0007
