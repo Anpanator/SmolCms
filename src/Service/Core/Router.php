@@ -112,7 +112,9 @@ class Router
     private function splitPath(string $path): array
     {
         return $this->routePartsByPath[$path]
-            ??= explode('/', rtrim($path, self::TRAILING_URL_CHARS_TO_REMOVE));
+            ??= $path
+                |> rtrim(?, self::TRAILING_URL_CHARS_TO_REMOVE)
+                |> explode('/', ?);
     }
 
     /**

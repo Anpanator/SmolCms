@@ -183,6 +183,10 @@ readonly class ProjectTaskFieldFilterService
         }
         $decoded = json_decode($options, true);
 
-        return is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
+        return is_array($decoded)
+            ? $decoded
+                |> array_filter(?, is_string(...))
+                |> array_values(...)
+            : [];
     }
 }

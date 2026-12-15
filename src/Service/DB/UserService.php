@@ -272,7 +272,7 @@ readonly class UserService extends EntityService
         }
 
         $result = [];
-        foreach (array_chunk(array_values(array_unique($userIds)), 500) as $chunk) {
+        foreach ($userIds |> array_unique(...) |> array_values(...) |> array_chunk(?, 500) as $chunk) {
             $placeholders = [];
             $parameters = [];
             foreach ($chunk as $index => $userId) {

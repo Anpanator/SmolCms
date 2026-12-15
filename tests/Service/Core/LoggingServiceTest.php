@@ -142,10 +142,13 @@ class LoggingServiceTest extends SimpleTestCase
         self::assertIsString($longLineLog);
         self::assertStringContainsString('... [truncated]', $longLineLog);
         self::assertCount(1, $this->readLogLines($longLineLog));
-        self::assertLessThan(9000, strlen(trim($longLineLog)));
+        self::assertLessThan(9000, $longLineLog |> trim(...) |> strlen(...));
 
         file_put_contents($this->infoLogFilePath, '');
-        $this->loggingService->log(LogLevel::INFO, implode("\n", array_fill(0, 250, 'line')));
+        $this->loggingService->log(
+            LogLevel::INFO,
+            250 |> array_fill(0, ?, 'line') |> implode("\n", ?),
+        );
 
         $manyLinesLog = file_get_contents($this->infoLogFilePath);
         self::assertIsString($manyLinesLog);
@@ -211,6 +214,8 @@ class LoggingServiceTest extends SimpleTestCase
     private function readLogLines(string $log): array
     {
         self::assertStringEndsWith(PHP_EOL, $log);
-        return explode(PHP_EOL, substr($log, 0, -strlen(PHP_EOL)));
+        return $log
+            |> substr(?, 0, -strlen(PHP_EOL))
+            |> explode(PHP_EOL, ?);
     }
 }

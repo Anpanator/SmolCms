@@ -91,7 +91,9 @@ readonly class JavaScriptIntegrityService
             return null;
         }
 
-        $relativePath = rawurldecode(substr($path, strlen(self::JAVASCRIPT_URL_PREFIX)));
+        $relativePath = $path
+            |> substr(?, strlen(self::JAVASCRIPT_URL_PREFIX))
+            |> rawurldecode(...);
         if ($relativePath === '' || str_contains($relativePath, "\0")) {
             throw new RuntimeException("Invalid local JavaScript source URL: $source");
         }

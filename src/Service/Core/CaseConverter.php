@@ -17,7 +17,9 @@ class CaseConverter
      */
     public function snakeCaseToCamelCase(string $original): string
     {
-        $strParts = explode('_', strtolower($original));
+        $strParts = $original
+            |> strtolower(...)
+            |> explode('_', ?);
         $new = '';
         foreach ($strParts as $key => $part) {
             if ($key !== 0) {
@@ -45,6 +47,8 @@ class CaseConverter
         if ($splitString === false) {
             throw new InvalidArgumentException("Could not convert $original to snake case.");
         }
-        return strtolower(implode('_', $splitString));
+        return $splitString
+            |> implode('_', ?)
+            |> strtolower(...);
     }
 }

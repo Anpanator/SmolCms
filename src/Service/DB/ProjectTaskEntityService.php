@@ -61,7 +61,7 @@ readonly class ProjectTaskEntityService extends EntityService
         }
         $parameters = [];
         $placeholders = [];
-        foreach (array_values(array_unique($taskIds)) as $index => $taskId) {
+        foreach ($taskIds |> array_unique(...) |> array_values(...) as $index => $taskId) {
             $name = 'membership_task_' . $index;
             $placeholders[] = ':' . $name;
             $parameters[$name] = $taskId;
@@ -228,7 +228,7 @@ readonly class ProjectTaskEntityService extends EntityService
         }
         $parameters = [];
         $placeholders = [];
-        foreach (array_values(array_unique($projectIds)) as $index => $projectId) {
+        foreach ($projectIds |> array_unique(...) |> array_values(...) as $index => $projectId) {
             $name = 'membership_project_' . $index;
             $placeholders[] = ':' . $name;
             $parameters[$name] = $projectId;

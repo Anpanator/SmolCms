@@ -57,10 +57,9 @@ class UserManagementControllerTest extends FunctionalTestCase
             $response = $this->simulateUsersRequest(['q' => $query]);
             self::assertSame(HttpStatus::OK, $response->getStatus());
             $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
-            $matchingUsers = array_values(array_filter(
-                $body['users'],
-                static fn(array $user): bool => $user['id'] === $target->getId(),
-            ));
+            $matchingUsers = $body['users']
+                |> array_filter(?, static fn(array $user): bool => $user['id'] === $target->getId())
+                |> array_values(...);
             self::assertCount(1, $matchingUsers);
             self::assertSame([
                 'id' => $target->getId(),
@@ -420,10 +419,9 @@ class UserManagementControllerTest extends FunctionalTestCase
     /** @return list<array{actionType: int, context: string}> */
     private function stateAuditEntries(int $actorId): array
     {
-        return array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser($actorId, 30),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_STATE_CHANGED->value,
-        ));
+        return $this->auditLogService->getRecentEntriesForUser($actorId, 30)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_STATE_CHANGED->value)
+            |> array_values(...);
     }
 
     private function simulateUsersRequest(?array $params = null): Response

@@ -549,10 +549,9 @@ class ImageEntityServiceTest extends FunctionalTestCase
         );
         self::assertSame(
             [$newer->getId(), $older->getId()],
-            array_values(array_filter(
-                $queuedIds,
-                static fn(?int $id): bool => in_array($id, [$older->getId(), $newer->getId()], true),
-            )),
+            $queuedIds
+                |> array_filter(?, static fn(?int $id): bool => in_array($id, [$older->getId(), $newer->getId()], true))
+                |> array_values(...),
         );
         self::assertNotContains($active->getId(), $queuedIds);
     }

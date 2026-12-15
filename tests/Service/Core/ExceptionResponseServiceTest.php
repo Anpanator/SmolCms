@@ -280,7 +280,9 @@ class ExceptionResponseServiceTest extends SimpleTestCase
     private function readLogLines(string $log): array
     {
         self::assertStringEndsWith(PHP_EOL, $log);
-        return explode(PHP_EOL, substr($log, 0, -strlen(PHP_EOL)));
+        return $log
+            |> substr(?, 0, -strlen(PHP_EOL))
+            |> explode(PHP_EOL, ?);
     }
 
     private function assertFileDoesNotExistOrIsEmpty(string $path): void

@@ -124,14 +124,10 @@ class ImageOriginalCleanupServiceTest extends SimpleTestCase
         sort($checksums);
         $retainedChecksums = array_slice($checksums, 0, 3);
         $orphanChecksums = array_slice($checksums, 3);
-        $fileNames = array_map(
-            static fn(string $checksum): string => ImagePathLayout::fileName($checksum, 'png'),
-            $checksums,
-        );
-        $retainedFileNames = array_map(
-            static fn(string $checksum): string => ImagePathLayout::fileName($checksum, 'png'),
-            $retainedChecksums,
-        );
+        $fileNames = $checksums
+            |> array_map(ImagePathLayout::fileName(?, 'png'), ?);
+        $retainedFileNames = $retainedChecksums
+            |> array_map(ImagePathLayout::fileName(?, 'png'), ?);
         $deletedPaths = [];
 
         $this->imageEntityService->expects(self::once())

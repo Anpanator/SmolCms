@@ -52,7 +52,7 @@ readonly class FileSystemAccessService
     public function fileExists(string $path): bool
     {
         $this->assertRegularFilePath($path);
-        $resolvedDir = realpath(dirname($path));
+        $resolvedDir = dirname($path) |> realpath(...);
         if ($resolvedDir === false) {
             throw new FileAccessException("Could not resolve directory path '$path'.");
         }
@@ -74,7 +74,7 @@ readonly class FileSystemAccessService
     public function pathExists(string $path): bool
     {
         $this->assertRegularFilePath($path);
-        $resolvedDir = realpath(dirname($path));
+        $resolvedDir = dirname($path) |> realpath(...);
         if ($resolvedDir === false) {
             throw new FileAccessException("Could not resolve directory path '$path'.");
         }
@@ -91,7 +91,7 @@ readonly class FileSystemAccessService
         $this->assertRegularFilePath($path);
         $resolvedPath = realpath($path);
         if ($resolvedPath === false) {
-            $resolvedDir = realpath(dirname($path));
+            $resolvedDir = dirname($path) |> realpath(...);
             if ($resolvedDir === false) {
                 throw new FileAccessException("Could not resolve directory path '$path'.");
             }
@@ -106,7 +106,7 @@ readonly class FileSystemAccessService
     {
         $resolvedPath = realpath($path);
         if ($resolvedPath === false) {
-            $resolvedDir = realpath(dirname($path));
+            $resolvedDir = dirname($path) |> realpath(...);
             if ($resolvedDir === false) {
                 throw new FileAccessException("Could not resolve directory path '$path'.");
             }
@@ -210,10 +210,10 @@ readonly class FileSystemAccessService
             return;
         }
 
-        $resolvedParent = realpath(dirname($path));
+        $resolvedParent = dirname($path) |> realpath(...);
         if ($resolvedParent === false) {
             $this->ensureDirectory(dirname($path));
-            $resolvedParent = realpath(dirname($path));
+            $resolvedParent = dirname($path) |> realpath(...);
         }
         if ($resolvedParent === false || !is_dir($resolvedParent)) {
             throw new FileAccessException("Could not resolve parent directory for path '$path'.");
@@ -293,7 +293,7 @@ readonly class FileSystemAccessService
     public function isDirectoryEntry(string $path): bool
     {
         $this->assertRegularFilePath($path);
-        $resolvedDir = realpath(dirname($path));
+        $resolvedDir = dirname($path) |> realpath(...);
         if ($resolvedDir === false) {
             throw new FileAccessException("Could not resolve directory path '$path'.");
         }
@@ -311,7 +311,7 @@ readonly class FileSystemAccessService
     public function deleteFileEntryIfExists(string $path): bool
     {
         $this->assertRegularFilePath($path);
-        $resolvedDir = realpath(dirname($path));
+        $resolvedDir = dirname($path) |> realpath(...);
         if ($resolvedDir === false) {
             throw new FileAccessException("Could not resolve directory path '$path'.");
         }
@@ -340,7 +340,7 @@ readonly class FileSystemAccessService
     {
         $this->assertRegularFilePath($path);
         if (is_link($path)) {
-            $resolvedDir = realpath(dirname($path));
+            $resolvedDir = dirname($path) |> realpath(...);
             if ($resolvedDir === false) {
                 throw new FileAccessException("Could not resolve directory path '$path'.");
             }
@@ -503,7 +503,7 @@ readonly class FileSystemAccessService
     private function resolveFileTarget(string $path): array
     {
         $this->assertRegularFilePath($path);
-        $resolvedDir = realpath(dirname($path));
+        $resolvedDir = dirname($path) |> realpath(...);
         if ($resolvedDir === false) {
             throw new FileAccessException("Could not resolve directory for path '$path'.");
         }

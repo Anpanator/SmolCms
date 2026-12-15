@@ -102,10 +102,9 @@ class TaskServiceSequenceRaceTest extends FunctionalTestCase
 
         $detail = $this->taskService->addProject($owner->getId(), $task['id'], $secondProjectId);
 
-        $membership = array_values(array_filter(
-            $detail['projects'],
-            static fn(array $project): bool => $project['projectId'] === $secondProjectId,
-        ))[0];
+        $membership = ($detail['projects']
+            |> array_filter(?, static fn(array $project): bool => $project['projectId'] === $secondProjectId)
+            |> array_values(...))[0];
         self::assertSame('SND-15', $membership['projectIdValue']);
         $project = $this->projectEntityService->findOneById($secondProjectId);
         self::assertNotNull($project);

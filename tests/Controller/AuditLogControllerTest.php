@@ -49,10 +49,9 @@ class AuditLogControllerTest extends FunctionalTestCase
             $response = $this->simulateAuditRequest(['q' => $query]);
             self::assertSame(HttpStatus::OK, $response->getStatus());
             $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
-            $targetEntries = array_values(array_filter(
-                $body['entries'],
-                static fn(array $entry): bool => $entry['user']['id'] === $targetId,
-            ));
+            $targetEntries = $body['entries']
+                |> array_filter(?, static fn(array $entry): bool => $entry['user']['id'] === $targetId)
+                |> array_values(...);
             self::assertCount(1, $targetEntries);
             self::assertSame([
                 'id' => $targetId,
@@ -82,10 +81,9 @@ class AuditLogControllerTest extends FunctionalTestCase
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
-        $anonymousEntries = array_values(array_filter(
-            $body['entries'],
-            static fn(array $entry): bool => $entry['anonymous'] === true,
-        ));
+        $anonymousEntries = $body['entries']
+            |> array_filter(?, static fn(array $entry): bool => $entry['anonymous'] === true)
+            |> array_values(...);
         self::assertCount(2, $anonymousEntries);
         self::assertSame(
             [AuditActionType::RATE_LIMITED->value, AuditActionType::LOGIN_FAILED->value],
@@ -94,12 +92,14 @@ class AuditLogControllerTest extends FunctionalTestCase
         foreach ($anonymousEntries as $entry) {
             self::assertNull($entry['user']);
         }
-        $authenticatedEntries = array_values(array_filter(
-            $body['entries'],
-            static fn(array $entry): bool => $entry['anonymous'] === false
-                && is_array($entry['user'])
-                && $entry['user']['id'] === $user->getId(),
-        ));
+        $authenticatedEntries = $body['entries']
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['anonymous'] === false
+                    && is_array($entry['user'])
+                    && $entry['user']['id'] === $user->getId(),
+            )
+            |> array_values(...);
         self::assertCount(1, $authenticatedEntries);
         self::assertSame(AuditActionType::LOGIN_SUCCEEDED->value, $authenticatedEntries[0]['actionType']);
     }

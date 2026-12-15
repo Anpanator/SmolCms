@@ -97,9 +97,12 @@ readonly class UserTagUsageService extends EntityService
         $global = $this->tagQueryService->getMostUsedTags(self::GLOBAL_LIMIT, self::EXCLUDED_TAG);
 
         $usageRows = $this->findUsageForUser($userId);
-        $tagSummaries = $this->tagQueryService->getTagSummariesByIds(array_values(array_unique(
-            array_map(static fn(UserTagUsageEntity $usage): int => $usage->getTagId(), $usageRows),
-        )));
+        $tagSummaries = $this->tagQueryService->getTagSummariesByIds(
+            $usageRows
+                |> array_map(static fn(UserTagUsageEntity $usage): int => $usage->getTagId(), ?)
+                |> array_unique(...)
+                |> array_values(...),
+        );
 
         $mostUsedRows = $this->findMostUsed($usageRows, $tagSummaries);
         $userMostUsed = array_map(
@@ -241,9 +244,11 @@ readonly class UserTagUsageService extends EntityService
             return strcasecmp($a['name'], $b['name']) ?: strcmp($a['name'], $b['name']);
         });
 
-        return array_map(
-            static fn(array $row): array => ['name' => $row['name'], 'category' => $row['category']],
-            array_slice($rows, 0, self::USER_LIMIT),
-        );
+        return $rows
+            |> array_slice(?, 0, self::USER_LIMIT)
+            |> array_map(
+                static fn(array $row): array => ['name' => $row['name'], 'category' => $row['category']],
+                ?,
+            );
     }
 }

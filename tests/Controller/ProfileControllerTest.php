@@ -164,10 +164,9 @@ class ProfileControllerTest extends FunctionalTestCase
         self::assertGreaterThan(0, (int)$retryAfter);
         self::assertLessThanOrEqual(RATE_LIMIT_API_KEY_COOLDOWN_SECONDS, (int)$retryAfter);
 
-        $entries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($userId, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
-        ));
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser($userId, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value)
+            |> array_values(...);
         self::assertCount(1, $entries);
         self::assertSame('endpoint=api-key;retry_after=' . $retryAfter, $entries[0]['context']);
 
@@ -265,16 +264,19 @@ class ProfileControllerTest extends FunctionalTestCase
         self::assertSame(0, $body['approvedTagSuggestions']);
         self::assertCount(15, $body['recentUploads']);
         self::assertSame(
-            array_map(
-                static fn($image): array => [
-                    'id' => $image->getId(),
-                    'thumbSrc' => '/public/img/thumb/'
-                        . ImagePathLayout::relativePathForFileName($image->getThumbFilename()),
-                    'status' => $image->getStatus()->value,
-                    'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
-                ],
-                array_slice(array_reverse($uploads), 0, 15),
-            ),
+            $uploads
+                |> array_reverse(...)
+                |> array_slice(?, 0, 15)
+                |> array_map(
+                    static fn($image): array => [
+                        'id' => $image->getId(),
+                        'thumbSrc' => '/public/img/thumb/'
+                            . ImagePathLayout::relativePathForFileName($image->getThumbFilename()),
+                        'status' => $image->getStatus()->value,
+                        'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
+                    ],
+                    ?,
+                ),
             $body['recentUploads'],
         );
         self::assertContains('pending_review', array_column($body['recentUploads'], 'status'));
@@ -357,16 +359,19 @@ class ProfileControllerTest extends FunctionalTestCase
 
         self::assertCount(15, $body['recentUploads']);
         self::assertSame(
-            array_map(
-                static fn($image): array => [
-                    'id' => $image->getId(),
-                    'thumbSrc' => '/public/img/thumb/'
-                        . ImagePathLayout::relativePathForFileName($image->getThumbFilename()),
-                    'status' => ImageStatus::ACCEPTED->value,
-                    'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
-                ],
-                array_slice(array_reverse($uploads), 0, 15),
-            ),
+            $uploads
+                |> array_reverse(...)
+                |> array_slice(?, 0, 15)
+                |> array_map(
+                    static fn($image): array => [
+                        'id' => $image->getId(),
+                        'thumbSrc' => '/public/img/thumb/'
+                            . ImagePathLayout::relativePathForFileName($image->getThumbFilename()),
+                        'status' => ImageStatus::ACCEPTED->value,
+                        'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
+                    ],
+                    ?,
+                ),
             $body['recentUploads'],
         );
     }

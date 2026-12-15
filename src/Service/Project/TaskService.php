@@ -719,10 +719,11 @@ readonly class TaskService extends EntityService
             }
             return $options;
         }
-        return array_values(array_filter(
-            array_map(static fn(string $option): string => trim($option), explode(',', $rawOptions)),
-            static fn(string $option): bool => $option !== '',
-        ));
+        return $rawOptions
+            |> explode(',', ?)
+            |> array_map(trim(...), ?)
+            |> array_filter(?, static fn(string $option): bool => $option !== '')
+            |> array_values(...);
     }
 
     /** @return array<string, mixed>|null */
@@ -790,10 +791,10 @@ readonly class TaskService extends EntityService
      */
     public function countHiddenDependencies(int $actorId, array $taskIds): array
     {
-        $taskIds = array_values(array_unique(array_filter(
-            $taskIds,
-            static fn(int $taskId): bool => $taskId > 0,
-        )));
+        $taskIds = $taskIds
+            |> array_filter(?, static fn(int $taskId): bool => $taskId > 0)
+            |> array_unique(...)
+            |> array_values(...);
         if ($taskIds === []) {
             return [];
         }
@@ -811,10 +812,12 @@ readonly class TaskService extends EntityService
 
         $counts = [];
         foreach ($dependencyIdsByTask as $taskId => $dependencyIds) {
-            $counts[$taskId] = count(array_filter(
-                $dependencyIds,
-                static fn(int $dependencyId): bool => !isset($visibleRelatedTaskIds[$dependencyId]),
-            ));
+            $counts[$taskId] = $dependencyIds
+                |> array_filter(
+                    ?,
+                    static fn(int $dependencyId): bool => !isset($visibleRelatedTaskIds[$dependencyId]),
+                )
+                |> count(...);
         }
         return $counts;
     }
@@ -826,10 +829,13 @@ readonly class TaskService extends EntityService
     private function countHiddenRelatedTasks(array $relatedTaskIds, array $visibleProjects): int
     {
         $visibleRelatedTaskIds = $this->visibleRelatedTaskIds($relatedTaskIds, $visibleProjects);
-        return count(array_filter(
-            array_unique($relatedTaskIds),
-            static fn(int $relatedTaskId): bool => !isset($visibleRelatedTaskIds[$relatedTaskId]),
-        ));
+        return $relatedTaskIds
+            |> array_unique(...)
+            |> array_filter(
+                ?,
+                static fn(int $relatedTaskId): bool => !isset($visibleRelatedTaskIds[$relatedTaskId]),
+            )
+            |> count(...);
     }
 
     /**
@@ -1055,7 +1061,7 @@ readonly class TaskService extends EntityService
     private function loadStatesForProjects(array $projectIds): array
     {
         $states = [];
-        foreach (array_values(array_unique($projectIds)) as $projectId) {
+        foreach ($projectIds |> array_unique(...) |> array_values(...) as $projectId) {
             foreach ($this->projectStateEntityService->findForProject($projectId) as $state) {
                 $stateId = $state->getId();
                 if ($stateId !== null) {

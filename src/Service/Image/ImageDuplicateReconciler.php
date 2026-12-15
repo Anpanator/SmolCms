@@ -32,10 +32,9 @@ readonly class ImageDuplicateReconciler
      */
     public function discardDuplicateEntities(array $entities, string $fileName): array
     {
-        $activeEntities = array_values(array_filter(
-            $entities,
-            static fn(ImageEntity $entity): bool => !$entity->isDeleted(),
-        ));
+        $activeEntities = $entities
+            |> array_filter(?, static fn(ImageEntity $entity): bool => !$entity->isDeleted())
+            |> array_values(...);
         if (count($activeEntities) <= 1) {
             return $entities;
         }
@@ -81,9 +80,8 @@ readonly class ImageDuplicateReconciler
             )
         );
 
-        return array_values(array_filter(
-            $entities,
-            static fn(ImageEntity $entity): bool => !isset($discardedLookup[$entity->getId()]),
-        ));
+        return $entities
+            |> array_filter(?, static fn(ImageEntity $entity): bool => !isset($discardedLookup[$entity->getId()]))
+            |> array_values(...);
     }
 }

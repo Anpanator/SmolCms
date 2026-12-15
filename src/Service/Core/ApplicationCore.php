@@ -150,10 +150,9 @@ readonly class ApplicationCore
         $response = new Response(HttpStatus::METHOD_NOT_ALLOWED);
         $response->addHeader(
             HttpHeader::ALLOW->value,
-            implode(', ', array_map(
-                static fn(HttpMethod $method): string => $method->value,
-                $allowedMethods,
-            )),
+            $allowedMethods
+                |> array_map(static fn(HttpMethod $method): string => $method->value, ?)
+                |> implode(', ', ?),
         );
         return $response;
     }

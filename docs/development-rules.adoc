@@ -1,6 +1,10 @@
 == Development rules
 
 * Require PHP 8.6 or newer; every PHP file uses `declare(strict_types=1);`.
+* Express nested or chained data transformations as PHP 8.6 pipe (`|>`)
+  pipelines, using first-class callables or partial application (`?`/`...`
+  placeholders) instead of wrapper arrow functions. Do not force pipelines onto
+  single calls, object construction, or side-effecting statements.
 * Do not use `@` to suppress warnings or notices anywhere in the project, or
   rely on deprecated functionality.
 * Keep the test suite free of failures, warnings, notices, risky tests, and

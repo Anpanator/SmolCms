@@ -249,7 +249,10 @@ readonly class TaskCommentEntityService extends EntityService
      */
     private function chunkIds(array $ids): array
     {
-        $unique = array_values(array_unique(array_filter($ids, static fn(int $id): bool => $id > 0)));
+        $unique = $ids
+            |> array_filter(?, static fn(int $id): bool => $id > 0)
+            |> array_unique(...)
+            |> array_values(...);
         return $unique === [] ? [] : array_chunk($unique, 500);
     }
 }

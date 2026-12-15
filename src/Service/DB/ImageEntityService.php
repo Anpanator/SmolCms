@@ -244,10 +244,10 @@ readonly class ImageEntityService extends EntityService
      */
     public function findExistingChecksums(array $checksums): array
     {
-        $checksums = array_values(array_unique(array_filter(
-            $checksums,
-            static fn(string $checksum): bool => $checksum !== '',
-        )));
+        $checksums = $checksums
+            |> array_filter(?, static fn(string $checksum): bool => $checksum !== '')
+            |> array_unique(...)
+            |> array_values(...);
         if ($checksums === []) {
             return [];
         }

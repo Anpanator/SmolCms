@@ -176,7 +176,8 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
             throw new RuntimeException("Migration baseline file is missing: {$this->baselineFile}");
         }
 
-        $lines = preg_split('/\R/', $this->fileSystemAccessService->readFile($this->baselineFile));
+        $lines = $this->fileSystemAccessService->readFile($this->baselineFile)
+            |> preg_split('/\R/', ?);
         if ($lines === false) {
             throw new RuntimeException("Could not parse migration baseline file: {$this->baselineFile}");
         }
@@ -368,7 +369,9 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
 
     private function effectSatisfied(string $effect): bool
     {
-        [$type, $value] = array_pad(explode(':', $effect, 2), 2, null);
+        [$type, $value] = $effect
+            |> explode(':', ?)
+            |> array_pad(?, 2, null);
         if ($value === null || $value === '') {
             return false;
         }

@@ -373,10 +373,9 @@ class UserServiceTest extends FunctionalTestCase
 
         self::assertNotNull($user->getId());
         self::assertNotNull($this->userService->findOneByLoginName($loginName));
-        $entries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser(null, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_REGISTERED->value,
-        ));
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser(null, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_REGISTERED->value)
+            |> array_values(...);
         self::assertCount(1, $entries);
         self::assertSame(
             sprintf('target_user_id=%d;login_name=%s', $user->getId(), $loginName),
@@ -500,10 +499,9 @@ class UserServiceTest extends FunctionalTestCase
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */
     private function auditEntriesFor(int $userId, AuditActionType $actionType): array
     {
-        return array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
-            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-        ));
+        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 50)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
+            |> array_values(...);
     }
 
     public function testDeleteByIdRemovesTheUserAndReportsMissingIds(): void

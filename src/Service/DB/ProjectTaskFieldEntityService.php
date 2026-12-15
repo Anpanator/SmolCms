@@ -30,7 +30,7 @@ readonly class ProjectTaskFieldEntityService extends EntityService
         }
         $parameters = [];
         $placeholders = [];
-        foreach (array_values(array_unique($projectIds)) as $index => $projectId) {
+        foreach ($projectIds |> array_unique(...) |> array_values(...) as $index => $projectId) {
             $name = 'field_project_' . $index;
             $placeholders[] = ':' . $name;
             $parameters[$name] = $projectId;
@@ -94,7 +94,7 @@ readonly class ProjectTaskFieldEntityService extends EntityService
         }
         $parameters = [];
         $placeholders = [];
-        foreach (array_values(array_unique($fieldIds)) as $index => $fieldId) {
+        foreach ($fieldIds |> array_unique(...) |> array_values(...) as $index => $fieldId) {
             $name = 'field_' . $index;
             $placeholders[] = ':' . $name;
             $parameters[$name] = $fieldId;

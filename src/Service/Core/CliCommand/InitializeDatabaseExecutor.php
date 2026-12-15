@@ -61,7 +61,7 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
         if ($reset && !$noconfirm) {
             echo "This will drop all tables and reinitialize the database. Proceed? [y/N] ";
             $input = ($this->confirmationInputReader)();
-            if (!is_string($input) || strtolower(trim($input)) !== 'y') {
+            if (!is_string($input) || ($input |> trim(...) |> strtolower(...)) !== 'y') {
                 echo "Aborted.\n";
                 return;
             }

@@ -194,10 +194,9 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $storedEntity = $this->imageEntityService->findOneById($entity->getId());
         $this->assertNotNull($storedEntity);
         $this->assertSame(ImageStatus::ACCEPTED, $storedEntity->getStatus());
-        $auditEntries = array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser($actorId, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_APPROVED->value,
-        ));
+        $auditEntries = $this->auditLogService->getRecentEntriesForUser($actorId, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_APPROVED->value)
+            |> array_values(...);
         $this->assertCount(1, $auditEntries);
         $this->assertSame('image_id=' . $entity->getId(), $auditEntries[0]['context']);
     }
@@ -297,10 +296,9 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $this->assertFileDoesNotExist($thumbPath);
         $this->assertFileDoesNotExist($samplePath);
         $this->assertFileDoesNotExist($downloadPath);
-        $auditEntries = array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser($actorId, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_REJECTED->value,
-        ));
+        $auditEntries = $this->auditLogService->getRecentEntriesForUser($actorId, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_REJECTED->value)
+            |> array_values(...);
         $this->assertCount(1, $auditEntries);
         $this->assertSame('image_id=' . $entity->getId(), $auditEntries[0]['context']);
     }
@@ -547,11 +545,12 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $this->assertSame('2026-10-20 10:00:00', $storedEntity->getDeletedAt()?->format('Y-m-d H:i:s'));
         $this->assertSame(
             [],
-            array_filter(
-                $this->auditLogService->getEntries(1, '')['entries'],
-                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value
-                    && $entry['context'] === "image_id={$entity->getId()}",
-            ),
+            $this->auditLogService->getEntries(1, '')['entries']
+                |> array_filter(
+                    ?,
+                    static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value
+                        && $entry['context'] === "image_id={$entity->getId()}",
+                ),
         );
     }
 
@@ -572,11 +571,13 @@ class ImageReviewControllerTest extends FunctionalTestCase
 
         $this->assertSame(HttpStatus::NO_CONTENT, $firstResponse->getStatus());
         $this->assertSame(HttpStatus::NO_CONTENT, $secondResponse->getStatus());
-        $entries = array_values(array_filter(
-            $this->auditLogService->getEntries(1, '')['entries'],
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value
-                && $entry['context'] === "image_id={$entity->getId()}",
-        ));
+        $entries = $this->auditLogService->getEntries(1, '')['entries']
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value
+                    && $entry['context'] === "image_id={$entity->getId()}",
+            )
+            |> array_values(...);
         $this->assertCount(1, $entries);
         $this->assertSame($mod->id, $entries[0]['user']['id']);
         $this->assertSame("image_id={$entity->getId()}", $entries[0]['context']);
@@ -591,11 +592,12 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $this->assertSame(HttpStatus::NOT_FOUND, $response->getStatus());
         $this->assertSame(
             [],
-            array_filter(
-                $this->auditLogService->getEntries(1, '')['entries'],
-                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value
-                    && $entry['context'] === 'image_id=99999',
-            ),
+            $this->auditLogService->getEntries(1, '')['entries']
+                |> array_filter(
+                    ?,
+                    static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_QUEUED_FOR_DELETION->value
+                        && $entry['context'] === 'image_id=99999',
+                ),
         );
     }
 

@@ -112,7 +112,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             HttpStatus::BAD_REQUEST,
             $this->simulateSuggestionPost('/api/tag-suggestions', [
                 'imageId' => $image->getId(),
-                'tags' => implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT + 1, 'tag')),
+                'tags' => (TagInputLimits::MAX_TAG_COUNT + 1)
+                |> array_fill(0, ?, 'tag')
+                |> implode(',', ?),
             ])->getStatus(),
         );
         self::assertSame(
@@ -213,10 +215,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         ));
         self::assertSame(HttpStatus::OK, $response->getStatus());
         $suggestions = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR)['suggestions'];
-        $matching = array_values(array_filter(
-            $suggestions,
-            static fn(array $suggestion): bool => in_array($suggestion['tagName'], [$firstName, $secondName], true),
-        ));
+        $matching = $suggestions
+            |> array_filter(?, static fn(array $suggestion): bool => in_array($suggestion['tagName'], [$firstName, $secondName], true))
+            |> array_values(...);
         self::assertSame([$firstName, $secondName], array_column($matching, 'tagName'));
         $firstSuggestion = $this->findSuggestion($image->getId(), $firstName);
         self::assertNotNull($firstSuggestion);
@@ -270,10 +271,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateSuggestionAction('/api/tag-suggestions/approve', '999999')->getStatus());
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/approve', null)->getStatus());
 
-        $auditEntries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($moderatorId, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_SUGGESTION_APPROVED->value,
-        ));
+        $auditEntries = $this->auditLogQueryService->getRecentEntriesForUser($moderatorId, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_SUGGESTION_APPROVED->value)
+            |> array_values(...);
         self::assertCount(1, $auditEntries);
         self::assertSame(
             sprintf('suggestion_id=%d;image_id=%d;tag=%s', $suggestionId, $image->getId(), $tagName),
@@ -317,10 +317,9 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/reject', 'bad')->getStatus());
         self::assertSame(HttpStatus::BAD_REQUEST, $this->simulateSuggestionAction('/api/tag-suggestions/reject', null)->getStatus());
 
-        $auditEntries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($moderatorId, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_SUGGESTION_REJECTED->value,
-        ));
+        $auditEntries = $this->auditLogQueryService->getRecentEntriesForUser($moderatorId, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_SUGGESTION_REJECTED->value)
+            |> array_values(...);
         self::assertCount(1, $auditEntries);
         self::assertSame(
             sprintf('suggestion_id=%d;image_id=%d;tag=%s', $suggestionId, $image->getId(), $tagName),

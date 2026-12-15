@@ -29,7 +29,7 @@ readonly class TaskFieldValueEntityService extends EntityService
         }
         $parameters = [];
         $placeholders = [];
-        foreach (array_values(array_unique($taskIds)) as $index => $taskId) {
+        foreach ($taskIds |> array_unique(...) |> array_values(...) as $index => $taskId) {
             $name = 'value_task_' . $index;
             $placeholders[] = ':' . $name;
             $parameters[$name] = $taskId;

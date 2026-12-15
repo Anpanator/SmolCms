@@ -70,10 +70,9 @@ class TagSuggestionServiceTest extends FunctionalTestCase
         );
 
         $queue = $this->tagSuggestionService->getQueue();
-        $matchingQueueEntries = array_values(array_filter(
-            $queue,
-            static fn(array $entry): bool => $entry['imageId'] === $image->getId(),
-        ));
+        $matchingQueueEntries = $queue
+            |> array_filter(?, static fn(array $entry): bool => $entry['imageId'] === $image->getId())
+            |> array_values(...);
         self::assertCount(1, $matchingQueueEntries);
         self::assertSame($tagName, $matchingQueueEntries[0]['tagName']);
         self::assertSame($image->getId(), $matchingQueueEntries[0]['imageId']);
@@ -286,10 +285,9 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     private function auditEntriesFor(int $userId, AuditActionType $actionType): array
     {
-        return array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
-            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-        ));
+        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 50)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
+            |> array_values(...);
     }
 
     private function findSuggestionId(string $tagName): int

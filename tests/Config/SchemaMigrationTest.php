@@ -64,10 +64,9 @@ class SchemaMigrationTest extends SimpleTestCase
         }
 
         $taskColumns = $pdo->query('PRAGMA table_info(task)')->fetchAll(PDO::FETCH_ASSOC);
-        $revisionColumn = array_values(array_filter(
-            $taskColumns,
-            static fn(array $column): bool => $column['name'] === 'revision',
-        ));
+        $revisionColumn = $taskColumns
+            |> array_filter(?, static fn(array $column): bool => $column['name'] === 'revision')
+            |> array_values(...);
         self::assertCount(1, $revisionColumn);
         self::assertSame('INTEGER', $revisionColumn[0]['type']);
         self::assertSame(1, (int)$revisionColumn[0]['notnull']);
@@ -218,7 +217,11 @@ class SchemaMigrationTest extends SimpleTestCase
             array_column($firstProjectStates, 'kind'),
         );
         self::assertSame([1, 2, 3, 4, 5, 6, 7], array_column($firstProjectStates, 'position'));
-        self::assertSame([1, 2, 3, 4, 5], array_slice(array_column($firstProjectStates, 'id'), 0, 5));
+        self::assertSame(
+            [1, 2, 3, 4, 5],
+            array_column($firstProjectStates, 'id')
+                |> array_slice(?, 0, 5),
+        );
         self::assertGreaterThan(12, $firstProjectStates[5]['id']);
         self::assertSame(6, $firstProjectStates[6]['id']);
 
@@ -262,7 +265,9 @@ class SchemaMigrationTest extends SimpleTestCase
         ];
         foreach ($plans as $sql) {
             $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
-            $planText = implode("\n", array_column($plan, 'detail'));
+            $planText = $plan
+                |> array_column(?, 'detail')
+                |> implode("\n", ?);
             self::assertStringContainsString('INDEX', $planText, "Expected an index for: $sql\n$planText");
         }
     }
@@ -276,7 +281,9 @@ class SchemaMigrationTest extends SimpleTestCase
             . "WHERE status = 'accepted' AND deleted_at IS NULL "
             . 'ORDER BY upload_date DESC, id DESC LIMIT 20'
         )->fetchAll(PDO::FETCH_ASSOC);
-        $acceptedPlanText = implode("\n", array_column($acceptedPlan, 'detail'));
+        $acceptedPlanText = $acceptedPlan
+            |> array_column(?, 'detail')
+            |> implode("\n", ?);
         self::assertStringContainsString('idx_image_status_upload_date', $acceptedPlanText);
         self::assertStringNotContainsString('TEMP B-TREE', $acceptedPlanText);
 
@@ -292,7 +299,9 @@ class SchemaMigrationTest extends SimpleTestCase
         ];
         foreach ($mergedPlans as $sql) {
             $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
-            $planText = implode("\n", array_column($plan, 'detail'));
+            $planText = $plan
+                |> array_column(?, 'detail')
+                |> implode("\n", ?);
             self::assertStringContainsString(
                 'idx_image_visible_upload_date',
                 $planText,
@@ -312,7 +321,12 @@ class SchemaMigrationTest extends SimpleTestCase
             . 'AND deleted_at IS NULL ORDER BY upload_date DESC, id DESC LIMIT 20',
         ] as $sql) {
             $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
-            self::assertStringNotContainsString('TEMP B-TREE', implode("\n", array_column($plan, 'detail')));
+            self::assertStringNotContainsString(
+                'TEMP B-TREE',
+                $plan
+                    |> array_column(?, 'detail')
+                    |> implode("\n", ?),
+            );
         }
     }
 
@@ -389,7 +403,9 @@ class SchemaMigrationTest extends SimpleTestCase
             // findOneBySampleFilename() and findOneByDownloadFilename().
             $sql = "SELECT * FROM image WHERE $column = 'lookup.webp' LIMIT 1";
             $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
-            $planText = implode("\n", array_column($plan, 'detail'));
+            $planText = $plan
+                |> array_column(?, 'detail')
+                |> implode("\n", ?);
             self::assertStringContainsString(
                 'SEARCH image USING INDEX ' . $index,
                 $planText,
@@ -405,7 +421,9 @@ class SchemaMigrationTest extends SimpleTestCase
 
         $sql = 'SELECT id FROM tag WHERE category_id = 1';
         $plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
-        $planText = implode("\n", array_column($plan, 'detail'));
+        $planText = $plan
+            |> array_column(?, 'detail')
+            |> implode("\n", ?);
         self::assertStringContainsString('idx_tag_category', $planText, "Expected the category lookup to use idx_tag_category:\n$planText");
         self::assertStringNotContainsString('SCAN tag', $planText, "Category lookup still scans tag:\n$planText");
     }
@@ -799,7 +817,9 @@ class SchemaMigrationTest extends SimpleTestCase
     private function schemaDifferences(array $flat, array $migrated): array
     {
         $differences = [];
-        $tables = array_unique(array_merge(array_keys($flat), array_keys($migrated)));
+        $tables = array_keys($flat)
+            |> array_merge(?, array_keys($migrated))
+            |> array_unique(...);
         sort($tables);
         foreach ($tables as $table) {
             if (!isset($flat[$table])) {
@@ -849,7 +869,8 @@ class SchemaMigrationTest extends SimpleTestCase
 
     private function normalizeWhitespace(string $sql): string
     {
-        return trim(preg_replace('/\s+/', ' ', $sql) ?? $sql);
+        return ($sql |> preg_replace('/\s+/', ' ', ?) ?? $sql)
+            |> trim(...);
     }
 
     private function quoteIdentifier(string $identifier): string

@@ -81,10 +81,9 @@ class NginxConfigurationTest extends SimpleTestCase
         $lines = preg_split('/\R/', $configuration);
         self::assertIsArray($lines);
 
-        return implode("\n", array_filter(
-            $lines,
-            static fn(string $line): bool => !str_starts_with(ltrim($line), '#'),
-        ));
+        return $lines
+            |> array_filter(?, static fn(string $line): bool => !str_starts_with(ltrim($line), '#'))
+            |> implode("\n", ?);
     }
 
     public function testReferenceDocumentsItsDocumentRootAndSocketDifference(): void

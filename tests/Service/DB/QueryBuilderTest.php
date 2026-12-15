@@ -575,7 +575,8 @@ class QueryBuilderTest extends SimpleTestCase
             $statement->bindValue(":$name", $value);
         }
         $statement->execute();
-        return array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
+        return $statement->fetchAll(PDO::FETCH_COLUMN)
+            |> array_map(intval(...), ?);
     }
 }
 

@@ -129,14 +129,10 @@ readonly class ProjectService extends EntityService
         $projects = $this->projectAccessService->listVisibleProjects($actorId);
 
         return [
-            'owned' => array_map(
-                fn(ProjectEntity $project): array => $this->buildSummary($project, $actorId),
-                $projects['owned'],
-            ),
-            'assigned' => array_map(
-                fn(ProjectEntity $project): array => $this->buildSummary($project, $actorId),
-                $projects['assigned'],
-            ),
+            'owned' => $projects['owned']
+                |> array_map($this->buildSummary(?, $actorId), ?),
+            'assigned' => $projects['assigned']
+                |> array_map($this->buildSummary(?, $actorId), ?),
         ];
     }
 
@@ -624,7 +620,7 @@ readonly class ProjectService extends EntityService
 
         return [
             'project' => $summary,
-            'states' => array_map(fn(ProjectStateEntity $state): array => $this->buildState($state), $states),
+            'states' => array_map($this->buildState(...), $states),
             'columns' => $columns,
         ];
     }
@@ -706,10 +702,8 @@ readonly class ProjectService extends EntityService
     /** @return list<array{id: int, name: string, kind: string, position: int}> */
     private function buildStates(int $projectId): array
     {
-        return array_map(
-            fn(ProjectStateEntity $state): array => $this->buildState($state),
-            $this->projectStateEntityService->findForProject($projectId),
-        );
+        return $this->projectStateEntityService->findForProject($projectId)
+            |> array_map($this->buildState(...), ?);
     }
 
     /** @return array{id: int, name: string, kind: string, position: int} */
@@ -814,7 +808,9 @@ readonly class ProjectService extends EntityService
 
     private static function normalizeSlug(string $slug): string
     {
-        $normalized = mb_strtolower(mb_trim($slug), 'UTF-8');
+        $normalized = $slug
+            |> mb_trim(...)
+            |> mb_strtolower(?, 'UTF-8');
         if ($normalized === ''
             || mb_strlen($normalized) > self::SLUG_MAX_LENGTH
             || preg_match(self::SLUG_PATTERN, $normalized) !== 1
@@ -830,7 +826,9 @@ readonly class ProjectService extends EntityService
 
     private static function normalizeTaskShort(string $taskShort): string
     {
-        $normalized = mb_strtoupper(mb_trim($taskShort), 'UTF-8');
+        $normalized = $taskShort
+            |> mb_trim(...)
+            |> mb_strtoupper(?, 'UTF-8');
         if (preg_match(self::TASK_SHORT_PATTERN, $normalized) !== 1) {
             throw new BadRequestException(
                 'Task short must start with a letter and contain at most '
@@ -880,7 +878,11 @@ readonly class ProjectService extends EntityService
         }
         $decoded = json_decode($options, true);
 
-        return is_array($decoded) ? array_values(array_filter($decoded, 'is_string')) : [];
+        return is_array($decoded)
+            ? $decoded
+                |> array_filter(?, is_string(...))
+                |> array_values(...)
+            : [];
     }
 
     private static function isMandatoryStateKindConflict(PersistenceException $exception): bool

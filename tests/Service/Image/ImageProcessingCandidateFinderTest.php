@@ -49,11 +49,13 @@ class ImageProcessingCandidateFinderTest extends SimpleTestCase
             ->willReturnCallback(
                 static function (string $checksum, string $extension) use (&$lookedUpChecksums, $backlog): array {
                     $lookedUpChecksums[] = $checksum . '.' . $extension;
-                    return array_values(array_filter(
-                        $backlog,
-                        static fn(ImageEntity $entity): bool => $entity->getChecksum() === $checksum
-                            && $entity->getOriginalExtension() === $extension,
-                    ));
+                    return $backlog
+                        |> array_filter(
+                            ?,
+                            static fn(ImageEntity $entity): bool => $entity->getChecksum() === $checksum
+                                && $entity->getOriginalExtension() === $extension,
+                        )
+                        |> array_values(...);
                 }
             );
 

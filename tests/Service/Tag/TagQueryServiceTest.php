@@ -67,7 +67,12 @@ class TagQueryServiceTest extends FunctionalTestCase
                 ['name' => $lessUsed, 'category' => 'Copyright', 'usageCount' => 1],
                 ['name' => $unused, 'category' => 'General', 'usageCount' => 0],
             ],
-            $this->tagQueryService->browseTags(1, mb_strtoupper(substr($prefix, 1, -1), 'UTF-8'))['tags']
+            $this->tagQueryService->browseTags(
+                1,
+                $prefix
+                    |> substr(?, 1, -1)
+                    |> mb_strtoupper(?, 'UTF-8'),
+            )['tags']
         );
         self::assertSame(3, $this->tagQueryService->browseTags(1, substr($prefix, 1, -1))['total']);
         self::assertSame([], $this->tagQueryService->suggestTagNames(''));

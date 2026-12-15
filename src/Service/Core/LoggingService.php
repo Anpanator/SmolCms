@@ -66,7 +66,9 @@ class LoggingService
             $this->sanitizeText($this->getRequestId()),
             self::MAX_REQUEST_ID_BYTES,
         );
-        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $message));
+        $lines = $message
+            |> str_replace(["\r\n", "\r"], "\n", ?)
+            |> explode("\n", ?);
         $formatted = '';
         $writtenLines = 0;
         foreach ($lines as $line) {

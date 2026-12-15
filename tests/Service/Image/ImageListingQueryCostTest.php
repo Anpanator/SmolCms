@@ -184,18 +184,20 @@ class ImageListingQueryCostTest extends FunctionalTestCase
      */
     private function expectedVisibleIds(array $images, ?int $viewerId, bool $includeAllPending): array
     {
-        $visible = array_values(array_filter(
-            $images,
-            static function (ImageEntity $image) use ($viewerId, $includeAllPending): bool {
-                if ($image->getStatus() === ImageStatus::ACCEPTED) {
-                    return true;
-                }
-                if ($image->getStatus() !== ImageStatus::PENDING_REVIEW) {
-                    return false;
-                }
-                return $includeAllPending || $image->getUserId() === $viewerId;
-            },
-        ));
+        $visible = $images
+            |> array_filter(
+                ?,
+                static function (ImageEntity $image) use ($viewerId, $includeAllPending): bool {
+                    if ($image->getStatus() === ImageStatus::ACCEPTED) {
+                        return true;
+                    }
+                    if ($image->getStatus() !== ImageStatus::PENDING_REVIEW) {
+                        return false;
+                    }
+                    return $includeAllPending || $image->getUserId() === $viewerId;
+                },
+            )
+            |> array_values(...);
         usort($visible, static function (ImageEntity $left, ImageEntity $right): int {
             $dateOrder = $right->getUploadDate() <=> $left->getUploadDate();
             return $dateOrder !== 0 ? $dateOrder : ($right->getId() <=> $left->getId());

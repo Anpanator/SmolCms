@@ -87,10 +87,12 @@ class ImageProcessingService
             $candidate->fileName,
         );
 
-        $partialEntities = array_values(array_filter(
-            $entities,
-            fn(ImageEntity $entity): bool => !$this->processingPolicy->isFullyProcessed($entity),
-        ));
+        $partialEntities = $entities
+            |> array_filter(
+                ?,
+                fn(ImageEntity $entity): bool => !$this->processingPolicy->isFullyProcessed($entity),
+            )
+            |> array_values(...);
 
         if ($partialEntities === []) {
             $this->originalCleanupService->cleanupOriginal(
@@ -101,10 +103,9 @@ class ImageProcessingService
             return 0;
         }
 
-        $entitiesToProcess = array_values(array_filter(
-            $partialEntities,
-            static fn(ImageEntity $entity): bool => !$entity->isDeleted(),
-        ));
+        $entitiesToProcess = $partialEntities
+            |> array_filter(?, static fn(ImageEntity $entity): bool => !$entity->isDeleted())
+            |> array_values(...);
         if ($entitiesToProcess === []) {
             // Keep originals for queued, unprocessed records in case they are restored.
             return 0;

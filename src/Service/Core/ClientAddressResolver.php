@@ -53,7 +53,7 @@ final readonly class ClientAddressResolver
         }
 
         $entries = explode(',', $forwardedFor);
-        $candidate = trim($entries[array_key_last($entries)]);
+        $candidate = $entries[array_key_last($entries)] |> trim(...);
         return filter_var($candidate, FILTER_VALIDATE_IP) === false ? null : $candidate;
     }
 }

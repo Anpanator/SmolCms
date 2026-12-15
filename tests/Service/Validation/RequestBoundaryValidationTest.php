@@ -115,13 +115,17 @@ class RequestBoundaryValidationTest extends SimpleTestCase
             "\xC3\x28",
             ' , ',
             str_repeat('x', TagInputLimits::MAX_TAG_LIST_LENGTH + 1),
-            implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT + 1, 'tag')),
+            (TagInputLimits::MAX_TAG_COUNT + 1)
+                |> array_fill(0, ?, 'tag')
+                |> implode(',', ?),
             'valid, ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1),
         ] as $tags) {
             $this->assertBadRequest('imageListAction', [], ['tags' => $tags], withoutServices: true);
         }
 
-        $maxTags = implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT, str_repeat('x', TagInputLimits::MAX_TAG_LENGTH)));
+        $maxTags = TagInputLimits::MAX_TAG_COUNT
+            |> array_fill(0, ?, str_repeat('x', TagInputLimits::MAX_TAG_LENGTH))
+            |> implode(',', ?);
         $mapped = $this->mapAndValidate(
             $this->createRequest([], ['tags' => $maxTags]),
             'imageListAction',

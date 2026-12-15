@@ -154,10 +154,9 @@ class AuthControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
         $entries = $this->auditLogService->getRecentEntriesForUser($user->getId(), 5);
-        $succeeded = array_values(array_filter(
-            $entries,
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_SUCCEEDED->value,
-        ));
+        $succeeded = $entries
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_SUCCEEDED->value)
+            |> array_values(...);
         self::assertCount(1, $succeeded);
         self::assertStringContainsString('login_name=' . $loginName, $succeeded[0]['context']);
         self::assertStringContainsString('client=' . $clientAddress, $succeeded[0]['context']);
@@ -218,11 +217,13 @@ class AuthControllerTest extends FunctionalTestCase
         ));
 
         self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
-        $matchingEntries = array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser(null, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_FAILED->value
-                && str_contains($entry['context'], 'login_name=' . $loginName . ';'),
-        ));
+        $matchingEntries = $this->auditLogService->getRecentEntriesForUser(null, 10)
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_FAILED->value
+                    && str_contains($entry['context'], 'login_name=' . $loginName . ';'),
+            )
+            |> array_values(...);
         self::assertCount(1, $matchingEntries);
         self::assertStringContainsString('client=192.0.2.30', $matchingEntries[0]['context']);
     }
@@ -691,10 +692,12 @@ class AuthControllerTest extends FunctionalTestCase
             'A failed logout must leave the server-side session row intact.',
         );
         self::assertSame($userId, $this->sessionService->getUserData()?->id);
-        self::assertSame([], array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser($userId, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGOUT->value,
-        )));
+        self::assertSame(
+            [],
+            $this->auditLogService->getRecentEntriesForUser($userId, 10)
+                |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGOUT->value)
+                |> array_values(...),
+        );
     }
 
     public function testLogoutAction_ReturnsNoContentAndDestroysSession(): void
@@ -907,9 +910,8 @@ class AuthControllerTest extends FunctionalTestCase
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */
     private function rateLimitedLoginEntries(): array
     {
-        return array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser(null, 20),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
-        ));
+        return $this->auditLogService->getRecentEntriesForUser(null, 20)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value)
+            |> array_values(...);
     }
 }

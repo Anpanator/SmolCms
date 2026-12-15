@@ -153,7 +153,9 @@ class ImageTagControllerTest extends FunctionalTestCase
             HttpStatus::BAD_REQUEST,
             $this->simulateImageTagsPost('/api/image/tags', [
                 'imageId' => 1,
-                'tags' => implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT + 1, 'tag')),
+                'tags' => (TagInputLimits::MAX_TAG_COUNT + 1)
+                |> array_fill(0, ?, 'tag')
+                |> implode(',', ?),
             ])->getStatus(),
         );
         // A single malformed entry makes the whole list invalid instead of being reported as unknown.
@@ -287,17 +289,20 @@ class ImageTagControllerTest extends FunctionalTestCase
         );
 
         $entries = $this->auditLogService->getEntries(1, $loginName)['entries'];
-        self::assertCount(2, array_filter(
-            $entries,
-            static fn(array $entry): bool => in_array($entry['actionType'], [
-                AuditActionType::TAG_ADDED->value,
-                AuditActionType::TAG_REMOVED->value,
-            ], true),
-        ));
-        $removedEntry = array_values(array_filter(
-            $entries,
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_REMOVED->value,
-        ))[0] ?? null;
+        self::assertCount(
+            2,
+            $entries
+                |> array_filter(
+                    ?,
+                    static fn(array $entry): bool => in_array($entry['actionType'], [
+                        AuditActionType::TAG_ADDED->value,
+                        AuditActionType::TAG_REMOVED->value,
+                    ], true),
+                ),
+        );
+        $removedEntry = ($entries
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_REMOVED->value)
+            |> array_values(...))[0] ?? null;
         self::assertNotNull($removedEntry);
         self::assertSame("image_id={$image->getId()};tag=$ordinaryTag", $removedEntry['context']);
 
@@ -358,10 +363,9 @@ class ImageTagControllerTest extends FunctionalTestCase
     /** @return list<array{actionType: int, context: string}> */
     private function tagAddAuditEntries(string $loginName): array
     {
-        return array_values(array_filter(
-            $this->auditLogService->getEntries(1, $loginName)['entries'],
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_ADDED->value,
-        ));
+        return $this->auditLogService->getEntries(1, $loginName)['entries']
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_ADDED->value)
+            |> array_values(...);
     }
 
 

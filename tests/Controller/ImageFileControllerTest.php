@@ -56,7 +56,7 @@ class ImageFileControllerTest extends FunctionalTestCase
             'traversal' => ['../private/img/sample/ab.webp'],
             'path separator' => ['ab/' . str_repeat('a', 62) . '.webp'],
             'non-hex name' => [str_repeat('z', 64) . '.webp'],
-            'uppercase hex' => [strtoupper(str_repeat('a', 64)) . '.webp'],
+            'uppercase hex' => [(str_repeat('a', 64) |> strtoupper(...)) . '.webp'],
             'wrong length' => ['abc.webp'],
             'unknown extension' => [str_repeat('a', 64) . '.php'],
         ];

@@ -189,10 +189,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::assertGreaterThan(0, (int)$retryAfter);
         self::assertLessThanOrEqual(RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS, (int)$retryAfter);
 
-        $entries = array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser($userId, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
-        ));
+        $entries = $this->auditLogService->getRecentEntriesForUser($userId, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value)
+            |> array_values(...);
         self::assertCount(1, $entries);
         self::assertSame('endpoint=upload;retry_after=' . $retryAfter, $entries[0]['context']);
 
@@ -234,10 +233,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $userData = $this->sessionService->getUserData();
         self::assertNotNull($userData);
         $apiKey = $this->apiKeyService->generateForUser($userData->id);
-        $existingImageIds = array_map(
-            static fn($entity) => $entity->getId(),
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-        );
+        $existingImageIds = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_map(static fn($entity) => $entity->getId(), ?);
         $this->sessionService->destroySession();
         self::assertSame(PHP_SESSION_NONE, session_status());
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
@@ -308,10 +305,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::assertFalse(self::hasHeader($responseHeaders, 'Set-Cookie'));
         self::assertFalse(self::hasHeader($responseHeaders, 'WWW-Authenticate'));
         self::assertFalse(self::hasHeader($responseHeaders, 'Content-Disposition'));
-        $uploadedEntities = array_values(array_filter(
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-            static fn($entity) => !in_array($entity->getId(), $existingImageIds, true),
-        ));
+        $uploadedEntities = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_filter(?, static fn($entity) => !in_array($entity->getId(), $existingImageIds, true))
+            |> array_values(...);
         self::assertCount(1, $uploadedEntities);
         $imageId = $uploadedEntities[0]->getId();
         self::assertSame($userData->id, $uploadedEntities[0]->getUserId());
@@ -448,10 +444,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $userData = $this->sessionService->getUserData();
         self::assertNotNull($userData);
         $apiKey = $this->apiKeyService->generateForUser($userData->id);
-        $existingImageIds = array_map(
-            static fn($entity) => $entity->getId(),
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-        );
+        $existingImageIds = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_map(static fn($entity) => $entity->getId(), ?);
         $this->sessionService->destroySession();
         $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
 
@@ -486,10 +480,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
             $response->getHeaders()[HttpHeader::VARY->value],
         );
         self::assertSame(PHP_SESSION_NONE, session_status());
-        $uploadedEntities = array_values(array_filter(
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-            static fn($entity) => !in_array($entity->getId(), $existingImageIds, true),
-        ));
+        $uploadedEntities = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_filter(?, static fn($entity) => !in_array($entity->getId(), $existingImageIds, true))
+            |> array_values(...);
         self::assertCount(1, $uploadedEntities);
         self::assertSame($userData->id, $uploadedEntities[0]->getUserId());
         $entries = $this->auditLogService->getRecentEntriesForUser($userData->id, 15);
@@ -501,10 +494,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
     public function testPostActionRejectsCrossOriginRequestWithoutApiKey(): void
     {
-        $existingImageIds = array_map(
-            static fn($entity) => $entity->getId(),
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-        );
+        $existingImageIds = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_map(static fn($entity) => $entity->getId(), ?);
         $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
 
         $request = new Request(
@@ -533,10 +524,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
             $response->getHeaders(),
         );
         self::assertSame('Origin', $response->getHeaders()[HttpHeader::VARY->value]);
-        $uploadedEntities = array_filter(
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-            static fn($entity) => !in_array($entity->getId(), $existingImageIds, true),
-        );
+        $uploadedEntities = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_filter(?, static fn($entity) => !in_array($entity->getId(), $existingImageIds, true));
         self::assertCount(0, $uploadedEntities);
         self::assertSame(PHP_SESSION_NONE, session_status());
     }
@@ -643,10 +632,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $apiKey = $this->apiKeyService->generateForUser($userData->id);
         $sessionId = session_id();
         self::assertNotSame('', $sessionId);
-        $existingImageIds = array_map(
-            static fn($entity) => $entity->getId(),
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-        );
+        $existingImageIds = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_map(static fn($entity) => $entity->getId(), ?);
         $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
 
         $request = new Request(
@@ -673,10 +660,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
         self::assertSame(PHP_SESSION_ACTIVE, session_status());
-        $uploadedEntities = array_filter(
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-            static fn($entity) => !in_array($entity->getId(), $existingImageIds, true),
-        );
+        $uploadedEntities = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_filter(?, static fn($entity) => !in_array($entity->getId(), $existingImageIds, true));
         self::assertCount(0, $uploadedEntities);
     }
 
@@ -768,10 +753,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
     public function testPostAction_SuccessfulImageUpload_returnsGenericMessageAndStoresChecksumNamedOriginal(): void
     {
         $this->loginUser('testuser', 'Test User');
-        $existingImageIds = array_map(
-            static fn($entity) => $entity->getId(),
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING)
-        );
+        $existingImageIds = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_map(static fn($entity) => $entity->getId(), ?);
         $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
 
         $request = new Request(
@@ -798,10 +781,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
         // The stored original is named <sha-256 checksum>.jpeg directly in upload storage.
         $pendingEntities = $this->imageEntityService->findByStatus(ImageStatus::PENDING);
-        $uploadedEntities = array_values(array_filter(
-            $pendingEntities,
-            static fn($entity) => !in_array($entity->getId(), $existingImageIds, true)
-        ));
+        $uploadedEntities = $pendingEntities
+            |> array_filter(?, static fn($entity) => !in_array($entity->getId(), $existingImageIds, true))
+            |> array_values(...);
         $this->assertCount(1, $uploadedEntities);
         $entity = $uploadedEntities[0];
         $checksum = $entity->getChecksum();
@@ -905,10 +887,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
     public function testPostAction_multipleImages_uploadsEachImage(): void
     {
         $this->loginUser('testuser', 'Test User');
-        $existingImageIds = array_map(
-            static fn($entity) => $entity->getId(),
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING)
-        );
+        $existingImageIds = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_map(static fn($entity) => $entity->getId(), ?);
         $jpegPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
         $pngPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.png';
 
@@ -929,10 +909,9 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $response = $this->simulateRequest($request);
 
         $this->assertEquals(HttpStatus::CREATED, $response->getStatus());
-        $uploadedEntities = array_values(array_filter(
-            $this->imageEntityService->findByStatus(ImageStatus::PENDING),
-            static fn($entity) => !in_array($entity->getId(), $existingImageIds, true)
-        ));
+        $uploadedEntities = $this->imageEntityService->findByStatus(ImageStatus::PENDING)
+            |> array_filter(?, static fn($entity) => !in_array($entity->getId(), $existingImageIds, true))
+            |> array_values(...);
         $this->assertCount(2, $uploadedEntities);
         $extensions = array_map(static fn($entity) => $entity->getOriginalExtension(), $uploadedEntities);
         sort($extensions);

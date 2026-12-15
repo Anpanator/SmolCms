@@ -283,25 +283,27 @@ readonly class TaskCommentService extends EntityService
      */
     private function buildComments(array $comments, int $actorId): array
     {
-        $commentIds = array_values(array_filter(array_map(
-            static fn(TaskCommentEntity $comment): ?int => $comment->getId(),
-            $comments,
-        )));
+        $commentIds = $comments
+            |> array_map(static fn(TaskCommentEntity $comment): ?int => $comment->getId(), ?)
+            |> array_filter(...)
+            |> array_values(...);
         $decisions = $this->taskCommentEntityService->findDecisionsForComments($commentIds);
-        $decisionIds = array_values(array_filter(array_map(
-            static fn(TaskCommentDecisionEntity $decision): ?int => $decision->getId(),
-            array_values($decisions),
-        )));
+        $decisionIds = $decisions
+            |> array_values(...)
+            |> array_map(static fn(TaskCommentDecisionEntity $decision): ?int => $decision->getId(), ?)
+            |> array_filter(...)
+            |> array_values(...);
         $options = $this->taskCommentEntityService->findOptionsForDecisions($decisionIds);
 
         $authorIds = array_map(
             static fn(TaskCommentEntity $comment): int => $comment->getAuthorId(),
             $comments,
         );
-        $deciderIds = array_values(array_filter(array_map(
-            static fn(TaskCommentDecisionEntity $decision): ?int => $decision->getDecidedById(),
-            array_values($decisions),
-        )));
+        $deciderIds = $decisions
+            |> array_values(...)
+            |> array_map(static fn(TaskCommentDecisionEntity $decision): ?int => $decision->getDecidedById(), ?)
+            |> array_filter(...)
+            |> array_values(...);
         $users = $this->userService->findByIds(array_merge($authorIds, $deciderIds));
 
         return array_map(

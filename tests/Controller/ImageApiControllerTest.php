@@ -704,7 +704,9 @@ class ImageApiControllerTest extends FunctionalTestCase
             'truncated multibyte sequence' => "\xC3\x28",
             'empty tag list' => ' , ',
             'tag list too long' => str_repeat('x', TagInputLimits::MAX_TAG_LIST_LENGTH + 1),
-            'too many tags' => implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT + 1, 'tag')),
+            'too many tags' => (TagInputLimits::MAX_TAG_COUNT + 1)
+                |> array_fill(0, ?, 'tag')
+                |> implode(',', ?),
             'tag name too long' => 'valid, ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1),
         ];
 
@@ -715,7 +717,9 @@ class ImageApiControllerTest extends FunctionalTestCase
         }
 
         $maxTag = str_repeat('x', TagInputLimits::MAX_TAG_LENGTH);
-        $maxTags = implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT, $maxTag));
+        $maxTags = TagInputLimits::MAX_TAG_COUNT
+            |> array_fill(0, ?, $maxTag)
+            |> implode(',', ?);
         $accepted = $this->simulateListRequest(['tags' => $maxTags]);
         $this->assertSame(HttpStatus::OK, $accepted->getStatus());
     }

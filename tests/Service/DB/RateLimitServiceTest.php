@@ -246,10 +246,9 @@ class RateLimitServiceTest extends FunctionalTestCase
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */
     private function auditEntriesFor(AuditActionType $actionType): array
     {
-        return array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser(null, 50),
-            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-        ));
+        return $this->auditLogQueryService->getRecentEntriesForUser(null, 50)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
+            |> array_values(...);
     }
 
 

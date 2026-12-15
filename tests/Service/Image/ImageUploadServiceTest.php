@@ -159,11 +159,13 @@ class ImageUploadServiceTest extends FunctionalTestCase
 
         $entity = $this->imageUploadService->upload($imageData, ImageType::PNG, $this->userId);
 
-        $entries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value
-                && $entry['context'] === 'image_id=' . $entity->getId(),
-        ));
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20)
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value
+                    && $entry['context'] === 'image_id=' . $entity->getId(),
+            )
+            |> array_values(...);
         self::assertCount(1, $entries);
     }
 
@@ -186,10 +188,9 @@ class ImageUploadServiceTest extends FunctionalTestCase
         self::assertSame([], $this->imageEntityService->findByStatus(ImageStatus::PENDING));
         self::assertSame(0, $this->tagService->getUsageCount('tagme'));
         self::assertFileDoesNotExist($storedPath, 'A failed upload must not leave its stored original behind.');
-        $entries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value,
-        ));
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value)
+            |> array_values(...);
         self::assertSame([], $entries);
     }
 

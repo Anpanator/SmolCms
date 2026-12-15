@@ -81,10 +81,8 @@ class ImageUploadBatchTest extends FunctionalTestCase
         self::assertTrue($result->isSuccess());
         self::assertNull($result->failure);
         self::assertCount(2, $result->images);
-        $extensions = array_map(
-            static fn($image) => $image->getOriginalExtension(),
-            $result->images,
-        );
+        $extensions = $result->images
+            |> array_map(static fn($image) => $image->getOriginalExtension(), ?);
         sort($extensions);
         self::assertSame(['jpeg', 'png'], $extensions);
         self::assertCount(2, $this->imageEntityService->findByStatus(ImageStatus::PENDING));
@@ -179,11 +177,11 @@ class ImageUploadBatchTest extends FunctionalTestCase
     /** @return list<string> */
     private function imageUploadAuditContexts(): array
     {
-        $entries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value,
-        ));
+        $entries = $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value)
+            |> array_values(...);
 
-        return array_map(static fn(array $entry): string => $entry['context'], $entries);
+        return $entries
+            |> array_map(static fn(array $entry): string => $entry['context'], ?);
     }
 }

@@ -80,7 +80,9 @@ readonly class Request
             return false;
         }
 
-        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+        $mediaType = explode(';', $contentType, 2)[0]
+            |> trim(...)
+            |> strtolower(...);
         return $mediaType === HttpContentType::JSON->value || str_ends_with($mediaType, '+json');
     }
 }

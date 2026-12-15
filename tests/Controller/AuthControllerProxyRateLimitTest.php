@@ -177,11 +177,13 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
         $entries = $this->auditLogService->getRecentEntriesForUser(null, 10);
-        $matchingEntries = array_values(array_filter(
-            $entries,
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_FAILED->value
-                && str_contains($entry['context'], 'login_name=' . $loginName . ';'),
-        ));
+        $matchingEntries = $entries
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::LOGIN_FAILED->value
+                    && str_contains($entry['context'], 'login_name=' . $loginName . ';'),
+            )
+            |> array_values(...);
         self::assertCount(1, $matchingEntries);
         self::assertStringContainsString('client=' . self::TRUSTED_PROXY, $matchingEntries[0]['context']);
         self::assertStringNotContainsString('not-an-ip', $matchingEntries[0]['context']);
@@ -232,9 +234,8 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
     private function auditEntries(AuditActionType $actionType): array
     {
         $entries = $this->auditLogService->getRecentEntriesForUser(null, 20);
-        return array_values(array_filter(
-            $entries,
-            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-        ));
+        return $entries
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
+            |> array_values(...);
     }
 }

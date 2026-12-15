@@ -73,10 +73,9 @@ class ImageReviewServiceTest extends FunctionalTestCase
         );
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
 
-        $matchingQueueEntry = array_values(array_filter(
-            $this->imageReviewService->getReviewQueue(),
-            static fn(array $entry): bool => $entry['id'] === $image->getId(),
-        ));
+        $matchingQueueEntry = $this->imageReviewService->getReviewQueue()
+            |> array_filter(?, static fn(array $entry): bool => $entry['id'] === $image->getId())
+            |> array_values(...);
 
         self::assertCount(1, $matchingQueueEntry);
         self::assertSame(
@@ -113,10 +112,9 @@ class ImageReviewServiceTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
         );
 
-        $entries = array_values(array_filter(
-            $this->imageReviewService->getDeletionQueue(),
-            static fn(array $entry): bool => $entry['id'] === $queued->getId(),
-        ));
+        $entries = $this->imageReviewService->getDeletionQueue()
+            |> array_filter(?, static fn(array $entry): bool => $entry['id'] === $queued->getId())
+            |> array_values(...);
 
         self::assertCount(1, $entries);
         self::assertSame(
@@ -228,7 +226,8 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
         $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
-        $newLogEntries = substr($logAfter, strlen($logBefore));
+        $newLogEntries = $logAfter
+            |> substr(?, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
         self::assertStringContainsString(
             'variant THUMB because its stored filename is not a valid content-addressed name.',
@@ -370,7 +369,8 @@ class ImageReviewServiceTest extends FunctionalTestCase
 
             $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
             self::assertIsString($logAfter);
-            $newLogEntries = substr($logAfter, strlen($logBefore));
+            $newLogEntries = $logAfter
+            |> substr(?, strlen($logBefore));
             self::assertStringContainsString('[WARNING]', $newLogEntries);
             self::assertStringContainsString('Could not delete image file', $newLogEntries);
             self::assertStringContainsString($originalPath, $newLogEntries);
@@ -706,10 +706,9 @@ class ImageReviewServiceTest extends FunctionalTestCase
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */
     private function auditEntriesFor(int $userId, AuditActionType $actionType): array
     {
-        return array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
-            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-        ));
+        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 50)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
+            |> array_values(...);
     }
 
     private function failAuditWrites(): void

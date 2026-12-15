@@ -64,16 +64,14 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             preg_match_all('/\{([^}]+)}/', $path, $matches);
             foreach (array_keys($methods) as $method) {
                 $operation = $spec['paths'][$path][strtolower($method)];
-                $pathParameters = array_values(array_filter(
-                    $operation['parameters'] ?? [],
-                    static fn(array $parameter): bool => $parameter['in'] === 'path',
-                ));
+                $pathParameters = ($operation['parameters'] ?? [])
+                    |> array_filter(?, static fn(array $parameter): bool => $parameter['in'] === 'path')
+                    |> array_values(...);
                 self::assertCount(count($matches[1]), $pathParameters);
                 foreach ($matches[1] as $name) {
-                    $parameter = array_values(array_filter(
-                        $pathParameters,
-                        static fn(array $candidate): bool => $candidate['name'] === $name,
-                    ));
+                    $parameter = $pathParameters
+                        |> array_filter(?, static fn(array $candidate): bool => $candidate['name'] === $name)
+                        |> array_values(...);
                     self::assertCount(1, $parameter);
                     self::assertTrue($parameter[0]['required']);
                     self::assertSame(['type' => 'string'], $parameter[0]['schema']);
@@ -313,7 +311,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         $spec = $this->generator->generate();
 
         self::assertSame(
-            array_column(ProjectStateKind::cases(), 'value'),
+            ProjectStateKind::cases() |> array_column(?, 'value'),
             $spec['components']['schemas']['ProjectStateCreateRequest']['properties']['kind']['enum'],
         );
         self::assertContains(
@@ -362,7 +360,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             [
                 'type' => 'string',
                 'nullable' => true,
-                'enum' => array_column(ProjectStateKind::cases(), 'value'),
+                'enum' => ProjectStateKind::cases() |> array_column(?, 'value'),
             ],
             $schema['properties']['kind'],
         );

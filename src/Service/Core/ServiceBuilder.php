@@ -149,11 +149,13 @@ class ServiceBuilder implements ServiceResolver
             }
 
             if ($refParam->isVariadic()) {
-                $variadicPositionalValues = array_values(array_filter(
-                    $positionalParameters,
-                    static fn(int|string $key): bool => is_int($key) && $key >= $position,
-                    ARRAY_FILTER_USE_KEY,
-                ));
+                $variadicPositionalValues = $positionalParameters
+                    |> array_filter(
+                        ?,
+                        static fn(int|string $key): bool => is_int($key) && $key >= $position,
+                        ARRAY_FILTER_USE_KEY,
+                    )
+                    |> array_values(...);
                 if ($hasNamedValue && $variadicPositionalValues !== []) {
                     throw new InvalidArgumentException(
                         "Variadic parameter '{$refParam->getName()}' is configured both by name and position "

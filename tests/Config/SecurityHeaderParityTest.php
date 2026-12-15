@@ -100,7 +100,7 @@ class SecurityHeaderParityTest extends SimpleTestCase
     private function snippetHeaders(): array
     {
         $headers = [];
-        foreach (explode("\n", $this->readFile(self::SNIPPET_FILE)) as $line) {
+        foreach ($this->readFile(self::SNIPPET_FILE) |> explode("\n", ?) as $line) {
             if (trim($line) === '' || str_starts_with(ltrim($line), '#')) {
                 continue;
             }

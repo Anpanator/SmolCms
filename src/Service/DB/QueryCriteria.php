@@ -296,7 +296,9 @@ class QueryCriteria
             'connector' => $connector,
             'type' => self::CONDITION_TYPE_COLUMN,
             'column' => $column,
-            'operator' => strtoupper(trim($operator)),
+            'operator' => $operator
+                |> trim(...)
+                |> strtoupper(...),
             'parameter' => $parameterName,
         ];
         return $this;

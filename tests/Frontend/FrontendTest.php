@@ -118,8 +118,9 @@ final class FrontendTest extends SimpleTestCase
         $expectedModules = self::$selectedModule !== ''
             ? [self::$selectedModule]
             : self::discoverTestModules();
-        $reportedModules = array_keys($results['modules']);
-        $reportedModules = array_values(array_diff($reportedModules, ['runner']));
+        $reportedModules = array_keys($results['modules'])
+            |> array_diff(?, ['runner'])
+            |> array_values(...);
         sort($reportedModules);
 
         self::assertSame(
@@ -131,10 +132,9 @@ final class FrontendTest extends SimpleTestCase
 
         self::assertSame(
             $results['failed'],
-            array_sum(array_map(
-                static fn (array $module): int => (int) ($module['failed'] ?? 0),
-                $results['modules'],
-            )),
+            $results['modules']
+                |> array_map(static fn (array $module): int => (int) ($module['failed'] ?? 0), ?)
+                |> array_sum(...),
             'The top-level failure count must match the per-module failure counts.',
         );
 
@@ -220,10 +220,8 @@ final class FrontendTest extends SimpleTestCase
     /** @return array<int, string> */
     private static function discoverTestModules(): array
     {
-        $modules = array_map(
-            static fn (string $path): string => basename($path, '.test.js'),
-            glob(ROOT_DIR . '/tests/frontend/*.test.js') ?: [],
-        );
+        $modules = (glob(ROOT_DIR . '/tests/frontend/*.test.js') ?: [])
+            |> array_map(basename(?, '.test.js'), ?);
         sort($modules);
         return $modules;
     }
@@ -259,8 +257,12 @@ final class FrontendTest extends SimpleTestCase
     /** @param array<int, string> $expected @param array<int, string> $actual */
     private function describeModuleDiff(array $expected, array $actual): string
     {
-        $missing = array_values(array_diff($expected, $actual));
-        $extra = array_values(array_diff($actual, $expected));
+        $missing = $expected
+            |> array_diff(?, $actual)
+            |> array_values(...);
+        $extra = $actual
+            |> array_diff(?, $expected)
+            |> array_values(...);
         $parts = [];
         if ($missing !== []) {
             $parts[] = 'missing: ' . implode(', ', $missing);

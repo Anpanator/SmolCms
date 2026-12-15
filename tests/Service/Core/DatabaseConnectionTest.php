@@ -39,7 +39,11 @@ class DatabaseConnectionTest extends SimpleTestCase
 
     public function testConnectionAppliesReliabilityPragmas(): void
     {
-        self::assertSame('wal', strtolower((string)$this->connection->query('PRAGMA journal_mode')->fetchColumn()));
+        self::assertSame(
+            'wal',
+            (string)$this->connection->query('PRAGMA journal_mode')->fetchColumn()
+                |> strtolower(...),
+        );
         self::assertSame(5000, (int)$this->connection->query('PRAGMA busy_timeout')->fetchColumn());
         self::assertSame(1, (int)$this->connection->query('PRAGMA synchronous')->fetchColumn());
         self::assertSame(1, (int)$this->connection->query('PRAGMA foreign_keys')->fetchColumn());

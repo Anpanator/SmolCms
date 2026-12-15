@@ -63,10 +63,9 @@ class RegisterControllerTest extends FunctionalTestCase
         $this->assertSame('Test User', $savedUser->getDisplayName());
         $this->assertSame('testuser', $savedUser->getLoginName());
 
-        $registrationEntries = array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser(null, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_REGISTERED->value,
-        ));
+        $registrationEntries = $this->auditLogService->getRecentEntriesForUser(null, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_REGISTERED->value)
+            |> array_values(...);
         $this->assertCount(1, $registrationEntries);
         $this->assertSame(
             sprintf('target_user_id=%d;login_name=testuser', $savedUser->getId()),
@@ -256,10 +255,9 @@ class RegisterControllerTest extends FunctionalTestCase
             'another client address must keep its own registration bucket',
         );
 
-        $entries = array_values(array_filter(
-            $this->auditLogService->getRecentEntriesForUser(null, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value,
-        ));
+        $entries = $this->auditLogService->getRecentEntriesForUser(null, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::RATE_LIMITED->value)
+            |> array_values(...);
         self::assertCount(1, $entries);
         self::assertStringContainsString('endpoint=register', $entries[0]['context']);
         self::assertStringContainsString('client=' . $clientAddress, $entries[0]['context']);

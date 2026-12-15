@@ -96,7 +96,8 @@ final class ValidationContractTest extends SimpleTestCase
                 self::assertCount(
                     1,
                     array_unique($signatures),
-                    "Request classes disagree about the $rule rule for \$$field: " . implode(' vs ', array_unique($signatures)),
+                    "Request classes disagree about the $rule rule for \$$field: "
+                    . ($signatures |> array_unique(...) |> implode(' vs ', ?)),
                 );
             }
         }

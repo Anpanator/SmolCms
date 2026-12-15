@@ -51,7 +51,7 @@ readonly class ProjectEntityService extends EntityService
         }
         $parameters = [];
         $placeholders = [];
-        foreach (array_values(array_unique($ids)) as $index => $id) {
+        foreach ($ids |> array_unique(...) |> array_values(...) as $index => $id) {
             $name = 'project_id_' . $index;
             $placeholders[] = ':' . $name;
             $parameters[$name] = $id;

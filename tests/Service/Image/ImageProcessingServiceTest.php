@@ -348,15 +348,15 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertNull($this->imageEntityService->findOneById($second->getId()));
         $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
-        $newLogEntries = substr($logAfter, strlen($logBefore));
+        $newLogEntries = $logAfter
+            |> substr(?, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
         self::assertStringContainsString('duplicate image records', $newLogEntries);
         self::assertStringContainsString('discarding image(s) ' . $second->getId(), $newLogEntries);
 
-        $auditEntries = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser(null, 10),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DUPLICATE_DELETED->value,
-        ));
+        $auditEntries = $this->auditLogQueryService->getRecentEntriesForUser(null, 10)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DUPLICATE_DELETED->value)
+            |> array_values(...);
         self::assertCount(1, $auditEntries);
         self::assertSame(
             sprintf('image_id=%d;duplicate_of=%d', $second->getId(), $first->getId()),
@@ -491,7 +491,8 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertFileExists($unrelatedPath);
         $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
-        $newLogEntries = substr($logAfter, strlen($logBefore));
+        $newLogEntries = $logAfter
+            |> substr(?, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
         self::assertStringContainsString('Stale temporary image variant', $newLogEntries);
         self::assertStringContainsString('has no matching database image', $newLogEntries);
@@ -523,7 +524,8 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertFileDoesNotExist($originalPath);
         $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
-        $newLogEntries = substr($logAfter, strlen($logBefore));
+        $newLogEntries = $logAfter
+            |> substr(?, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
         self::assertStringContainsString('no matching database image', $newLogEntries);
         self::assertStringContainsString($fileName, $newLogEntries);
@@ -577,7 +579,8 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertFileDoesNotExist($originalPath);
         $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
-        $newLogEntries = substr($logAfter, strlen($logBefore));
+        $newLogEntries = $logAfter
+            |> substr(?, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
         self::assertStringContainsString('already fully processed', $newLogEntries);
     }
@@ -744,7 +747,8 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
         $logAfterFirstPass = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfterFirstPass);
-        $firstPassEntries = substr($logAfterFirstPass, strlen($logBefore));
+        $firstPassEntries = $logAfterFirstPass
+            |> substr(?, strlen($logBefore));
         self::assertStringContainsString('[ERROR]', $firstPassEntries);
         self::assertStringContainsString(
             "Failed to process original {$corruptChecksum}.png",
@@ -763,7 +767,8 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
         $logAfterSecondPass = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfterSecondPass);
-        $secondPassEntries = substr($logAfterSecondPass, strlen($logAfterFirstPass));
+        $secondPassEntries = $logAfterSecondPass
+            |> substr(?, strlen($logAfterFirstPass));
         self::assertStringContainsString(
             "Failed to process original {$corruptChecksum}.png",
             $secondPassEntries,
@@ -783,7 +788,8 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertSame(0, $this->testee->processBatch(2));
         $logAfterCleanup = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfterCleanup);
-        $cleanupEntries = substr($logAfterCleanup, strlen($logAfterSecondPass));
+        $cleanupEntries = $logAfterCleanup
+            |> substr(?, strlen($logAfterSecondPass));
         self::assertStringNotContainsString('Failed to process original', $cleanupEntries);
     }
 

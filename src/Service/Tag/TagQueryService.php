@@ -129,7 +129,7 @@ readonly class TagQueryService extends EntityService
     public function getTagSummariesByIds(array $tagIds): array
     {
         $tags = [];
-        foreach (array_chunk(array_values(array_unique($tagIds)), 500) as $chunk) {
+        foreach ($tagIds |> array_unique(...) |> array_values(...) |> array_chunk(?, 500) as $chunk) {
             array_push($tags, ...$this->findTagsByIds($chunk));
         }
         if ($tags === []) {

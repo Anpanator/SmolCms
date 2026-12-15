@@ -41,7 +41,7 @@ final class FrontendModuleRegistrationTest extends SimpleTestCase
         sort($importedModules);
         self::assertSame(
             count($importedModules),
-            count(array_unique($importedModules)),
+            $importedModules |> array_unique(...) |> count(...),
             'runner.html imports at least one test module more than once.',
         );
         self::assertSame(
@@ -89,10 +89,8 @@ final class FrontendModuleRegistrationTest extends SimpleTestCase
     /** @return array<int, string> */
     private static function discoverTestModules(): array
     {
-        $modules = array_map(
-            static fn (string $path): string => basename($path, '.test.js'),
-            glob(ROOT_DIR . '/tests/frontend/*.test.js') ?: [],
-        );
+        $modules = (glob(ROOT_DIR . '/tests/frontend/*.test.js') ?: [])
+            |> array_map(basename(?, '.test.js'), ?);
         sort($modules);
         return $modules;
     }
@@ -100,8 +98,12 @@ final class FrontendModuleRegistrationTest extends SimpleTestCase
     /** @param array<int, string> $expected @param array<int, string> $actual */
     private static function describeDiff(array $expected, array $actual): string
     {
-        $missing = array_values(array_diff($expected, $actual));
-        $extra = array_values(array_diff($actual, $expected));
+        $missing = $expected
+            |> array_diff(?, $actual)
+            |> array_values(...);
+        $extra = $actual
+            |> array_diff(?, $expected)
+            |> array_values(...);
         $parts = [];
         if ($missing !== []) {
             $parts[] = 'missing from runner.html: ' . implode(', ', $missing);

@@ -640,7 +640,8 @@ class ProjectServiceTest extends FunctionalTestCase
         self::assertCount(6, $board['columns']);
         self::assertSame(
             ['Refinement', 'TODO', 'WIP', 'QA', 'Done', 'Rejected'],
-            array_column(array_column($board['columns'], 'state'), 'name'),
+            array_column($board['columns'], 'state')
+                |> array_column(?, 'name'),
         );
 
         $todoColumn = $board['columns'][1];
@@ -1158,7 +1159,7 @@ class ProjectServiceTest extends FunctionalTestCase
             $ownerId,
             'Project ' . $slug,
             $slug,
-            'P' . strtoupper(bin2hex(random_bytes(2))),
+            'P' . (random_bytes(2) |> bin2hex(...) |> strtoupper(...)),
         );
     }
 

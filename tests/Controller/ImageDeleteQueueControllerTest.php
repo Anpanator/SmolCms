@@ -225,11 +225,13 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $this->assertNotNull($storedEntity);
         $this->assertFalse($storedEntity->isDeleted());
 
-        $entries = array_values(array_filter(
-            $this->auditLogService->getEntries(1, '')['entries'],
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_RESTORED->value
-                && $entry['context'] === "image_id={$entity->getId()}",
-        ));
+        $entries = $this->auditLogService->getEntries(1, '')['entries']
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_RESTORED->value
+                    && $entry['context'] === "image_id={$entity->getId()}",
+            )
+            |> array_values(...);
         $this->assertCount(1, $entries);
         $this->assertSame($mod->id, $entries[0]['user']['id']);
     }
@@ -248,11 +250,12 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $this->assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
         $this->assertSame(
             [],
-            array_filter(
-                $this->auditLogService->getEntries(1, '')['entries'],
-                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_RESTORED->value
-                    && $entry['context'] === "image_id={$entity->getId()}",
-            ),
+            $this->auditLogService->getEntries(1, '')['entries']
+                |> array_filter(
+                    ?,
+                    static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_RESTORED->value
+                        && $entry['context'] === "image_id={$entity->getId()}",
+                ),
         );
         $storedEntity = $this->imageEntityService->findOneById($entity->getId());
         $this->assertNotNull($storedEntity);
@@ -351,11 +354,13 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $response = $this->simulateDeleteRequest((string)$entity->getId());
 
         $this->assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
-        $entries = array_values(array_filter(
-            $this->auditLogService->getEntries(1, '')['entries'],
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DELETED->value
-                && $entry['context'] === "image_id={$entity->getId()}",
-        ));
+        $entries = $this->auditLogService->getEntries(1, '')['entries']
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DELETED->value
+                    && $entry['context'] === "image_id={$entity->getId()}",
+            )
+            |> array_values(...);
         $this->assertCount(1, $entries);
         $this->assertSame($mod->id, $entries[0]['user']['id']);
     }
@@ -412,14 +417,16 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $this->assertNull($this->imageEntityService->findOneById($queuedTwo->getId()));
         $this->assertNotNull($this->imageEntityService->findOneById($active->getId()));
 
-        $auditEntries = array_values(array_filter(
-            $this->auditLogService->getEntries(1, '')['entries'],
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DELETED->value
-                && in_array($entry['context'], [
-                    'image_id=' . $queuedOne->getId(),
-                    'image_id=' . $queuedTwo->getId(),
-                ], true),
-        ));
+        $auditEntries = $this->auditLogService->getEntries(1, '')['entries']
+            |> array_filter(
+                ?,
+                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DELETED->value
+                    && in_array($entry['context'], [
+                        'image_id=' . $queuedOne->getId(),
+                        'image_id=' . $queuedTwo->getId(),
+                    ], true),
+            )
+            |> array_values(...);
         $this->assertCount(2, $auditEntries);
         $this->assertEqualsCanonicalizing([
             'image_id=' . $queuedOne->getId(),
@@ -445,11 +452,12 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $this->assertNotNull($this->imageEntityService->findOneById($entity->getId()));
         $this->assertSame(
             [],
-            array_filter(
-                $this->auditLogService->getEntries(1, '')['entries'],
-                static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DELETED->value
-                    && $entry['context'] === "image_id={$entity->getId()}",
-            ),
+            $this->auditLogService->getEntries(1, '')['entries']
+                |> array_filter(
+                    ?,
+                    static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_DELETED->value
+                        && $entry['context'] === "image_id={$entity->getId()}",
+                ),
         );
     }
 

@@ -52,7 +52,8 @@ final readonly class RequestSchemeResolver
         }
 
         $https = $server['HTTPS'] ?? null;
-        if (is_string($https) && in_array(strtolower($https), self::HTTPS_VALUES, true)) {
+        if (is_string($https)
+            && ($https |> strtolower(...) |> in_array(?, self::HTTPS_VALUES, true))) {
             return true;
         }
 
@@ -76,7 +77,9 @@ final readonly class RequestSchemeResolver
         }
 
         $entries = explode(',', $forwardedProto);
-        $scheme = strtolower(trim($entries[array_key_last($entries)]));
+        $scheme = $entries[array_key_last($entries)]
+            |> trim(...)
+            |> strtolower(...);
         return in_array($scheme, self::FORWARDED_SCHEMES, true) ? $scheme : null;
     }
 

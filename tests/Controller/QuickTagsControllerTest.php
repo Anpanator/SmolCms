@@ -92,10 +92,12 @@ class QuickTagsControllerTest extends FunctionalTestCase
             $expectedRecentTagNames[] = $tagNames[$index];
         }
         self::assertSame($expectedRecentTagNames, array_column($body['userRecent'], 'name'));
-        self::assertSame([$tagNames[0]], array_values(array_intersect(
-            array_column($body['userMostUsed'], 'name'),
-            array_column($body['userRecent'], 'name'),
-        )));
+        self::assertSame(
+            [$tagNames[0]],
+            array_column($body['userMostUsed'], 'name')
+                |> array_intersect(?, array_column($body['userRecent'], 'name'))
+                |> array_values(...),
+        );
         self::assertNotContains('tagme', array_column($body['global'], 'name'));
         self::assertNotContains('tagme', array_column($body['userMostUsed'], 'name'));
         self::assertNotContains('tagme', array_column($body['userRecent'], 'name'));

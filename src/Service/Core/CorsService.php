@@ -143,7 +143,7 @@ final readonly class CorsService
         $cookieHeader = $request->getHeader(HttpHeader::COOKIE->value);
         if ($cookieHeader !== null) {
             foreach (explode(';', $cookieHeader) as $cookie) {
-                $name = trim(explode('=', $cookie, 2)[0]);
+                $name = explode('=', $cookie, 2)[0] |> trim(...);
                 if ($name === SessionService::SESSION_NAME) {
                     return true;
                 }

@@ -115,7 +115,7 @@ readonly class ImageFileController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        $extension = pathinfo($name, PATHINFO_EXTENSION) |> strtolower(...);
         $response = new Response(HttpStatus::OK);
         $response->addHeader(HttpHeader::X_ACCEL_REDIRECT->value, $internalLocation . $relativePath);
         $response->addHeader(HttpHeader::CONTENT_TYPE->value, self::CONTENT_TYPES[$extension]);

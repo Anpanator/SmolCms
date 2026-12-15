@@ -112,15 +112,16 @@ final readonly class ProjectOpenApiGenerator
             'security' => [
                 ['bearerAuth' => []],
             ],
-            'tags' => array_map(
-                static fn(string $name): array => [
-                    'name' => $name,
-                    'description' => $name === 'Tasks'
-                        ? 'Tasks, project membership, dependencies, comments, and state transitions.'
-                        : 'Projects, members, states, fields, and boards.',
-                ],
-                array_keys($tags),
-            ),
+            'tags' => array_keys($tags)
+                |> array_map(
+                    static fn(string $name): array => [
+                        'name' => $name,
+                        'description' => $name === 'Tasks'
+                            ? 'Tasks, project membership, dependencies, comments, and state transitions.'
+                            : 'Projects, members, states, fields, and boards.',
+                    ],
+                    ?,
+                ),
             'paths' => $paths === [] ? new stdClass() : $paths,
             'components' => $components,
         ];
@@ -267,7 +268,9 @@ final readonly class ProjectOpenApiGenerator
             PREG_SPLIT_NO_EMPTY,
         ) ?: [$name];
 
-        $summary = ucfirst(strtolower($words[0]));
+        $summary = $words[0]
+            |> strtolower(...)
+            |> ucfirst(...);
         foreach (array_slice($words, 1) as $word) {
             $summary .= ' ' . (strlen($word) > 1 && strtoupper($word) === $word ? $word : strtolower($word));
         }
@@ -280,7 +283,9 @@ final readonly class ProjectOpenApiGenerator
     private function pathParameterNames(string $path): array
     {
         preg_match_all('/\{([^}]+)}/', $path, $matches);
-        return array_values(array_unique($matches[1]));
+        return $matches[1]
+            |> array_unique(...)
+            |> array_values(...);
     }
 
     private function requestClass(ReflectionMethod $handler): ?string

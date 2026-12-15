@@ -83,10 +83,10 @@ class MigrationBaselineTest extends FunctionalTestCase
     {
         $lines = file(MIGRATION_BASELINE_FILE, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         self::assertIsArray($lines);
-        return array_values(array_filter(
-            array_map('trim', $lines),
-            static fn(string $line): bool => $line !== '' && !str_starts_with($line, '#'),
-        ));
+        return $lines
+            |> array_map(trim(...), ?)
+            |> array_filter(?, static fn(string $line): bool => $line !== '' && !str_starts_with($line, '#'))
+            |> array_values(...);
     }
 
     private function initializeDatabase(): int
@@ -101,7 +101,9 @@ class MigrationBaselineTest extends FunctionalTestCase
     private function simulateLegacyLedger(): void
     {
         $legacyFiles = array_slice($this->legacyBaselineFiles(), 0, 5);
-        $placeholders = implode(', ', array_fill(0, count($legacyFiles), '?'));
+        $placeholders = count($legacyFiles)
+            |> array_fill(0, ?, '?')
+            |> implode(', ', ?);
         $statement = $this->pdo->prepare("DELETE FROM migration WHERE filename NOT IN ($placeholders)");
         $statement->execute($legacyFiles);
     }

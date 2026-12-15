@@ -230,10 +230,9 @@ class TagServiceTest extends FunctionalTestCase
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */
     private function auditEntriesFor(int $userId, AuditActionType $actionType): array
     {
-        return array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($userId, 50),
-            static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-        ));
+        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 50)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
+            |> array_values(...);
     }
 
     private function failAuditWrites(): void

@@ -744,10 +744,9 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame('1', $task['fieldValues'][$checkbox->getId()]);
         self::assertSame('Acme', $task['fieldValues'][$secondText->getId()]);
         self::assertCount(6, $task['availableFields']);
-        $severityField = array_values(array_filter(
-            $task['availableFields'],
-            static fn(array $field): bool => $field['id'] === $select->getId(),
-        ))[0];
+        $severityField = ($task['availableFields']
+            |> array_filter(?, static fn(array $field): bool => $field['id'] === $select->getId())
+            |> array_values(...))[0];
         self::assertSame(['Low', 'High'], $severityField['options']);
         self::assertFalse($severityField['required']);
 
@@ -961,10 +960,8 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertCount(2, $secondPage['tasks']);
         self::assertSame(
             [],
-            array_intersect(
-                array_column($firstPage['tasks'], 'id'),
-                array_column($secondPage['tasks'], 'id'),
-            ),
+            array_column($firstPage['tasks'], 'id')
+                |> array_intersect(?, array_column($secondPage['tasks'], 'id')),
         );
         self::assertSame(4, $this->taskService->search($owner->getId(), ['page' => 3, 'perPage' => 2])['total']);
         self::assertSame([], $this->taskService->search($owner->getId(), ['page' => 3, 'perPage' => 2])['tasks']);

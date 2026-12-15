@@ -158,10 +158,9 @@ class ImageUploadPartialWriteCleanupTest extends FunctionalTestCase
     {
         self::assertSame([], $this->imageEntityService->findByStatus(ImageStatus::PENDING));
         self::assertSame(0, $this->tagService->getUsageCount('tagme'));
-        $uploadAuditContexts = array_values(array_filter(
-            $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20),
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value,
-        ));
+        $uploadAuditContexts = $this->auditLogQueryService->getRecentEntriesForUser($this->userId, 20)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::IMAGE_UPLOADED->value)
+            |> array_values(...);
         self::assertSame([], $uploadAuditContexts);
     }
 }

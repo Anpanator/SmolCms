@@ -282,7 +282,9 @@ class TagApiControllerTest extends FunctionalTestCase
 
         $response = $this->simulateApiRequest(HttpMethod::GET, '/api/tags', [
             'page' => '2',
-            'q' => mb_strtoupper(substr($prefix, 1, -1), 'UTF-8'),
+            'q' => $prefix
+                |> substr(?, 1, -1)
+                |> mb_strtoupper(?, 'UTF-8'),
         ]);
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
@@ -393,10 +395,9 @@ class TagApiControllerTest extends FunctionalTestCase
 
         self::assertSame(0, $this->tagAssociationService->countTagsForImage($image->getId()));
 
-        $entries = array_values(array_filter(
-            $this->auditLogService->getEntries(1, $loginName)['entries'],
-            static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_DELETED->value,
-        ));
+        $entries = $this->auditLogService->getEntries(1, $loginName)['entries']
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_DELETED->value)
+            |> array_values(...);
         self::assertCount(1, $entries);
         self::assertSame(AuditActionType::TAG_DELETED->value, $entries[0]['actionType']);
         self::assertSame("tag=$tagName", $entries[0]['context']);

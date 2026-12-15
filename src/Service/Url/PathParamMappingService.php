@@ -16,8 +16,12 @@ class PathParamMappingService
     public function getPathParamsByUrlPathAndRoutePattern(string $urlPath, string $routePattern): array
     {
         $pathSeparator = '/';
-        $pathParts = explode($pathSeparator, trim($urlPath, $pathSeparator)) ?: null;
-        $routeParts = explode($pathSeparator, trim($routePattern, $pathSeparator)) ?: null;
+        $pathParts = ($urlPath
+            |> trim(?, $pathSeparator)
+            |> explode($pathSeparator, ?)) ?: null;
+        $routeParts = ($routePattern
+            |> trim(?, $pathSeparator)
+            |> explode($pathSeparator, ?)) ?: null;
 
         if (count($pathParts) !== count($routeParts)) {
             throw new InvalidArgumentException('Supplied routePattern and path must have the same amount of elements.');

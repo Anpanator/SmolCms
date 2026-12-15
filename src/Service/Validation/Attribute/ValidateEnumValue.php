@@ -34,7 +34,8 @@ final readonly class ValidateEnumValue implements PropertyValidationAttribute
 
     public function getErrorMessage(): string
     {
-        $values = array_column(($this->enumClass)::cases(), 'value');
+        $values = ($this->enumClass)::cases()
+            |> array_column(?, 'value');
         return 'Value must be one of: ' . implode(', ', $values);
     }
 }

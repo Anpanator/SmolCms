@@ -26,10 +26,10 @@ readonly class ProjectMemberEntityService extends EntityService
             ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
             ->withParameters(['user_id' => $userId])
             ->orderByColumn('id');
-        return array_values(array_filter(array_map(
-            static fn(ProjectMemberEntity $member): ?int => $member->getProjectId(),
-            $this->execute($criteria) ?? [],
-        )));
+        return ($this->execute($criteria) ?? [])
+            |> array_map(static fn(ProjectMemberEntity $member): ?int => $member->getProjectId(), ?)
+            |> array_filter(...)
+            |> array_values(...);
     }
 
     public function findOne(int $projectId, int $userId): ?ProjectMemberEntity
