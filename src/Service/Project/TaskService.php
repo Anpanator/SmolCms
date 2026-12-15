@@ -339,15 +339,13 @@ readonly class TaskService extends EntityService
         if (!isset($visibleProjects[$projectId])) {
             throw new ProjectTaskNotFoundException('Project not found.');
         }
-        $membership = $this->projectTaskEntityService->findOne($projectId, $taskId);
-        if ($membership === null) {
-            throw new ProjectTaskNotFoundException('Task does not belong to the project.');
-        }
-        if (count($this->projectTaskEntityService->findForTask($taskId)) <= 1) {
-            throw new ProjectTaskConflictException('A task must belong to at least one project.');
-        }
-
         $this->withinTransaction(function () use ($projectId, $taskId): void {
+            if ($this->projectTaskEntityService->findOne($projectId, $taskId) === null) {
+                throw new ProjectTaskNotFoundException('Task does not belong to the project.');
+            }
+            if ($this->projectTaskEntityService->countForTask($taskId) <= 1) {
+                throw new ProjectTaskConflictException('A task must belong to at least one project.');
+            }
             $this->projectTaskEntityService->deleteMembership($projectId, $taskId);
             // Field values deliberately remain attached to the task.
         });

@@ -29,6 +29,15 @@ readonly class ProjectTaskEntityService extends EntityService
         return $this->execute($criteria) ?? [];
     }
 
+    public function countForTask(int $taskId): int
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            ->andWhereColumn('task_id', QueryCriteria::OPERATOR_EQUALS, 'task_id')
+            ->withParameters(['task_id' => $taskId]);
+        return $this->countResults($criteria);
+    }
+
     public function findOne(int $projectId, int $taskId): ?ProjectTaskEntity
     {
         $criteria = new QueryCriteria();
