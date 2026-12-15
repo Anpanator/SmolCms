@@ -1255,6 +1255,39 @@ export async function testBlockedDropShowsTheDependencyMessage() {
     }
 }
 
+export async function testBlockedDropExplainsHiddenDependencies() {
+    const response = boardResponse();
+    response.columns[0].tasks[0].hiddenDependencyCount = 1;
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: response};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 409};
+        }
+        return {status: 204};
+    });
+    try {
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const todoColumn = view.querySelector('.project-board-column[data-state-id="12"]');
+        dragCardToColumn(card, todoColumn);
+        await settle();
+        await settle();
+
+        assertEqual(
+            view.querySelector('.project-board-content .form-message').textContent,
+            'This transition is blocked by dependencies you cannot see.',
+        );
+        assertEqual(boardCalls(fetchMock).length, 1, 'a blocked move should not reload the board');
+    } finally {
+        restore();
+    }
+}
+
 export async function testCardClickOpensThePanelAndCloseRestoresTheBoardWidth() {
     const {view, fetchMock, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;

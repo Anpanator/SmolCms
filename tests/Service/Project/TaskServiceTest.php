@@ -16,6 +16,7 @@ use SmolCms\Service\Project\TaskService;
 use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 use SmolCms\TestUtils\UserFixtureTrait;
 
@@ -989,13 +990,25 @@ class TaskServiceTest extends FunctionalTestCase
         $this->taskService->addDependency($owner->getId(), $hiddenDependent['id'], $visibleTask['id']);
 
         $ownerDetail = $this->taskService->getTask($owner->getId(), $visibleTask['id']);
+        self::assertNotNull($ownerDetail);
         self::assertSame([$hiddenDependency['id']], array_column($ownerDetail['dependencies'], 'id'));
         self::assertSame([$hiddenDependent['id']], array_column($ownerDetail['dependents'], 'id'));
+        self::assertSame(0, $ownerDetail['hiddenDependencyCount']);
 
         $memberDetail = $this->taskService->getTask($member->getId(), $visibleTask['id']);
         self::assertNotNull($memberDetail);
         self::assertSame([], $memberDetail['dependencies']);
         self::assertSame([], $memberDetail['dependents']);
+        self::assertSame(1, $memberDetail['hiddenDependencyCount']);
+        $encodedMemberDetail = json_encode($memberDetail, JSON_THROW_ON_ERROR);
+        self::assertStringNotContainsString('Hidden dependency title', $encodedMemberDetail);
+
+        $this->assertThrowsConflict(fn() => $this->taskService->updateState(
+            $member->getId(),
+            $visibleProjectId,
+            $visibleTask['id'],
+            IdTestUtils::requireId($visible['states']['WIP']->getId()),
+        ));
     }
 
     public function testTaskDetailAndSearchHideFieldValuesFromInvisibleProjects(): void

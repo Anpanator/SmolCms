@@ -117,6 +117,7 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertCount(2, $detail['projects']);
         self::assertSame([], $detail['fieldValues']);
         self::assertSame([], $detail['dependencies']);
+        self::assertSame(0, $detail['hiddenDependencyCount']);
         self::assertSame([], $detail['availableFields']);
         self::assertSame('CRT-4', $detail['projects'][0]['projectIdValue']);
         self::assertSame('QA', $detail['projects'][0]['stateName']);

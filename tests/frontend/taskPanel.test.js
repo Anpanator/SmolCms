@@ -15,6 +15,7 @@ function taskDetail({
     dependencies = null,
     dependents = null,
     revision = 1,
+    hiddenDependencyCount = 0,
 } = {}) {
     return {
         task: {
@@ -68,6 +69,7 @@ function taskDetail({
                 }],
             }],
             dependents: dependents ?? [],
+            hiddenDependencyCount,
         },
     };
 }
@@ -596,6 +598,45 @@ export async function testPanelShowsBlockedStateTransitions() {
             'a blocked transition should explain the dependency gate',
         );
         assertTrue(message.classList.contains('form-message--error'));
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelExplainsDependenciesHiddenFromTheViewer() {
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 409};
+        }
+        return {status: 200, body: taskDetail({dependencies: [], hiddenDependencyCount: 1})};
+    });
+    try {
+        const note = panel.element.querySelector('.project-task-hidden-dependencies');
+        assertTrue(note !== null, 'hidden dependencies should be explained');
+        assertEqual(
+            note.textContent,
+            '1 dependency is not visible to you and blocks transitions into WIP or later states.',
+        );
+        assertEqual(
+            panel.element.querySelector('.project-task-dependency-section .project-task-empty').textContent,
+            'No dependencies are visible to you.',
+        );
+        assertEqual(
+            panel.element.querySelectorAll('.project-task-dependencies-table').length,
+            0,
+            'hidden dependencies must not reveal a related task row',
+        );
+
+        panel.element.querySelector('.project-task-state-select').value = '12';
+        panel.element.querySelector('.project-task-state-button').click();
+        await settle();
+
+        assertEqual(stateCalls(fetchMock).length, 1);
+        assertEqual(
+            panel.element.querySelector('.form-message').textContent,
+            'This transition is blocked by dependencies you cannot see.',
+        );
     } finally {
         restore();
     }

@@ -39,6 +39,11 @@ function asText(value, fallback = '') {
     return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
 }
 
+function asCount(value) {
+    const number = Number(value);
+    return Number.isSafeInteger(number) && number > 0 ? number : 0;
+}
+
 function normalizeActiveTaskId(value) {
     return value === undefined || value === null || value === '' ? null : String(value);
 }
@@ -87,6 +92,14 @@ function normalizeTask(item, columnState) {
             task.has_unresolved_decision,
             membership.hasUnresolvedDecision,
             membership.has_unresolved_decision,
+        )),
+        hiddenDependencyCount: asCount(firstValue(
+            wrapper.hiddenDependencyCount,
+            wrapper.hidden_dependency_count,
+            task.hiddenDependencyCount,
+            task.hidden_dependency_count,
+            membership.hiddenDependencyCount,
+            membership.hidden_dependency_count,
         )),
     };
 }
@@ -655,6 +668,22 @@ export function createProjectBoard({
         return dragged !== null || moving || loadingPages > 0;
     }
 
+    function findTask(taskId) {
+        const key = normalizeActiveTaskId(taskId);
+        if (key === null) {
+            return null;
+        }
+        for (const rendered of renderedColumns) {
+            const match = rendered.column.tasks.find(
+                (task) => normalizeActiveTaskId(task.id) === key,
+            );
+            if (match !== undefined) {
+                return match;
+            }
+        }
+        return null;
+    }
+
     return {
         element,
         render,
@@ -664,6 +693,7 @@ export function createProjectBoard({
         appendColumnPage,
         resetScroll,
         isBusy,
+        findTask,
     };
 }
 

@@ -69,6 +69,7 @@ readonly class ProjectService extends EntityService
         private TaskCommentEntityService      $taskCommentEntityService,
         private ProjectAccessService          $projectAccessService,
         private ProjectTaskFieldFilterService $projectTaskFieldFilterService,
+        private TaskService                   $taskService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -487,7 +488,7 @@ readonly class ProjectService extends EntityService
      *     states: list<array{id: int, name: string, kind: string, position: int}>,
      *     columns: list<array{
      *         state: array{id: int, name: string, kind: string, position: int},
-     *         tasks: list<array{id: int, title: string, priority: int, projectIdValue: string, stateId: int, created: string, hasUnresolvedDecision: bool}>,
+     *         tasks: list<array{id: int, title: string, priority: int, projectIdValue: string, stateId: int, created: string, hiddenDependencyCount: int, hasUnresolvedDecision: bool}>,
      *         total: int,
      *         hasMore: bool
      *     }>
@@ -568,8 +569,11 @@ readonly class ProjectService extends EntityService
             $this->taskCommentEntityService->findTaskIdsWithUnresolvedDecisions($returnedTaskIds),
             true,
         );
+        $hiddenDependencyCounts = $this->taskService->countHiddenDependencies($actorId, $returnedTaskIds);
         foreach ($columns as $columnIndex => $column) {
             foreach ($column['tasks'] as $taskIndex => $task) {
+                $columns[$columnIndex]['tasks'][$taskIndex]['hiddenDependencyCount'] =
+                    $hiddenDependencyCounts[$task['id']] ?? 0;
                 $columns[$columnIndex]['tasks'][$taskIndex]['hasUnresolvedDecision'] =
                     isset($unresolvedTaskIds[$task['id']]);
             }

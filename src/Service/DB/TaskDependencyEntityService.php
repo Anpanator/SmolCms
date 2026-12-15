@@ -18,6 +18,30 @@ readonly class TaskDependencyEntityService extends EntityService
         return $this->execute($criteria) ?? [];
     }
 
+    /**
+     * @param list<int> $taskIds
+     * @return list<TaskDependencyEntity>
+     */
+    public function findForTaskIds(array $taskIds): array
+    {
+        if ($taskIds === []) {
+            return [];
+        }
+        $parameters = [];
+        $placeholders = [];
+        foreach (array_values(array_unique($taskIds)) as $index => $taskId) {
+            $name = 'dependency_task_' . $index;
+            $placeholders[] = ':' . $name;
+            $parameters[$name] = $taskId;
+        }
+        $criteria = new QueryCriteria();
+        $criteria->select(TaskDependencyEntity::class)
+            ->andWhereRaw('task_id IN (' . implode(', ', $placeholders) . ')')
+            ->withParameters($parameters)
+            ->orderByColumn('id');
+        return $this->execute($criteria) ?? [];
+    }
+
     /** @return list<TaskDependencyEntity> */
     public function findDependentsOf(int $taskId): array
     {

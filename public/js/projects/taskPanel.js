@@ -45,6 +45,11 @@ function positiveInteger(value) {
     return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
+function nonNegativeInteger(value) {
+    const number = Number(value);
+    return Number.isSafeInteger(number) && number >= 0 ? number : 0;
+}
+
 function normalizeState(source, index) {
     const state = asObject(source);
     return {
@@ -374,6 +379,12 @@ function normalizeTaskDetail(payload, activeProjectId) {
         )),
         dependencies: normalizeDependencies(task, response, activeProjectId),
         dependents: normalizeDependents(task, response, activeProjectId),
+        hiddenDependencyCount: nonNegativeInteger(firstValue(
+            task.hiddenDependencyCount,
+            task.hidden_dependency_count,
+            response.hiddenDependencyCount,
+            response.hidden_dependency_count,
+        )),
     };
 }
 
@@ -1098,7 +1109,12 @@ export function createTaskPanel({
             onChanged();
             await loadTask();
         } catch (error) {
-            handleError(error, 'This transition is blocked by unfinished dependencies.');
+            handleError(
+                error,
+                (currentTask?.hiddenDependencyCount ?? 0) > 0
+                    ? 'This transition is blocked by dependencies you cannot see.'
+                    : 'This transition is blocked by unfinished dependencies.',
+            );
         } finally {
             if (button.isConnected) {
                 button.disabled = false;
@@ -1119,7 +1135,12 @@ export function createTaskPanel({
 
     function createDependenciesSection(task) {
         const content = task.dependencies.length === 0
-            ? el('p', {className: 'project-task-empty', children: 'No dependencies.'})
+            ? el('p', {
+                className: 'project-task-empty',
+                children: task.hiddenDependencyCount > 0
+                    ? 'No dependencies are visible to you.'
+                    : 'No dependencies.',
+            })
             : el('table', {
                 className: 'project-task-dependencies-table',
                 attributes: {'aria-label': 'Dependencies'},
@@ -1175,11 +1196,20 @@ export function createTaskPanel({
                 'That dependency already exists.',
             );
         });
+        const hiddenDependencies = task.hiddenDependencyCount === 0
+            ? null
+            : el('p', {
+                className: 'project-task-hidden-dependencies',
+                children: task.hiddenDependencyCount === 1
+                    ? '1 dependency is not visible to you and blocks transitions into WIP or later states.'
+                    : `${task.hiddenDependencyCount} dependencies are not visible to you and block transitions into WIP or later states.`,
+            });
         return el('section', {
             className: 'project-task-section project-task-dependency-section',
             children: [
                 el('h3', {className: 'project-task-section-title', children: 'Dependencies'}),
                 content,
+                ...(hiddenDependencies === null ? [] : [hiddenDependencies]),
                 addDependencyForm,
             ],
         });

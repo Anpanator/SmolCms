@@ -260,9 +260,12 @@ export function createProjectBoardView({
             if (signal?.aborted) {
                 return false;
             }
+            const hiddenDependencyCount = board.findTask(taskId)?.hiddenDependencyCount ?? 0;
             board.setMessage(messageForStatus(
                 error?.status ?? 0,
-                'This transition is blocked by unfinished dependencies.',
+                hiddenDependencyCount > 0
+                    ? 'This transition is blocked by dependencies you cannot see.'
+                    : 'This transition is blocked by unfinished dependencies.',
             ));
             return false;
         }

@@ -16,6 +16,7 @@ use SmolCms\Service\Project\Exception\ProjectForbiddenException;
 use SmolCms\Service\Project\Exception\ProjectNotFoundException;
 use SmolCms\Service\Project\ProjectService;
 use SmolCms\Service\Project\TaskCommentService;
+use SmolCms\Service\Project\TaskService;
 use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -41,6 +42,9 @@ class ProjectServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private TaskCommentService $taskCommentService;
+
+    #[Autowire]
+    private TaskService $taskService;
 
     public function testCreateProjectCreatesDefaultStatesAndOwnerDetail(): void
     {
@@ -685,6 +689,67 @@ class ProjectServiceTest extends FunctionalTestCase
                 self::assertTrue(true);
             }
         }
+    }
+
+    public function testBoardReportsDependenciesHiddenFromTheViewer(): void
+    {
+        $ownerId = $this->loginUserWithSuffix('board-hidden-owner');
+        $memberId = $this->loginUserWithSuffix('board-hidden-member');
+        $visibleProjectId = self::projectId($this->createProject($ownerId, 'board-hidden-visible'));
+        $hiddenProjectId = self::projectId($this->createProject($ownerId, 'board-hidden-hidden'));
+        $this->projectService->addMember($ownerId, $visibleProjectId, $memberId);
+        $visibleStates = $this->stateIds($this->projectService->getStates($ownerId, $visibleProjectId));
+
+        $task = IdTestUtils::requireId($this->taskService->createTask(
+            $ownerId,
+            'Member task',
+            '',
+            5,
+            [$visibleProjectId],
+        )['id']);
+        $hiddenBlocker = $this->taskService->createTask(
+            $ownerId,
+            'Hidden blocker title',
+            '',
+            5,
+            [$hiddenProjectId],
+        );
+        $visibleBlocker = $this->taskService->createTask(
+            $ownerId,
+            'Visible blocker',
+            '',
+            5,
+            [$visibleProjectId],
+        );
+        $plainTask = IdTestUtils::requireId($this->taskService->createTask(
+            $ownerId,
+            'Plain member task',
+            '',
+            5,
+            [$visibleProjectId],
+        )['id']);
+        $this->taskService->addDependency($ownerId, $task, $hiddenBlocker['id']);
+        $this->taskService->addDependency($ownerId, $task, $visibleBlocker['id']);
+        $this->taskService->updateState(
+            $ownerId,
+            $visibleProjectId,
+            $visibleBlocker['id'],
+            $visibleStates['Done'],
+        );
+
+        $memberBoard = $this->projectService->getBoard($memberId, $visibleProjectId);
+        $memberTasks = array_column($memberBoard['columns'][1]['tasks'], null, 'id');
+        self::assertSame(1, $memberTasks[$task]['hiddenDependencyCount']);
+        self::assertSame(0, $memberTasks[$plainTask]['hiddenDependencyCount']);
+        self::assertStringNotContainsString(
+            'Hidden blocker title',
+            json_encode($memberBoard, JSON_THROW_ON_ERROR),
+        );
+
+        $ownerBoard = $this->projectService->getBoard($ownerId, $visibleProjectId);
+        $ownerTasks = array_column($ownerBoard['columns'][1]['tasks'], null, 'id');
+        self::assertSame(0, $ownerTasks[$task]['hiddenDependencyCount']);
+        self::assertSame(0, $ownerTasks[$plainTask]['hiddenDependencyCount']);
     }
 
     public function testBoardMarksTasksWithUnresolvedDecisionComments(): void

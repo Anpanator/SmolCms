@@ -754,25 +754,86 @@ readonly class TaskService extends EntityService
             $project['states'] = $states;
         }
         unset($project);
-        $summary['dependencies'] = $this->buildDependencies($taskId, $visibleProjects);
+        $dependencyIds = array_map(
+            static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
+            $this->taskDependencyEntityService->findForTask($taskId),
+        );
+        $summary['dependencies'] = $this->buildRelatedTasks($dependencyIds, $visibleProjects);
+        $summary['hiddenDependencyCount'] = $this->countHiddenRelatedTasks($dependencyIds, $visibleProjects);
         $summary['dependents'] = $this->buildDependents($taskId, $visibleProjects);
         $summary['availableFields'] = $this->buildAvailableFields($taskId, $visibleProjects);
         return $summary;
     }
 
     /**
-     * @param array<int, ProjectEntity> $visibleProjects
-     * @return list<array<string, mixed>>
+     * Counts dependencies that have no project visible to the actor, keyed by
+     * task ID. Titles and projects stay hidden; only the count is exposed so
+     * clients can explain a transition blocked by invisible dependencies.
+     *
+     * @param list<int> $taskIds
+     * @return array<int, int> Task ID => hidden dependency count.
      */
-    private function buildDependencies(int $taskId, array $visibleProjects): array
+    public function countHiddenDependencies(int $actorId, array $taskIds): array
     {
-        return $this->buildRelatedTasks(
-            array_map(
-                static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
-                $this->taskDependencyEntityService->findForTask($taskId),
-            ),
-            $visibleProjects,
+        $taskIds = array_values(array_unique(array_filter(
+            $taskIds,
+            static fn(int $taskId): bool => $taskId > 0,
+        )));
+        if ($taskIds === []) {
+            return [];
+        }
+
+        $dependencyIdsByTask = [];
+        $relatedTaskIds = [];
+        foreach ($this->taskDependencyEntityService->findForTaskIds($taskIds) as $dependency) {
+            $dependencyIdsByTask[$dependency->getTaskId()][] = $dependency->getDependsOnTaskId();
+            $relatedTaskIds[] = $dependency->getDependsOnTaskId();
+        }
+        $visibleRelatedTaskIds = $this->visibleRelatedTaskIds(
+            $relatedTaskIds,
+            $this->visibleProjectMap($actorId),
         );
+
+        $counts = [];
+        foreach ($dependencyIdsByTask as $taskId => $dependencyIds) {
+            $counts[$taskId] = count(array_filter(
+                $dependencyIds,
+                static fn(int $dependencyId): bool => !isset($visibleRelatedTaskIds[$dependencyId]),
+            ));
+        }
+        return $counts;
+    }
+
+    /**
+     * @param list<int> $relatedTaskIds
+     * @param array<int, ProjectEntity> $visibleProjects
+     */
+    private function countHiddenRelatedTasks(array $relatedTaskIds, array $visibleProjects): int
+    {
+        $visibleRelatedTaskIds = $this->visibleRelatedTaskIds($relatedTaskIds, $visibleProjects);
+        return count(array_filter(
+            array_unique($relatedTaskIds),
+            static fn(int $relatedTaskId): bool => !isset($visibleRelatedTaskIds[$relatedTaskId]),
+        ));
+    }
+
+    /**
+     * @param list<int> $relatedTaskIds
+     * @param array<int, ProjectEntity> $visibleProjects
+     * @return array<int, true> Visible related task IDs, keyed by task ID.
+     */
+    private function visibleRelatedTaskIds(array $relatedTaskIds, array $visibleProjects): array
+    {
+        if ($relatedTaskIds === []) {
+            return [];
+        }
+        $visibleRelatedTaskIds = [];
+        foreach ($this->projectTaskEntityService->findForTaskIds($relatedTaskIds) as $membership) {
+            if (isset($visibleProjects[$membership->getProjectId()])) {
+                $visibleRelatedTaskIds[$membership->getTaskId()] = true;
+            }
+        }
+        return $visibleRelatedTaskIds;
     }
 
     /**

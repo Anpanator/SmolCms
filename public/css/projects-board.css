@@ -457,7 +457,8 @@
 }
 
 .project-task-status,
-.project-task-empty {
+.project-task-empty,
+.project-task-hidden-dependencies {
     color: var(--color-muted);
     font-size: 0.9rem;
 }

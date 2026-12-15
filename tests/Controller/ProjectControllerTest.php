@@ -677,7 +677,7 @@ class ProjectControllerTest extends FunctionalTestCase
             array_keys($board['columns'][0]),
         );
         self::assertSame(
-            ['id', 'title', 'priority', 'projectIdValue', 'stateId', 'created', 'hasUnresolvedDecision'],
+            ['id', 'title', 'priority', 'projectIdValue', 'stateId', 'created', 'hiddenDependencyCount', 'hasUnresolvedDecision'],
             array_keys($board['columns'][1]['tasks'][0]),
         );
         self::assertSame([1, 3, 5, 9, 10], array_column($board['columns'][1]['tasks'], 'priority'));
