@@ -35,7 +35,7 @@ class ContainerEntrypointTest extends SimpleTestCase
         self::assertLessThan($migrationsPosition, $initPosition);
     }
 
-    public function testEntrypointUsesGracefulStopForWebProcessesAndStopsTheWorkerImmediately(): void
+    public function testEntrypointSequencesGracefulStopAndStopsTheWorkerImmediately(): void
     {
         $script = $this->entrypoint();
         $dockerfile = file_get_contents(dirname(__DIR__, 2) . '/docker/Dockerfile');
@@ -45,17 +45,28 @@ class ContainerEntrypointTest extends SimpleTestCase
         self::assertMatchesRegularExpression("/^\\s*trap\\s+'shutdown'\\s+INT$/m", $script);
         self::assertMatchesRegularExpression("/^\\s*trap\\s+'shutdown'\\s+TERM$/m", $script);
         self::assertMatchesRegularExpression("/^\\s*trap\\s+'shutdown'\\s+QUIT$/m", $script);
-        self::assertMatchesRegularExpression('/kill\s+-s\s+QUIT\s+"\$php_fpm_pid"\s+"\$nginx_pid"/', $script);
-        self::assertMatchesRegularExpression('/kill\s+-s\s+TERM\s+"\$image_worker_pid"/', $script);
+
+        $workerTermPosition = strpos($script, 'kill -s TERM "$image_worker_pid"');
+        $nginxQuitPosition = strpos($script, 'kill -s QUIT "$nginx_pid"');
+        $nginxWaitPosition = strpos($script, 'wait "$nginx_pid"');
+        $phpFpmQuitPosition = strpos($script, 'kill -s QUIT "$php_fpm_pid"');
+        self::assertIsInt($workerTermPosition);
+        self::assertIsInt($nginxQuitPosition);
+        self::assertIsInt($nginxWaitPosition);
+        self::assertIsInt($phpFpmQuitPosition);
+        self::assertLessThan($nginxQuitPosition, $workerTermPosition);
+        self::assertLessThan($nginxWaitPosition, $nginxQuitPosition);
+        self::assertLessThan($phpFpmQuitPosition, $nginxWaitPosition);
         self::assertStringNotContainsString('kill -s "$signal"', $script);
     }
 
-    public function testEntrypointForwardsGracefulStopToWebProcessesAndStopsTheWorker(): void
+    public function testEntrypointStopsNginxBeforePhpFpmAndStopsTheWorkerImmediately(): void
     {
         $root = FileSystemTestUtils::createTemporaryDirectory('smolcms-entrypoint');
         $appRoot = $root . '/app';
         $binDir = $root . '/bin';
         $signalDir = $root . '/signals';
+        $eventLog = $root . '/events.log';
         $stdoutLog = $root . '/stdout.log';
         $stderrLog = $root . '/stderr.log';
         $process = null;
@@ -71,8 +82,8 @@ class ContainerEntrypointTest extends SimpleTestCase
                 #!/usr/bin/env -S --default-signal=INT --default-signal=QUIT bash
                 set -eu
                 if [[ "${2:-}" == "--worker" ]]; then
-                    trap 'printf TERM > "$SIGNAL_DIR/worker"; exit 0' TERM
-                    trap 'printf QUIT > "$SIGNAL_DIR/php-worker"; exit 0' QUIT
+                    trap 'printf "worker-term\n" >> "$EVENT_LOG"; printf TERM > "$SIGNAL_DIR/worker"; exit 0' TERM
+                    trap 'printf "worker-quit\n" >> "$EVENT_LOG"; printf QUIT > "$SIGNAL_DIR/php-worker"; exit 0' QUIT
                     printf ready > "$SIGNAL_DIR/worker.ready"
                     while true; do sleep 0.05; done
                 fi
@@ -80,16 +91,16 @@ class ContainerEntrypointTest extends SimpleTestCase
             $this->writeExecutable($binDir . '/php-fpm', <<<'BASH'
                 #!/usr/bin/env -S --default-signal=INT --default-signal=QUIT bash
                 set -eu
-                trap 'printf QUIT > "$SIGNAL_DIR/php-fpm"; exit 0' QUIT
-                trap 'printf TERM > "$SIGNAL_DIR/php-fpm"; exit 0' TERM
+                trap 'printf "php-fpm-quit\n" >> "$EVENT_LOG"; printf QUIT > "$SIGNAL_DIR/php-fpm"; exit 0' QUIT
+                trap 'printf "php-fpm-term\n" >> "$EVENT_LOG"; printf TERM > "$SIGNAL_DIR/php-fpm"; exit 0' TERM
                 printf ready > "$SIGNAL_DIR/php-fpm.ready"
                 while true; do sleep 0.05; done
                 BASH);
             $this->writeExecutable($binDir . '/nginx', <<<'BASH'
                 #!/usr/bin/env -S --default-signal=INT --default-signal=QUIT bash
                 set -eu
-                trap 'printf QUIT > "$SIGNAL_DIR/nginx"; exit 0' QUIT
-                trap 'printf TERM > "$SIGNAL_DIR/nginx"; exit 0' TERM
+                trap 'printf "nginx-quit\n" >> "$EVENT_LOG"; printf QUIT > "$SIGNAL_DIR/nginx"; sleep 0.3; printf "nginx-exit\n" >> "$EVENT_LOG"; exit 0' QUIT
+                trap 'printf "nginx-term\n" >> "$EVENT_LOG"; printf TERM > "$SIGNAL_DIR/nginx"; exit 0' TERM
                 printf ready > "$SIGNAL_DIR/nginx.ready"
                 while true; do sleep 0.05; done
                 BASH);
@@ -108,6 +119,7 @@ class ContainerEntrypointTest extends SimpleTestCase
                     'PATH' => $path,
                     'APP_ROOT' => $appRoot,
                     'SIGNAL_DIR' => $signalDir,
+                    'EVENT_LOG' => $eventLog,
                 ],
             );
             self::assertIsResource($process);
@@ -145,6 +157,21 @@ class ContainerEntrypointTest extends SimpleTestCase
             self::assertStringEqualsFile($signalDir . '/nginx', 'QUIT');
             self::assertStringEqualsFile($signalDir . '/worker', 'TERM');
             self::assertFileDoesNotExist($signalDir . '/php-worker');
+
+            $events = file($eventLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            self::assertIsArray($events);
+            $workerTermIndex = array_search('worker-term', $events, true);
+            $nginxQuitIndex = array_search('nginx-quit', $events, true);
+            $nginxExitIndex = array_search('nginx-exit', $events, true);
+            $phpFpmQuitIndex = array_search('php-fpm-quit', $events, true);
+            self::assertIsInt($workerTermIndex);
+            self::assertIsInt($nginxQuitIndex);
+            self::assertIsInt($nginxExitIndex);
+            self::assertIsInt($phpFpmQuitIndex);
+            self::assertLessThan($nginxExitIndex, $workerTermIndex);
+            self::assertLessThan($nginxExitIndex, $nginxQuitIndex);
+            self::assertLessThan($phpFpmQuitIndex, $nginxExitIndex);
+            self::assertNotContains('worker-quit', $events);
         } finally {
             if (is_resource($process)) {
                 $status = proc_get_status($process);
@@ -178,11 +205,14 @@ class ContainerEntrypointTest extends SimpleTestCase
         self::assertIsString($readme);
 
         self::assertStringContainsString('`STOPSIGNAL SIGQUIT`', $readme);
-        self::assertMatchesRegularExpression('/forwards `SIGQUIT` to PHP-FPM and\s+nginx/', $readme);
-        self::assertStringContainsString('stop grace period', $readme);
+        self::assertMatchesRegularExpression(
+            '/sends `SIGQUIT` to nginx, and waits for nginx\s+to exit before sending `SIGQUIT` to PHP-FPM/',
+            $readme,
+        );
+        self::assertMatchesRegularExpression('/stop\s+grace period/', $readme);
         self::assertStringContainsString('`SIGKILL`', $readme);
         self::assertStringContainsString('`process_control_timeout`', $readme);
-        self::assertMatchesRegularExpression('/image worker\s+immediately\s+with `SIGTERM`/', $readme);
+        self::assertMatchesRegularExpression('/image\s+worker\s+immediately\s+with `SIGTERM`/', $readme);
     }
 
     public function testEntrypointSupervisesTheWorkerAndPreservesItsOutput(): void

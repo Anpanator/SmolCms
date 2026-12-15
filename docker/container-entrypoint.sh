@@ -46,11 +46,17 @@ shutdown() {
         return
     fi
     shutting_down=1
-    # PHP-FPM and nginx treat SIGQUIT as graceful shutdown: in-flight requests
-    # finish within the container stop grace period. The image worker has no
-    # graceful mode, so it stops immediately.
-    kill -s QUIT "$php_fpm_pid" "$nginx_pid" 2>/dev/null || true
+    # Ignore repeated stop signals while draining so they cannot interrupt the
+    # wait for nginx below.
+    trap '' INT TERM QUIT
+    # The image worker has no graceful mode, so it stops immediately.
     kill -s TERM "$image_worker_pid" 2>/dev/null || true
+    # Let nginx finish active requests, including uploads whose bodies it is
+    # still receiving, and exit before PHP-FPM stops so nginx can still reach
+    # upstream for those requests.
+    kill -s QUIT "$nginx_pid" 2>/dev/null || true
+    wait "$nginx_pid" 2>/dev/null || true
+    kill -s QUIT "$php_fpm_pid" 2>/dev/null || true
 }
 
 trap 'shutdown' INT

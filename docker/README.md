@@ -64,13 +64,16 @@ if the worker exits unexpectedly the container stops non-zero so the Compose
 restart policy restarts it, and the worker's stdout/stderr stays attached to the
 container logs instead of being discarded. Nginx and PHP errors are written to
 the mounted logs directory. Containers stop with `SIGQUIT` (`STOPSIGNAL SIGQUIT`):
-the entrypoint traps `INT`, `TERM`, and `QUIT`, forwards `SIGQUIT` to PHP-FPM and
-nginx so in-flight requests can finish within the stop grace period (Docker's
-default is 10 seconds, after which it sends `SIGKILL`; PHP-FPM's
-`process_control_timeout` is set to the same 10 seconds so it waits for active
-requests instead of escalating immediately), stops the image worker immediately
-with `SIGTERM`, waits for them all to exit, and exits cleanly. The `SIGQUIT` stop
-signal is also forwarded correctly through Compose's `init` process.
+the entrypoint traps `INT`, `TERM`, and `QUIT`. On any of them it stops the image
+worker immediately with `SIGTERM`, sends `SIGQUIT` to nginx, and waits for nginx
+to exit before sending `SIGQUIT` to PHP-FPM. That order lets nginx finish active
+requests, including uploads whose bodies are still being received, and hand them
+to a still-running PHP-FPM. In-flight requests can then finish within the stop
+grace period (Docker's default is 10 seconds, after which it sends `SIGKILL`;
+PHP-FPM's `process_control_timeout` is set to the same 10 seconds so it waits for
+active requests instead of escalating immediately). The entrypoint waits for
+PHP-FPM and the worker to exit and exits cleanly. The `SIGQUIT` stop signal is
+also forwarded correctly through Compose's `init` process.
 `deploy.sh` keeps the previous build as `smolcms:dev-previous` for a
 rollback and Compose polls `/healthz` through its healthcheck.
 
