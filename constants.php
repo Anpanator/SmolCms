@@ -25,6 +25,3 @@ if (!defined('PHP_TEMP_DIR_WHITELIST_ENTRIES')) {
 if (!defined('DATABASE_FILE')) {
     define('DATABASE_FILE', ROOT_DIR . '/private/db/smolcms.sq3');
 }
-if (!defined('MIGRATION_BASELINE_FILE')) {
-    define('MIGRATION_BASELINE_FILE', ROOT_DIR . '/private/init/migration_baseline.txt');
-}

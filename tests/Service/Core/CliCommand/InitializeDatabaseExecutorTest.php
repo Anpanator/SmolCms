@@ -77,7 +77,7 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
 
         self::assertSame(
             'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n"
-            . 'Recorded ' . $this->migrationFileCount() . " baseline migration(s).\n"
+            . $this->expectedMigrationRecordingLine()
             . "Initialization complete.\n",
             $output,
         );
@@ -104,8 +104,9 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
             )->fetchColumn(),
         );
         self::assertSame(
-            $this->migrationFileCount(),
-            (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn(),
+            [],
+            $this->pdo->query("SELECT filename FROM migration WHERE filename = 'removed.sql'")
+                ->fetchAll(PDO::FETCH_COLUMN),
         );
     }
 
@@ -120,7 +121,7 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         self::assertSame(
             "No tables to drop.\n"
             . 'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n"
-            . 'Recorded ' . $this->migrationFileCount() . " baseline migration(s).\n"
+            . $this->expectedMigrationRecordingLine()
             . "Reset complete.\n",
             $output,
         );
@@ -140,8 +141,9 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         self::assertStringContainsString("Dropped table: migration\n", $output);
         self::assertStringContainsString("Reset complete.\n", $output);
         self::assertSame(
-            $this->migrationFileCount(),
-            (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn(),
+            [],
+            $this->pdo->query("SELECT filename FROM migration WHERE filename = 'confirmed-reset.sql'")
+                ->fetchAll(PDO::FETCH_COLUMN),
         );
     }
 
@@ -183,10 +185,11 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         self::assertSame([], $tables);
     }
 
-    private function migrationFileCount(): int
+    private function expectedMigrationRecordingLine(): string
     {
         $files = glob(MIGRATION_DIR . '/*.sql');
         self::assertIsArray($files);
-        return count($files);
+        $count = count($files);
+        return $count > 0 ? "Recorded $count baseline migration(s).\n" : '';
     }
 }

@@ -31,9 +31,13 @@ Use `#[Mock(...)]` and `#[Stub(...)]` properties typed as `Type|MockObject`;
 functional tests use `#[Autowire]` and call `parent::setUpBeforeClass()` before
 `registerTestServices(...)`. Build fixtures through entity services and the
 shared helpers (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
-`FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL, CLI
-migration and backup tests, SQLite trigger fault injection, and concurrency
-tests that intentionally bypass the services. `RequestFactory` provides
+`FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL tests
+(including the consolidated `init_sqlite.sql` and `init.sql` script checks),
+CLI migration and backup tests, SQLite trigger fault injection, and concurrency
+tests that intentionally bypass the services. The schema tests load the
+consolidated init script directly, and `InitScriptsTest` checks that the MySQL
+reference script mirrors the consolidated schema and seed data. `RequestFactory`
+provides
 `setBodyReader()` and `setHeaderReader()` seams; never define process-wide
 function shims such as `getallheaders()`.
 

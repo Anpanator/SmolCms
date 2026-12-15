@@ -10,22 +10,88 @@ use SmolCms\TestUtils\FunctionalTestCase;
 
 class TagImportMigrationTest extends FunctionalTestCase
 {
-    private const string IMPORT_MIGRATION = '2026-10-19_00-00-01__import_tags.sql';
-    private const string CREATE_MIGRATION = '2026-10-19_00-00-00__create_tag_tables.sql';
+    private const int IMPORTED_TAG_COUNT = 6086;
 
     #[Autowire]
     private PDO $pdo;
 
-    public function testImportMigrationContainsSanitizedUniqueTagStatements(): void
+    public function testSqliteSeedContainsSanitizedUniqueTagStatements(): void
     {
-        $path = ROOT_DIR . '/private/sql/' . self::IMPORT_MIGRATION;
-        $sql = file_get_contents($path);
+        $sql = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
         self::assertIsString($sql);
 
-        $pattern = "/^INSERT OR IGNORE INTO tag \\(name, category_id\\) VALUES \\('((?:''|[^'\\r\\n])*)', \\(SELECT id FROM tag_category WHERE name = '(Artist|General)'\\)\\);$/m";
+        $tags = $this->assertSanitizedImportedTagSeed($sql, 'INSERT OR IGNORE INTO tag');
+        self::assertStringContainsString(
+            "INSERT OR IGNORE INTO tag_category (name) VALUES ('General'), ('Artist'), ('Copyright');",
+            $sql,
+        );
+        self::assertStringContainsString(
+            "INSERT OR IGNORE INTO tag (name, category_id)\nSELECT 'tagme', id FROM tag_category WHERE name = 'General';",
+            $sql,
+        );
+        self::assertCount(self::IMPORTED_TAG_COUNT, $tags);
+    }
+
+    public function testMysqlReferenceSeedMatchesSqliteTagSeed(): void
+    {
+        $sqliteSql = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
+        $mysqlSql = file_get_contents(ROOT_DIR . '/private/init/init.sql');
+        self::assertIsString($sqliteSql);
+        self::assertIsString($mysqlSql);
+
+        $sqliteTags = $this->assertSanitizedImportedTagSeed($sqliteSql, 'INSERT OR IGNORE INTO tag');
+        $mysqlTags = $this->assertSanitizedImportedTagSeed($mysqlSql, 'INSERT IGNORE INTO tag');
+        self::assertSame($sqliteTags, $mysqlTags);
+        self::assertStringContainsString(
+            "INSERT IGNORE INTO tag_category (name) VALUES ('General'), ('Artist'), ('Copyright');",
+            $mysqlSql,
+        );
+        self::assertStringContainsString(
+            "INSERT IGNORE INTO tag (name, category_id)\nSELECT 'tagme', id FROM tag_category WHERE name = 'General';",
+            $mysqlSql,
+        );
+    }
+
+    public function testTagSeedIsIdempotentAgainstFreshInstallSchema(): void
+    {
+        $sql = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
+        self::assertIsString($sql);
+        $matchCount = preg_match_all(
+            '/^INSERT OR IGNORE INTO tag \(name, category_id\) VALUES .*;$/m',
+            $sql,
+            $matches,
+        );
+        self::assertSame(self::IMPORTED_TAG_COUNT, $matchCount);
+        $seedSql = "INSERT OR IGNORE INTO tag_category (name) VALUES ('General'), ('Artist'), ('Copyright');\n"
+            . "INSERT OR IGNORE INTO tag (name, category_id)\n"
+            . "SELECT 'tagme', id FROM tag_category WHERE name = 'General';\n"
+            . implode("\n", $matches[0]);
+
+        self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+        $this->pdo->exec($seedSql);
+        $this->pdo->exec($seedSql);
+
+        self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+        self::assertSame(3, (int)$this->pdo->query('SELECT COUNT(*) FROM tag_category')->fetchColumn());
+        self::assertSame(
+            1,
+            (int)$this->pdo->query("SELECT COUNT(*) FROM tag WHERE name = 'tagme'")->fetchColumn(),
+        );
+    }
+
+    /**
+     * @return array<string, string> Lower-case tag name to category name.
+     */
+    private function assertSanitizedImportedTagSeed(string $sql, string $insertPrefix): array
+    {
+        $pattern = '/^' . preg_quote($insertPrefix, '/')
+            . " \\(name, category_id\\) VALUES \\('((?:''|[^'\\r\\n])*)', \\(SELECT id FROM tag_category WHERE name = '(Artist|General)'\\)\\);$/m";
         $matchCount = preg_match_all($pattern, $sql, $matches, PREG_SET_ORDER);
-        self::assertSame(6086, $matchCount);
-        self::assertSame(6086, substr_count($sql, 'INSERT OR IGNORE INTO tag'));
+        self::assertSame(self::IMPORTED_TAG_COUNT, $matchCount);
+        self::assertSame(
+            self::IMPORTED_TAG_COUNT,
+            substr_count($sql, $insertPrefix . ' (name, category_id) VALUES'),
+        );
 
         $seen = [];
         $categoryCounts = ['Artist' => 0, 'General' => 0];
@@ -41,43 +107,26 @@ class TagImportMigrationTest extends FunctionalTestCase
             self::assertNotSame('tagme', mb_strtolower($name, 'UTF-8'));
             $key = mb_strtolower($name, 'UTF-8');
             self::assertArrayNotHasKey($key, $seen, "Duplicate imported tag: $name");
-            $seen[$key] = true;
+            $seen[$key] = $match[2];
         }
         self::assertSame(['Artist' => 1536, 'General' => 4550], $categoryCounts);
         self::assertContains('#compass', array_map(
             static fn(array $match): string => str_replace("''", "'", $match[1]),
-            $matches
+            $matches,
         ));
         self::assertContains('(arknights)', array_map(
             static fn(array $match): string => str_replace("''", "'", $match[1]),
-            $matches
+            $matches,
         ));
         self::assertContains('.live', array_map(
             static fn(array $match): string => str_replace("''", "'", $match[1]),
-            $matches
+            $matches,
         ));
         self::assertContains('04 (artery gear fusion)', array_map(
             static fn(array $match): string => str_replace("''", "'", $match[1]),
-            $matches
+            $matches,
         ));
-    }
 
-    public function testTagMigrationsAreIdempotentAgainstFreshInstallSchema(): void
-    {
-        $migrationDirectory = ROOT_DIR . '/private/sql/';
-        $createSql = file_get_contents($migrationDirectory . self::CREATE_MIGRATION);
-        $importSql = file_get_contents($migrationDirectory . self::IMPORT_MIGRATION);
-        self::assertIsString($createSql);
-        self::assertIsString($importSql);
-
-        $this->pdo->exec($createSql);
-        $this->pdo->exec($importSql);
-        $firstCount = (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn();
-        $this->pdo->exec($createSql);
-        $this->pdo->exec($importSql);
-        $secondCount = (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn();
-
-        self::assertSame(6087, $firstCount);
-        self::assertSame($firstCount, $secondCount);
+        return $seen;
     }
 }

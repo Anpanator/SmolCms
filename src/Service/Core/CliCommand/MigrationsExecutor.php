@@ -13,29 +13,19 @@ use SmolCms\Service\File\FileSystemAccessService;
 use Throwable;
 
 /**
- * Applies pending migrations and maintains the migration ledger.
+ * Applies pending migration files and maintains the migration ledger.
  *
- * The legacy baseline manifest lists the migrations that old flat-schema
- * databases already contain. Baseline entries may declare machine-readable
- * effects as `-- effect: <type>:<value>` header comments; if every declared
- * effect is present, a missing legacy ledger row is repaired without replaying
- * its DDL (notably migration 7). Files outside that manifest always run when
- * they are not in the ledger, so new migrations still reach existing
- * databases.
+ * Applied files are checksum-protected: an existing ledger row without a
+ * checksum is backfilled once from the current file, and later changes to an
+ * applied file abort the run. New migration files run in filename order inside
+ * a transaction unless the file manages its own transaction.
  */
 final readonly class MigrationsExecutor implements CliCommandExecutor
 {
-    private const string EFFECT_TABLE = 'table';
-    private const string EFFECT_COLUMN = 'column';
-    private const string EFFECT_INDEX = 'index';
-    private const string EFFECT_ABSENT_TABLE = 'absent-table';
-    private const string EFFECT_FOREIGN_KEYS = 'foreign-keys';
-
     public function __construct(
-        private string                   $migrationDir,
-        private PDO                      $pdo,
-        private FileSystemAccessService  $fileSystemAccessService,
-        private string                   $baselineFile = MIGRATION_BASELINE_FILE,
+        private string                  $migrationDir,
+        private PDO                     $pdo,
+        private FileSystemAccessService $fileSystemAccessService,
     )
     {
     }
@@ -66,14 +56,7 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
         $this->backfillLegacyChecksums($files, $executed);
         $this->assertAppliedChecksumsUnchanged($files, $executed);
 
-        // Only the known legacy baseline is eligible for effect-based repair.
-        // A genuinely new migration must run on an existing database even when
-        // its effect happens to be present, so it cannot silently become a
-        // baseline entry.
-        $legacyBaseline = array_fill_keys($this->readBaselineManifest(), true);
-
         $pending = [];
-        $skipped = [];
         foreach ($files as $file) {
             $filename = basename($file);
             if (array_key_exists($filename, $executed)) {
@@ -86,17 +69,7 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
                 continue;
             }
 
-            if (isset($legacyBaseline[$filename]) && $this->effectsSatisfied($sql)) {
-                $this->recordMigration($filename, hash('sha256', $sql));
-                $skipped[] = $filename;
-                continue;
-            }
-
             $pending[] = $file;
-        }
-
-        foreach ($skipped as $filename) {
-            echo "Skipped migration (effects already present): $filename\n";
         }
 
         if ($pending === []) {
@@ -127,70 +100,6 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
         }
 
         echo "Migrations complete.\n";
-    }
-
-    /**
-     * Explicit repair for a deployed database whose ledger predates the flat
-     * schema baseline. Records every baseline migration with its checksum
-     * without executing DDL.
-     */
-    public function baseline(): void
-    {
-        $this->ensureLedger();
-        if (!$this->hasBaselineEffects()) {
-            throw new RuntimeException(
-                'Refusing to baseline: the schema does not contain the baseline effects '
-                . '(user_tag_usage and image.deleted_at). Run --migrations instead.'
-            );
-        }
-
-        $executed = $this->getExecutedMigrations();
-        $recorded = 0;
-        foreach ($this->readBaselineManifest() as $filename) {
-            if (array_key_exists($filename, $executed)) {
-                continue;
-            }
-
-            $path = $this->migrationDir . '/' . $filename;
-            if (!$this->fileSystemAccessService->fileExists($path)) {
-                throw new RuntimeException("Baseline migration file is missing: $filename");
-            }
-            $sql = $this->fileSystemAccessService->readFile($path);
-            if ($this->migrationEffects($sql) !== [] && !$this->effectsSatisfied($sql)) {
-                echo "Deferring baseline migration (effect not present): $filename\n";
-                continue;
-            }
-            $this->recordMigration($filename, hash('sha256', $sql));
-            $recorded++;
-        }
-
-        echo "Recorded $recorded baseline migration(s).\n";
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function readBaselineManifest(): array
-    {
-        if (!$this->fileSystemAccessService->fileExists($this->baselineFile)) {
-            throw new RuntimeException("Migration baseline file is missing: {$this->baselineFile}");
-        }
-
-        $lines = $this->fileSystemAccessService->readFile($this->baselineFile)
-            |> preg_split('/\R/', ?);
-        if ($lines === false) {
-            throw new RuntimeException("Could not parse migration baseline file: {$this->baselineFile}");
-        }
-
-        $filenames = [];
-        foreach ($lines as $line) {
-            $line = trim($line);
-            if ($line === '' || str_starts_with($line, '#')) {
-                continue;
-            }
-            $filenames[] = $line;
-        }
-        return $filenames;
     }
 
     /**
@@ -329,90 +238,14 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
     }
 
     /**
-     * Migration 7 owns an explicit BEGIN/COMMIT pair. The runner must not wrap
-     * it again or SQLite rejects the nested transaction.
+     * Some migrations own an explicit BEGIN/COMMIT pair. The runner must not wrap
+     * them again or SQLite rejects the nested transaction.
      */
     private function hasOwnTransaction(string $sql): bool
     {
         $withoutComments = preg_replace('/--[^\r\n]*/', '', $sql) ?? $sql;
         return preg_match('/\b(?:BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?\s+TRANSACTION|COMMIT|ROLLBACK)\b/i',
                 $withoutComments) === 1;
-    }
-
-    /**
-     * @return array<string, true>
-     */
-    private function migrationEffects(string $sql): array
-    {
-        preg_match_all('/^--\s*effect:\s*(\S+)\s*$/mi', $sql, $matches);
-        $effects = [];
-        foreach ($matches[1] ?? [] as $effect) {
-            $effects[(string)$effect] = true;
-        }
-        return $effects;
-    }
-
-    private function effectsSatisfied(string $sql): bool
-    {
-        $effects = $this->migrationEffects($sql);
-        if ($effects === []) {
-            return false;
-        }
-
-        foreach (array_keys($effects) as $effect) {
-            if (!$this->effectSatisfied($effect)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private function effectSatisfied(string $effect): bool
-    {
-        [$type, $value] = $effect
-            |> explode(':', ?, 2)
-            |> array_pad(?, 2, null);
-        if ($value === null || $value === '') {
-            return false;
-        }
-
-        return match ($type) {
-            self::EFFECT_TABLE => $this->tableExists($value),
-            self::EFFECT_COLUMN => $this->columnEffectSatisfied($value),
-            self::EFFECT_INDEX => $this->indexExists($value),
-            self::EFFECT_ABSENT_TABLE => !$this->tableExists($value),
-            self::EFFECT_FOREIGN_KEYS => $this->foreignKeysExist($value),
-            default => false,
-        };
-    }
-
-    private function columnEffectSatisfied(string $value): bool
-    {
-        $parts = explode('.', $value, 2);
-        if (count($parts) !== 2) {
-            return false;
-        }
-        return $this->columnExists($parts[0], $parts[1]);
-    }
-
-    private function foreignKeysExist(string $tables): bool
-    {
-        foreach (explode(',', $tables) as $table) {
-            $table = trim($table);
-            if ($table === '' || !$this->tableExists($table)) {
-                return false;
-            }
-            $statement = $this->pdo->query('PRAGMA foreign_key_list(' . SqlHelper::quoteIdentifier($table) . ')');
-            if ($statement->fetchAll(PDO::FETCH_ASSOC) === []) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private function hasBaselineEffects(): bool
-    {
-        return $this->tableExists('user_tag_usage') && $this->columnExists('image', 'deleted_at');
     }
 
     private function tableExists(string $table): bool
@@ -436,15 +269,6 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
             }
         }
         return false;
-    }
-
-    private function indexExists(string $index): bool
-    {
-        $statement = $this->pdo->prepare(
-            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = :name"
-        );
-        $statement->execute(['name' => $index]);
-        return $statement->fetchColumn() !== false;
     }
 
     private function disableForeignKeysForMigrations(): bool

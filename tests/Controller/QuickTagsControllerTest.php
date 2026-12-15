@@ -29,7 +29,7 @@ class QuickTagsControllerTest extends FunctionalTestCase
     #[Autowire]
     private SessionService $sessionService;
 
-    public function testQuickTagsRequiresLoginAndReturnsEmptyListsForANewUser(): void
+    public function testQuickTagsRequiresLoginAndReturnsSeededGlobalWithEmptyUserListsForANewUser(): void
     {
         $anonymous = $this->simulateQuickTagsGet();
         self::assertSame(HttpStatus::UNAUTHORIZED, $anonymous->getStatus());
@@ -39,10 +39,12 @@ class QuickTagsControllerTest extends FunctionalTestCase
         $response = $this->simulateQuickTagsGet();
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
-        self::assertSame(
-            ['global' => [], 'userMostUsed' => [], 'userRecent' => []],
-            json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
-        );
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertSame(['global', 'userMostUsed', 'userRecent'], array_keys($body));
+        self::assertNotEmpty($body['global']);
+        self::assertNotContains('tagme', array_column($body['global'], 'name'));
+        self::assertSame([], $body['userMostUsed']);
+        self::assertSame([], $body['userRecent']);
     }
 
     public function testQuickTagsReturnsOrderedLimitedAndOverlappingRecentLists(): void

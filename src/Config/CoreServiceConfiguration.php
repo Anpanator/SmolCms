@@ -16,7 +16,6 @@ use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
 use SmolCms\Service\Core\Action\ContentTypePreControllerAction;
 use SmolCms\Service\Core\CliCommand\BackupDatabaseExecutor;
-use SmolCms\Service\Core\CliCommand\BaselineMigrationsExecutor;
 use SmolCms\Service\Core\CliCommand\RestoreDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\WorkerExecutor;
 use SmolCms\Service\Core\Action\PreControllerActionFacade;
@@ -203,13 +202,6 @@ class CoreServiceConfiguration
                     MIGRATION_DIR,
                     PDO::class,
                     FileSystemAccessService::class,
-                    MIGRATION_BASELINE_FILE,
-                ]
-            ),
-            new Service(
-                identifier: BaselineMigrationsExecutor::class,
-                parameters: [
-                    MigrationsExecutor::class,
                 ]
             ),
             new Service(
@@ -236,7 +228,6 @@ class CoreServiceConfiguration
                     GenerateValidationContractExecutor::class,
                     GenerateOpenApiExecutor::class,
                     MigrationsExecutor::class,
-                    BaselineMigrationsExecutor::class,
                     InitializeDatabaseExecutor::class,
                     BackupDatabaseExecutor::class,
                     RestoreDatabaseExecutor::class,

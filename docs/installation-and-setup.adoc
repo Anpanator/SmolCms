@@ -44,6 +44,10 @@ temp directory, so the whole directory is whitelisted until a dedicated
 `FS_DIRECTORY_WHITELIST` and `FS_APP_LEVEL_WHITELIST` if it is elsewhere. See
 <<_directory_access_restrictions>> for the separate PHP restriction.
 
+`private/init/init_sqlite.sql` is the consolidated SQLite schema and seed script
+loaded by `--init-db`; `private/init/init.sql` is a MySQL 8/InnoDB reference
+version of the same schema and seed data and is not used at runtime. Historical
+migration files were folded into these scripts and removed from `private/sql`.
 Initialize a new default SQLite database with `php src/app.php --init-db`.
 Existing databases are left unchanged; see <<_cli_commands>> before applying
-migrations or using the destructive reset option.
+newly generated migrations or using the destructive reset option.
