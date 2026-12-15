@@ -100,6 +100,46 @@ final readonly class ImageAccessPolicy
         };
     }
 
+    /**
+     * Resolves a content-addressed sample filename that may be referenced by
+     * several image rows. Returns the first row visible to the viewer in the
+     * caller-supplied order, or null when no referencing row is visible.
+     *
+     * @param list<ImageEntity> $images
+     */
+    public function findVisibleSampleForTagme(
+        array $images,
+        AccessLevel $accessLevel,
+        ?int $userId = null,
+    ): ?ImageEntity {
+        foreach ($images as $image) {
+            if ($this->canViewSampleForTagme($image, $accessLevel, $userId)) {
+                return $image;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolves a content-addressed download filename that may be referenced by
+     * several image rows. Returns the first row visible to the viewer in the
+     * caller-supplied order, or null when no referencing row is visible.
+     *
+     * @param list<ImageEntity> $images
+     */
+    public function findVisibleDownload(
+        array $images,
+        AccessLevel $accessLevel,
+        ?int $userId = null,
+    ): ?ImageEntity {
+        foreach ($images as $image) {
+            if ($this->canDownload($image, $accessLevel, $userId)) {
+                return $image;
+            }
+        }
+        return null;
+    }
+
     /** Add or remove tags directly on an image. */
     public function canMutateTags(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
     {

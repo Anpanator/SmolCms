@@ -6,6 +6,7 @@ namespace SmolCms\Controller;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Request\ImageFileRequest;
 use SmolCms\Data\Response\Response;
 use SmolCms\Exception\FileAccessException;
@@ -48,7 +49,12 @@ readonly class ImageFileController
     {
         return $this->serveFile(
             $request->name,
-            findEntity: fn(string $name) => $this->imageEntityService->findOneBySampleFilename($name),
+            findEntities: fn(string $name) => $this->imageEntityService->findAllBySampleFilename($name),
+            findVisibleEntity: fn(
+                array $entities,
+                AccessLevel $accessLevel,
+                ?int $userId,
+            ) => $this->imageAccessPolicy->findVisibleSampleForTagme($entities, $accessLevel, $userId),
             baseDir: IMAGE_SAMPLE_DIR,
             internalLocation: '/internal/img/sample/',
             asAttachment: false,
@@ -60,33 +66,41 @@ readonly class ImageFileController
     {
         return $this->serveFile(
             $request->name,
-            findEntity: fn(string $name) => $this->imageEntityService->findOneByDownloadFilename($name),
+            findEntities: fn(string $name) => $this->imageEntityService->findAllByDownloadFilename($name),
+            findVisibleEntity: fn(
+                array $entities,
+                AccessLevel $accessLevel,
+                ?int $userId,
+            ) => $this->imageAccessPolicy->findVisibleDownload($entities, $accessLevel, $userId),
             baseDir: IMAGE_DOWNLOAD_DIR,
             internalLocation: '/internal/img/dl/',
             asAttachment: true,
         );
     }
 
+    /**
+     * @param callable(string): list<ImageEntity> $findEntities
+     * @param callable(list<ImageEntity>, AccessLevel, ?int): ?ImageEntity $findVisibleEntity
+     */
     private function serveFile(
         string   $name,
-        callable $findEntity,
+        callable $findEntities,
+        callable $findVisibleEntity,
         string   $baseDir,
         string   $internalLocation,
         bool     $asAttachment,
     ): Response
     {
-        $entity = $findEntity($name);
-        if ($entity === null) {
+        $entities = $findEntities($name);
+        if ($entities === []) {
             // Unknown name: reveal nothing about stored image names.
             return new Response(HttpStatus::NOT_FOUND);
         }
 
         $userData = $this->requestIdentityService->getUserData();
         $accessLevel = $userData?->accessLevel ?? AccessLevel::NOVICE;
-        $allowed = $asAttachment
-            ? $this->imageAccessPolicy->canDownload($entity, $accessLevel, $userData?->id)
-            : $this->imageAccessPolicy->canViewSampleForTagme($entity, $accessLevel, $userData?->id);
-        if (!$allowed) {
+        $entity = $findVisibleEntity($entities, $accessLevel, $userData?->id);
+        if ($entity === null) {
             return new Response(HttpStatus::FORBIDDEN);
         }
 

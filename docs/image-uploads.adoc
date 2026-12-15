@@ -55,10 +55,11 @@ backlog file; the bytes are read once when variants are generated. A candidate
 finder selects the batch, a duplicate reconciler prunes it, a variant generator
 encodes outside the database write lock, a committer records the moved files in
 one transaction, and an original cleanup service retries deletions in its own
-transaction. As a secondary safeguard, multiple active records for the same checksum are treated as
-duplicates: the oldest record is kept and newer active duplicates are deleted
-before processing; queued records are left untouched so they can still be
-restored. Partial records are fully regenerated, overwriting their
+transaction. As a secondary safeguard, byte-identical image input is checked again at
+processing time: multiple active records with the same original-byte checksum
+are treated as duplicates, the oldest record is kept, and newer active
+duplicates are deleted before any variants are encoded. Queued records are left
+untouched so they can still be restored. Partial records are fully regenerated, overwriting their
 content-addressed variants. Encoding and temporary writes happen outside the
 database write lock; the generated files are then moved into place and their
 filenames committed in one immediate transaction. The worker re-reads every row
@@ -125,7 +126,13 @@ pending-review details require the uploader or a moderator. Neighbor navigation
 uses the same detail rule. The sample and download endpoints are
 `GET /api/image/sample` and `GET /api/image/download`; they deliver files
 through `X-Accel-Redirect`, with downloads sent as an attachment built from the
-database-stored file name. Moderators use `GET /api/review/queue`,
+database-stored file name. Because variant filenames are content-addressed,
+different original uploads whose processed pixels match can reference the same
+sample or download file. These endpoints load every image row referencing the
+requested filename in deterministic id order and authorize the request when any
+referencing row is visible to the viewer under the path's rule; a hidden pending
+or queued row does not block a visible row sharing the same file, while
+queued-only files remain `MOD`-only. Moderators use `GET /api/review/queue`,
 `POST /api/review/approve`, and `POST /api/review/reject`. Approval moves a
 pending-review image to accepted. Rejection permanently deletes only a
 pending-review image that is not in the delete queue; its row and unreferenced

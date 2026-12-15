@@ -71,7 +71,7 @@ class ImageFileControllerHeaderTest extends SimpleTestCase
         string $expectedSanitisedName,
     ): void {
         $entity = $this->createAcceptedImage($storedName);
-        $this->imageEntityService->method('findOneByDownloadFilename')->willReturn($entity);
+        $this->imageEntityService->method('findAllByDownloadFilename')->willReturn([$entity]);
         $this->fileSystemAccessService->method('fileExists')->willReturn(true);
         $this->requestIdentityService->setSessionUser(
             new SessionUserData(1, 'Downloader', AccessLevel::NOVICE),

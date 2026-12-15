@@ -99,7 +99,8 @@ still owns deletion of the corresponding files. Deleting a tag category removes
 its tags and, through the existing child foreign keys, their `image_tag`,
 `user_tag_usage`, and `tag_approval` rows. The API does not currently delete
 categories. `image.sample_filename` and `image.download_filename` have their
-own indexes for the per-request image file lookups, and `tag.category_id` is
+own indexes for the per-request lookup of every row referencing a shared
+content-addressed image file, and `tag.category_id` is
 indexed for the category-delete cascade.
 
 The migration refuses to rebuild either table when existing `image` or `tag`

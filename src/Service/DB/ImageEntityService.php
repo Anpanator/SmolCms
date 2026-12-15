@@ -34,14 +34,26 @@ readonly class ImageEntityService extends EntityService
         return $result[0] ?? null;
     }
 
-    public function findOneBySampleFilename(string $sampleFilename): ?ImageEntity
+    /**
+     * All image records that reference a content-addressed sample file,
+     * ordered by id so callers resolve visibility deterministically.
+     *
+     * @return list<ImageEntity>
+     */
+    public function findAllBySampleFilename(string $sampleFilename): array
     {
-        return $this->findOneByColumn('sample_filename', $sampleFilename);
+        return $this->findAllByColumn('sample_filename', $sampleFilename);
     }
 
-    public function findOneByDownloadFilename(string $downloadFilename): ?ImageEntity
+    /**
+     * All image records that reference a content-addressed download file,
+     * ordered by id so callers resolve visibility deterministically.
+     *
+     * @return list<ImageEntity>
+     */
+    public function findAllByDownloadFilename(string $downloadFilename): array
     {
-        return $this->findOneByColumn('download_filename', $downloadFilename);
+        return $this->findAllByColumn('download_filename', $downloadFilename);
     }
 
     public function hasThumbFilenameReference(string $thumbFilename): bool
@@ -615,17 +627,22 @@ readonly class ImageEntityService extends EntityService
 
     private function hasFilenameReference(string $column, string $filename): bool
     {
-        return $this->findOneByColumn($column, $filename) !== null;
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class)
+            ->andWhereColumn($column, QueryCriteria::OPERATOR_EQUALS, $column)
+            ->withParameters([$column => $filename])
+            ->maxResults(1);
+        return ($this->execute($qc) ?? []) !== [];
     }
 
-    private function findOneByColumn(string $column, string $value): ?ImageEntity
+    /** @return list<ImageEntity> */
+    private function findAllByColumn(string $column, string $value): array
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
             ->andWhereColumn($column, QueryCriteria::OPERATOR_EQUALS, $column)
             ->withParameters([$column => $value])
-            ->maxResults(1);
-        $result = $this->execute($qc);
-        return $result[0] ?? null;
+            ->orderByColumn('id', QueryCriteria::ORDER_ASC);
+        return $this->execute($qc) ?? [];
     }
 }

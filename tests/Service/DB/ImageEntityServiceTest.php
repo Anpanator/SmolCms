@@ -183,6 +183,49 @@ class ImageEntityServiceTest extends FunctionalTestCase
         self::assertSame([], $this->imageEntityService->findProcessableImages(0));
     }
 
+    public function testFindAllBySampleAndDownloadFilenameReturnsEveryReferenceOrderedById(): void
+    {
+        $sharedSample = hash('sha256', 'shared-sample-' . bin2hex(random_bytes(8))) . '.webp';
+        $sharedDownload = hash('sha256', 'shared-download-' . bin2hex(random_bytes(8))) . '.jpeg';
+        $first = $this->makeEntity(status: ImageStatus::ACCEPTED, uploadDate: new DateTime('2026-03-03 00:00:00'));
+        $first->setSampleFilename($sharedSample);
+        $first->setDownloadFilename($sharedDownload);
+        $second = $this->makeEntity(status: ImageStatus::PENDING_REVIEW, uploadDate: new DateTime('2026-01-01 00:00:00'));
+        $second->setSampleFilename($sharedSample);
+        $second->setDownloadFilename($sharedDownload);
+        $third = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-02-02 00:00:00'),
+            deletedAt: new DateTime('2026-02-03 00:00:00'),
+        );
+        $third->setSampleFilename($sharedSample);
+        $third->setDownloadFilename($sharedDownload);
+        $unrelated = $this->makeEntity();
+        $unrelated->setSampleFilename(hash('sha256', 'other-sample') . '.webp');
+        $unrelated->setDownloadFilename(hash('sha256', 'other-download') . '.jpeg');
+        foreach ([$second, $third, $unrelated, $first] as $entity) {
+            $this->imageEntityService->saveAsNew($entity);
+        }
+
+        $expectedIds = [$second->getId(), $third->getId(), $first->getId()];
+        self::assertSame(
+            $expectedIds,
+            array_map(
+                static fn(ImageEntity $entity): ?int => $entity->getId(),
+                $this->imageEntityService->findAllBySampleFilename($sharedSample),
+            ),
+        );
+        self::assertSame(
+            $expectedIds,
+            array_map(
+                static fn(ImageEntity $entity): ?int => $entity->getId(),
+                $this->imageEntityService->findAllByDownloadFilename($sharedDownload),
+            ),
+        );
+        self::assertSame([], $this->imageEntityService->findAllBySampleFilename('unknown.webp'));
+        self::assertSame([], $this->imageEntityService->findAllByDownloadFilename('unknown.jpeg'));
+    }
+
     public function testFindByOriginalChecksumReturnsAllRowsForChecksumAndExtension(): void
     {
         $checksum = hash('sha256', 'shared-original');

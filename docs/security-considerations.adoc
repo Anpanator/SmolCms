@@ -19,8 +19,9 @@ these limitations before deploying it:
   non-active users stop authenticating. Moderators can change a user's state
   through `POST /api/users/update`, and the change is written to the audit log.
 * Object-level image authorization is explicit in each handler, not declared
-  with an attribute. The handler loads the image once (by id, sample/download
-  filename, or random tagme selection), calls the named `ImageAccessPolicy`
+  with an attribute. The handler loads the image once (by id, every row
+  referencing a shared sample/download filename, or random tagme selection),
+  calls the named `ImageAccessPolicy`
   capability for that route, and reuses the loaded entity. Denied access is
   `403`, except `GET /api/tagme/random`, which reports no eligible image as
   `404`; unknown resources are `404`. Malformed ids or filenames are rejected
@@ -190,8 +191,12 @@ these limitations before deploying it:
 
 The non-moderation image routes share one pattern: load the resource once, check
 the named `ImageAccessPolicy` capability for that path, and reuse the same
-entity. Path parameters are validated before the handler runs, so malformed
-input is a `400` regardless of whether the addressed resource exists.
+entity. Sample and download filenames are content-addressed and may be shared
+by several image rows, so those routes authorize against all referencing rows
+and serve the file when any row is visible to the viewer; queued or hidden rows
+do not block a visible row, and queued-only files stay `MOD`-only. Path
+parameters are validated before the handler runs, so malformed input is a `400`
+regardless of whether the addressed resource exists.
 
 .Object-level image route matrix
 [cols="2,2,1,2,1,1", options="header"]

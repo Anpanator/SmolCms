@@ -171,6 +171,71 @@ class ImageAccessPolicyTest extends SimpleTestCase
         self::assertTrue($this->policy->canMutateTags($ownPending, AccessLevel::NOVICE, self::OWNER_ID));
     }
 
+    public function testFindVisibleHelpersResolveSharedFilesAgainstAllReferencingRows(): void
+    {
+        $pending = new ImageEntity(
+            id: 42,
+            userId: self::OWNER_ID,
+            uploadDate: new DateTime(),
+            status: ImageStatus::PENDING_REVIEW,
+            checksum: str_repeat('e', 64),
+            originalExtension: 'webp',
+        );
+        $accepted = new ImageEntity(
+            id: 43,
+            userId: self::OWNER_ID,
+            uploadDate: new DateTime(),
+            status: ImageStatus::ACCEPTED,
+            checksum: str_repeat('f', 64),
+            originalExtension: 'webp',
+        );
+        $queued = new ImageEntity(
+            id: 44,
+            userId: self::OWNER_ID,
+            uploadDate: new DateTime(),
+            status: ImageStatus::ACCEPTED,
+            checksum: str_repeat('1', 64),
+            originalExtension: 'jpeg',
+            deletedAt: new DateTime(),
+        );
+        $this->tagAssociationService->expects(self::exactly(2))
+            ->method('getTagsForImage')
+            ->with(42)
+            ->willReturn([]);
+
+        self::assertSame(
+            $accepted,
+            $this->policy->findVisibleSampleForTagme(
+                [$pending, $accepted, $queued],
+                AccessLevel::NOVICE,
+                self::OTHER_USER_ID,
+            ),
+        );
+        self::assertSame(
+            $accepted,
+            $this->policy->findVisibleDownload(
+                [$pending, $queued, $accepted],
+                AccessLevel::NOVICE,
+                self::OTHER_USER_ID,
+            ),
+        );
+        self::assertNull(
+            $this->policy->findVisibleDownload(
+                [$queued, $pending],
+                AccessLevel::NOVICE,
+                null,
+            ),
+        );
+        self::assertSame(
+            $queued,
+            $this->policy->findVisibleDownload(
+                [$queued, $pending],
+                AccessLevel::MOD,
+                self::OTHER_USER_ID,
+            ),
+        );
+    }
+
     public function testForeignPendingReviewTagmeLookupLoadsTheTagsOnce(): void
     {
         $foreignPending = new ImageEntity(

@@ -162,6 +162,139 @@ class ImageFileControllerTest extends FunctionalTestCase
         $this->assertNull($response->getContent());
     }
 
+    public function testSampleAction_SharedFilenameServesAcceptedImageWhenEarlierPendingRowIsHidden(): void
+    {
+        $sampleFilename = ImageTestUtils::randomChecksum() . '.webp';
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::PENDING_REVIEW,
+            sampleFilename: $sampleFilename,
+        );
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            sampleFilename: $sampleFilename,
+        );
+        ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
+
+        $response = $this->simulateSampleRequest($sampleFilename);
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame(
+            self::SAMPLE_INTERNAL_PREFIX . substr($sampleFilename, 0, 2) . '/' . $sampleFilename,
+            $response->getHeaders()[HttpHeader::X_ACCEL_REDIRECT->value],
+        );
+    }
+
+    public function testSampleAction_SharedFilenameWithOnlyHiddenRowsIsForbidden(): void
+    {
+        $sampleFilename = ImageTestUtils::randomChecksum() . '.webp';
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::PENDING_REVIEW,
+            sampleFilename: $sampleFilename,
+        );
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            sampleFilename: $sampleFilename,
+            deletedAt: new \DateTime('2026-10-20 09:00:00'),
+        );
+        ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
+
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateSampleRequest($sampleFilename)->getStatus());
+    }
+
+    public function testSampleAction_SharedFilenameQueuedRowsRemainModeratorOnly(): void
+    {
+        $sampleFilename = ImageTestUtils::randomChecksum() . '.webp';
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            sampleFilename: $sampleFilename,
+            deletedAt: new \DateTime('2026-10-20 09:00:00'),
+        );
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::PENDING_REVIEW,
+            sampleFilename: $sampleFilename,
+            deletedAt: new \DateTime('2026-10-21 09:00:00'),
+        );
+        ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
+
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateSampleRequest($sampleFilename)->getStatus());
+
+        $this->loginUserWithAccessLevel(
+            'shared-queued-sample-mod-' . bin2hex(random_bytes(4)),
+            'Shared Queued Sample Moderator',
+            AccessLevel::MOD,
+        );
+        self::assertSame(HttpStatus::OK, $this->simulateSampleRequest($sampleFilename)->getStatus());
+    }
+
+    public function testDownloadAction_SharedFilenameServesAcceptedImageWhenEarlierQueuedRowIsHidden(): void
+    {
+        $this->loginUser('shared-download-user-' . bin2hex(random_bytes(4)), 'Shared Download User');
+        $downloadFilename = ImageTestUtils::randomChecksum() . '.jpeg';
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            downloadFilename: $downloadFilename,
+            deletedAt: new \DateTime('2026-10-20 09:00:00'),
+        );
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            downloadFilename: $downloadFilename,
+        );
+        ImageTestUtils::writeImageFile(IMAGE_DOWNLOAD_DIR, $downloadFilename);
+
+        $response = $this->simulateDownloadRequest($downloadFilename);
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame(
+            self::DOWNLOAD_INTERNAL_PREFIX . substr($downloadFilename, 0, 2) . '/' . $downloadFilename,
+            $response->getHeaders()[HttpHeader::X_ACCEL_REDIRECT->value],
+        );
+        self::assertSame(
+            "attachment; filename=\"$downloadFilename\"; filename*=UTF-8''$downloadFilename",
+            $response->getHeaders()[HttpHeader::CONTENT_DISPOSITION->value],
+        );
+    }
+
+    public function testDownloadAction_SharedFilenameWithOnlyHiddenRowsIsForbidden(): void
+    {
+        $this->loginUser('shared-hidden-download-user-' . bin2hex(random_bytes(4)), 'Shared Hidden Download User');
+        $viewer = $this->sessionService->getUserData();
+        self::assertNotNull($viewer);
+        $otherUserId = $viewer->id === 1 ? 2 : 1;
+        $downloadFilename = ImageTestUtils::randomChecksum() . '.jpeg';
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $otherUserId,
+            status: ImageStatus::ACCEPTED,
+            downloadFilename: $downloadFilename,
+            deletedAt: new \DateTime('2026-10-20 09:00:00'),
+        );
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $otherUserId,
+            status: ImageStatus::PENDING_REVIEW,
+            downloadFilename: $downloadFilename,
+        );
+        ImageTestUtils::writeImageFile(IMAGE_DOWNLOAD_DIR, $downloadFilename);
+
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateDownloadRequest($downloadFilename)->getStatus());
+    }
+
     public function testSampleAction_AcceptedImage_ServesInternalRedirectWithImageType(): void
     {
         $this->loginUser('file-user', 'File User');
