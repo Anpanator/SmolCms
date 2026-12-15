@@ -135,26 +135,6 @@ readonly class TaskCommentService extends EntityService
         if ($taskId <= 0 || $commentId <= 0 || !$this->taskService->isTaskVisible($actorId, $taskId)) {
             return null;
         }
-        $comment = $this->taskCommentEntityService->findOneForTask($taskId, $commentId);
-        if ($comment === null) {
-            throw new ProjectTaskNotFoundException('Comment not found.');
-        }
-        $decision = $this->taskCommentEntityService->findDecisionForComment($commentId);
-        if ($decision === null) {
-            throw new ProjectTaskValidationException('This comment is not a decision.');
-        }
-        if ($decision->getChosenOptionId() !== null) {
-            throw new ProjectTaskConflictException('This decision has already been resolved.');
-        }
-        if (($optionId !== null) === ($customText !== null)) {
-            throw new ProjectTaskValidationException('Provide exactly one of optionId or customText.');
-        }
-        if ($optionId !== null && $optionId <= 0) {
-            throw new ProjectTaskValidationException('Option ID must be positive.');
-        }
-
-        $decidedAt = new DateTime();
-        $options = $this->taskCommentEntityService->findOptionsForDecision((int)$decision->getId());
 
         return $this->withinTransaction(function () use (
             $actorId,
@@ -162,10 +142,25 @@ readonly class TaskCommentService extends EntityService
             $commentId,
             $optionId,
             $customText,
-            $decision,
-            $options,
-            $decidedAt,
         ): array {
+            $comment = $this->taskCommentEntityService->findOneForTask($taskId, $commentId);
+            if ($comment === null) {
+                throw new ProjectTaskNotFoundException('Comment not found.');
+            }
+            $decision = $this->taskCommentEntityService->findDecisionForComment($commentId);
+            if ($decision === null) {
+                throw new ProjectTaskValidationException('This comment is not a decision.');
+            }
+            if ($decision->getChosenOptionId() !== null) {
+                throw new ProjectTaskConflictException('This decision has already been resolved.');
+            }
+            if (($optionId !== null) === ($customText !== null)) {
+                throw new ProjectTaskValidationException('Provide exactly one of optionId or customText.');
+            }
+            if ($optionId !== null && $optionId <= 0) {
+                throw new ProjectTaskValidationException('Option ID must be positive.');
+            }
+
             if ($optionId !== null) {
                 $chosenOption = $this->taskCommentEntityService->findOptionForDecision(
                     (int)$decision->getId(),
@@ -183,6 +178,7 @@ readonly class TaskCommentService extends EntityService
                         . TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH . ' characters.'
                     );
                 }
+                $options = $this->taskCommentEntityService->findOptionsForDecision((int)$decision->getId());
                 $nextPosition = 0;
                 foreach ($options as $existingOption) {
                     $nextPosition = max($nextPosition, $existingOption->getPosition() + 1);
@@ -201,7 +197,7 @@ readonly class TaskCommentService extends EntityService
                 $decision,
                 (int)$chosenOption->getId(),
                 $actorId,
-                $decidedAt,
+                new DateTime(),
             )) {
                 throw new ProjectTaskConflictException('This decision has already been resolved.');
             }

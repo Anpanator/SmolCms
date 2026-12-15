@@ -82,7 +82,9 @@ cannot be added or removed by editing. Simple decisions offer Approve/Reject.
 Options decisions accept 1-20 label/text pairs, each 1-128 characters with
 case-insensitively unique labels. Any user who can see the task may resolve a
 decision exactly once by choosing an option or adding a custom explanation.
-The first successful choice is final; later attempts return `409 Conflict`.
+The first successful choice is final; later attempts return `409 Conflict`. The
+decision and its options are re-read inside the write transaction, so concurrent
+custom resolutions serialize and the losing request cannot add an option row.
 The panel marks the chosen option with a checkmark, strikes through the others,
 and shows who decided and when. Resolve through
 `POST /api/projects/tasks/{taskId}/comments/{commentId}/decision` with exactly
