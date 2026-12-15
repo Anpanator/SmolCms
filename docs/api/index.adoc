@@ -285,9 +285,12 @@ statuses below.
 | Dimensions | `getimagesize()` must succeed. Width and height must both be
   positive, each at most 16,384 pixels, and `width * height` at most
   20,000,000 pixels. | `400`
-| Byte size | No application-level per-file limit; the request-wide 100 MiB
-  budget applies. Deployment PHP and web-server limits apply to each file; see
-  below. | `413` from PHP, the web server, or the budget check
+| Byte size | No application-level per-file limit; the whole request is capped
+  at 100 MiB (`IMAGE_UPLOAD_MAX_TOTAL_BYTES`, configurable). The sum of reported
+  sizes is checked before any file is read, and the sum of actual bytes read is
+  rechecked before any image is decoded or stored. Deployment PHP and web-server
+  limits still apply to each file; see below. | `413` from PHP, the web server,
+  or the request-budget check
 |===
 
 === PHP upload error codes
@@ -308,15 +311,15 @@ statuses below.
 
 === Deployment body-size limits
 
-The shipped deployment accepts an upload budget of 100 MiB per request across
-at most 10 files, and `docker/php-dev.ini` sets
-`upload_max_filesize = 100M` so a single file can use the full budget. It also
-sets `post_max_size = 105M`, and `docker/nginx.conf` (as well as the non-Docker
-reference `private/references/nginx.conf`) sets `client_max_body_size 105m`;
-the extra 5 MiB covers multipart framing without letting the body arrive as
-empty `$_FILES`. `memory_limit = 1G` leaves headroom for GD decoding capped at
-20 million pixels. These are configuration values, not application constants;
-manual hosts must set compatible limits.
+The application caps a request at 100 MiB across at most 10 files
+(`IMAGE_UPLOAD_MAX_TOTAL_BYTES`), and the shipped deployment's
+`docker/php-dev.ini` sets `upload_max_filesize = 100M` so a single file can use
+the full budget. It also sets `post_max_size = 105M`, and `docker/nginx.conf`
+(as well as the non-Docker reference `private/references/nginx.conf`) sets
+`client_max_body_size 105m`; the extra 5 MiB covers multipart framing without
+letting the body arrive as empty `$_FILES`. `memory_limit = 1G` leaves headroom
+for GD decoding capped at 20 million pixels. These are configuration values, not
+application constants; manual hosts must set compatible limits.
 
 Consequences worth knowing:
 
@@ -377,17 +380,27 @@ asynchronous `php src/app.php --worker` process (or a one-off
 `--process-images` batch). At response time the
 image is not approved, has no variant files, and is not publicly visible.
 
-Validation is all-or-nothing, but the storage pass is sequential and not
-transactional. If a later file in the batch fails while being decoded or stored,
-files already written for that request remain stored and the call returns `500`.
-Clients should treat a `500` as possibly partially applied.
+Validation, byte accounting, decoding, and storage are all-or-nothing for the
+batch. All files are validated, read, hashed, type-detected, checked against the
+request byte budget, and decoded before the storage pass begins, so a validation
+or decode failure stores nothing. Storage writes the original files, inserts the
+pending image rows, attaches the `tagme` tag, and records the audit entries in
+one immediate transaction. If storage throws, the transaction rolls back every
+row, tag link, and audit entry in the batch, and cleanup removes every original
+whose write was attempted by that request after rechecking references under the
+write lock. A concurrent upload that already references the same content keeps
+its file. The failed call returns `500` only after that rollback and cleanup, so
+it does not leave a partially stored batch; if cleanup itself fails, a warning
+is logged and the unreferenced original may remain on disk for a later cleanup
+pass, but no rows or audit entries from the failed batch remain.
 
 === Error responses
 
 Failures occur in this order: same-origin check, authentication, user lookup and
-access check, upload rate limit, then upload validation, then storage. Later
-checks are not reached when an earlier one applies, which is why an
-unauthenticated request with no files returns `401` rather than `400`.
+access check, upload rate limit, then upload validation, then byte reading,
+duplicate and type checks, decoding, and storage. Later checks are not reached
+when an earlier one applies, which is why an unauthenticated request with no
+files returns `401` rather than `400`.
 
 |===
 | Status | Condition | Body
@@ -412,13 +425,16 @@ unauthenticated request with no files returns `401` rather than `400`.
   WebP. | Empty
 | `409` | A file's SHA-256 checksum matches an existing image record, including
   another file in the same request. No file from the request is stored. | Empty
-| `413` | A per-file `UPLOAD_ERR_INI_SIZE` or `UPLOAD_ERR_FORM_SIZE`. A web
-  server may also return its own `413` for an oversized body. | Empty from the
-  application; possibly HTML from nginx
+| `413` | The total upload exceeds the request budget
+  (`IMAGE_UPLOAD_MAX_TOTAL_BYTES`, 100 MiB by default), measured from reported
+  file sizes or actual bytes read. Also a per-file `UPLOAD_ERR_INI_SIZE` or
+  `UPLOAD_ERR_FORM_SIZE`. A web server may also return its own `413` for an
+  oversized body. | Empty from the application; possibly HTML from nginx
 | `500` | `UPLOAD_ERR_NO_TMP_DIR`, `UPLOAD_ERR_CANT_WRITE`, or
   `UPLOAD_ERR_EXTENSION`; the temporary file became unreadable after validation;
-  image decoding failed; or storing a file, saving the record, attaching the
-  tag, or writing the audit entry failed. | Empty
+  image decoding failed; or storing a file, saving a record, attaching the tag,
+  or writing the audit entry failed. A storage failure rolls back the batch and
+  cleans up attempted originals (see Side effects). | Empty
 | `404` | The path does not match a route. See the note above about
   `GET /upload-image` serving the SPA shell. | Empty
 | `405` | The path exists, but not for this HTTP method. The response includes

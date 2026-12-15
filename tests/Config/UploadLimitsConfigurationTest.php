@@ -39,6 +39,27 @@ class UploadLimitsConfigurationTest extends SimpleTestCase
         }
     }
 
+    public function testDocumentedUploadBudgetAndRollbackBehaviorMatchImplementation(): void
+    {
+        $documents = [
+            'docs/api/index.adoc' => file_get_contents(dirname(__DIR__, 2) . '/docs/api/index.adoc'),
+            'docs/image-uploads.adoc' => file_get_contents(dirname(__DIR__, 2) . '/docs/image-uploads.adoc'),
+        ];
+
+        foreach ($documents as $filename => $document) {
+            self::assertIsString($document, $filename);
+            self::assertStringContainsString('IMAGE_UPLOAD_MAX_TOTAL_BYTES', $document, $filename);
+            self::assertStringContainsString('all-or-nothing', $document, $filename);
+            self::assertStringContainsString('immediate transaction', $document, $filename);
+            self::assertStringNotContainsString('no application-level byte-size limit', $document, $filename);
+        }
+
+        $apiDocument = $documents['docs/api/index.adoc'];
+        self::assertIsString($apiDocument);
+        self::assertStringNotContainsString('storage pass is sequential and not', $apiDocument);
+        self::assertStringNotContainsString('possibly partially applied', $apiDocument);
+    }
+
     public function testNginxBodyLimitLeavesRoomForMultipartOverhead(): void
     {
         foreach (['docker/nginx.conf', 'private/references/nginx.conf'] as $filename) {
