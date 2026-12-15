@@ -83,6 +83,14 @@ class ValidateStringSizeTest extends PropertyValidationAttributeTestCase
         assertFalse($this->validate($testee, '  a  '));
     }
 
+    public function testValidate_rejectsInvalidUtf8()
+    {
+        $testee = new ValidateStringSize(maxLength: 10, trim: true);
+
+        assertFalse($this->validate($testee, "\xC3\x28"), 'invalid UTF-8 is not a valid string');
+        assertFalse($this->validate($testee, str_repeat('a', 9) . "\xFF"));
+    }
+
     public function testGettersExposeTheConfiguredLimits()
     {
         $testee = new ValidateStringSize(minLength: 2, maxLength: 5, trim: true);

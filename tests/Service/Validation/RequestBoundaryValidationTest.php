@@ -7,12 +7,15 @@ namespace SmolCms\Test\Service\Validation;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\TagInputLimits;
+use SmolCms\Data\Request\ImageListRequest;
 use SmolCms\Data\Request\ImageTagRemoveRequest;
 use SmolCms\Data\Request\ImageTagsRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\TagCategoryCreateRequest;
 use SmolCms\Data\Request\TagCreateRequest;
 use SmolCms\Data\Request\TagDeleteRequest;
+use SmolCms\Data\Request\TagListRequest;
+use SmolCms\Data\Request\TagSuggestionSearchRequest;
 use SmolCms\Data\Request\UserManagementUpdateRequest;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Exception\BadRequestException;
@@ -103,6 +106,49 @@ class RequestBoundaryValidationTest extends SimpleTestCase
         $mapped = $this->mapAndValidate($this->createRequest(['imageId' => 7, 'tags' => ' first, , second ']), 'addAction');
 
         self::assertInstanceOf(ImageTagsRequest::class, $mapped);
+    }
+
+    public function testImageListRequestRejectsMalformedUtf8AndOversizedTagFilters(): void
+    {
+        foreach ([
+            "\xFF",
+            "\xC3\x28",
+            ' , ',
+            str_repeat('x', TagInputLimits::MAX_TAG_LIST_LENGTH + 1),
+            implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT + 1, 'tag')),
+            'valid, ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1),
+        ] as $tags) {
+            $this->assertBadRequest('imageListAction', [], ['tags' => $tags], withoutServices: true);
+        }
+
+        $maxTags = implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT, str_repeat('x', TagInputLimits::MAX_TAG_LENGTH)));
+        $mapped = $this->mapAndValidate(
+            $this->createRequest([], ['tags' => $maxTags]),
+            'imageListAction',
+            withoutServices: true,
+        );
+        self::assertInstanceOf(ImageListRequest::class, $mapped);
+        self::assertSame($maxTags, $mapped->tags);
+        self::assertNull($this->mapAndValidate($this->createRequest([]), 'imageListAction', withoutServices: true)->tags);
+    }
+
+    public function testTagSearchRequestsRejectMalformedUtf8AndOverlongQueries(): void
+    {
+        foreach (['tagSuggestAction', 'tagListAction'] as $handler) {
+            foreach (["\xFF", "\xC3\x28", str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1)] as $q) {
+                $this->assertBadRequest($handler, [], ['q' => $q], withoutServices: true);
+            }
+
+            $maxQuery = '  ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH) . '  ';
+            $mapped = $this->mapAndValidate(
+                $this->createRequest([], ['q' => $maxQuery]),
+                $handler,
+                withoutServices: true,
+            );
+            self::assertTrue($mapped instanceof TagSuggestionSearchRequest || $mapped instanceof TagListRequest);
+            self::assertSame($maxQuery, $mapped->q);
+            self::assertNull($this->mapAndValidate($this->createRequest([]), $handler, withoutServices: true)->q);
+        }
     }
 
     public function testUserManagementUpdateRequestAcceptsSixtyNineCharacterDisplayName(): void
@@ -257,6 +303,18 @@ final class RequestBoundaryController
     }
 
     public function deleteTagAction(TagDeleteRequest $request): void
+    {
+    }
+
+    public function imageListAction(ImageListRequest $request): void
+    {
+    }
+
+    public function tagSuggestAction(TagSuggestionSearchRequest $request): void
+    {
+    }
+
+    public function tagListAction(TagListRequest $request): void
     {
     }
 }

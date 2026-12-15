@@ -24,8 +24,9 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 }
 ----
 
-`ValidateStringSize` measures Unicode code points; `trim: true` ignores
-surrounding whitespace first, as the browser does (never for passwords).
+`ValidateStringSize` measures Unicode code points and rejects malformed UTF-8;
+`trim: true` ignores surrounding whitespace first, as the browser does (never
+for passwords).
 `ValidateTagName` and `ValidateCategoryName` accept exactly the names the tag
 services store; both the services and the attributes derive the rule from
 `TagName`, so they cannot disagree. `ValidateEnumValue(MyEnum::class)` accepts

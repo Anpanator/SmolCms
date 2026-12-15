@@ -119,7 +119,9 @@ path rather than one broad predicate:
 Direct tagging is open to every registered user (`NOVICE`) because it is core
 to the tagme game; suggestions, which reach the moderation queue, require
 `FELLOW`. Tag input is capped at 2,048 characters and 20 names, with a maximum
-of 100 characters per tag.
+of 100 characters per tag. The `GET /api/images?tags=` filter enforces the same
+tag-list limits, and tag search queries are limited to 100 characters; malformed
+UTF-8 in either is rejected with `400`.
 
 `GET /api/image/detail?id=...` returns details for accepted images anonymously;
 pending-review details require the uploader or a moderator. Neighbor navigation

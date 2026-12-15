@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
@@ -694,6 +695,29 @@ class ImageApiControllerTest extends FunctionalTestCase
 
         $this->assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
         $this->assertNull($response->getContent());
+    }
+
+    public function testGetImageListAction_RejectsMalformedUtf8AndOversizedTagFilters(): void
+    {
+        $invalidTagFilters = [
+            'malformed UTF-8' => "\xFF",
+            'truncated multibyte sequence' => "\xC3\x28",
+            'empty tag list' => ' , ',
+            'tag list too long' => str_repeat('x', TagInputLimits::MAX_TAG_LIST_LENGTH + 1),
+            'too many tags' => implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT + 1, 'tag')),
+            'tag name too long' => 'valid, ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1),
+        ];
+
+        foreach ($invalidTagFilters as $label => $tags) {
+            $response = $this->simulateListRequest(['tags' => $tags]);
+            $this->assertSame(HttpStatus::BAD_REQUEST, $response->getStatus(), $label);
+            $this->assertNull($response->getContent(), $label);
+        }
+
+        $maxTag = str_repeat('x', TagInputLimits::MAX_TAG_LENGTH);
+        $maxTags = implode(',', array_fill(0, TagInputLimits::MAX_TAG_COUNT, $maxTag));
+        $accepted = $this->simulateListRequest(['tags' => $maxTags]);
+        $this->assertSame(HttpStatus::OK, $accepted->getStatus());
     }
 
     private function simulateListRequest(?array $params = null): Response

@@ -23,10 +23,10 @@ readonly class ValidateStringSize implements PropertyValidationAttribute
         if ($value === null) {
             return true;
         }
-        if (!is_string($value)) {
+        if (!is_string($value) || !mb_check_encoding($value, 'UTF-8')) {
             return false;
         }
-        $length = mb_strlen($this->trim ? mb_trim($value) : $value);
+        $length = mb_strlen($this->trim ? mb_trim($value) : $value, 'UTF-8');
         if ($length < $this->minLength) {
             return false;
         }

@@ -13,6 +13,7 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -99,6 +100,46 @@ class TagApiControllerTest extends FunctionalTestCase
             'q' => ['not', 'text'],
         ]);
         self::assertSame(HttpStatus::BAD_REQUEST, $invalidQuery->getStatus());
+    }
+
+    public function testSuggestionsRejectMalformedUtf8AndOverlongQueries(): void
+    {
+        $invalidQueries = [
+            'malformed UTF-8' => "\xFF",
+            'truncated multibyte sequence' => "\xC3\x28",
+            'query too long' => str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1),
+        ];
+
+        foreach ($invalidQueries as $label => $q) {
+            $response = $this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', ['q' => $q]);
+            self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus(), $label);
+            self::assertNull($response->getContent(), $label);
+        }
+
+        $maxQuery = '  ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH) . '  ';
+        $accepted = $this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', ['q' => $maxQuery]);
+        self::assertSame(HttpStatus::OK, $accepted->getStatus());
+    }
+
+    public function testBrowseTagsRejectsMalformedUtf8AndOverlongQueries(): void
+    {
+        $this->loginUserWithAccessLevel('tag-api-mod-query-validation', 'Tag API Mod Query', AccessLevel::MOD);
+
+        $invalidQueries = [
+            'malformed UTF-8' => "\xFF",
+            'truncated multibyte sequence' => "\xC3\x28",
+            'query too long' => str_repeat('x', TagInputLimits::MAX_TAG_LENGTH + 1),
+        ];
+
+        foreach ($invalidQueries as $label => $q) {
+            $response = $this->simulateApiRequest(HttpMethod::GET, '/api/tags', ['q' => $q]);
+            self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus(), $label);
+            self::assertNull($response->getContent(), $label);
+        }
+
+        $maxQuery = '  ' . str_repeat('x', TagInputLimits::MAX_TAG_LENGTH) . '  ';
+        $accepted = $this->simulateApiRequest(HttpMethod::GET, '/api/tags', ['q' => $maxQuery]);
+        self::assertSame(HttpStatus::OK, $accepted->getStatus());
     }
 
     public function testSuggestionsRemainPublicForLoggedInUserAndReturnExpectedShape(): void
