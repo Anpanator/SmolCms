@@ -1561,3 +1561,310 @@ export async function testConflictOverwriteHandlesRepeatConflictWithoutLosingThe
         restore();
     }
 }
+
+export async function testPanelStateActionKeepsDraftAndConflictBanner() {
+    let gets = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            gets++;
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 200, body: taskDetail({stateId: 12, stateName: 'WIP'})};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
+
+        panel.element.querySelector('.project-task-state-select').value = '12';
+        panel.element.querySelector('.project-task-state-button').click();
+        await settle();
+
+        assertEqual(stateCalls(fetchMock).length, 1, 'the state action should post once');
+        assertEqual(gets, 1, 'the state action must not reload the task detail');
+        assertTrue(
+            panel.element.querySelector('.project-task-edit-form') === form,
+            'the state action should keep the edit form in place',
+        );
+        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(form.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(form.querySelector('input[name="priority"]').value, '3');
+        assertEqual(form.querySelector('[data-field-id="21"] input').value, 'draft note');
+        assertEqual(banner.hidden, false, 'the state action should keep the conflict banner visible');
+        const membership = panel.element.querySelector('.project-task-membership[data-project-id="1"]');
+        assertEqual(membership.querySelector('.project-task-state-name').textContent, 'WIP');
+        assertEqual(membership.querySelector('.project-task-state-select').value, '12');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task state updated.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelAddProjectKeepsDraftAndConflictBanner() {
+    let gets = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            gets++;
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            const updated = taskDetail();
+            updated.task.memberships.push({
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: 'BET-101',
+                stateId: 21,
+                stateName: 'TODO',
+                states: [
+                    {id: 20, name: 'Refinement', kind: 'custom', position: 1},
+                    {id: 21, name: 'TODO', kind: 'todo', position: 2},
+                ],
+            });
+            updated.task.availableFields.push({
+                id: 31,
+                projectId: 2,
+                name: 'Beta note',
+                fieldType: 'text',
+                options: null,
+                required: 0,
+                position: 5,
+            });
+            return {status: 200, body: updated};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
+
+        const projectForm = panel.element.querySelector('.project-task-project-form');
+        projectForm.querySelector('input[name="projectId"]').value = '2';
+        await submitForm(projectForm);
+
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/projects'
+            )).length,
+            1,
+            'adding a project should post once',
+        );
+        assertEqual(gets, 1, 'adding a project should use the returned detail instead of reloading');
+        assertTrue(
+            panel.element.querySelector('.project-task-membership[data-project-id="2"]') !== null,
+            'the added membership should render',
+        );
+        const rendered = panel.element.querySelector('.project-task-edit-form');
+        assertEqual(rendered.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(rendered.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(rendered.querySelector('input[name="priority"]').value, '3');
+        assertEqual(rendered.querySelector('[data-field-id="21"] input').value, 'draft note');
+        assertEqual(rendered.querySelector('[data-field-id="31"] input').value, '');
+        assertEqual(banner.hidden, false, 'adding a project should keep the conflict banner visible');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task added to project.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelRemoveProjectKeepsDraftAndConflictBanner() {
+    let gets = 0;
+    const initial = taskDetail();
+    initial.task.memberships.push({
+        projectId: 2,
+        projectName: 'Beta',
+        projectIdValue: 'BET-101',
+        stateId: 21,
+        stateName: 'TODO',
+        states: [
+            {id: 20, name: 'Refinement', kind: 'custom', position: 1},
+            {id: 21, name: 'TODO', kind: 'todo', position: 2},
+        ],
+    });
+    initial.task.availableFields.push({
+        id: 31,
+        projectId: 2,
+        name: 'Beta note',
+        fieldType: 'text',
+        options: null,
+        required: 0,
+        position: 5,
+    });
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            gets++;
+            return {status: 200, body: initial};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/tasks/101/projects/remove' && options.method === 'POST') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
+
+        panel.element.querySelector(
+            '.project-task-membership[data-project-id="2"] .project-task-project-remove',
+        ).click();
+        await settle();
+
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/projects/remove'
+            )).length,
+            1,
+            'removing a project should post once',
+        );
+        assertEqual(gets, 1, 'removing a project should use the returned detail instead of reloading');
+        assertEqual(
+            panel.element.querySelector('.project-task-membership[data-project-id="2"]'),
+            null,
+            'the removed membership should disappear',
+        );
+        assertEqual(panel.element.querySelector('[data-field-id="31"]'), null);
+        const rendered = panel.element.querySelector('.project-task-edit-form');
+        assertEqual(rendered.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(rendered.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(rendered.querySelector('input[name="priority"]').value, '3');
+        assertEqual(rendered.querySelector('[data-field-id="21"] input').value, 'draft note');
+        assertEqual(banner.hidden, false, 'removing a project should keep the conflict banner visible');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task removed from project.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelAddDependencyKeepsDraftAndConflictBanner() {
+    let gets = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            gets++;
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            const dependencies = taskDetail().task.dependencies;
+            dependencies.push({
+                taskId: 103,
+                title: 'New blocker',
+                projects: [{
+                    projectId: 2,
+                    projectName: 'Beta',
+                    projectIdValue: 'ALP-3',
+                    stateId: 21,
+                    stateName: 'WIP',
+                    stateKind: 'wip',
+                }],
+            });
+            return {status: 200, body: taskDetail({dependencies})};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
+
+        const dependencyForm = panel.element.querySelector('.project-task-dependency-form');
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        await submitForm(dependencyForm);
+
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/dependencies'
+            )).length,
+            1,
+            'adding a dependency should post once',
+        );
+        assertEqual(gets, 1, 'adding a dependency should use the returned detail instead of reloading');
+        assertTrue(
+            panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null,
+            'the added dependency should render',
+        );
+        const rendered = panel.element.querySelector('.project-task-edit-form');
+        assertEqual(rendered.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(rendered.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(rendered.querySelector('input[name="priority"]').value, '3');
+        assertEqual(rendered.querySelector('[data-field-id="21"] input').value, 'draft note');
+        assertEqual(banner.hidden, false, 'adding a dependency should keep the conflict banner visible');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Dependency added.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelRemoveDependencyKeepsDraftAndConflictBanner() {
+    let gets = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            gets++;
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/tasks/101/dependencies/remove' && options.method === 'POST') {
+            return {status: 200, body: taskDetail({dependencies: []})};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = fillDraft(panel.element.querySelector('.project-task-edit-form'));
+        await submitForm(form);
+        const banner = panel.element.querySelector('.project-task-conflict');
+        assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
+
+        panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+        ).click();
+        await settle();
+
+        assertEqual(
+            fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/dependencies/remove'
+            )).length,
+            1,
+            'removing a dependency should post once',
+        );
+        assertEqual(gets, 1, 'removing a dependency should use the returned detail instead of reloading');
+        assertEqual(
+            panel.element.querySelector('.project-task-dependency[data-task-id="102"]'),
+            null,
+            'the removed dependency should disappear',
+        );
+        const rendered = panel.element.querySelector('.project-task-edit-form');
+        assertEqual(rendered.querySelector('input[name="title"]').value, 'Draft title');
+        assertEqual(rendered.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(rendered.querySelector('input[name="priority"]').value, '3');
+        assertEqual(rendered.querySelector('[data-field-id="21"] input').value, 'draft note');
+        assertEqual(banner.hidden, false, 'removing a dependency should keep the conflict banner visible');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Dependency removed.');
+    } finally {
+        restore();
+    }
+}

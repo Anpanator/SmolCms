@@ -79,8 +79,9 @@ sends it with each content save. If a save returns `409`, the form keeps the
 user's draft and shows an inline conflict banner. "Load latest" asks for
 confirmation before replacing the draft with the current detail. "Overwrite
 with my draft" fetches the current revision and resubmits the draft; a repeat
-conflict shows the same banner without clearing the form. State, dependency,
-membership, and comment actions are unchanged by the conflict flow.
+conflict shows the same banner without clearing the form. Panel state,
+dependency, and membership actions preserve both the draft and a visible
+conflict banner; comments remain independent of the edit-form conflict flow.
 
 === Comments
 
@@ -114,10 +115,13 @@ recency exception: they load the ten most recently state-changed tasks and
 offer "Load more"; other columns show all tasks. Each column's `+` action
 creates a blank task in that state at the lowest priority and opens it for
 editing. Cards can be dragged between columns; dropping one moves the task to
-the target state under the same dependency rules as the panel. Dragging keeps
-the open task panel in place: an unrelated drag leaves its draft and conflict
-state untouched, while dragging the open task updates only that membership's
-state display. Clicking a card
+the target state under the same dependency rules as the panel. Dragging and the
+panel's own state, project-membership, and dependency actions keep the open
+task panel's edit-form draft and conflict banner in place. An unrelated drag
+leaves the panel untouched; dragging the open task or changing its state from
+the panel updates only that membership's state display, while membership and
+dependency actions refresh those sections from the returned task detail.
+Clicking a card
 or a search row opens the same closable task panel on the right for editing,
 state changes, dependencies, project memberships, comments, and deletion.
 Cards for tasks with at least one unresolved decision show a "Decision needed"

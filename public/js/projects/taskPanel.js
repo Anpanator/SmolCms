@@ -388,6 +388,14 @@ function normalizeTaskDetail(payload, activeProjectId) {
     };
 }
 
+function isTaskDetailResponse(data) {
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        return false;
+    }
+    const task = asObject(firstValue(data.task, data));
+    return firstValue(task.id, task.taskId, data.taskId) !== undefined;
+}
+
 function displayDate(value) {
     if (value === undefined || value === null || value === '') {
         return 'Unknown';
@@ -677,46 +685,69 @@ export function createTaskPanel({
         }
     }
 
-    async function loadTask() {
+    function captureEditState() {
+        return {
+            draft: currentEditForm?.captureDraft() ?? null,
+            conflictVisible: !conflictBanner.hidden,
+        };
+    }
+
+    async function applyActionTaskResponse(data) {
+        const preserved = captureEditState();
+        if (isTaskDetailResponse(data)) {
+            applyTask(data, preserved);
+            return;
+        }
+        await loadTask(preserved);
+    }
+
+    async function loadTask(preserved = null) {
         if (closed) {
             return;
         }
         const currentRequest = ++requestId;
-        hideConflict();
-        showStatus('Loading task…');
+        const keepState = preserved !== null && typeof preserved === 'object';
+        if (!keepState) {
+            hideConflict();
+            showStatus('Loading task…');
+        }
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
             if (closed || currentRequest !== requestId) {
                 return;
             }
-            applyTask(data);
+            applyTask(data, keepState ? preserved : null);
         } catch (error) {
             if (closed || currentRequest !== requestId) {
                 return;
             }
-            if (handleError(error)) {
+            if (handleError(error) && !keepState) {
                 showStatus('Could not load this task.');
             }
         }
     }
 
-    function applyTask(data) {
+    function applyTask(data, preserved = null) {
         currentTask = normalizeTaskDetail(data, projectId);
         const membership = membershipForProject(currentTask, projectId);
         title.textContent = membership?.projectIdValue
             ? `Task ${membership.projectIdValue}`
             : 'Task';
-        renderTask();
+        renderTask(preserved);
     }
 
-    function renderTask() {
+    function renderTask(preserved = null) {
         const task = currentTask;
         if (task === null) {
             return;
         }
-        const editForm = createEditForm(task);
+        const keepState = preserved !== null && typeof preserved === 'object';
+        const draft = keepState ? preserved.draft : null;
+        const editForm = createEditForm(task, draft);
         currentEditForm = editForm;
-        hideConflict();
+        if (!keepState || !preserved.conflictVisible) {
+            hideConflict();
+        }
         body.replaceChildren(
             editForm.element,
             createMembershipsSection(task),
@@ -732,13 +763,20 @@ export function createTaskPanel({
         void loadComments();
     }
 
-    function createEditForm(task) {
-        const titleField = createField({label: 'Title', name: 'title', value: task.title});
+    function createEditForm(task, draft = null) {
+        const draftValues = draft !== null && typeof draft === 'object' ? draft : null;
+        const titleField = createField({
+            label: 'Title',
+            name: 'title',
+            value: draftValues === null ? task.title : (draftValues.title ?? task.title),
+        });
         const descriptionControl = el('textarea', {
             className: 'field-input project-task-description',
             attributes: {name: 'description', rows: '1'},
         });
-        descriptionControl.value = task.description;
+        descriptionControl.value = draftValues === null
+            ? task.description
+            : (draftValues.description ?? task.description);
         descriptionControl.addEventListener('input', () => resizeDescription(descriptionControl));
         const descriptionField = createControlField({
             label: 'Description',
@@ -749,12 +787,24 @@ export function createTaskPanel({
             className: 'field-input project-task-field-control',
             attributes: {name: 'priority', id: 'field-priority', type: 'number', min: '1', max: '10', step: '1'},
         });
-        priorityControl.value = String(task.priority);
+        priorityControl.value = draftValues === null
+            ? String(task.priority)
+            : String(draftValues.priority ?? task.priority);
         const priorityError = el('p', {
             className: 'field-error',
             attributes: {hidden: 'hidden'},
         });
-        const dynamicEntries = task.fields.map((field) => createDynamicField(field, task.fieldValues));
+        const draftFieldValues = draftValues !== null
+            && draftValues.fieldValues !== null
+            && typeof draftValues.fieldValues === 'object'
+            && !Array.isArray(draftValues.fieldValues)
+            ? draftValues.fieldValues
+            : null;
+        const dynamicEntries = task.fields.map((field) => createDynamicField(
+            field,
+            task.fieldValues,
+            draftFieldValues,
+        ));
         const fieldsTable = createFieldsTable(
             task,
             priorityControl,
@@ -781,7 +831,20 @@ export function createTaskPanel({
             title: titleField,
             priority: {input: priorityControl, errorElement: priorityError},
         };
-        const loadedRevision = task.revision;
+        const loadedRevision = positiveInteger(draftValues?.revision) ?? task.revision;
+
+        function captureDraft() {
+            return {
+                title: titleField.input.value,
+                description: descriptionControl.value,
+                priority: priorityControl.value,
+                fieldValues: Object.fromEntries(dynamicEntries.map((entry) => [
+                    String(entry.field.id),
+                    readDynamicValue(entry.field, entry.control),
+                ])),
+                revision: loadedRevision,
+            };
+        }
 
         function readDraft() {
             const titleValue = titleField.input.value.trim();
@@ -824,12 +887,16 @@ export function createTaskPanel({
             element: form,
             descriptionControl,
             readDraft,
+            captureDraft,
             submit,
         };
     }
 
-    function createDynamicField(field, values) {
-        const value = values.get(String(field.id));
+    function createDynamicField(field, values, draftValues = null) {
+        const key = String(field.id);
+        const value = draftValues !== null && Object.prototype.hasOwnProperty.call(draftValues, key)
+            ? draftValues[key]
+            : values.get(key);
         let control;
         if (field.type === 'select') {
             control = el('select', {
@@ -1101,13 +1168,13 @@ export function createTaskPanel({
         }
         button.disabled = true;
         try {
-            await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
+            const data = await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
                 projectId: membership.projectId,
                 taskId,
             }), {stateId});
             showMessage(message, 'Task state updated.', 'success');
             onChanged();
-            await loadTask();
+            syncState(taskId, membership.projectId, stateId, data);
         } catch (error) {
             handleError(
                 error,
@@ -1124,10 +1191,10 @@ export function createTaskPanel({
 
     async function changeProject(url, body, successMessage, conflictMessage) {
         try {
-            await postJson(url, body);
+            const data = await postJson(url, body);
             showMessage(message, successMessage, 'success');
             onChanged();
-            await loadTask();
+            await applyActionTaskResponse(data);
         } catch (error) {
             handleError(error, conflictMessage);
         }
@@ -1319,10 +1386,10 @@ export function createTaskPanel({
 
     async function changeDependency(url, dependencyTaskId, successMessage, conflictMessage) {
         try {
-            await postJson(url, {dependsOnTaskId: dependencyTaskId});
+            const data = await postJson(url, {dependsOnTaskId: dependencyTaskId});
             showMessage(message, successMessage, 'success');
             onChanged();
-            await loadTask();
+            await applyActionTaskResponse(data);
         } catch (error) {
             handleError(error, conflictMessage);
         }
