@@ -14,10 +14,29 @@ class UploadLimitsConfigurationTest extends SimpleTestCase
         $configuration = file_get_contents(dirname(__DIR__, 2) . '/docker/' . $filename);
         self::assertIsString($configuration);
 
-        self::assertStringContainsString('upload_max_filesize = 25M', $configuration, $filename);
+        self::assertStringContainsString('upload_max_filesize = 100M', $configuration, $filename);
         self::assertStringContainsString('post_max_size = 105M', $configuration, $filename);
+        self::assertStringContainsString('memory_limit = 1G', $configuration, $filename);
         self::assertStringContainsString('MAX_FILES = 10', $configuration, $filename);
         self::assertStringContainsString('100 MiB', $configuration, $filename);
+    }
+
+    public function testDocumentedUploadLimitsMatchShippedConfiguration(): void
+    {
+        $documents = [
+            'docs/image-uploads.adoc' => dirname(__DIR__, 2) . '/docs/image-uploads.adoc',
+            'docs/api/index.adoc' => dirname(__DIR__, 2) . '/docs/api/index.adoc',
+        ];
+
+        foreach ($documents as $filename => $path) {
+            $document = file_get_contents($path);
+            self::assertIsString($document);
+            self::assertStringContainsString('upload_max_filesize = 100M', $document, $filename);
+            self::assertStringContainsString('post_max_size = 105M', $document, $filename);
+            self::assertStringContainsString('client_max_body_size 105m', $document, $filename);
+            self::assertStringNotContainsString('upload_max_filesize = 25M', $document, $filename);
+            self::assertStringNotContainsString('25M per file', $document, $filename);
+        }
     }
 
     public function testNginxBodyLimitLeavesRoomForMultipartOverhead(): void
@@ -27,7 +46,9 @@ class UploadLimitsConfigurationTest extends SimpleTestCase
             self::assertIsString($configuration);
 
             self::assertStringContainsString('client_max_body_size 105m;', $configuration, $filename);
+            self::assertStringContainsString('upload_max_filesize = 100M', $configuration, $filename);
             self::assertStringContainsString('MAX_FILES = 10', $configuration, $filename);
+            self::assertStringNotContainsString('25M', $configuration, $filename);
         }
     }
 }

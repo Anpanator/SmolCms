@@ -7,9 +7,11 @@ each image can be decoded. Dimensions are checked before GD decoding: neither
 side may exceed 16,384 pixels and the image may not exceed 20 million pixels.
 One request may contain at most 10 files and at most 100 MiB in total
 (`IMAGE_UPLOAD_MAX_TOTAL_BYTES`); exceeding either limit is rejected with `400`
-or `413` respectively. The Docker PHP/Nginx configuration allows up to 100 MB
-per file and request; manual hosts must set compatible PHP and web-server
-limits.
+or `413` respectively, so a single file may use the full 100 MiB budget. The
+Docker PHP/Nginx configuration sets `upload_max_filesize = 100M`; its
+`post_max_size = 105M` and `client_max_body_size 105m` leave 5 MiB for
+multipart framing around the 100 MiB body. Manual hosts must set compatible PHP
+and web-server limits.
 
 Upload orchestration lives in `ImageUploadService`, not in the controller. The
 HTTP handler only maps the request's `UploadedFile` values and maps the returned

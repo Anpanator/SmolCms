@@ -285,8 +285,9 @@ statuses below.
 | Dimensions | `getimagesize()` must succeed. Width and height must both be
   positive, each at most 16,384 pixels, and `width * height` at most
   20,000,000 pixels. | `400`
-| Byte size | No application-level limit. Deployment PHP and web-server limits
-  apply instead; see below. | `413` from PHP or the web server
+| Byte size | No application-level per-file limit; the request-wide 100 MiB
+  budget applies. Deployment PHP and web-server limits apply to each file; see
+  below. | `413` from PHP, the web server, or the budget check
 |===
 
 === PHP upload error codes
@@ -308,12 +309,14 @@ statuses below.
 === Deployment body-size limits
 
 The shipped deployment accepts an upload budget of 100 MiB per request across
-at most 10 files. `docker/php-dev.ini` sets
-`upload_max_filesize = 25M` and `post_max_size = 105M`, and
-`docker/nginx.conf` sets `client_max_body_size 105m`; the extra 5 MiB covers
-multipart framing without letting the body arrive as empty `$_FILES`. These are
-configuration values, not application constants; manual hosts must set
-compatible limits.
+at most 10 files, and `docker/php-dev.ini` sets
+`upload_max_filesize = 100M` so a single file can use the full budget. It also
+sets `post_max_size = 105M`, and `docker/nginx.conf` (as well as the non-Docker
+reference `private/references/nginx.conf`) sets `client_max_body_size 105m`;
+the extra 5 MiB covers multipart framing without letting the body arrive as
+empty `$_FILES`. `memory_limit = 1G` leaves headroom for GD decoding capped at
+20 million pixels. These are configuration values, not application constants;
+manual hosts must set compatible limits.
 
 Consequences worth knowing:
 
