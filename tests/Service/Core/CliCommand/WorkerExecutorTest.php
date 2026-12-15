@@ -87,6 +87,27 @@ class WorkerExecutorTest extends SimpleTestCase
         self::assertFileExists($this->lockFilePath);
     }
 
+    public function testExecute_noSuccessfulBatchKeepsRetryingWithOneSecondSleep(): void
+    {
+        $this->imageProcessingService
+            ->expects($this->exactly(3))
+            ->method('processBatch')
+            ->with(100)
+            ->willReturn(0)
+            ->seal();
+
+        $sleeps = [];
+        $testee = $this->createTestee();
+        $testee->setMaximumIterations(3);
+        $testee->setSleeper(static function (int $seconds) use (&$sleeps): void {
+            $sleeps[] = $seconds;
+        });
+
+        $testee->execute([], true);
+
+        self::assertSame([1, 1, 1], $sleeps);
+    }
+
     public function testExecute_processingFailureIsLoggedAndLoopContinues(): void
     {
         $this->imageProcessingService

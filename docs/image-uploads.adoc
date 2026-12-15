@@ -83,11 +83,28 @@ Run `php src/app.php --process-images 100` to process one batch, or
 `php src/app.php --worker 100` for the long-running worker used by Docker. Both
 honour the same advisory lock, so they never process images concurrently; the
 worker retries the lock while another process holds it. The lock file is never
-deleted. Failed originals
-remain on disk for retry. The original is never served to users. Thumbnails are
-static public files. Accepted-image details and viewing samples are accessible
-anonymously; viewing and download files are delivered through internal Nginx
-locations with `X-Accel-Redirect`. Downloads require authentication.
+deleted. Failed originals remain on disk for retry. The original is never served
+to users. Thumbnails are static public files. Accepted-image details and viewing
+samples are accessible anonymously; viewing and download files are delivered
+through internal Nginx locations with `X-Accel-Redirect`. Downloads require
+authentication.
+
+There is no automatic retry limit, backoff, or quarantine. A permanently failing
+pending row, such as one whose original is corrupt or was deleted externally, is
+selected and logged as an error on every worker pass; when no row in a pass
+succeeds, the worker sleeps one second before retrying. Other candidates in the
+same batch are still processed and cleanup still runs. To find stuck rows, look
+for `Failed to process original <checksum>.<extension>` in the error log
+(`private/logs/error.log` by default) and inspect pending rows in the `image`
+table. Clean them up manually by restoring or replacing the original with bytes
+matching its stored checksum, or by removing the image. A `MOD` user can queue
+and permanently delete the row through the delete-queue API
+(`POST /api/image/delete?id=<id>` followed by
+`POST /api/delete-queue/delete?id=<id>`), which removes the row and unreferenced
+files including the original. Alternatively, stop the application and worker and
+delete the row directly in SQLite with foreign keys enabled; the next worker
+pass removes the orphaned original. Take a backup before manual database
+changes.
 
 `GET /api/images` returns accepted images to anonymous viewers, plus the
 signed-in viewer's own pending-review images; `MOD` and higher can see all
