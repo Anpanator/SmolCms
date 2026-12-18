@@ -86,56 +86,57 @@ class ImageProcessingService
             return 0;
         }
 
-        $entities = $this->duplicateReconciler->discardDuplicateEntities(
-            $candidate->entities,
-            $candidate->fileName,
-        );
+        $entitiesToProcess = $candidate->entities;
+        try {
+            $entities = $this->duplicateReconciler->discardDuplicateEntities(
+                $candidate->entities,
+                $candidate->fileName,
+            );
 
-        $partialEntities = $entities
-            |> array_filter(
-                ?,
-                fn(ImageEntity $entity): bool => !$this->processingPolicy->isFullyProcessed($entity),
-            )
-            |> array_values(...);
+            $partialEntities = $entities
+                |> array_filter(
+                    ?,
+                    fn(ImageEntity $entity): bool => !$this->processingPolicy->isFullyProcessed($entity),
+                )
+                |> array_values(...);
 
-        if ($partialEntities === []) {
-            $this->originalCleanupService->cleanupOriginal(
+            if ($partialEntities === []) {
+                $this->originalCleanupService->cleanupOriginal(
+                    $candidate->fileName,
+                    $candidate->checksum,
+                    $candidate->extension,
+                );
+                return 0;
+            }
+
+            $entitiesToProcess = $partialEntities
+                |> array_filter(?, static fn(ImageEntity $entity): bool => !$entity->isDeleted())
+                |> array_values(...);
+            $now = new DateTime();
+            $entitiesToProcess = $entitiesToProcess
+                |> array_filter(?, $this->processingPolicy->isRetryEligible(?, $now))
+                |> array_values(...);
+            if ($entitiesToProcess === []) {
+                // Keep originals for queued, backoff-delayed, or quarantined records.
+                return 0;
+            }
+            if ($remainingBatchSize === 0) {
+                return 0;
+            }
+            $entitiesToProcess = array_slice($entitiesToProcess, 0, $remainingBatchSize);
+
+            $variants = $this->variantGenerator->generate($candidate, $entitiesToProcess[0]);
+            $processed = $this->variantCommitter->persistVariants($entitiesToProcess, $variants);
+            $this->originalCleanupService->cleanupProcessedOriginal(
                 $candidate->fileName,
                 $candidate->checksum,
                 $candidate->extension,
             );
-            return 0;
-        }
-
-        $entitiesToProcess = $partialEntities
-            |> array_filter(?, static fn(ImageEntity $entity): bool => !$entity->isDeleted())
-            |> array_values(...);
-        $now = new DateTime();
-        $entitiesToProcess = $entitiesToProcess
-            |> array_filter(?, $this->processingPolicy->isRetryEligible(?, $now))
-            |> array_values(...);
-        if ($entitiesToProcess === []) {
-            // Keep originals for queued, backoff-delayed, or quarantined records.
-            return 0;
-        }
-        if ($remainingBatchSize === 0) {
-            return 0;
-        }
-        $entitiesToProcess = array_slice($entitiesToProcess, 0, $remainingBatchSize);
-
-        try {
-            $variants = $this->variantGenerator->generate($candidate, $entitiesToProcess[0]);
-            $processed = $this->variantCommitter->persistVariants($entitiesToProcess, $variants);
+            return $processed;
         } catch (Throwable $throwable) {
             $this->recordProcessingFailures($entitiesToProcess);
             throw $throwable;
         }
-        $this->originalCleanupService->cleanupProcessedOriginal(
-            $candidate->fileName,
-            $candidate->checksum,
-            $candidate->extension,
-        );
-        return $processed;
     }
 
     /** @param list<ImageEntity> $entities */
