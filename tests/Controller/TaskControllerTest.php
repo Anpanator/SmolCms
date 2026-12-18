@@ -18,6 +18,7 @@ use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\SessionEntityService;
+use SmolCms\Service\DB\TaskDependencyEntityService;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -36,6 +37,9 @@ class TaskControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionEntityService $sessionEntityService;
+
+    #[Autowire]
+    private TaskDependencyEntityService $taskDependencyEntityService;
 
     #[Autowire]
     private RequestIdentityService $requestIdentityService;
@@ -488,6 +492,128 @@ class TaskControllerTest extends FunctionalTestCase
                 ['dependsOnTaskId' => $second['id']],
             )->getStatus(),
         );
+    }
+
+    public function testDependencyRemovalRequiresTargetVisibility(): void
+    {
+        $ownerLogin = 'dependency-visibility-owner-' . bin2hex(random_bytes(4));
+        $memberLogin = 'dependency-visibility-member-' . bin2hex(random_bytes(4));
+        $this->loginUser($ownerLogin, 'Dependency Owner');
+        $owner = $this->sessionService->getUserData();
+        self::assertNotNull($owner);
+        $ownerId = IdTestUtils::requireId($owner->id);
+
+        $visible = $this->createProjectFixture($ownerId, 'DVA', name: 'Visible dependency project');
+        $hidden = $this->createProjectFixture($ownerId, 'DVH', name: 'Hidden dependency project');
+        $visibleProjectId = IdTestUtils::requireId($visible['project']->getId());
+        $hiddenProjectId = IdTestUtils::requireId($hidden['project']->getId());
+
+        $this->loginUser($memberLogin, 'Dependency Member');
+        $member = $this->sessionService->getUserData();
+        self::assertNotNull($member);
+        $memberId = IdTestUtils::requireId($member->id);
+        $this->addProjectMemberFixture($visibleProjectId, $memberId);
+
+        $this->loginUser($ownerLogin, 'Dependency Owner');
+        $source = $this->createTaskViaApi('Visible source', [$visibleProjectId]);
+        $hiddenBlocker = $this->createTaskViaApi('Hidden blocker secret', [$hiddenProjectId], [
+            'description' => 'Hidden description secret',
+        ]);
+        $sharedBlocker = $this->createTaskViaApi('Shared blocker', [$visibleProjectId, $hiddenProjectId], [
+            'initialStates' => [
+                $visibleProjectId => IdTestUtils::requireId($visible['states']['Done']->getId()),
+                $hiddenProjectId => IdTestUtils::requireId($hidden['states']['Done']->getId()),
+            ],
+        ]);
+        $sourceId = IdTestUtils::requireId($source['id']);
+        $hiddenBlockerId = IdTestUtils::requireId($hiddenBlocker['id']);
+        $sharedBlockerId = IdTestUtils::requireId($sharedBlocker['id']);
+
+        foreach ([$hiddenBlockerId, $sharedBlockerId] as $dependencyId) {
+            $added = $this->simulateApiRequest(
+                HttpMethod::POST,
+                '/api/projects/tasks/' . $sourceId . '/dependencies',
+                ['dependsOnTaskId' => $dependencyId],
+            );
+            self::assertSame(HttpStatus::OK, $added->getStatus());
+        }
+        self::assertNotNull($this->taskDependencyEntityService->findOne($sourceId, $hiddenBlockerId));
+        self::assertNotNull($this->taskDependencyEntityService->findOne($sourceId, $sharedBlockerId));
+
+        $ownerBefore = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $sourceId);
+        self::assertSame(HttpStatus::OK, $ownerBefore->getStatus());
+        $ownerBeforeBody = $this->decode($ownerBefore);
+        self::assertSame(
+            [$hiddenBlockerId, $sharedBlockerId],
+            array_column($ownerBeforeBody['dependencies'], 'id'),
+        );
+        self::assertSame(0, $ownerBeforeBody['hiddenDependencyCount']);
+
+        $this->loginUser($memberLogin, 'Dependency Member');
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $hiddenBlockerId)->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::OK,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $sharedBlockerId)->getStatus(),
+        );
+        $memberBefore = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $sourceId);
+        self::assertSame(HttpStatus::OK, $memberBefore->getStatus());
+        $memberBeforeBody = $this->decode($memberBefore);
+        self::assertSame([$sharedBlockerId], array_column($memberBeforeBody['dependencies'], 'id'));
+        self::assertSame(1, $memberBeforeBody['hiddenDependencyCount']);
+        self::assertStringNotContainsString('Hidden blocker secret', (string)$memberBefore->getContent());
+        self::assertStringNotContainsString('Hidden description secret', (string)$memberBefore->getContent());
+
+        $wipStateId = IdTestUtils::requireId($visible['states']['WIP']->getId());
+        self::assertSame(
+            HttpStatus::CONFLICT,
+            $this->transitionState($visibleProjectId, $sourceId, $wipStateId)->getStatus(),
+        );
+
+        $hiddenRemoval = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $sourceId . '/dependencies/remove',
+            ['dependsOnTaskId' => $hiddenBlockerId],
+        );
+        self::assertSame(HttpStatus::NOT_FOUND, $hiddenRemoval->getStatus());
+        self::assertNull($hiddenRemoval->getContent());
+        self::assertNotNull($this->taskDependencyEntityService->findOne($sourceId, $hiddenBlockerId));
+        self::assertNotNull($this->taskDependencyEntityService->findOne($sourceId, $sharedBlockerId));
+        self::assertCount(2, $this->taskDependencyEntityService->findForTask($sourceId));
+        self::assertSame(
+            HttpStatus::CONFLICT,
+            $this->transitionState($visibleProjectId, $sourceId, $wipStateId)->getStatus(),
+        );
+
+        $this->loginUser($ownerLogin, 'Dependency Owner');
+        $ownerRemoval = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $sourceId . '/dependencies/remove',
+            ['dependsOnTaskId' => $hiddenBlockerId],
+        );
+        self::assertSame(HttpStatus::OK, $ownerRemoval->getStatus());
+        self::assertNull($this->taskDependencyEntityService->findOne($sourceId, $hiddenBlockerId));
+        self::assertNotNull($this->taskDependencyEntityService->findOne($sourceId, $sharedBlockerId));
+        $ownerAfter = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $sourceId);
+        self::assertSame(HttpStatus::OK, $ownerAfter->getStatus());
+        self::assertSame([$sharedBlockerId], array_column($this->decode($ownerAfter)['dependencies'], 'id'));
+        self::assertSame(0, $this->decode($ownerAfter)['hiddenDependencyCount']);
+
+        $this->loginUser($memberLogin, 'Dependency Member');
+        $sharedRemoval = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $sourceId . '/dependencies/remove',
+            ['dependsOnTaskId' => $sharedBlockerId],
+        );
+        self::assertSame(HttpStatus::OK, $sharedRemoval->getStatus());
+        self::assertNull($this->taskDependencyEntityService->findOne($sourceId, $sharedBlockerId));
+        self::assertSame([], $this->taskDependencyEntityService->findForTask($sourceId));
+        $memberAfter = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $sourceId);
+        self::assertSame(HttpStatus::OK, $memberAfter->getStatus());
+        self::assertSame([], $this->decode($memberAfter)['dependencies']);
+        self::assertSame(0, $this->decode($memberAfter)['hiddenDependencyCount']);
     }
 
     public function testDynamicFieldsAreInheritedValidatedAndRetainedAfterProjectRemoval(): void

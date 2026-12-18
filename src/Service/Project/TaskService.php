@@ -402,6 +402,7 @@ readonly class TaskService extends EntityService
         }
         $visibleProjects = $this->visibleProjectMap($actorId);
         $this->requireVisibleTask($taskId, $visibleProjects);
+        $this->requireVisibleTask($dependsOnTaskId, $visibleProjects);
         if (!$this->taskDependencyEntityService->delete($taskId, $dependsOnTaskId)) {
             throw new ProjectTaskNotFoundException('Dependency not found.');
         }
