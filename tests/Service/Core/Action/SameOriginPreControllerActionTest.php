@@ -320,6 +320,32 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
     }
 
+    public function testProcessRejectsNonCorsApiKeyRequestWithSessionCookie(): void
+    {
+        $bearer = 'Bearer ' . str_repeat('c', 64);
+
+        foreach ([
+            [],
+            [
+                HttpHeader::ORIGIN->value => 'https://evil.example',
+                HttpHeader::SEC_FETCH_SITE->value => 'cross-site',
+            ],
+        ] as $browserMetadata) {
+            $response = $this->processRequest(
+                [
+                    HttpHeader::AUTHORIZATION->value => $bearer,
+                    HttpHeader::COOKIE->value => 'session=abc123',
+                    ...$browserMetadata,
+                ],
+                new SameOriginPreControllerActionTest_ApiOnlyController(),
+                'upload',
+            );
+
+            self::assertNotNull($response);
+            self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        }
+    }
+
     public function testProcessAllowsCrossOriginApiKeyRequestForCorsEnabledHandler(): void
     {
         self::assertNull($this->processRequest(
