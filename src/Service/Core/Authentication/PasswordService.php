@@ -36,8 +36,16 @@ readonly class PasswordService
         }
 
         if (password_needs_rehash($user->getPassword(), PASSWORD_DEFAULT)) {
-            $user->setPassword($this->hash($password));
-            $this->userService->saveOrUpdate($user);
+            $userId = $user->getId();
+            if ($userId === null) {
+                return false;
+            }
+
+            $newPasswordHash = $this->hash($password);
+            if (!$this->userService->updatePassword($userId, $newPasswordHash, $user->getPassword())) {
+                return false;
+            }
+            $user->setPassword($newPasswordHash);
         }
 
         return true;

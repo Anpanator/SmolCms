@@ -9,6 +9,7 @@ use PDO;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\DateTimeFormat;
+use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\CaseConverter;
@@ -215,6 +216,29 @@ readonly class UserService extends EntityService
         });
     }
 
+    /**
+     * Upgrades only the password hash, and only if the hash that was verified is
+     * still current. In particular, a legacy login must not write a stale full
+     * user row over a concurrent administrative state, role, or profile update.
+     */
+    public function updatePassword(int $id, string $newPassword, string $expectedPassword): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->update(UserEntity::class)
+            ->updateFields(['password'])
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereColumn('password', QueryCriteria::OPERATOR_EQUALS, 'expected_password')
+            ->withParameters([
+                'id' => $id,
+                'expected_password' => $expectedPassword,
+                'password' => $newPassword,
+            ]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+
+        return $statement->rowCount() > 0;
+    }
+
     /** Creates a self-registered user and records the public registration. */
     public function register(UserEntity $user): void
     {
@@ -235,12 +259,21 @@ readonly class UserService extends EntityService
     public function recordSuccessfulLogin(int $id, ?string $clientAddress = null): ?UserEntity
     {
         return $this->withinTransaction(function () use ($id, $clientAddress): ?UserEntity {
+            // The write transaction takes the SQLite write lock before this read
+            // on the production connection. Recheck the account here, rather
+            // than trusting the entity loaded before password verification.
             $user = $this->findOneById($id);
-            if ($user === null) {
+            if ($user === null || $user->getState() !== UserState::ACTIVE->value) {
                 return null;
             }
-            $user->setLastLoginDate(new DateTime());
-            $this->update($user);
+
+            $lastLoginDate = new DateTime();
+            if (!$this->updateLastLogin($id, $user, $lastLoginDate)) {
+                // A concurrent account or credential change invalidated the
+                // fresh row. Do not create a session from it.
+                return null;
+            }
+            $user->setLastLoginDate($lastLoginDate);
             $this->auditLogService->record(
                 $id,
                 AuditActionType::LOGIN_SUCCEEDED,
@@ -248,6 +281,32 @@ readonly class UserService extends EntityService
             );
             return $user;
         });
+    }
+
+    private function updateLastLogin(int $id, UserEntity $user, DateTime $lastLoginDate): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->update(UserEntity::class)
+            ->updateFields(['last_login_date'])
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereColumn('state', QueryCriteria::OPERATOR_EQUALS, 'expected_state')
+            ->andWhereColumn('access_level', QueryCriteria::OPERATOR_EQUALS, 'expected_access_level')
+            ->andWhereColumn('login_name', QueryCriteria::OPERATOR_EQUALS, 'expected_login_name')
+            ->andWhereColumn('display_name', QueryCriteria::OPERATOR_EQUALS, 'expected_display_name')
+            ->andWhereColumn('password', QueryCriteria::OPERATOR_EQUALS, 'expected_password')
+            ->withParameters([
+                'id' => $id,
+                'expected_state' => $user->getState(),
+                'expected_access_level' => $user->getAccessLevel()->value,
+                'expected_login_name' => $user->getLoginName(),
+                'expected_display_name' => $user->getDisplayName(),
+                'expected_password' => $user->getPassword(),
+                'last_login_date' => $lastLoginDate->format(DateTimeFormat::SQL),
+            ]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+
+        return $statement->rowCount() > 0;
     }
 
     public function findOneByLoginName(string $loginName): ?UserEntity

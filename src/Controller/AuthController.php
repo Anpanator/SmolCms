@@ -66,12 +66,26 @@ readonly class AuthController
             return new Response(HttpStatus::UNAUTHORIZED);
         }
 
+        // Reload and validate the current account before creating a session. The
+        // service returns that same fresh row after its targeted last-login write;
+        // never fall back to the stale entity loaded before authentication.
+        $userId = (int)$user->getId();
+        $user = $this->userService->recordSuccessfulLogin($userId, $clientAddress);
+        if ($user === null || $user->getState() !== self::ACTIVE_USER_STATE) {
+            $this->recordLoginFailure(
+                $rateLimitKeys,
+                $userId,
+                $loginName,
+                $clientAddress,
+            );
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+
         $this->rateLimitService->reset($this->loginNameRateLimitKey($loginName));
 
         $this->sessionService->startSession();
         $this->sessionService->regenerateId();
         $this->sessionService->setQuickTagsEnabled(false);
-        $user = $this->userService->recordSuccessfulLogin((int)$user->getId(), $clientAddress) ?? $user;
         $sessionUserData = new SessionUserData(
             $user->getId(),
             $user->getDisplayName(),

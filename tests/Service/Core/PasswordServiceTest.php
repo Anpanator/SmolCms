@@ -106,14 +106,21 @@ class PasswordServiceTest extends SimpleTestCase
             ->method('getPassword')
             ->willReturn($weakHash);
         $user
+            ->method('getId')
+            ->willReturn(1);
+        $user
             ->expects($this->once())
             ->method('setPassword')
             ->seal();
 
         $this->userService
             ->expects($this->once())
+            ->method('updatePassword')
+            ->with(1, self::anything(), $weakHash)
+            ->willReturn(true);
+        $this->userService
+            ->expects($this->never())
             ->method('saveOrUpdate')
-            ->with($user)
             ->seal();
 
         $result = $this->service->verifyAndRehashIfNeeded($password, $user);

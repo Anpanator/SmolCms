@@ -18,6 +18,10 @@ these limitations before deploying it:
   destroy the session, so protected requests then receive `401`; API keys of
   non-active users stop authenticating. Moderators can change a user's state
   through `POST /api/users/update`, and the change is written to the audit log.
+  Legacy password upgrades are field-scoped and conditioned on the verified
+  hash; login re-reads the current account in the write transaction and does
+  not create a session when that account is no longer active or its security
+  identity changed concurrently.
 * Object-level image authorization is explicit in each handler, not declared
   with an attribute. The handler loads the image once (by id, every row
   referencing a shared sample/download filename, or random tagme selection),

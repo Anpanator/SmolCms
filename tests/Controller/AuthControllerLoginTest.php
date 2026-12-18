@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Controller;
 
+use DateTime;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Controller\AuthController;
 use SmolCms\Data\Business\Url;
+use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
@@ -73,6 +76,56 @@ class AuthControllerLoginTest extends SimpleTestCase
         $this->authenticationService
             ->expects(self::never())
             ->method('authenticate');
+        $this->sessionService->expects(self::never())->method('startSession');
+        $this->sessionService->expects(self::never())->method('regenerateId');
+        $this->sessionService->expects(self::never())->method('setUserData');
+
+        $response = $this->controller->postAction($request);
+
+        self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
+        self::assertNull($response->getContent());
+    }
+
+    public function testFreshAccountRejectionDoesNotCreateASessionFromStaleUserData(): void
+    {
+        $password = 'supplied-password-123';
+        $loginName = 'disabled-during-login';
+        $clientAddress = '203.0.113.100';
+        $user = new UserEntity(
+            id: 7,
+            loginName: $loginName,
+            password: 'legacy-hash',
+            displayName: 'Stale Name',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::FELLOW,
+        );
+        $request = new LoginRequest(
+            new Request(
+                url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+                method: HttpMethod::POST,
+                clientAddress: $clientAddress,
+            ),
+            $loginName,
+            $password,
+        );
+
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneByLoginName')
+            ->with($loginName)
+            ->willReturn($user);
+        $this->authenticationService
+            ->expects(self::once())
+            ->method('authenticate')
+            ->with($password, $user)
+            ->willReturn(true);
+        $this->userService
+            ->expects(self::once())
+            ->method('recordSuccessfulLogin')
+            ->with(7, $clientAddress)
+            ->willReturn(null);
         $this->sessionService->expects(self::never())->method('startSession');
         $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService->expects(self::never())->method('setUserData');

@@ -406,6 +406,54 @@ class UserServiceTest extends FunctionalTestCase
         self::assertNull($this->userService->recordSuccessfulLogin(PHP_INT_MAX));
     }
 
+    public function testUpdatePasswordDoesNotRevertConcurrentAccountChanges(): void
+    {
+        $user = $this->createUserFixture('password-rehash-race', 'Original Name', AccessLevel::FELLOW);
+        $userId = IdTestUtils::requireId($user->getId());
+        $stale = $this->userService->findOneById($userId);
+        $concurrent = $this->userService->findOneById($userId);
+        self::assertNotNull($stale);
+        self::assertNotNull($concurrent);
+
+        $concurrent->setLoginName('renamed-during-rehash');
+        $concurrent->setDisplayName('Administrative Name');
+        $concurrent->setState('disabled');
+        $concurrent->setAccessLevel(AccessLevel::NOVICE);
+        $this->userService->update($concurrent);
+
+        self::assertTrue($this->userService->updatePassword(
+            $userId,
+            'new-password-hash',
+            $stale->getPassword(),
+        ));
+        self::assertFalse($this->userService->updatePassword(
+            $userId,
+            'stale-password-hash',
+            $stale->getPassword(),
+        ));
+
+        $updated = $this->userService->findOneById($userId);
+        self::assertNotNull($updated);
+        self::assertSame('renamed-during-rehash', $updated->getLoginName());
+        self::assertSame('Administrative Name', $updated->getDisplayName());
+        self::assertSame('disabled', $updated->getState());
+        self::assertSame(AccessLevel::NOVICE, $updated->getAccessLevel());
+        self::assertSame('new-password-hash', $updated->getPassword());
+    }
+
+    public function testRecordSuccessfulLoginRejectsAConcurrentlyDisabledAccount(): void
+    {
+        $user = $this->createUserFixture('disabled-before-login-record', 'Disabled Before Login');
+        $userId = IdTestUtils::requireId($user->getId());
+        $current = $this->userService->findOneById($userId);
+        self::assertNotNull($current);
+        $current->setState('disabled');
+        $this->userService->update($current);
+
+        self::assertNull($this->userService->recordSuccessfulLogin($userId));
+        self::assertNull($this->userService->findOneById($userId)?->getLastLoginDate());
+    }
+
     public function testSearchUsersEscapesLikeMetacharactersLiterally(): void
     {
         $marker = 'user-search-' . bin2hex(random_bytes(4)) . '-';
