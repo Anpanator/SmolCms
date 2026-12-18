@@ -160,10 +160,35 @@ readonly class ProjectService extends EntityService
             return null;
         }
 
-        $project->setName($normalizedName);
-        $this->projectEntityService->update($project);
+        $expectedName = $project->getName();
+        $updatedProject = $this->withinTransaction(function () use (
+            $actorId,
+            $projectId,
+            $normalizedName,
+            $expectedName,
+        ): ?ProjectEntity {
+            // Revalidate visibility and reload after BEGIN IMMEDIATE. The old
+            // name is only an optimistic predicate; no stale row is written.
+            $currentProject = $this->findVisibleProject($actorId, $projectId);
+            if ($currentProject === null) {
+                return null;
+            }
+            if ($currentProject->getName() === $normalizedName) {
+                return $currentProject;
+            }
+            if (!$this->projectEntityService->updateName(
+                $projectId,
+                $expectedName,
+                $normalizedName,
+            )) {
+                throw new ProjectConflictException('The project name changed; reload and try again.');
+            }
 
-        return $this->buildDetail($project, $actorId);
+            $currentProject->setName($normalizedName);
+            return $currentProject;
+        });
+
+        return $updatedProject === null ? null : $this->buildDetail($updatedProject, $actorId);
     }
 
     /**

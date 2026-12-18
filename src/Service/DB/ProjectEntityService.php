@@ -41,6 +41,28 @@ readonly class ProjectEntityService extends EntityService
         return $statement->rowCount() > 0;
     }
 
+    /**
+     * Renames a project without writing any other project column. The expected
+     * name provides an optimistic check for callers that loaded the row earlier.
+     */
+    public function updateName(int $projectId, string $expectedName, string $newName): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->update(ProjectEntity::class)
+            ->updateFields(['name'])
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereColumn('name', QueryCriteria::OPERATOR_EQUALS, 'expected_name')
+            ->withParameters([
+                'id' => $projectId,
+                'expected_name' => $expectedName,
+                'name' => $newName,
+            ]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+
+        return $statement->rowCount() > 0;
+    }
+
     public function findOneBySlug(string $slug): ?ProjectEntity
     {
         $criteria = new QueryCriteria();
