@@ -39,6 +39,17 @@ readonly class ImageEntityService extends EntityService
     }
 
     /**
+     * All image records that reference a content-addressed thumbnail file,
+     * ordered by id so callers resolve visibility deterministically.
+     *
+     * @return list<ImageEntity>
+     */
+    public function findAllByThumbFilename(string $thumbFilename): array
+    {
+        return $this->findAllByColumn('thumb_filename', $thumbFilename);
+    }
+
+    /**
      * All image records that reference a content-addressed sample file,
      * ordered by id so callers resolve visibility deterministically.
      *

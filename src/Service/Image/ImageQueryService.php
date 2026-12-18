@@ -188,11 +188,9 @@ readonly class ImageQueryService
     }
 
     /**
-     * Public URL of a processed image thumbnail (a static file served by nginx),
-     * or null while the image has not been processed. The processing worker moves
-     * the file into its content-addressed path before committing the filename, so
-     * listings trust the stored name instead of stat'ing every image; a file that
-     * disappeared externally yields a 404 and is restored by reprocessing.
+     * Protected URL of a processed image thumbnail, or null while unprocessed.
+     * The endpoint authorizes every referencing row before nginx uses an
+     * internal-only location; the old static public URL is not exposed.
      */
     public function getThumbSrc(ImageEntity $entity): ?string
     {
@@ -201,12 +199,12 @@ readonly class ImageQueryService
             return null;
         }
         try {
-            $relativePath = ImagePathLayout::relativePathForFileName($thumbFilename);
+            ImagePathLayout::relativePathForFileName($thumbFilename);
         } catch (InvalidArgumentException) {
-            // A malformed stored filename cannot be turned into a safe static URL.
+            // A malformed stored filename cannot be turned into a safe URL.
             return null;
         }
-        return '/public/img/thumb/' . $relativePath;
+        return RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($thumbFilename);
     }
 
     /**

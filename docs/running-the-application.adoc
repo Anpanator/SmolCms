@@ -11,11 +11,12 @@ JSON; unmatched routes and framework errors are status responses, while
 protected image delivery uses `X-Accel-Redirect` rather than a JSON body.
 
 The reference Nginx configuration (`private/references/nginx.conf`) serves
-`/public/` as static files, denies `/private/`, and sends other requests to
-`src/app.php`. The Docker configuration follows the same boundary. Image
-originals remain private, thumbnails are public static files, and sample and
-download variants are private and delivered only through authenticated
-internal Nginx locations (see <<_image_uploads>>). Both configurations include
+`/public/` as static files except for the protected thumbnail path, denies
+`/private/`, and sends other requests to `src/app.php`. The Docker configuration
+follows the same boundary. Image originals remain private, thumbnails are
+delivered through the authorized `/api/image/thumb` endpoint and an internal
+Nginx location, and sample and download variants are private and delivered only
+through their internal Nginx locations (see <<_image_uploads>>). Both configurations include
 `nginx-security-headers.conf` (shipped as
 `docker/nginx-security-headers.conf`); on a manual host, copy it next to the
 main `nginx.conf`, for example into `/etc/nginx/`.

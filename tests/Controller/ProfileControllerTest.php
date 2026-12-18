@@ -23,7 +23,6 @@ use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
-use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
@@ -270,8 +269,8 @@ class ProfileControllerTest extends FunctionalTestCase
                 |> array_map(
                     static fn($image): array => [
                         'id' => $image->getId(),
-                        'thumbSrc' => '/public/img/thumb/'
-                            . ImagePathLayout::relativePathForFileName($image->getThumbFilename()),
+                        'thumbSrc' => RouteEnum::API_IMAGE_THUMB->path()
+                            . '?name=' . rawurlencode($image->getThumbFilename()),
                         'status' => $image->getStatus()->value,
                         'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
                     ],
@@ -365,8 +364,8 @@ class ProfileControllerTest extends FunctionalTestCase
                 |> array_map(
                     static fn($image): array => [
                         'id' => $image->getId(),
-                        'thumbSrc' => '/public/img/thumb/'
-                            . ImagePathLayout::relativePathForFileName($image->getThumbFilename()),
+                        'thumbSrc' => RouteEnum::API_IMAGE_THUMB->path()
+                            . '?name=' . rawurlencode($image->getThumbFilename()),
                         'status' => ImageStatus::ACCEPTED->value,
                         'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
                     ],

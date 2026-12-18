@@ -140,7 +140,7 @@ class ImageListingQueryCostTest extends FunctionalTestCase
         self::assertSame(25, $page['total']);
         foreach ($page['images'] as $image) {
             self::assertNotNull($image['thumbSrc']);
-            self::assertStringStartsWith('/public/img/thumb/', $image['thumbSrc']);
+            self::assertStringStartsWith('/api/image/thumb?name=', $image['thumbSrc']);
         }
         self::assertSame(0, $this->fileSystemCallCounter->fileExistsCalls);
         self::assertSame(0, $this->fileSystemCallCounter->readFileCalls);

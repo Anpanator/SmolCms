@@ -137,7 +137,7 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
                     ],
                     [
                         'id' => $older->getId(),
-                        'thumbSrc' => '/public/img/thumb/' . substr((string)$older->getThumbFilename(), 0, 2) . '/' . $older->getThumbFilename(),
+                        'thumbSrc' => '/api/image/thumb?name=' . rawurlencode((string)$older->getThumbFilename()),
                         'sampleSrc' => '/api/image/sample?name=' . $older->getSampleFilename(),
                         'uploadDate' => '2026-10-19 09:00:00',
                         'uploaderId' => $uploaderId,

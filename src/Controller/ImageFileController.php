@@ -18,10 +18,11 @@ use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImagePathLayout;
 
 /**
- * Serves the protected image variants (viewing image and download image) that live
- * below /private/ and are therefore not web-accessible: on success the endpoints
- * respond with an X-Accel-Redirect header so nginx delivers the file from an
- * internal-only location (see docker/nginx.conf). The response body stays empty.
+ * Serves protected image variants through internal-only nginx locations. Sample
+ * and download files live below /private/; thumbnails remain in the existing
+ * storage directory, but direct /public/img/thumb/ requests are denied by nginx
+ * and every thumbnail response passes through this controller's policy checks.
+ * On success the endpoints respond with X-Accel-Redirect and an empty body.
  */
 readonly class ImageFileController
 {
@@ -43,6 +44,18 @@ readonly class ImageFileController
         private FileSystemAccessService $fileSystemAccessService,
     )
     {
+    }
+
+    public function thumbAction(ImageFileRequest $request): Response
+    {
+        return $this->serveFile(
+            $request->name,
+            findEntities: $this->imageEntityService->findAllByThumbFilename(...),
+            findVisibleEntity: $this->imageAccessPolicy->findVisibleThumb(...),
+            baseDir: IMAGE_THUMB_DIR,
+            internalLocation: '/internal/img/thumb/',
+            asAttachment: false,
+        );
     }
 
     public function sampleAction(ImageFileRequest $request): Response

@@ -17,6 +17,7 @@ use SmolCms\Service\Tag\TagAssociationService;
  * - Accepted images are public: detail and viewing sample are visible to
  *   anonymous visitors, while downloads still require an authenticated user.
  * - Uploaders and MOD+ can view and download their own pending-review images.
+ * - Thumbnail delivery follows detail visibility and never inherits tagme access.
  * - The tagme game may view the sample of a pending-review image tagged
  *   `tagme`, and authenticated users may download it, mutate its tags, and
  *   suggest tags for it. A non-tagme pending-review image stays invisible to
@@ -59,6 +60,16 @@ final readonly class ImageAccessPolicy
             ImageStatus::PENDING_REVIEW => $this->isModerator($accessLevel) || $this->isOwner($image, $userId),
             ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
         };
+    }
+
+    /**
+     * Thumbnail delivery follows detail visibility, not the tagme sample
+     * exemption: accepted images are public, while restricted pending-review
+     * and queued images require their owner or a moderator as applicable.
+     */
+    public function canViewThumb(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    {
+        return $this->canViewDetail($image, $accessLevel, $userId);
     }
 
     /**
@@ -135,6 +146,26 @@ final readonly class ImageAccessPolicy
     ): ?ImageEntity {
         foreach ($images as $image) {
             if ($this->canDownload($image, $accessLevel, $userId)) {
+                return $image;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolves a content-addressed thumbnail filename across every referencing
+     * row. A visible accepted row keeps shared bytes public; restricted-only
+     * sets remain owner/moderator-only.
+     *
+     * @param list<ImageEntity> $images
+     */
+    public function findVisibleThumb(
+        array $images,
+        AccessLevel $accessLevel,
+        ?int $userId = null,
+    ): ?ImageEntity {
+        foreach ($images as $image) {
+            if ($this->canViewThumb($image, $accessLevel, $userId)) {
                 return $image;
             }
         }

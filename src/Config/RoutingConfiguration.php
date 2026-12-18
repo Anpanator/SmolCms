@@ -218,6 +218,12 @@ class RoutingConfiguration
                 controller: TagApiController::class,
                 handler: 'deleteTagAction',
             ),
+            RouteEnum::API_IMAGE_THUMB->name => new Route(
+                path: RouteEnum::API_IMAGE_THUMB->path(),
+                method: HttpMethod::GET,
+                controller: ImageFileController::class,
+                handler: 'thumbAction',
+            ),
             RouteEnum::API_IMAGE_SAMPLE->name => new Route(
                 path: RouteEnum::API_IMAGE_SAMPLE->path(),
                 method: HttpMethod::GET,

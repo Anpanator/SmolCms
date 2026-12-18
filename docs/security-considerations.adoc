@@ -117,12 +117,12 @@ these limitations before deploying it:
   adds HSTS on HTTPS). nginx hides the PHP copies so each response carries
   exactly one instance; deployments that do not use the shipped nginx
   configuration rely on the PHP ones. A parity test keeps both lists identical.
-  Accepted-image details and viewing samples are anonymously
+  Accepted-image details, thumbnails, and viewing samples are anonymously
   accessible, while downloads require authentication. The named image access
-  policy separately covers detail, sample, download, tag mutation, and
-  suggestions; tagme only extends sample/download/tagging to pending-review
-  images carrying `tagme`, and never exposes their detail page to non-owners.
-  Queued, unprocessed, and rejected images remain `MOD`-only.
+  policy separately covers detail, thumbnail, sample, download, tag mutation,
+  and suggestions; tagme only extends sample/download/tagging to pending-review
+  images carrying `tagme`, and never exposes their detail page or thumbnail to
+  non-owners. Queued, unprocessed, and rejected images remain `MOD`-only.
 * The filesystem allowlist is defense in depth; it does not replace OS
   permissions or prevent check-then-use races and native filesystem bypasses.
 * Duplicate registration returns `409`, which can reveal whether a login name
@@ -194,10 +194,11 @@ these limitations before deploying it:
 
 The non-moderation image routes share one pattern: load the resource once, check
 the named `ImageAccessPolicy` capability for that path, and reuse the same
-entity. Sample and download filenames are content-addressed and may be shared
-by several image rows, so those routes authorize against all referencing rows
-and serve the file when any row is visible to the viewer; queued or hidden rows
-do not block a visible row, and queued-only files stay `MOD`-only. Path
+entity. Thumbnail, sample, and download filenames are content-addressed and may
+be shared by several image rows, so those routes authorize against all
+referencing rows and serve the file when any row is visible to the viewer;
+queued or hidden rows do not block a visible row, and queued-only files stay
+`MOD`-only. Path
 parameters are validated before the handler runs, so malformed input is a `400`
 regardless of whether the addressed resource exists.
 
@@ -222,6 +223,13 @@ regardless of whether the addressed resource exists.
 
 | `GET /api/image/neighbor`
 | `canViewDetail` on the addressed image
+| `200` accepted, otherwise `403`
+| `200` accepted, own pending-review, or MOD+; otherwise `403`
+| `404`
+| `400`
+
+| `GET /api/image/thumb`
+| `canViewThumb`
 | `200` accepted, otherwise `403`
 | `200` accepted, own pending-review, or MOD+; otherwise `403`
 | `404`

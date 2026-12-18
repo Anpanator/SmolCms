@@ -24,6 +24,7 @@ class ImageFileControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
 
+    private const THUMB_INTERNAL_PREFIX = '/internal/img/thumb/';
     private const SAMPLE_INTERNAL_PREFIX = '/internal/img/sample/';
     private const DOWNLOAD_INTERNAL_PREFIX = '/internal/img/dl/';
 
@@ -567,6 +568,110 @@ class ImageFileControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $this->simulateSampleRequest($sampleFilename)->getStatus());
         self::assertSame(HttpStatus::OK, $this->simulateDownloadRequest($downloadFilename)->getStatus());
+    }
+
+    public function testThumbAction_PendingReviewRequiresOwnerOrModerator(): void
+    {
+        $this->loginUser('thumb-owner-' . bin2hex(random_bytes(4)), 'Thumb Owner');
+        $owner = $this->sessionService->getUserData();
+        self::assertNotNull($owner);
+        $thumbFilename = ImageTestUtils::randomChecksum() . '.avif';
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $owner->id,
+            status: ImageStatus::PENDING_REVIEW,
+            thumbFilename: $thumbFilename,
+        );
+        ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
+
+        $ownerResponse = $this->simulateThumbRequest($thumbFilename);
+        self::assertSame(HttpStatus::OK, $ownerResponse->getStatus());
+        self::assertSame(
+            self::THUMB_INTERNAL_PREFIX . substr($thumbFilename, 0, 2) . '/' . $thumbFilename,
+            $ownerResponse->getHeaders()[HttpHeader::X_ACCEL_REDIRECT->value],
+        );
+        self::assertSame('image/avif', $ownerResponse->getHeaders()[HttpHeader::CONTENT_TYPE->value]);
+
+        $this->loginUser('thumb-other-' . bin2hex(random_bytes(4)), 'Thumb Other');
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateThumbRequest($thumbFilename)->getStatus());
+
+        // The tagme sample exemption must not leak into thumbnail delivery.
+        $this->tagAssociationService->attachTagToImage($image->getId(), 'tagme');
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateThumbRequest($thumbFilename)->getStatus());
+
+        $this->sessionService->destroySession();
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateThumbRequest($thumbFilename)->getStatus());
+
+        $this->loginUserWithAccessLevel('thumb-mod-' . bin2hex(random_bytes(4)), 'Thumb Mod', AccessLevel::MOD);
+        self::assertSame(HttpStatus::OK, $this->simulateThumbRequest($thumbFilename)->getStatus());
+    }
+
+    public function testThumbAction_QueuedImageIsModeratorOnly(): void
+    {
+        $ownerLogin = 'thumb-queued-owner-' . bin2hex(random_bytes(4));
+        $this->loginUser($ownerLogin, 'Thumb Queued Owner');
+        $owner = $this->sessionService->getUserData();
+        self::assertNotNull($owner);
+        $thumbFilename = ImageTestUtils::randomChecksum() . '.avif';
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $owner->id,
+            status: ImageStatus::ACCEPTED,
+            thumbFilename: $thumbFilename,
+            deletedAt: new \DateTime('2026-10-20 09:00:00'),
+        );
+        ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
+
+        $this->loginUser('thumb-queued-other-' . bin2hex(random_bytes(4)), 'Thumb Queued Other');
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateThumbRequest($thumbFilename)->getStatus());
+        $this->sessionService->destroySession();
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateThumbRequest($thumbFilename)->getStatus());
+
+        $this->loginUser($ownerLogin, 'Thumb Queued Owner');
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateThumbRequest($thumbFilename)->getStatus());
+        $this->loginUserWithAccessLevel('thumb-queued-mod-' . bin2hex(random_bytes(4)), 'Thumb Queued Mod', AccessLevel::MOD);
+        self::assertSame(HttpStatus::OK, $this->simulateThumbRequest($thumbFilename)->getStatus());
+    }
+
+    public function testThumbAction_SharedBytesStayPublicOnlyWhileAnAcceptedRowIsVisible(): void
+    {
+        $this->loginUser('thumb-shared-owner-' . bin2hex(random_bytes(4)), 'Thumb Shared Owner');
+        $ownerId = $this->sessionService->getUserData()->id;
+        $this->loginUser('thumb-shared-other-' . bin2hex(random_bytes(4)), 'Thumb Shared Other');
+        $otherId = $this->sessionService->getUserData()->id;
+        $this->sessionService->destroySession();
+        $thumbFilename = ImageTestUtils::randomChecksum() . '.avif';
+        ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $otherId,
+            status: ImageStatus::PENDING_REVIEW,
+            thumbFilename: $thumbFilename,
+        );
+        $accepted = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $ownerId,
+            status: ImageStatus::ACCEPTED,
+            thumbFilename: $thumbFilename,
+        );
+        ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
+
+        self::assertSame(HttpStatus::OK, $this->simulateThumbRequest($thumbFilename)->getStatus());
+
+        $accepted->setDeletedAt(new \DateTime('2026-10-21 09:00:00'));
+        $this->imageEntityService->saveOrUpdate($accepted);
+        self::assertSame(HttpStatus::FORBIDDEN, $this->simulateThumbRequest($thumbFilename)->getStatus());
+
+        $this->loginUserWithAccessLevel('thumb-shared-mod-' . bin2hex(random_bytes(4)), 'Thumb Shared Mod', AccessLevel::MOD);
+        self::assertSame(HttpStatus::OK, $this->simulateThumbRequest($thumbFilename)->getStatus());
+    }
+
+    private function simulateThumbRequest(?string $name): Response
+    {
+        return $this->simulateFileRequest(
+            '/api/image/thumb',
+            HttpMethod::GET,
+            $name === null ? [] : ['name' => $name],
+        );
     }
 
     private function simulateSampleRequest(?string $name): Response

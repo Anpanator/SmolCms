@@ -11,7 +11,6 @@ use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
-use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -79,7 +78,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
 
         self::assertSame(
             [
-                ['id' => $newer->getId(), 'thumbSrc' => '/public/img/thumb/' . ImagePathLayout::relativePathForFileName($newerThumb), 'status' => 'accepted'],
+                ['id' => $newer->getId(), 'thumbSrc' => RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($newerThumb), 'status' => 'accepted'],
                 ['id' => $older->getId(), 'thumbSrc' => null, 'status' => 'accepted'],
             ],
             $result['images'],
@@ -127,7 +126,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             $this->imageQueryService->getImageDetail($image->getId()),
         );
         self::assertSame(
-            '/public/img/thumb/' . ImagePathLayout::relativePathForFileName($thumbFilename),
+            RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($thumbFilename),
             $this->imageQueryService->getThumbSrc($image),
         );
         self::assertNull($this->imageQueryService->getImageDetail(PHP_INT_MAX));
@@ -144,7 +143,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
         );
 
         self::assertSame(
-            '/public/img/thumb/' . ImagePathLayout::relativePathForFileName($thumbFilename),
+            RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($thumbFilename),
             $this->imageQueryService->getThumbSrc($image),
         );
     }
