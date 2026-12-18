@@ -105,13 +105,42 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
     }
 
-    public function testProcessAllowsSameOriginAndAnonymousRequestsWithoutBrowserSignals(): void
+    public function testProcessAllowsSameOriginButRejectsAnonymousRequestsWithoutBrowserSignals(): void
     {
         self::assertNull($this->processRequest([
             HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
             HttpHeader::ORIGIN->value => 'https://LOCALHOST',
         ]));
-        self::assertNull($this->processRequest([]));
+        $response = $this->processRequest([]);
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
+    public function testProcessAllowsAnonymousLoginWithPreSessionTokenWhenMetadataIsMissing(): void
+    {
+        $this->sessionService->method('validateCsrfToken')
+            ->willReturnCallback(static fn(?string $token): bool => $token === self::CSRF_TOKEN);
+
+        self::assertNull($this->processRequest([
+            HttpHeader::X_CSRF_TOKEN->value => self::CSRF_TOKEN,
+        ], path: '/login'));
+    }
+
+    public function testProcessRejectsKnownCrossOriginEvenWithAValidToken(): void
+    {
+        $this->sessionService->method('validateCsrfToken')->willReturn(true);
+
+        foreach ([
+            [HttpHeader::ORIGIN->value => 'https://evil.example'],
+            [HttpHeader::REFERER->value => 'https://evil.example/form'],
+        ] as $metadata) {
+            $response = $this->processRequest([
+                ...$metadata,
+                HttpHeader::X_CSRF_TOKEN->value => self::CSRF_TOKEN,
+            ], path: '/login');
+            self::assertNotNull($response);
+            self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        }
     }
 
     public function testProcessAppliesCsrfToEveryUnsafeMethod(): void
@@ -339,6 +368,8 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
             ->willReturn(new SessionUserData(1, 'Session User', AccessLevel::NOVICE));
         $this->sessionService->method('getCsrfToken')
             ->willReturn(self::CSRF_TOKEN);
+        $this->sessionService->method('validateCsrfToken')
+            ->willReturnCallback(static fn(?string $token): bool => $token === self::CSRF_TOKEN);
     }
 
     /** @return array<string, string> */

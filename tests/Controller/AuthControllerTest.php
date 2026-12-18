@@ -262,12 +262,13 @@ class AuthControllerTest extends FunctionalTestCase
         ));
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
-        self::assertSame(
-            ['user' => null, 'quickTagsEnabled' => false, 'csrfToken' => null],
-            json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
-        );
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertNull($body['user']);
+        self::assertFalse($body['quickTagsEnabled']);
+        self::assertIsString($body['csrfToken']);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $body['csrfToken']);
         self::assertNull($this->sessionService->getUserData());
-        self::assertSame(PHP_SESSION_NONE, session_status());
+        self::assertSame(PHP_SESSION_ACTIVE, session_status());
     }
 
     public function testPostAction_BlocksRepeatedFailedLoginsForTheSameNameWithRetryAfterAndAuditEntry(): void
@@ -535,6 +536,76 @@ class AuthControllerTest extends FunctionalTestCase
         $this->assertSame(PHP_SESSION_NONE, session_status());
     }
 
+    public function testPostAction_MissingBrowserSignalsDoesNotReplaceTheVictimIdentity(): void
+    {
+        $this->loginUser('csrf-victim-' . bin2hex(random_bytes(4)), 'Victim User');
+        $victim = $this->sessionService->getUserData();
+        self::assertNotNull($victim);
+        $attackerLogin = 'csrf-attacker-' . bin2hex(random_bytes(4));
+        $attacker = new UserEntity(
+            id: null,
+            loginName: $attackerLogin,
+            password: $this->hashTestPassword('secure-password-123'),
+            displayName: 'Attacker User',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($attacker);
+
+        foreach ([[], [HttpHeader::REFERER->value => 'https://evil.example/form']] as $headers) {
+            $response = $this->simulateRequest(new Request(
+                url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+                method: HttpMethod::POST,
+                headers: $headers,
+                postParams: ['loginName' => $attackerLogin, 'password' => 'secure-password-123'],
+            ), withBrowserSignals: false);
+
+            self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+            self::assertNull($response->getContent());
+            self::assertSame($victim->id, $this->sessionService->getUserData()?->id);
+            self::assertSame('Victim User', $this->sessionService->getUserData()?->displayName);
+        }
+    }
+
+    public function testPostAction_AnonymousLoginAcceptsPreSessionTokenWithoutBrowserSignals(): void
+    {
+        $loginName = 'csrf-pre-session-' . bin2hex(random_bytes(4));
+        $attacker = new UserEntity(
+            id: null,
+            loginName: $loginName,
+            password: $this->hashTestPassword('secure-password-123'),
+            displayName: 'Pre Session Attacker',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->userService->saveAsNew($attacker);
+        $token = $this->sessionService->getPreSessionCsrfToken();
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $token);
+
+        $request = static fn(array $headers): Request => new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/login'),
+            method: HttpMethod::POST,
+            headers: $headers,
+            postParams: ['loginName' => $loginName, 'password' => 'secure-password-123'],
+        );
+        $rejected = $this->simulateRequest($request([]), withBrowserSignals: false);
+        self::assertSame(HttpStatus::FORBIDDEN, $rejected->getStatus());
+        self::assertNull($this->sessionService->getUserData());
+
+        $accepted = $this->simulateRequest(
+            $request([HttpHeader::X_CSRF_TOKEN->value => $token]),
+            withBrowserSignals: false,
+        );
+        self::assertSame(HttpStatus::OK, $accepted->getStatus());
+        self::assertSame($attacker->getId(), $this->sessionService->getUserData()?->id);
+        self::assertNotSame($token, $this->sessionService->getCsrfToken(),
+            'login must rotate the pre-authentication token with the session ID');
+    }
+
     public function testGetSessionAction_ReturnsNullUserWhenAnonymous(): void
     {
         $request = new Request(
@@ -546,10 +617,11 @@ class AuthControllerTest extends FunctionalTestCase
 
         $this->assertEquals(HttpStatus::OK, $response->getStatus());
         $this->assertSame(HttpContentType::JSON->value, $response->getHeaders()[HttpHeader::CONTENT_TYPE->value]);
-        $this->assertSame(
-            ['user' => null, 'quickTagsEnabled' => false, 'csrfToken' => null],
-            json_decode((string)$response->getContent(), true),
-        );
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        $this->assertNull($body['user']);
+        $this->assertFalse($body['quickTagsEnabled']);
+        $this->assertIsString($body['csrfToken']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $body['csrfToken']);
     }
 
     public function testGetSessionAction_ReturnsUserDataWhenLoggedIn(): void

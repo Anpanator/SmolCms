@@ -2,6 +2,7 @@ import {assertEqual, assertTrue} from './assert.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
 import {mockFetch, submitForm, useFetch} from './mocks.js';
 import {createRegisterView} from '../../public/js/views/register.js';
+import {setCsrfToken} from '../../public/js/api.js';
 
 function fillValidRegistration(view) {
     const values = {
@@ -73,6 +74,7 @@ export async function testValidSubmitPostsRegisterAndNavigatesToLogin() {
     const restore = useFetch(fetchMock);
     try {
         const navigateCalls = [];
+        setCsrfToken('pre-session-token');
         const view = createRegisterView({ navigate: (path) => navigateCalls.push(path) });
         const values = fillValidRegistration(view);
         await submitForm(view.querySelector('form'));
@@ -80,6 +82,7 @@ export async function testValidSubmitPostsRegisterAndNavigatesToLogin() {
         assertEqual(fetchMock.calls.length, 1);
         const { options } = fetchMock.calls[0];
         assertEqual(options.method, 'POST');
+        assertEqual(options.headers[HttpHeader.X_CSRF_TOKEN], 'pre-session-token');
         assertEqual(options.headers[HttpHeader.CONTENT_TYPE], HttpContentType.JSON);
         const body = JSON.parse(options.body);
         assertEqual(body.loginName, values.loginName);
@@ -87,6 +90,7 @@ export async function testValidSubmitPostsRegisterAndNavigatesToLogin() {
         assertEqual('email' in body, false, 'register must not send a discarded email field');
         assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/login?registered=1']));
     } finally {
+        setCsrfToken(null);
         restore();
     }
 }

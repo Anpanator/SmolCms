@@ -89,6 +89,20 @@ export async function testAnonymousSessionLoadsUserNull() {
     }
 }
 
+export async function testAnonymousSessionStoresPreSessionCsrfToken() {
+    const fetchMock = mockFetch(() => sessionResponse(null, false, 'pre-session-token'));
+    const restore = useFetch(fetchMock);
+    try {
+        const session = createSession();
+        await session.load();
+        assertEqual(session.getUser(), null);
+        assertEqual(session.getCsrfToken(), 'pre-session-token',
+            'anonymous login and registration must receive a pre-session token');
+    } finally {
+        restore();
+    }
+}
+
 export async function testSetUserUpdatesAndNotifies() {
     const fetchMock = mockFetch(() => sessionResponse(null));
     const restore = useFetch(fetchMock);

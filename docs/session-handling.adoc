@@ -13,7 +13,9 @@ the same session and rotates when the identifier is regenerated on login. The
 identifier rotation that refreshes a changed role deliberately preserves the
 token, so an open page does not lose its synchronizer secret because an
 administrator changed its role. `GET /api/session` returns the token as
-`csrfToken` for authenticated users only.
+`csrfToken` for authenticated users and issues a pre-authentication token for
+anonymous browser sessions. Login rotates that token with the session ID;
+registration retains the anonymous session binding.
 
 At startup, a presented session ID is checked against stored sessions before
 it is resumed. The validated row is reused for the session read, so a valid

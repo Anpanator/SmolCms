@@ -2,6 +2,7 @@ import { assertEqual, assertTrue } from './assert.js';
 import { mockFetch, sessionResponse, submitForm, testUser, useFetch } from './mocks.js';
 import { createSession } from '../../public/js/session.js';
 import { createLoginView } from '../../public/js/views/login.js';
+import { HttpHeader } from '../../public/js/httpConstants.js';
 
 function fieldValues(view) {
     return {
@@ -49,7 +50,11 @@ export async function testValidSubmitPostsLoginAndNavigatesHome() {
         }
         if (url === '/api/session') {
             sessionCalls++;
-            return sessionResponse(sessionCalls === 1 ? null : testUser());
+            return sessionResponse(
+                sessionCalls === 1 ? null : testUser(),
+                false,
+                sessionCalls === 1 ? 'pre-session-token' : 'authenticated-token',
+            );
         }
         throw new Error(`unexpected url ${url}`);
     });
@@ -68,6 +73,8 @@ export async function testValidSubmitPostsLoginAndNavigatesHome() {
         const { url, options } = fetchMock.calls.find((call) => call.url === '/login');
         assertEqual(url, '/login');
         assertEqual(options.method, 'POST');
+        assertEqual(options.headers[HttpHeader.X_CSRF_TOKEN], 'pre-session-token',
+            'login must send the anonymous pre-session token');
         assertEqual(JSON.parse(options.body).loginName, 'amy', 'login name should be trimmed');
         assertTrue(session.getUser()?.displayName === testUser().displayName, 'session should be refreshed after login');
         assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/']), 'should navigate home after login');

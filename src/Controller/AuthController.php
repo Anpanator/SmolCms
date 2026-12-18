@@ -110,12 +110,15 @@ readonly class AuthController
     public function getSessionAction(EmptyRequest $request): Response
     {
         $userData = $this->sessionService->getUserData();
+        $csrfToken = $userData === null
+            ? $this->sessionService->getPreSessionCsrfToken()
+            : $this->sessionService->getCsrfToken();
 
         return new JsonResponse(
             [
                 'user' => $userData === null ? null : $this->serializeUser($userData),
                 'quickTagsEnabled' => $userData !== null && $this->sessionService->getQuickTagsEnabled(),
-                'csrfToken' => $userData === null ? null : $this->sessionService->getCsrfToken(),
+                'csrfToken' => $csrfToken,
             ]
         );
     }

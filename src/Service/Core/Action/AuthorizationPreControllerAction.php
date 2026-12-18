@@ -124,7 +124,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         // authentication stays same-origin even when a Bearer header is present.
         if (!$authenticatedViaApi
             && $this->handlerMetadata->isCorsEnabled($controller, $handler)
-            && $this->corsService->isCrossOrigin($request)) {
+            && $this->corsService->isKnownCrossOrigin($request)) {
             return new Response(HttpStatus::FORBIDDEN);
         }
 

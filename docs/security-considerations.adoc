@@ -57,9 +57,13 @@ these limitations before deploying it:
   client-supplied `Host` header is never used as the reference. An unverifiable
   `Origin`/`Referer` is rejected. Session-authenticated unsafe requests without
   trusted same-origin metadata must present the session's `X-CSRF-Token`, and a
-  presented token must match. Login and logout may recover from an outdated
-  token when the request is provably same-origin, so a stale page can always
-  end or replace its session. CORS-enabled handlers with a Bearer key and no
+  presented token must match. Missing `Sec-Fetch-Site`, `Origin`, and `Referer`
+  together is unverified rather than same-origin: anonymous unsafe requests,
+  including login and registration, need positive trusted same-origin proof or
+  a valid pre-session token issued by `GET /api/session`. Known cross-origin
+  requests remain rejected even with a token. Login and logout may recover from
+  an outdated token when the request is provably same-origin, so a stale page
+  can always end or replace its session. CORS-enabled handlers with a Bearer key and no
   session cookie remain exempt, because a Bearer token is not ambient
   authority. The same `ALLOWED_ORIGINS` list controls the CORS response: an
   `Origin` that exactly matches a configured entry (after scheme/host case and

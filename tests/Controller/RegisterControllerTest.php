@@ -14,6 +14,7 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -23,6 +24,9 @@ class RegisterControllerTest extends FunctionalTestCase
 {
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private SessionService $sessionService;
 
     #[Autowire]
     private AuditLogQueryService $auditLogService;
@@ -71,6 +75,34 @@ class RegisterControllerTest extends FunctionalTestCase
             sprintf('target_user_id=%d;login_name=testuser', $savedUser->getId()),
             $registrationEntries[0]['context'],
         );
+    }
+
+    public function testPostAction_RequiresPreSessionTokenWithoutBrowserSignals(): void
+    {
+        $loginName = 'csrf-register-' . bin2hex(random_bytes(4));
+        $token = $this->sessionService->getPreSessionCsrfToken();
+        $request = static fn(array $headers): Request => new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/register'),
+            method: HttpMethod::POST,
+            headers: $headers,
+            postParams: [
+                'password' => 'long-enough-password',
+                'passwordRepeat' => 'long-enough-password',
+                'displayName' => 'CSRF Register User',
+                'loginName' => $loginName,
+            ],
+        );
+
+        $rejected = $this->simulateRequest($request([]), withBrowserSignals: false);
+        self::assertSame(HttpStatus::FORBIDDEN, $rejected->getStatus());
+        self::assertNull($this->userService->findOneByLoginName($loginName));
+
+        $accepted = $this->simulateRequest(
+            $request([HttpHeader::X_CSRF_TOKEN->value => $token]),
+            withBrowserSignals: false,
+        );
+        self::assertSame(HttpStatus::CREATED, $accepted->getStatus());
+        self::assertNotNull($this->userService->findOneByLoginName($loginName));
     }
 
     public function testPostAction_PublicRegistrationSucceedsForLoggedInUser(): void

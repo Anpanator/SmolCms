@@ -34,7 +34,7 @@ final readonly class CorsService
         // page script. When present it is authoritative and independent of
         // the Host header, including mapped ports and proxy rewrites.
         $fetchSite = $request->getHeader(HttpHeader::SEC_FETCH_SITE->value);
-        if ($fetchSite !== null) {
+        if ($fetchSite !== null && trim($fetchSite) !== '') {
             return strcasecmp(trim($fetchSite), 'same-origin') !== 0;
         }
 
@@ -45,13 +45,39 @@ final readonly class CorsService
         // ALLOWED_ORIGINS or send a synchronizer token with no Origin header.
         $source = $this->getOriginSource($request);
         if ($source === null) {
-            return false;
+            // Missing browser metadata is unverified, not proof of same-origin.
+            // Callers may still accept a valid synchronizer token or an
+            // explicitly authenticated non-browser client.
+            return true;
         }
         if ($this->trustedOrigins === []) {
             return true;
         }
 
         return !$this->matchesTrustedOrigin($source['value'], $source['allowPath']);
+    }
+
+    /** Whether origin metadata positively identifies a cross-origin request. */
+    public function isKnownCrossOrigin(Request $request): bool
+    {
+        return !$this->isOriginUnverified($request) && $this->isCrossOrigin($request);
+    }
+
+    /** Whether all browser origin signals are absent or blank. */
+    public function isOriginUnverified(Request $request): bool
+    {
+        foreach ([
+            HttpHeader::SEC_FETCH_SITE->value,
+            HttpHeader::ORIGIN->value,
+            HttpHeader::REFERER->value,
+        ] as $header) {
+            $value = $request->getHeader($header);
+            if ($value !== null && trim($value) !== '') {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -62,7 +88,7 @@ final readonly class CorsService
     public function isTrustedSameOrigin(Request $request): bool
     {
         $fetchSite = $request->getHeader(HttpHeader::SEC_FETCH_SITE->value);
-        if ($fetchSite !== null) {
+        if ($fetchSite !== null && trim($fetchSite) !== '') {
             return strcasecmp(trim($fetchSite), 'same-origin') === 0;
         }
 
@@ -159,14 +185,14 @@ final readonly class CorsService
     private function getOriginSource(Request $request): ?array
     {
         $origin = $request->getHeader(HttpHeader::ORIGIN->value);
-        if ($origin !== null) {
+        if ($origin !== null && trim($origin) !== '') {
             // The Origin header must be a bare origin. Only Referer carries a
             // path, which is why it gets the more permissive parser below.
             return ['value' => $origin, 'allowPath' => false];
         }
 
         $referer = $request->getHeader(HttpHeader::REFERER->value);
-        if ($referer !== null) {
+        if ($referer !== null && trim($referer) !== '') {
             return ['value' => $referer, 'allowPath' => true];
         }
 

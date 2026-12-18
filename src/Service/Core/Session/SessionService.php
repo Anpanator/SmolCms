@@ -291,6 +291,42 @@ class SessionService
         return $this->ensureCsrfToken();
     }
 
+    /**
+     * Returns a synchronizer token bound to the current pre-authentication
+     * browser session, starting an anonymous session when necessary.
+     */
+    public function getPreSessionCsrfToken(): string
+    {
+        $restart = $this->securityService?->isInvalidated() === true;
+        if ($restart && $this->isSessionActive()) {
+            $this->destroySession();
+        }
+        if (!$this->isSessionActive()) {
+            if ($restart) {
+                session_id('');
+            }
+            $this->securityService?->clear();
+            session_start($this->getSessionOptions());
+            $this->initializeSecurityContext();
+            $this->ensureAbsoluteExpiry();
+        }
+
+        return $this->ensureCsrfToken();
+    }
+
+    /** Validates a presented token without starting or rotating a session. */
+    public function validateCsrfToken(?string $presentedToken): bool
+    {
+        if ($presentedToken === null || $presentedToken === '') {
+            return false;
+        }
+        $sessionToken = $_SESSION[self::KEY_CSRF_TOKEN] ?? null;
+
+        return is_string($sessionToken)
+            && $sessionToken !== ''
+            && hash_equals($sessionToken, $presentedToken);
+    }
+
     /** Generates the CSRF token if the session does not have one yet. */
     public function ensureCsrfToken(): string
     {
@@ -340,6 +376,7 @@ class SessionService
     {
         $this->securityService?->invalidate();
         $_SESSION = [];
+        unset($_COOKIE[self::SESSION_NAME]);
         if (!$this->isSessionActive()) {
             return;
         }

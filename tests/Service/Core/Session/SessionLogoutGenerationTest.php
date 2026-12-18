@@ -113,10 +113,11 @@ class SessionLogoutGenerationTest extends FunctionalTestCase
         ));
 
         self::assertSame(HttpStatus::OK, $resumed->getStatus());
-        self::assertSame(
-            ['user' => null, 'quickTagsEnabled' => false, 'csrfToken' => null],
-            json_decode((string)$resumed->getContent(), true, JSON_THROW_ON_ERROR),
-        );
+        $body = json_decode((string)$resumed->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertNull($body['user']);
+        self::assertFalse($body['quickTagsEnabled']);
+        self::assertIsString($body['csrfToken']);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $body['csrfToken']);
         self::assertNull($this->sessionEntityService->findOneBySessionId($otherSessionId));
         self::assertNotNull($this->userService->findOneById($userId));
     }

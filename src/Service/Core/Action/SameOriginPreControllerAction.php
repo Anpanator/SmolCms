@@ -40,12 +40,24 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
             return null;
         }
 
-        // Origin/Sec-Fetch-Site/Referer remain the first line of defence.
+        $presentedToken = $request->getHeader(HttpHeader::X_CSRF_TOKEN->value);
+        $hasValidToken = $presentedToken !== null
+            && $this->sessionService->validateCsrfToken($presentedToken);
+        $originUnverified = $this->corsService->isOriginUnverified($request);
+
+        // Fetch Metadata and configured origins remain the first line of
+        // defence. Missing metadata is unverified rather than same-origin; a
+        // valid synchronizer token is the explicit alternative for clients
+        // that cannot supply browser metadata. Known cross-origin requests
+        // remain rejected even when they carry a token.
         if ($this->corsService->isCrossOrigin($request)) {
             // The upload endpoint accepts cross-origin Bearer-authenticated
             // requests, but only when the handler opted into CORS/API auth and
             // the request carries no ambient session cookie.
             if ($this->corsService->isCrossOriginApiKeyRequest($request, $controller, $handler)) {
+                return null;
+            }
+            if ($originUnverified && $hasValidToken) {
                 return null;
             }
             return new Response(HttpStatus::FORBIDDEN);
@@ -61,10 +73,16 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
 
         $sessionUser = $this->sessionService->getUserData();
         if ($sessionUser === null) {
-            return null;
+            // Anonymous login and registration can use either positive
+            // same-origin proof or the pre-session synchronizer token issued
+            // by GET /api/session. Other anonymous unsafe requests receive the
+            // same fail-closed treatment rather than an implicit exemption.
+            if ($hasValidToken || $this->corsService->isTrustedSameOrigin($request)) {
+                return null;
+            }
+            return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $presentedToken = $request->getHeader(HttpHeader::X_CSRF_TOKEN->value);
         if ($presentedToken !== null) {
             $sessionToken = $this->sessionService->getCsrfToken();
             if ($sessionToken === null || !hash_equals($sessionToken, $presentedToken)) {

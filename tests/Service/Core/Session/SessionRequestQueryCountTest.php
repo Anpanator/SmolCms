@@ -252,7 +252,9 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         self::assertSame(HttpStatus::OK, $response->getStatus());
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertNull($body['user']);
-        self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
+        // The expired row is checked once, then the anonymous pre-session
+        // token receives a fresh session identifier and checks that new row.
+        self::assertSame(2, $this->countSessionSelects(), $this->formatQueries());
         self::assertSame(0, $this->countAuthorizationUserSelects(), $this->formatQueries());
         self::assertSame(1, $this->countSessionDeletes(), $this->formatQueries());
         self::assertNull($this->sessionEntityService->findOneBySessionId($sessionId));

@@ -51,7 +51,9 @@ export function createSession({ onUnauthorized = null } = {}) {
         const data = await get(SESSION_URL);
         user = data?.user ?? null;
         quickTagsEnabled = user !== null && data?.quickTagsEnabled === true;
-        setToken(user === null ? null : data?.csrfToken);
+        // Anonymous sessions also carry a pre-authentication synchronizer
+        // token for login and registration.
+        setToken(data?.csrfToken ?? null);
         loaded = true;
         notify();
         return user;

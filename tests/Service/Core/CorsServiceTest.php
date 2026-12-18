@@ -52,11 +52,14 @@ class CorsServiceTest extends SimpleTestCase
             HttpHeader::SEC_FETCH_SITE->value => 'same-origin',
             HttpHeader::ORIGIN->value => 'https://evil.example',
         ])), 'same-origin Fetch Metadata must not depend on a proxy-rewritten Host');
-        self::assertFalse($this->corsService->isCrossOrigin($this->createRequest([])));
+        self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([])));
         self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
             HttpHeader::SEC_FETCH_SITE->value => 'same-site',
         ])));
         self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
+            HttpHeader::ORIGIN->value => 'https://evil.example',
+        ])));
+        self::assertTrue($this->corsService->isKnownCrossOrigin($this->createRequest([
             HttpHeader::ORIGIN->value => 'https://evil.example',
         ])));
         self::assertTrue($this->corsService->isCrossOrigin($this->createRequest([
@@ -119,6 +122,23 @@ class CorsServiceTest extends SimpleTestCase
         self::assertFalse($this->corsService->isTrustedSameOrigin($this->createRequest([])));
     }
 
+    public function testMissingBrowserMetadataIsUnverified(): void
+    {
+        $request = $this->createRequest([]);
+        self::assertTrue($this->corsService->isOriginUnverified($request));
+        self::assertTrue($this->corsService->isCrossOrigin($request));
+        self::assertFalse($this->corsService->isKnownCrossOrigin($request));
+        self::assertFalse($this->corsService->isTrustedSameOrigin($request));
+
+        $blankRequest = $this->createRequest([
+            HttpHeader::SEC_FETCH_SITE->value => ' ',
+            HttpHeader::ORIGIN->value => '',
+            HttpHeader::REFERER->value => '',
+        ]);
+        self::assertTrue($this->corsService->isOriginUnverified($blankRequest));
+        self::assertTrue($this->corsService->isCrossOrigin($blankRequest));
+    }
+
     public function testIsCrossOriginRejectsUnverifiableOriginsWhenNoOriginsAreConfigured(): void
     {
         $corsService = new CorsService(new HandlerMetadata(), allowedOrigins: []);
@@ -126,7 +146,7 @@ class CorsServiceTest extends SimpleTestCase
         self::assertTrue($corsService->isCrossOrigin($this->createRequest([
             HttpHeader::ORIGIN->value => 'https://evil.example',
         ])), 'an Origin without Fetch Metadata must not be trusted implicitly');
-        self::assertFalse($corsService->isCrossOrigin($this->createRequest([])));
+        self::assertTrue($corsService->isCrossOrigin($this->createRequest([])));
         self::assertFalse($corsService->isTrustedSameOrigin($this->createRequest([
             HttpHeader::ORIGIN->value => 'https://evil.example',
         ])));
