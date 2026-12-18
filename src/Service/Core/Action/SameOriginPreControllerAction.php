@@ -51,9 +51,16 @@ final readonly class SameOriginPreControllerAction implements PreControllerActio
         // that cannot supply browser metadata. Known cross-origin requests
         // remain rejected even when they carry a token.
         if ($this->corsService->isCrossOrigin($request)) {
-            // The upload endpoint accepts cross-origin Bearer-authenticated
-            // requests, but only when the handler opted into CORS/API auth and
-            // the request carries no ambient session cookie.
+            // A deliberate non-browser Bearer client has no Fetch Metadata or
+            // Origin/Referer. Preserve that API-key-only path even when the
+            // handler is not CORS-enabled; a known cross-origin browser request
+            // still has to use the explicit CORS path below.
+            if ($originUnverified && $this->isApiKeyRequest($request, $controller, $handler)) {
+                return null;
+            }
+            // The upload endpoint accepts known cross-origin Bearer-authenticated
+            // requests only when the handler opted into CORS/API auth and the
+            // request carries no ambient session cookie.
             if ($this->corsService->isCrossOriginApiKeyRequest($request, $controller, $handler)) {
                 return null;
             }

@@ -298,6 +298,28 @@ class SameOriginPreControllerActionTest extends SimpleTestCase
         ));
     }
 
+    public function testProcessAllowsNonCorsApiKeyRequestWithoutBrowserSignals(): void
+    {
+        $bearer = 'Bearer ' . str_repeat('b', 64);
+        self::assertNull($this->processRequest(
+            [HttpHeader::AUTHORIZATION->value => $bearer],
+            new SameOriginPreControllerActionTest_ApiOnlyController(),
+            'upload',
+        ));
+
+        $response = $this->processRequest(
+            [
+                HttpHeader::AUTHORIZATION->value => $bearer,
+                HttpHeader::ORIGIN->value => 'https://evil.example',
+                HttpHeader::SEC_FETCH_SITE->value => 'cross-site',
+            ],
+            new SameOriginPreControllerActionTest_ApiOnlyController(),
+            'upload',
+        );
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+    }
+
     public function testProcessAllowsCrossOriginApiKeyRequestForCorsEnabledHandler(): void
     {
         self::assertNull($this->processRequest(
