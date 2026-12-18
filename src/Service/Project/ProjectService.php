@@ -385,9 +385,36 @@ readonly class ProjectService extends EntityService
             throw new BadRequestException('The replacement state does not exist in this project.');
         }
 
-        $this->withinTransaction(function () use ($projectId, $stateId, $replacementStateId): void {
+        $this->withinTransaction(function () use ($actorId, $projectId, $stateId, $replacementStateId): void {
+            // Revalidate the project and both state bindings after taking the
+            // write lock, then check every task before changing any membership.
+            $this->requireVisibleProject($actorId, $projectId);
+            $currentState = $this->projectStateEntityService->findOneForProject($projectId, $stateId);
+            if ($currentState === null) {
+                throw new ProjectNotFoundException('The state does not exist in this project.');
+            }
+            if ($currentState->isMandatory()) {
+                throw new ProjectConflictException('Mandatory states cannot be removed.');
+            }
+            $replacementState = $this->projectStateEntityService->findOneForProject(
+                $projectId,
+                $replacementStateId,
+            );
+            if ($replacementState === null) {
+                throw new BadRequestException('The replacement state does not exist in this project.');
+            }
+
+            $memberships = $this->projectTaskEntityService->findForProjectState($projectId, $stateId);
+            foreach ($memberships as $membership) {
+                $this->taskService->assertDependenciesDoneForTransition(
+                    $projectId,
+                    $membership->getTaskId(),
+                    $replacementState,
+                );
+            }
+
             $now = new DateTime();
-            foreach ($this->projectTaskEntityService->findForProjectState($projectId, $stateId) as $membership) {
+            foreach ($memberships as $membership) {
                 $membership->setStateId($replacementStateId);
                 $membership->setStateChangedAt($now);
                 $this->projectTaskEntityService->update($membership);

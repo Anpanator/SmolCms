@@ -37,7 +37,9 @@ within WIP or a later state is blocked until all of its dependencies are Done in
 that project, even when the task is already in WIP or a later state; a Rejected
 dependency does not satisfy this gate. Moving a task back to a state before WIP
 remains allowed. Creating a task directly in WIP or a later state through
-`initialStates` applies the same gate.
+`initialStates` applies the same gate. Bulk state removal checks every affected
+membership before reassignment or source deletion; a blocked task leaves all
+memberships and the source state unchanged.
 
 Related tasks are filtered to the viewer's visible projects. A dependency whose
 projects are all invisible is hidden, but its existence is counted in the task

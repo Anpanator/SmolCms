@@ -453,13 +453,13 @@ readonly class TaskService extends EntityService
                 throw new InvalidStateException('Project has no WIP state.');
             }
 
-            if ($targetState->getPosition() >= $wipState->getPosition()) {
-                $dependencyIds = array_map(
-                    static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
-                    $this->taskDependencyEntityService->findForTask($taskId),
-                );
-                $this->assertDependenciesDoneInProject($projectId, $dependencyIds, $states);
-            }
+            $this->assertDependenciesDoneForTransitionWithStates(
+                $projectId,
+                $taskId,
+                $targetState,
+                $states,
+                $wipState,
+            );
 
             if ($membership->getStateId() !== $stateId) {
                 $membership->setStateId($stateId);
@@ -469,6 +469,29 @@ readonly class TaskService extends EntityService
         });
 
         return $this->buildTaskDetailForActor($actorId, $taskId);
+    }
+
+    /**
+     * Applies the ordinary transition dependency rule to a caller that already
+     * authorized a project operation, such as bulk state removal.
+     */
+    public function assertDependenciesDoneForTransition(
+        int              $projectId,
+        int              $taskId,
+        ProjectStateEntity $targetState,
+    ): void {
+        $states = $this->loadStatesForProjects([$projectId])[$projectId] ?? [];
+        $wipState = $this->projectStateEntityService->findOneByKind($projectId, ProjectStateKind::WIP);
+        if ($wipState === null) {
+            throw new InvalidStateException('Project has no WIP state.');
+        }
+        $this->assertDependenciesDoneForTransitionWithStates(
+            $projectId,
+            $taskId,
+            $targetState,
+            $states,
+            $wipState,
+        );
     }
 
     /**
@@ -1068,6 +1091,26 @@ readonly class TaskService extends EntityService
             }
         }
         return $states;
+    }
+
+    /**
+     * @param array<int, ProjectStateEntity> $states Project state ID => state.
+     */
+    private function assertDependenciesDoneForTransitionWithStates(
+        int               $projectId,
+        int               $taskId,
+        ProjectStateEntity $targetState,
+        array             $states,
+        ProjectStateEntity $wipState,
+    ): void {
+        if ($targetState->getPosition() < $wipState->getPosition()) {
+            return;
+        }
+        $dependencyIds = array_map(
+            static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
+            $this->taskDependencyEntityService->findForTask($taskId),
+        );
+        $this->assertDependenciesDoneInProject($projectId, $dependencyIds, $states);
     }
 
     /**
