@@ -13,7 +13,8 @@ CREATE TABLE user
     state           ENUM ('active', 'disabled', 'banned') NOT NULL,
     register_date   DATETIME NOT NULL,
     last_login_date DATETIME NULL,
-    access_level    INT NOT NULL
+    access_level    INT NOT NULL,
+    logout_generation INT NOT NULL DEFAULT 0
 ) ENGINE = InnoDB;
 
 CREATE TABLE api_key

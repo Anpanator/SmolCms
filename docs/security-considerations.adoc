@@ -9,8 +9,9 @@ these limitations before deploying it:
   are regenerated on login and role changes, and a server-side absolute lifetime
   caps sessions even when they stay active (<<_session_handling>>). Session
   writes are existence-checked, so a stale write cannot recreate an identifier
-  that logout deleted. A request that resumed before the logout may still
-  finish and rotate to a fresh identifier.
+  that logout deleted. Logout also advances a per-user generation checked on
+  resume, rotation, and new-session writes; a request that resumed before
+  logout cannot insert or resume a replacement authenticated session.
 * Protected handlers enforce a minimum `AccessLevel`, and every request with a
   valid session refreshes the user's role from the database. User management
   forbids self-updates, changes to users at or above the actor's level, and

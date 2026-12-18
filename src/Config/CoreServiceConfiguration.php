@@ -37,6 +37,8 @@ use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\Core\Session\SessionHandler;
+use SmolCms\Service\Core\Session\SessionSecurityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
@@ -144,6 +146,15 @@ class CoreServiceConfiguration
                     'auditLogService' => AuditLogService::class,
                     'sessionEntityService' => SessionEntityService::class,
                     'schemeResolver' => RequestSchemeResolver::class,
+                    'securityService' => SessionSecurityService::class,
+                ]
+            ),
+            new Service(
+                identifier: SessionHandler::class,
+                parameters: [
+                    SessionEntityService::class,
+                    Validator::class,
+                    SessionSecurityService::class,
                 ]
             ),
             new Service(

@@ -39,13 +39,19 @@ cookie therefore acts as an idle timeout, not as an unlimited extension.
 
 A changed session write is an existence-checked update: it writes only while
 the row still exists. A write that races a logout or an identifier rotation
-therefore discards its data instead of recreating the deleted identifier, so
-the logged-out cookie stays invalid on every later request. New identifiers
-created by login or rotation are inserted normally. There is still no
-cross-request session lock, so concurrent writes to a live row use
-last-write-wins semantics. A request that already resumed before the logout
-committed may still finish its response and rotate to a fresh identifier; only
-the deleted identifier is guaranteed not to reappear.
+therefore discards its data instead of recreating the deleted identifier. Each
+authenticated session also carries the user's logout generation. Login binds
+the current generation, while logout advances it in the same transaction as
+the captured-row deletion and audit entry. Resume, role-refresh rotation, and
+new-session inserts recheck that generation; existing-row updates retain their
+existence checks and are validated again on the next resume. If logout wins the
+race, the stale request is destroyed or its write is discarded; it cannot insert
+or resume a fresh authenticated identifier. Normal login and
+role-refresh rotation still work, and role refresh preserves the CSRF token.
+Sessions created before generation tracking use generation zero, so the first
+subsequent logout invalidates them too. There is still no cross-request lock
+for writes to a live row; concurrent writes use last-write-wins semantics, but
+the generation guard prevents a post-logout replacement session.
 
 The session user snapshot includes `AccessLevel`, the role used for
 authorization. Every request that carries a valid session reloads the current

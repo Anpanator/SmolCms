@@ -106,7 +106,8 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertSame($userId, $body['user']['id']);
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
-        self::assertSame(1, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
         self::assertSame($sessionId, $_COOKIE[SessionService::SESSION_NAME] ?? null);
     }
@@ -131,7 +132,8 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertSame($userId, $body['user']['id']);
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
-        self::assertSame(1, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
     }
 
@@ -155,7 +157,8 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertSame('Updated Query Count', $body['user']['displayName']);
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
-        self::assertSame(1, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertSame(1, $this->queryCountingPdo()->countQueries(
             '/^\s*UPDATE\s+user\s+SET\s+display_name\s*=\s*:display_name\s+WHERE\s+id\s*=\s*:id\s*$/is',
         ), $this->formatQueries());
@@ -216,7 +219,8 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
-        self::assertSame(1, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertSame(1, $this->countSessionDeletes(), $this->formatQueries());
         self::assertNull($this->sessionEntityService->findOneBySessionId('query-count-gc-expired'));
     }
@@ -231,7 +235,7 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         self::assertSame(PHP_SESSION_NONE, session_status());
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
-        self::assertSame(0, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(0, $this->countAuthorizationUserSelects(), $this->formatQueries());
         self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
     }
 
@@ -249,7 +253,7 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertNull($body['user']);
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
-        self::assertSame(0, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(0, $this->countAuthorizationUserSelects(), $this->formatQueries());
         self::assertSame(1, $this->countSessionDeletes(), $this->formatQueries());
         self::assertNull($this->sessionEntityService->findOneBySessionId($sessionId));
     }
@@ -278,7 +282,8 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         self::assertSame(AccessLevel::FELLOW, $sessionUser->accessLevel);
         self::assertSame($csrfToken, $this->sessionService->getCsrfToken());
         self::assertNotSame($sessionId, session_id());
-        self::assertSame(1, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertTrue(session_write_close());
     }
 
@@ -299,7 +304,8 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
-        self::assertSame(1, $this->countUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertSame(1, $this->queryCountingPdo()->countQueries(
             '/^\s*UPDATE\s+session\s+SET\s+created\s*=\s*:created\s+WHERE\s+session_id\s*=\s*:session_id\s*$/is',
         ), $this->formatQueries());
@@ -350,9 +356,18 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         return $this->queryCountingPdo()->countQueries('/^\s*SELECT\b.*\bFROM\s+session\b/is');
     }
 
-    private function countUserSelects(): int
+    private function countAuthorizationUserSelects(): int
     {
-        return $this->queryCountingPdo()->countQueries('/^\s*SELECT\b.*\bFROM\s+user\b/is');
+        return $this->queryCountingPdo()->countQueries(
+            '/^\s*SELECT\s+id,\s+login_name,\s+password,\s+display_name,\s+state,\s+register_date,\s+last_login_date,\s+access_level\s+FROM\s+user\b/is',
+        );
+    }
+
+    private function countLogoutGenerationSelects(): int
+    {
+        return $this->queryCountingPdo()->countQueries(
+            '/^\s*SELECT\s+id,\s+logout_generation\s+FROM\s+user\b/is',
+        );
     }
 
     private function countSessionWrites(): int

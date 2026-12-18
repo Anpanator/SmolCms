@@ -31,6 +31,7 @@ class SessionService
     private const string KEY_QUICK_TAGS_ENABLED = 'quickTagsEnabled';
     private const string KEY_ABSOLUTE_EXPIRES_AT = 'absoluteExpiresAt';
     private const string KEY_CSRF_TOKEN = 'csrfToken';
+    private const string KEY_LOGOUT_GENERATION = 'logoutGeneration';
 
     private ?Closure $cookieEmitter = null;
 
@@ -49,9 +50,13 @@ class SessionService
         private ?AuditLogService $auditLogService = null,
         private ?SessionEntityService $sessionEntityService = null,
         ?RequestSchemeResolver $schemeResolver = null,
+        private ?SessionSecurityService $securityService = null,
     )
     {
         $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
+        $this->securityService ??= $sessionEntityService === null
+            ? null
+            : new SessionSecurityService($sessionEntityService);
     }
 
     /** Injects a cookie emitter for environments where response headers cannot be observed. */
@@ -84,6 +89,10 @@ class SessionService
                 $this->destroySession();
                 return;
             }
+            // Authorization validates the generation against the current user
+            // row. Defer that lookup until the row is needed, avoiding a second
+            // user query on every ordinary session resume.
+            $this->initializeSecurityContext();
             $this->ensureAbsoluteExpiry();
             $this->refreshSessionCookie();
         }
@@ -105,11 +114,37 @@ class SessionService
      */
     public function startSession(): void
     {
+        $this->startSessionInternal(forLogin: false);
+    }
+
+    /**
+     * Starts the login session without rotating an already active identifier.
+     * The controller binds the freshly authenticated identity first, then uses
+     * regenerateId() so the normal logout-generation guard applies to the new
+     * session rather than to the identity being replaced.
+     */
+    public function startSessionForLogin(): void
+    {
+        $this->startSessionInternal(forLogin: true);
+    }
+
+    private function startSessionInternal(bool $forLogin): void
+    {
         if ($this->isSessionActive()) {
+            if ($forLogin) {
+                $this->ensureAbsoluteExpiry();
+                return;
+            }
             $this->regenerateId();
             return;
         }
+
         session_start($this->getSessionOptions());
+        $this->initializeSecurityContext();
+        if (!$forLogin && !$this->isSessionSecurityContextValid(fresh: true)) {
+            $this->destroySession();
+            return;
+        }
         $this->ensureAbsoluteExpiry();
     }
 
@@ -119,10 +154,26 @@ class SessionService
      * The synchronizer CSRF token rotates with the identifier unless the caller is
      * only refreshing the privilege snapshot and wants to keep the client's token.
      */
-    public function regenerateId(bool $rotateCsrfToken = true): void
+    public function regenerateId(bool $rotateCsrfToken = true, bool $freshSecurityCheck = true): void
     {
+        if ($this->securityService !== null
+            && !$this->securityService->isAuthenticated()
+            && !$this->securityService->isInvalidated()
+        ) {
+            $this->initializeSecurityContext();
+        }
+        if (!$this->isSessionSecurityContextValid(fresh: $freshSecurityCheck)) {
+            $this->destroySession();
+            return;
+        }
+
         if (!$this->isSessionActive()) {
             session_start($this->getSessionOptions());
+            $this->initializeSecurityContext();
+            if (!$this->isSessionSecurityContextValid(fresh: $freshSecurityCheck)) {
+                $this->destroySession();
+                return;
+            }
             $this->ensureAbsoluteExpiry();
             if ($rotateCsrfToken) {
                 $this->rotateCsrfToken();
@@ -148,8 +199,78 @@ class SessionService
 
     public function setUserData(SessionUserData $userData): void
     {
+        if ($this->securityService !== null) {
+            if (!$this->securityService->isCurrent()) {
+                $this->destroySession();
+                return;
+            }
+            if (!$this->securityService->isAuthenticated()
+                || $this->securityService->getUserId() !== $userData->id
+            ) {
+                $generation = $this->securityService->currentGeneration($userData->id);
+                if ($generation === null) {
+                    $this->securityService->invalidate();
+                    $this->destroySession();
+                    return;
+                }
+                $this->securityService->bind($userData->id, $generation);
+            }
+            $_SESSION[self::KEY_LOGOUT_GENERATION] = $this->securityService->getLogoutGeneration();
+        }
+
+        $this->writeUserData($userData);
+    }
+
+    /** Binds a deliberately authenticated login to the current logout generation. */
+    public function setAuthenticatedUserData(SessionUserData $userData): void
+    {
+        if ($this->securityService === null) {
+            $this->writeUserData($userData);
+            return;
+        }
+
+        $generation = $this->securityService->currentGeneration($userData->id);
+        if ($generation === null) {
+            $this->securityService->invalidate();
+            $this->destroySession();
+            return;
+        }
+        $this->securityService->bind($userData->id, $generation);
+        $_SESSION[self::KEY_LOGOUT_GENERATION] = $generation;
+        $this->writeUserData($userData);
+    }
+
+    private function writeUserData(SessionUserData $userData): void
+    {
         $_SESSION[self::KEY_USER] = $userData;
         $this->ensureCsrfToken();
+    }
+
+    public function isSessionSecurityContextValid(bool $fresh = false): bool
+    {
+        return $this->securityService === null || $this->securityService->isCurrent($fresh);
+    }
+
+    private function initializeSecurityContext(): void
+    {
+        if ($this->securityService === null) {
+            return;
+        }
+        $userData = $this->getUserData();
+        if ($userData === null) {
+            $this->securityService->clear();
+            return;
+        }
+
+        // Sessions created before the generation was introduced use generation
+        // zero. A later logout therefore invalidates them without forcing a
+        // deployment-wide logout before the first revocation.
+        $generation = $_SESSION[self::KEY_LOGOUT_GENERATION] ?? 0;
+        if (!is_int($generation) || $generation < 0) {
+            $generation = 0;
+        }
+        $this->securityService->bind($userData->id, $generation);
+        $_SESSION[self::KEY_LOGOUT_GENERATION] = $generation;
     }
 
     public function getUserData(): ?SessionUserData
@@ -217,6 +338,7 @@ class SessionService
 
     public function destroySession(): void
     {
+        $this->securityService?->invalidate();
         $_SESSION = [];
         if (!$this->isSessionActive()) {
             return;
@@ -262,6 +384,10 @@ class SessionService
             $userId,
             $clientAddress,
         ): void {
+            // Advance the user-wide generation in the same transaction as the
+            // current-row deletion and audit entry. Any older in-flight session
+            // fails the generation guard before it can rotate or insert a row.
+            $this->sessionEntityService->advanceLogoutGeneration($userId);
             if ($sessionId !== '') {
                 $this->sessionEntityService->deleteBySessionId($sessionId);
             }
@@ -298,7 +424,7 @@ class SessionService
 
     private function refreshSessionCookie(): void
     {
-        if ($this->headersSent()) {
+        if ($this->headersSent() || $this->securityService?->isInvalidated()) {
             return;
         }
 

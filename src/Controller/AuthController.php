@@ -81,17 +81,28 @@ readonly class AuthController
             return new Response(HttpStatus::UNAUTHORIZED);
         }
 
-        $this->rateLimitService->reset($this->loginNameRateLimitKey($loginName));
-
-        $this->sessionService->startSession();
-        $this->sessionService->regenerateId();
-        $this->sessionService->setQuickTagsEnabled(false);
         $sessionUserData = new SessionUserData(
             $user->getId(),
             $user->getDisplayName(),
             $user->getAccessLevel(),
         );
-        $this->sessionService->setUserData($sessionUserData);
+        $this->sessionService->startSessionForLogin();
+        $this->sessionService->setAuthenticatedUserData($sessionUserData);
+        $this->sessionService->regenerateId();
+        if (!$this->sessionService->isSessionSecurityContextValid(fresh: true)
+            || $this->sessionService->getUserData() === null
+        ) {
+            $this->recordLoginFailure(
+                $rateLimitKeys,
+                $userId,
+                $loginName,
+                $clientAddress,
+            );
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+
+        $this->rateLimitService->reset($this->loginNameRateLimitKey($loginName));
+        $this->sessionService->setQuickTagsEnabled(false);
 
         return new JsonResponse(['user' => $this->serializeUser($sessionUserData)]);
     }

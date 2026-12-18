@@ -16,6 +16,7 @@ use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
+use SmolCms\Service\Core\Session\SessionSecurityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\DB\AuditLogService;
@@ -130,6 +131,7 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
                 'auditLogService' => AuditLogService::class,
                 'sessionEntityService' => SessionEntityService::class,
                 'schemeResolver' => RequestSchemeResolver::class,
+                'securityService' => SessionSecurityService::class,
             ],
             $sessionService->getParameters(),
         );

@@ -6,6 +6,7 @@ namespace SmolCms\Service\DB;
 use DateTime;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\SessionEntity;
+use SmolCms\Data\Persistence\UserLogoutEntity;
 
 readonly class SessionEntityService extends EntityService
 {
@@ -27,6 +28,50 @@ readonly class SessionEntityService extends EntityService
             ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'sessionId')
             ->withParameters(['sessionId' => $sessionId]);
         return $this->countResults($qc) > 0;
+    }
+
+    /** Returns the current logout generation for a user, or null for a missing user. */
+    public function getLogoutGeneration(int $userId): ?int
+    {
+        $qc = new QueryCriteria();
+        $qc->select(UserLogoutEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->withParameters(['id' => $userId])
+            ->maxResults(1);
+        $result = $this->execute($qc);
+        $user = $result[0] ?? null;
+
+        return $user instanceof UserLogoutEntity ? $user->getLogoutGeneration() : null;
+    }
+
+    /**
+     * Advances a user's logout generation in the current write transaction.
+     * The expected-generation predicate makes a lost concurrent update visible
+     * instead of allowing two logout paths to overwrite one another.
+     */
+    public function advanceLogoutGeneration(int $userId): ?int
+    {
+        return $this->withinTransaction(function () use ($userId): ?int {
+            $currentGeneration = $this->getLogoutGeneration($userId);
+            if ($currentGeneration === null) {
+                return null;
+            }
+            $newGeneration = $currentGeneration + 1;
+            $qc = new QueryCriteria();
+            $qc->update(UserLogoutEntity::class)
+                ->updateFields(['logout_generation'])
+                ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+                ->andWhereColumn('logout_generation', QueryCriteria::OPERATOR_EQUALS, 'expected_generation')
+                ->withParameters([
+                    'id' => $userId,
+                    'expected_generation' => $currentGeneration,
+                    'logout_generation' => $newGeneration,
+                ]);
+            $statement = $this->prepare($qc);
+            $statement->execute();
+
+            return $statement->rowCount() > 0 ? $newGeneration : null;
+        });
     }
 
     /**

@@ -67,6 +67,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             new CorsService(new HandlerMetadata(), allowedOrigins: []),
             new HandlerMetadata(),
         );
+        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
     }
 
     public function testProcessReturnsNullWhenNoAuthenticatedAttribute(): void

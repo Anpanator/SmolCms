@@ -19,8 +19,10 @@ use SmolCms\Service\Validation\Validator;
  * updated only while its row still exists, so a write that races a logout or
  * identifier rotation cannot recreate the deleted row. The missing row is a
  * silent discard, not an insert; only a genuinely new identifier created by
- * login or rotation is inserted. No cross-request lock is held, so concurrent
- * writers for a live row use last-write-wins semantics.
+ * login or rotation is inserted. Fresh inserts also recheck the user's logout
+ * generation, and an invalidated request discards all later writes. No
+ * cross-request lock is held, so concurrent writers for a live row use
+ * last-write-wins semantics.
  *
  * The row found by validateId() is cached for read(), so a resumed request
  * performs one session lookup instead of separate existence and data reads.
@@ -40,9 +42,11 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
 
     public function __construct(
         private SessionEntityService $sessionEntityService,
-        private Validator            $validator
+        private Validator            $validator,
+        private ?SessionSecurityService $securityService = null,
     )
     {
+        $this->securityService ??= new SessionSecurityService($sessionEntityService);
     }
 
 
@@ -104,6 +108,11 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
 
     public function write(string $id, string $data): bool
     {
+        if ($this->securityService?->isInvalidated()) {
+            $this->discardWrite($id);
+            return true;
+        }
+
         $created = new DateTime();
         $cached = $this->cachedSessionId === $id ? $this->cachedSession : null;
         if ($cached !== null && $cached->getData() === $data) {
@@ -114,6 +123,18 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
             // The row was deleted while this request was in flight. Discard the
             // stale write instead of resurrecting the logged-out session.
             $this->forgetCachedSession();
+            return true;
+        }
+
+        if ($cached === null && $this->securityService !== null
+            && !$this->securityService->isCurrent(fresh: true)
+        ) {
+            // A fresh identifier produced by login or rotation must not be
+            // inserted after logout advances the user's generation. Existing
+            // rows retain their existence-checked update path; a later resume
+            // validates their generation before authenticating them.
+            $this->securityService->invalidate();
+            $this->discardWrite($id);
             return true;
         }
 
@@ -151,6 +172,10 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
 
     public function updateTimestamp(string $id, string $data): bool
     {
+        if ($this->securityService?->isInvalidated()) {
+            $this->discardWrite($id);
+            return true;
+        }
         if ($this->cachedSessionId !== $id) {
             // Report success even when the row is gone: a discarded activity
             // refresh must not make PHP emit a shutdown warning.

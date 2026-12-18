@@ -7,7 +7,8 @@ CREATE TABLE user
     state           TEXT         NOT NULL CHECK (state IN ('active', 'disabled', 'banned')),
     register_date   DATETIME     NOT NULL,
     last_login_date DATETIME NULL,
-    access_level    INTEGER  NOT NULL
+    access_level    INTEGER  NOT NULL,
+    logout_generation INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE api_key

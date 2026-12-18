@@ -63,6 +63,12 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
                 $this->sessionService->destroySession();
                 $sessionUserData = null;
                 $sessionUser = null;
+            } elseif (!$this->sessionService->isSessionSecurityContextValid(fresh: true)) {
+                // Logout may have advanced the generation after session resume
+                // but before authorization. Do not use the stale snapshot.
+                $this->sessionService->destroySession();
+                $sessionUserData = null;
+                $sessionUser = null;
             } else {
                 $currentUserData = new SessionUserData(
                     $sessionUserData->id,
@@ -71,16 +77,30 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
                 );
                 $snapshotChanged = $sessionUserData->displayName !== $currentUserData->displayName
                     || $sessionUserData->accessLevel !== $currentUserData->accessLevel;
+                $securityValid = true;
                 if ($snapshotChanged) {
-                    if ($sessionUserData->accessLevel !== $currentUserData->accessLevel) {
-                        $this->sessionService->regenerateId(rotateCsrfToken: false);
+                    $rotationAttempted = $sessionUserData->accessLevel !== $currentUserData->accessLevel;
+                    if ($rotationAttempted) {
+                        $this->sessionService->regenerateId(
+                            rotateCsrfToken: false,
+                            freshSecurityCheck: false,
+                        );
                     }
-                    // Writing an unchanged snapshot would mark the session as
-                    // modified and make PHP rewrite the row on every request.
-                    $this->sessionService->setUserData($currentUserData);
+                    $securityValid = $this->sessionService->isSessionSecurityContextValid();
+                    if ($securityValid) {
+                        // Writing an unchanged snapshot would mark the session as
+                        // modified and make PHP rewrite the row on every request.
+                        $this->sessionService->setUserData($currentUserData);
+                    }
                 }
-                $sessionUserData = $currentUserData;
-                $this->requestIdentityService->setSessionUser($currentUserData, $sessionUser);
+                if (!$securityValid) {
+                    $this->sessionService->destroySession();
+                    $sessionUserData = null;
+                    $sessionUser = null;
+                } else {
+                    $sessionUserData = $currentUserData;
+                    $this->requestIdentityService->setSessionUser($currentUserData, $sessionUser);
+                }
             }
         }
 
