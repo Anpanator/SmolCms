@@ -146,7 +146,10 @@ path rather than one broad predicate:
 * The tagme game may view the sample of a pending-review image tagged `tagme`.
   Authenticated users may also download it and add or remove its tags; tagme
   downloads stay allowed by the documented policy. Suggestions require the
-  same image visibility.
+  same image visibility. For a foreign pending-review image, the random game
+  response contains only the image id, sample/download URLs, and tags; regular
+  detail metadata remains restricted to the owner and moderators. Owners,
+  moderators, and accepted images retain the full detail representation.
 * A pending-review image without `tagme` stays invisible to other users on
   every path, including detail, sample, download, and tag mutation.
 * Images in the delete queue, unprocessed images, and rejected images are

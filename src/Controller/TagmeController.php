@@ -39,6 +39,15 @@ readonly class TagmeController
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        return new JsonResponse(['image' => $this->imageQueryService->getImageDetailForEntity($image)]);
+        $canViewDetail = $this->imageAccessPolicy->canViewDetail(
+            $image,
+            $user->accessLevel,
+            $user->id,
+        );
+        $imageData = $canViewDetail
+            ? $this->imageQueryService->getImageDetailForEntity($image)
+            : $this->imageQueryService->getTagmeGameForEntity($image);
+
+        return new JsonResponse(['image' => $imageData]);
     }
 }

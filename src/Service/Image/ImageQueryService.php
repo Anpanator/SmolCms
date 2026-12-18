@@ -152,6 +152,24 @@ readonly class ImageQueryService
         ];
     }
 
+    /**
+     * The minimal tagme-game representation for a foreign pending-review image.
+     * It contains only the id and the sample/download/tag data needed by the game;
+     * regular detail metadata remains restricted to the owner and moderators.
+     *
+     * @return array{id: int|null, sampleSrc: ?string, downloadSrc: ?string, tags: list<string>}
+     */
+    public function getTagmeGameForEntity(ImageEntity $entity): array
+    {
+        $imageId = $entity->getId();
+        return [
+            'id' => $imageId,
+            'sampleSrc' => $this->getSampleSrc($entity),
+            'downloadSrc' => $this->getDownloadSrc($entity),
+            'tags' => $imageId === null ? [] : $this->tagAssociationService->getTagsForImage($imageId),
+        ];
+    }
+
     /** @param list<string> $tagNames @return list<string> */
     private static function deduplicateTagNames(array $tagNames): array
     {

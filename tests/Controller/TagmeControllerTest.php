@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use SmolCms\Data\Business\Url;
+use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Session\SessionService;
@@ -17,9 +19,12 @@ use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\LoginWithAccessLevel;
 
 class TagmeControllerTest extends FunctionalTestCase
 {
+    use LoginWithAccessLevel;
+
     #[Autowire]
     private SessionService $sessionService;
 
@@ -89,6 +94,71 @@ class TagmeControllerTest extends FunctionalTestCase
         );
     }
 
+    public function testForeignPendingReviewTargetUsesMinimalGameDtoAfterDecoyRemoval(): void
+    {
+        $this->clearTagmeImages();
+        $ownerLogin = 'tagme-owner-' . bin2hex(random_bytes(5));
+        $this->loginUser($ownerLogin, 'Tagme Owner');
+        $ownerId = $this->sessionService->getUserData()->id;
+        $this->loginUser('tagme-attacker-' . bin2hex(random_bytes(5)), 'Tagme Attacker');
+        $target = $this->createGameImage($ownerId, ImageStatus::PENDING_REVIEW, 'tagme-target');
+        $decoy = $this->createGameImage($ownerId, ImageStatus::PENDING_REVIEW, 'tagme-decoy');
+
+        $removed = $this->simulateTagRemove($decoy->getId(), 'tagme');
+        self::assertSame(HttpStatus::NO_CONTENT, $removed->getStatus());
+
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $response = $this->simulateRandomRequest();
+            self::assertSame(HttpStatus::OK, $response->getStatus());
+            $returnedImage = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR)['image'];
+            self::assertSame($target->getId(), $returnedImage['id']);
+            self::assertSame(['id', 'sampleSrc', 'downloadSrc', 'tags'], array_keys($returnedImage));
+            self::assertNotSame(
+                $this->imageQueryService->getImageDetail($target->getId()),
+                $returnedImage,
+                'The random game response must not be the regular detail DTO.',
+            );
+        }
+
+        $directDetail = $this->simulateImageDetail($target->getId());
+        self::assertSame(HttpStatus::FORBIDDEN, $directDetail->getStatus());
+
+        $this->loginUser($ownerLogin, 'Tagme Owner');
+        $ownerResponse = $this->simulateRandomRequest();
+        self::assertSame(HttpStatus::OK, $ownerResponse->getStatus());
+        self::assertSame(
+            $this->imageQueryService->getImageDetail($target->getId()),
+            json_decode((string)$ownerResponse->getContent(), true, JSON_THROW_ON_ERROR)['image'],
+            'The owner must retain the regular detail DTO.',
+        );
+
+        $this->loginUserWithAccessLevel('tagme-mod-' . bin2hex(random_bytes(5)), 'Tagme Mod', AccessLevel::MOD);
+        $moderatorResponse = $this->simulateRandomRequest();
+        self::assertSame(HttpStatus::OK, $moderatorResponse->getStatus());
+        self::assertSame(
+            $this->imageQueryService->getImageDetail($target->getId()),
+            json_decode((string)$moderatorResponse->getContent(), true, JSON_THROW_ON_ERROR)['image'],
+            'Moderators must retain the regular detail DTO.',
+        );
+    }
+
+    public function testForeignAcceptedRandomImageRetainsFullDetail(): void
+    {
+        $this->clearTagmeImages();
+        $this->loginUser('tagme-accepted-owner-' . bin2hex(random_bytes(5)), 'Accepted Owner');
+        $ownerId = $this->sessionService->getUserData()->id;
+        $accepted = $this->createGameImage($ownerId, ImageStatus::ACCEPTED, 'tagme-accepted');
+        $this->loginUser('tagme-accepted-foreign-' . bin2hex(random_bytes(5)), 'Accepted Foreign');
+
+        $response = $this->simulateRandomRequest();
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame(
+            $this->imageQueryService->getImageDetail($accepted->getId()),
+            json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR)['image'],
+        );
+    }
+
     public function testRandomTagmeImageReturnsNotFoundWhenNoEligibleImageHasTagme(): void
     {
         $this->clearTagmeImages();
@@ -116,6 +186,40 @@ class TagmeControllerTest extends FunctionalTestCase
         $this->tagAssociationService->attachTagToImage($queued->getId(), 'tagme');
 
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateRandomRequest()->getStatus());
+    }
+
+    private function createGameImage(int $userId, ImageStatus $status, string $prefix): ImageEntity
+    {
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            $userId,
+            status: $status,
+            sampleFilename: hash('sha256', $prefix . '-sample') . '.webp',
+            downloadFilename: hash('sha256', $prefix . '-download') . '.webp',
+        );
+        $this->tagAssociationService->attachTagToImage($image->getId(), 'tagme');
+        for ($index = 0; $index < 10; $index++) {
+            $this->tagAssociationService->attachTagToImage($image->getId(), $prefix . '-tag-' . $index);
+        }
+        return $image;
+    }
+
+    private function simulateImageDetail(int $imageId): Response
+    {
+        return $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/image/detail'),
+            method: HttpMethod::GET,
+            getParams: ['id' => (string)$imageId],
+        ));
+    }
+
+    private function simulateTagRemove(int $imageId, string $tagName): Response
+    {
+        return $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/image/tags/remove'),
+            method: HttpMethod::POST,
+            postParams: ['imageId' => $imageId, 'tag' => $tagName],
+        ));
     }
 
     private function simulateRandomRequest(): Response
