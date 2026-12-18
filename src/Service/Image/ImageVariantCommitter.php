@@ -120,6 +120,7 @@ readonly class ImageVariantCommitter
         $entity->setHeight($variants->height);
         $entity->setFormat($variants->format);
         $entity->setFileSize($variants->fileSize);
+        $this->processingPolicy->clearProcessingFailure($entity);
         if ($entity->getStatus() === ImageStatus::PENDING) {
             $entity->setStatus($this->processingPolicy->resolvePostProcessingStatus($entity));
         }

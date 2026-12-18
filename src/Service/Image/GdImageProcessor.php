@@ -40,6 +40,6 @@ readonly class GdImageProcessor implements ImageProcessorInterface
             );
         }
 
-        return $image;
+        return GdImageNormalizer::toTruecolor($image);
     }
 }

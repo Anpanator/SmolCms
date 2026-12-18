@@ -61,8 +61,8 @@ application and worker before restoring. The backup file must be inside
 | `--worker [batch-size]`
 | Runs the image worker until terminated, reusing one process and one database
 connection. It holds the same lock as `--process-images`. Failed pending images
-are retried every pass with a one-second idle sleep; see <<_image_uploads>> for
-manual cleanup of permanently failing rows.
+use bounded retries with backoff and are quarantined after three attempts; see
+<<_image_uploads>> for cleanup of permanently failing rows.
 
 | `--process-images [batch-size]`
 | Processes one image batch and exits. Default batch size is 100.

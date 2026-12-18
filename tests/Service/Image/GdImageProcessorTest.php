@@ -40,6 +40,18 @@ class GdImageProcessorTest extends SimpleTestCase
         self::assertGreaterThan(0, imagesy($image));
     }
 
+    public function testSanitize_palettePng_returnsTruecolor(): void
+    {
+        $content = self::createPalettePng();
+        $decoded = imagecreatefromstring($content);
+        self::assertInstanceOf(GdImage::class, $decoded);
+        self::assertFalse(imageistruecolor($decoded), 'The fixture must exercise GD palette decoding.');
+
+        $image = (new GdImageProcessor(ImageType::PNG))->sanitize($content);
+
+        self::assertTrue(imageistruecolor($image));
+    }
+
     #[DataProvider('imageTypes')]
     public function testSanitize_invalidImageData_throwsTypeSpecificException(ImageType $imageType): void
     {
@@ -112,6 +124,26 @@ class GdImageProcessorTest extends SimpleTestCase
 
         self::assertNotEmpty($warnings, 'GD should issue a warning for malformed image data.');
         self::assertStringContainsString('imagecreatefromstring', $warnings[0]);
+    }
+
+    private static function createPalettePng(): string
+    {
+        $image = imagecreate(2, 2);
+        $color = imagecolorallocate($image, 255, 0, 0);
+        imagefill($image, 0, 0, $color);
+        $obLevel = ob_get_level();
+        ob_start();
+        try {
+            self::assertTrue(imagepng($image));
+            $content = ob_get_clean();
+        } finally {
+            if (ob_get_level() > $obLevel) {
+                ob_end_clean();
+            }
+        }
+        self::assertIsString($content);
+        self::assertNotSame('', $content);
+        return $content;
     }
 
     private static function generateWebp(int $width, int $height, int $color = 0xFF0000): string

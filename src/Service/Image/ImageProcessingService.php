@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Image;
 
+use DateTime;
 use InvalidArgumentException;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Image\ImageProcessingCandidate;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\DB\ImageEntityService;
 use Throwable;
 
 /**
@@ -21,8 +23,9 @@ use Throwable;
  * leaves the file for a later pass when cleanup fails.
  *
  * The executor's process lock is always taken before this service runs, so the
- * lock order is process lock -> DB write lock. A failure on one original is logged
- * and the rest of the batch is still processed. Every pass first runs bounded
+ * lock order is process lock -> DB write lock. A failure on one original is logged,
+ * its retry metadata is updated, and the rest of the batch is still processed.
+ * Quarantined rows are excluded from later candidate batches. Every pass first runs bounded
  * cleanup batches for completed and orphaned originals and for orphaned variant
  * files, even while candidates are pending or fail, so cleanup never starves
  * behind a busy or broken queue.
@@ -31,6 +34,7 @@ class ImageProcessingService
 {
     public function __construct(
         private ImageProcessingCandidateFinder $candidateFinder,
+        private ImageEntityService $imageEntityService,
         private ImageDuplicateReconciler $duplicateReconciler,
         private ImageVariantGenerator $variantGenerator,
         private ImageVariantCommitter $variantCommitter,
@@ -106,8 +110,12 @@ class ImageProcessingService
         $entitiesToProcess = $partialEntities
             |> array_filter(?, static fn(ImageEntity $entity): bool => !$entity->isDeleted())
             |> array_values(...);
+        $now = new DateTime();
+        $entitiesToProcess = $entitiesToProcess
+            |> array_filter(?, $this->processingPolicy->isRetryEligible(?, $now))
+            |> array_values(...);
         if ($entitiesToProcess === []) {
-            // Keep originals for queued, unprocessed records in case they are restored.
+            // Keep originals for queued, backoff-delayed, or quarantined records.
             return 0;
         }
         if ($remainingBatchSize === 0) {
@@ -115,13 +123,42 @@ class ImageProcessingService
         }
         $entitiesToProcess = array_slice($entitiesToProcess, 0, $remainingBatchSize);
 
-        $variants = $this->variantGenerator->generate($candidate, $entitiesToProcess[0]);
-        $processed = $this->variantCommitter->persistVariants($entitiesToProcess, $variants);
+        try {
+            $variants = $this->variantGenerator->generate($candidate, $entitiesToProcess[0]);
+            $processed = $this->variantCommitter->persistVariants($entitiesToProcess, $variants);
+        } catch (Throwable $throwable) {
+            $this->recordProcessingFailures($entitiesToProcess);
+            throw $throwable;
+        }
         $this->originalCleanupService->cleanupProcessedOriginal(
             $candidate->fileName,
             $candidate->checksum,
             $candidate->extension,
         );
         return $processed;
+    }
+
+    /** @param list<ImageEntity> $entities */
+    private function recordProcessingFailures(array $entities): void
+    {
+        $now = new DateTime();
+        $this->imageEntityService->runInTransaction(function () use ($entities, $now): void {
+            foreach ($entities as $staleEntity) {
+                $entityId = $staleEntity->getId();
+                if ($entityId === null) {
+                    continue;
+                }
+                $currentEntity = $this->imageEntityService->findOneById($entityId);
+                if ($currentEntity === null
+                    || $currentEntity->isDeleted()
+                    || $this->processingPolicy->isFullyProcessed($currentEntity)
+                    || !$this->processingPolicy->isRetryEligible($currentEntity, $now)
+                ) {
+                    continue;
+                }
+                $this->processingPolicy->applyProcessingFailure($currentEntity, $now);
+                $this->imageEntityService->update($currentEntity);
+            }
+        });
     }
 }

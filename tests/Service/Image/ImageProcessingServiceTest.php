@@ -19,6 +19,7 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageDimensions;
 use SmolCms\Service\Image\ImagePathLayout;
+use SmolCms\Service\Image\ImageProcessingPolicy;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\Service\Image\ImageStorageService;
@@ -211,6 +212,39 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertSame(320, $reloaded->getHeight());
         self::assertSame('webp', $reloaded->getFormat());
         self::assertSame(strlen($downloadContent), $reloaded->getFileSize());
+    }
+
+    public function testProcessBatch_palettePngGeneratesAllVariants(): void
+    {
+        $wizard = $this->createUserFixture('img-proc-palette-' . bin2hex(random_bytes(8)), 'Palette Test User', AccessLevel::WIZARD);
+        $palette = imagecreate(2, 2);
+        self::assertInstanceOf(GdImage::class, $palette);
+        $color = imagecolorallocate($palette, 255, 0, 0);
+        imagefill($palette, 0, 0, $color);
+        $entity = $this->createPendingImage($palette, ImageType::PNG, $wizard->getId());
+
+        self::assertSame(1, $this->testee->processBatch(10));
+
+        $reloaded = $this->imageEntityService->findOneById($entity->getId());
+        self::assertNotNull($reloaded);
+        self::assertSame(ImageStatus::ACCEPTED, $reloaded->getStatus());
+        $thumbContent = self::assertChecksumFilename(
+            ROOT_DIR . self::TEST_BASE_DIR . '/thumb',
+            $reloaded->getThumbFilename(),
+        );
+        $sampleContent = self::assertChecksumFilename(
+            ROOT_DIR . self::TEST_BASE_DIR . '/sample',
+            $reloaded->getSampleFilename(),
+        );
+        $downloadContent = self::assertChecksumFilename(
+            ROOT_DIR . self::TEST_BASE_DIR . '/download',
+            $reloaded->getDownloadFilename(),
+        );
+        self::assertSame('ftyp', substr($thumbContent, 4, 4));
+        self::assertSame('RIFF', substr($sampleContent, 0, 4));
+        self::assertSame('WEBP', substr($sampleContent, 8, 4));
+        self::assertSame('RIFF', substr($downloadContent, 0, 4));
+        self::assertSame('WEBP', substr($downloadContent, 8, 4));
     }
 
     public function testProcessBatch_pngDownload_isPixelLossless(): void
@@ -714,7 +748,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertSame(ImageStatus::ACCEPTED, $goodReloaded->getStatus());
     }
 
-    public function testProcessBatch_retriesPermanentlyFailingRowEveryPassUntilManualCleanup(): void
+    public function testProcessBatch_permanentlyFailingRowIsBackedOffQuarantinedAndCleanedUp(): void
     {
         $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $corruptContent = 'this is not decodable image data';
@@ -744,53 +778,79 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertIsString($logBefore);
 
         self::assertSame(1, $this->testee->processBatch(2));
-
         $logAfterFirstPass = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfterFirstPass);
-        $firstPassEntries = $logAfterFirstPass
-            |> substr(?, strlen($logBefore));
-        self::assertStringContainsString('[ERROR]', $firstPassEntries);
         self::assertStringContainsString(
             "Failed to process original {$corruptChecksum}.png",
-            $firstPassEntries,
+            $logAfterFirstPass |> substr(?, strlen($logBefore)),
         );
         self::assertSame(
             ImageStatus::ACCEPTED,
             $this->imageEntityService->findOneById($goodEntity->getId())?->getStatus(),
         );
-        self::assertFileExists(
-            $this->originalPath($corruptEntity),
-            'A permanently failing row keeps its original on disk.',
-        );
-
-        self::assertSame(0, $this->testee->processBatch(2));
-
-        $logAfterSecondPass = file_get_contents(TestLogFiles::getErrorLogFilePath());
-        self::assertIsString($logAfterSecondPass);
-        $secondPassEntries = $logAfterSecondPass
-            |> substr(?, strlen($logAfterFirstPass));
-        self::assertStringContainsString(
-            "Failed to process original {$corruptChecksum}.png",
-            $secondPassEntries,
-            'The permanently failing row is retried on every pass.',
-        );
-        self::assertSame(
-            ImageStatus::PENDING,
-            $this->imageEntityService->findOneById($corruptEntityId)?->getStatus(),
-        );
+        $firstFailure = $this->imageEntityService->findOneById($corruptEntityId);
+        self::assertNotNull($firstFailure);
+        self::assertSame(1, $firstFailure->getProcessingAttempts());
+        self::assertNotNull($firstFailure->getProcessingNextAttemptAt());
+        self::assertNull($firstFailure->getProcessingQuarantinedAt());
         self::assertFileExists($this->originalPath($corruptEntity));
+
+        // Pin a future retry time so this immediate-pass assertion is deterministic.
+        $firstFailure->setProcessingNextAttemptAt(new DateTime('+1 hour'));
+        $this->imageEntityService->saveOrUpdate($firstFailure);
+        self::assertSame(0, $this->testee->processBatch(2));
+        $logAfterBackoff = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($logAfterBackoff);
+        self::assertStringNotContainsString(
+            "Failed to process original {$corruptChecksum}.png",
+            $logAfterBackoff |> substr(?, strlen($logAfterFirstPass)),
+        );
+
+        for ($expectedAttempt = 2; $expectedAttempt <= ImageProcessingPolicy::MAX_PROCESSING_ATTEMPTS; $expectedAttempt++) {
+            $retry = $this->imageEntityService->findOneById($corruptEntityId);
+            self::assertNotNull($retry);
+            $retry->setProcessingNextAttemptAt(new DateTime('-1 second'));
+            $this->imageEntityService->saveOrUpdate($retry);
+            $logBeforeAttempt = file_get_contents(TestLogFiles::getErrorLogFilePath());
+            self::assertIsString($logBeforeAttempt);
+
+            self::assertSame(0, $this->testee->processBatch(2));
+
+            $logAfterAttempt = file_get_contents(TestLogFiles::getErrorLogFilePath());
+            self::assertIsString($logAfterAttempt);
+            self::assertStringContainsString(
+                "Failed to process original {$corruptChecksum}.png",
+                $logAfterAttempt |> substr(?, strlen($logBeforeAttempt)),
+            );
+            $failed = $this->imageEntityService->findOneById($corruptEntityId);
+            self::assertNotNull($failed);
+            self::assertSame($expectedAttempt, $failed->getProcessingAttempts());
+            self::assertSame(ImageStatus::PENDING, $failed->getStatus());
+            self::assertFileExists($this->originalPath($corruptEntity));
+            if ($expectedAttempt === ImageProcessingPolicy::MAX_PROCESSING_ATTEMPTS) {
+                self::assertNotNull($failed->getProcessingQuarantinedAt());
+                self::assertNull($failed->getProcessingNextAttemptAt());
+            } else {
+                self::assertNull($failed->getProcessingQuarantinedAt());
+                self::assertNotNull($failed->getProcessingNextAttemptAt());
+            }
+        }
+
+        $logAfterQuarantine = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($logAfterQuarantine);
+        self::assertSame(0, $this->testee->processBatch(2));
+        $logAfterExcludedPass = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($logAfterExcludedPass);
+        self::assertStringNotContainsString(
+            "Failed to process original {$corruptChecksum}.png",
+            $logAfterExcludedPass |> substr(?, strlen($logAfterQuarantine)),
+        );
 
         self::assertTrue($this->imageReviewService->queueForDeletion($corruptEntityId, $wizard->getId()));
         self::assertTrue($this->imageReviewService->deleteQueued($corruptEntityId, $wizard->getId()));
-
         self::assertNull($this->imageEntityService->findOneById($corruptEntityId));
         self::assertFileDoesNotExist($this->originalPath($corruptEntity));
         self::assertSame(0, $this->testee->processBatch(2));
-        $logAfterCleanup = file_get_contents(TestLogFiles::getErrorLogFilePath());
-        self::assertIsString($logAfterCleanup);
-        $cleanupEntries = $logAfterCleanup
-            |> substr(?, strlen($logAfterSecondPass));
-        self::assertStringNotContainsString('Failed to process original', $cleanupEntries);
     }
 
     public function testProcessBatch_oversizedImageStaysPendingWithoutDecoding(): void

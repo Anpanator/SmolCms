@@ -166,7 +166,7 @@ readonly class ImageVariantGenerator
         if ($image === false) {
             throw new RuntimeException("Stored original of image {$entity->getId()} is not decodable image data.");
         }
-        return $image;
+        return GdImageNormalizer::toTruecolor($image);
     }
 
     /**

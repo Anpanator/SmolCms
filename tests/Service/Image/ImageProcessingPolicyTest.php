@@ -44,6 +44,38 @@ class ImageProcessingPolicyTest extends SimpleTestCase
         self::assertTrue($this->testee->isFullyProcessed($this->createImage(ImageStatus::PENDING_REVIEW)));
     }
 
+    public function testRetryPolicyBacksOffQuarantinesAndClears(): void
+    {
+        $this->userService->expects(self::never())->method('findOneById');
+        $this->loggingService->expects(self::never())->method('log');
+        $image = $this->createImage(ImageStatus::PENDING);
+        $now = new DateTime('2026-01-01 00:00:00');
+        self::assertTrue($this->testee->isRetryEligible($image, $now));
+
+        $this->testee->applyProcessingFailure($image, $now);
+        self::assertSame(1, $image->getProcessingAttempts());
+        self::assertSame('2026-01-01 00:00:01', $image->getProcessingNextAttemptAt()?->format('Y-m-d H:i:s'));
+        self::assertNull($image->getProcessingQuarantinedAt());
+        self::assertFalse($this->testee->isRetryEligible($image, $now));
+        self::assertTrue($this->testee->isRetryEligible($image, new DateTime('2026-01-01 00:00:01')));
+
+        $this->testee->applyProcessingFailure($image, new DateTime('2026-01-01 00:00:01'));
+        self::assertSame(2, $image->getProcessingAttempts());
+        self::assertSame('2026-01-01 00:00:03', $image->getProcessingNextAttemptAt()?->format('Y-m-d H:i:s'));
+
+        $this->testee->applyProcessingFailure($image, new DateTime('2026-01-01 00:00:03'));
+        self::assertSame(ImageProcessingPolicy::MAX_PROCESSING_ATTEMPTS, $image->getProcessingAttempts());
+        self::assertNotNull($image->getProcessingQuarantinedAt());
+        self::assertNull($image->getProcessingNextAttemptAt());
+        self::assertFalse($this->testee->isRetryEligible($image, new DateTime('2027-01-01 00:00:00')));
+
+        $this->testee->clearProcessingFailure($image);
+        self::assertSame(0, $image->getProcessingAttempts());
+        self::assertNull($image->getProcessingNextAttemptAt());
+        self::assertNull($image->getProcessingQuarantinedAt());
+        self::assertTrue($this->testee->isRetryEligible($image, $now));
+    }
+
     public function testResolvePostProcessingStatusAcceptsWizardUploads(): void
     {
         $this->userService->expects(self::once())

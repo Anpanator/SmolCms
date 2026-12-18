@@ -3,12 +3,15 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\DB;
 
+use DateTime;
 use InvalidArgumentException;
 use PDO;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\Image\ImageProcessingPolicy;
 use SmolCms\Service\Tag\TagAssociationService;
 
 readonly class ImageEntityService extends EntityService
@@ -484,8 +487,8 @@ readonly class ImageEntityService extends EntityService
 
     /**
      * Next image rows the processing worker still needs to handle: pending uploads
-     * and partially written records, oldest first. Fully processed rows and rows
-     * queued for deletion are excluded.
+     * and partially written records, oldest first. Fully processed, queued,
+     * quarantined, and backoff-delayed rows are excluded.
      *
      * @return list<ImageEntity>
      */
@@ -497,6 +500,20 @@ readonly class ImageEntityService extends EntityService
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
             ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
+            ->andWhereColumn('processing_quarantined_at', QueryCriteria::OPERATOR_IS_NULL)
+            ->andWhereColumn(
+                'processing_attempts',
+                QueryCriteria::OPERATOR_LESS_THAN,
+                'max_processing_attempts',
+            )
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group->andWhereColumn('processing_next_attempt_at', QueryCriteria::OPERATOR_IS_NULL)
+                    ->orWhereColumn(
+                        'processing_next_attempt_at',
+                        QueryCriteria::OPERATOR_LESS_THAN_OR_EQUALS,
+                        'processing_now',
+                    );
+            })
             ->andWhereGroup(static function (QueryCriteria $group): void {
                 $group->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'pending_status')
                     ->orWhereColumn('thumb_filename', QueryCriteria::OPERATOR_IS_NULL)
@@ -507,7 +524,11 @@ readonly class ImageEntityService extends EntityService
                     ->orWhereColumn('format', QueryCriteria::OPERATOR_IS_NULL)
                     ->orWhereColumn('file_size', QueryCriteria::OPERATOR_IS_NULL);
             })
-            ->withParameters(['pending_status' => ImageStatus::PENDING->value])
+            ->withParameters([
+                'pending_status' => ImageStatus::PENDING->value,
+                'max_processing_attempts' => ImageProcessingPolicy::MAX_PROCESSING_ATTEMPTS,
+                'processing_now' => (new DateTime())->format(DateTimeFormat::SQL),
+            ])
             ->orderByColumn('upload_date')
             ->orderByColumn('id')
             ->maxResults($limit);

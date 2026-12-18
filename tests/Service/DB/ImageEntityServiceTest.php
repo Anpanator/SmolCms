@@ -8,6 +8,7 @@ use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\Image\ImageProcessingPolicy;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -76,6 +77,22 @@ class ImageEntityServiceTest extends FunctionalTestCase
         self::assertSame(50, $reloaded->getHeight());
         self::assertSame('png', $reloaded->getFormat());
         self::assertSame(1234, $reloaded->getFileSize());
+    }
+
+    public function testProcessingRetryFieldsRoundTrip(): void
+    {
+        $entity = $this->makeEntity();
+        $entity->setProcessingAttempts(2);
+        $entity->setProcessingNextAttemptAt(new DateTime('2026-01-02 03:04:05'));
+        $entity->setProcessingQuarantinedAt(new DateTime('2026-01-03 04:05:06'));
+        $this->imageEntityService->saveAsNew($entity);
+
+        $reloaded = $this->imageEntityService->findOneById($entity->getId());
+
+        self::assertNotNull($reloaded);
+        self::assertSame(2, $reloaded->getProcessingAttempts());
+        self::assertSame('2026-01-02 03:04:05', $reloaded->getProcessingNextAttemptAt()?->format('Y-m-d H:i:s'));
+        self::assertSame('2026-01-03 04:05:06', $reloaded->getProcessingQuarantinedAt()?->format('Y-m-d H:i:s'));
     }
 
     public function testEnumMapping_imageStatusIsPersistedAndHydrated(): void
@@ -182,6 +199,28 @@ class ImageEntityServiceTest extends FunctionalTestCase
             ),
         );
         self::assertSame([], $this->imageEntityService->findProcessableImages(0));
+    }
+
+    public function testFindProcessableImagesExcludesBackoffAndQuarantinedRows(): void
+    {
+        $eligible = $this->makeEntity(uploadDate: new DateTime('2026-01-01 00:00:00'));
+        $backoff = $this->makeEntity(uploadDate: new DateTime('2026-01-02 00:00:00'));
+        $backoff->setProcessingAttempts(1);
+        $backoff->setProcessingNextAttemptAt(new DateTime('+1 hour'));
+        $quarantined = $this->makeEntity(uploadDate: new DateTime('2026-01-03 00:00:00'));
+        $quarantined->setProcessingQuarantinedAt(new DateTime());
+        $exhausted = $this->makeEntity(uploadDate: new DateTime('2026-01-04 00:00:00'));
+        $exhausted->setProcessingAttempts(ImageProcessingPolicy::MAX_PROCESSING_ATTEMPTS);
+        foreach ([$eligible, $backoff, $quarantined, $exhausted] as $entity) {
+            $this->imageEntityService->saveAsNew($entity);
+        }
+
+        $result = $this->imageEntityService->findProcessableImages(10);
+
+        self::assertSame(
+            [$eligible->getId()],
+            array_map(static fn(ImageEntity $entity): ?int => $entity->getId(), $result),
+        );
     }
 
     public function testFindAllBySampleAndDownloadFilenameReturnsEveryReferenceOrderedById(): void

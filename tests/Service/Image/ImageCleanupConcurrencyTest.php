@@ -389,12 +389,18 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
             'The original must survive when the row/variant transaction does not commit.',
         );
 
+        // The failed attempt is backed off; make this deterministic later pass due.
+        $pending->setProcessingNextAttemptAt(new DateTime('-1 second'));
+        $this->imageEntityService->saveOrUpdate($pending);
         self::assertSame(1, $this->imageProcessingService->processBatch(10));
 
         $processed = $this->imageEntityService->findOneById($image->getId());
         self::assertNotNull($processed);
         self::assertSame(ImageStatus::PENDING_REVIEW, $processed->getStatus());
         self::assertNotNull($processed->getThumbFilename());
+        self::assertSame(0, $processed->getProcessingAttempts());
+        self::assertNull($processed->getProcessingNextAttemptAt());
+        self::assertNull($processed->getProcessingQuarantinedAt());
         self::assertFileDoesNotExist($originalPath, 'A later worker pass must clean the original.');
     }
 

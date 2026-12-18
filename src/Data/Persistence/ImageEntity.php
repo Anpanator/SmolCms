@@ -27,6 +27,9 @@ class ImageEntity
         private ?string       $format = null,
         private ?int          $fileSize = null,
         private ?DateTime     $deletedAt = null,
+        private int           $processingAttempts = 0,
+        private ?DateTime     $processingNextAttemptAt = null,
+        private ?DateTime     $processingQuarantinedAt = null,
     )
     {
     }
@@ -159,6 +162,36 @@ class ImageEntity
     public function setFileSize(?int $fileSize): void
     {
         $this->fileSize = $fileSize;
+    }
+
+    public function getProcessingAttempts(): int
+    {
+        return $this->processingAttempts;
+    }
+
+    public function setProcessingAttempts(int $processingAttempts): void
+    {
+        $this->processingAttempts = $processingAttempts;
+    }
+
+    public function getProcessingNextAttemptAt(): ?DateTime
+    {
+        return $this->processingNextAttemptAt;
+    }
+
+    public function setProcessingNextAttemptAt(?DateTime $processingNextAttemptAt): void
+    {
+        $this->processingNextAttemptAt = $processingNextAttemptAt;
+    }
+
+    public function getProcessingQuarantinedAt(): ?DateTime
+    {
+        return $this->processingQuarantinedAt;
+    }
+
+    public function setProcessingQuarantinedAt(?DateTime $processingQuarantinedAt): void
+    {
+        $this->processingQuarantinedAt = $processingQuarantinedAt;
     }
 
     /**

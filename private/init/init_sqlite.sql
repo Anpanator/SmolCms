@@ -55,11 +55,16 @@ CREATE TABLE image
     height             INTEGER      NULL,
     format             VARCHAR(16)  NULL,
     file_size          INTEGER      NULL,
+    processing_attempts INTEGER      NOT NULL DEFAULT 0,
+    processing_next_attempt_at DATETIME NULL,
+    processing_quarantined_at DATETIME NULL,
     deleted_at         DATETIME     NULL,
     FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_image_deleted_at ON image (deleted_at);
+CREATE INDEX IF NOT EXISTS idx_image_processing_retry
+    ON image (processing_quarantined_at, processing_next_attempt_at);
 CREATE INDEX IF NOT EXISTS idx_image_original_checksum_extension
     ON image (checksum, original_extension);
 CREATE INDEX IF NOT EXISTS idx_image_status_upload_date

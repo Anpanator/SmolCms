@@ -86,38 +86,38 @@ transaction before unlinking. Variant files still referenced by any image row,
 including queued rows, and originals retained for queued or unprocessed rows are
 skipped without consuming their cleanup batch, so later orphans are still
 reached.
-Processing creates a public AVIF thumbnail, a private WebP viewing sample, and
-a private download. Downloads remain in the source format except PNG, which becomes
-pixel-lossless WebP; JPEG downloads are re-encoded at quality 90 rather than 100
-to avoid amplifying disk usage. The worker moves pending images to the accepted
-collection or moderation queue according to the uploader's role.
+Processing decodes every original to truecolor before resizing or encoding,
+including palette PNGs. It creates a public AVIF thumbnail, a private WebP viewing
+sample, and a private download. Downloads remain in the source format except PNG,
+which becomes pixel-lossless WebP; JPEG downloads are re-encoded at quality 90
+rather than 100 to avoid amplifying disk usage. The worker moves pending images to
+the accepted collection or moderation queue according to the uploader's role.
 
 Run `php src/app.php --process-images 100` to process one batch, or
 `php src/app.php --worker 100` for the long-running worker used by Docker. Both
 honour the same advisory lock, so they never process images concurrently; the
 worker retries the lock while another process holds it. The lock file is never
-deleted. Failed originals remain on disk for retry. The original is never served
-to users. Thumbnails are static public files. Accepted-image details and viewing
-samples are accessible anonymously; viewing and download files are delivered
-through internal Nginx locations with `X-Accel-Redirect`. Downloads require
-authentication.
+deleted. Failed originals remain on disk while their retry metadata is retained.
+The original is never served to users. Thumbnails are static public files.
+Accepted-image details and viewing samples are accessible anonymously; viewing
+and download files are delivered through internal Nginx locations with
+`X-Accel-Redirect`. Downloads require authentication.
 
-There is no automatic retry limit, backoff, or quarantine. A permanently failing
-pending row, such as one whose original is corrupt or was deleted externally, is
-selected and logged as an error on every worker pass; when no row in a pass
-succeeds, the worker sleeps one second before retrying. Other candidates in the
-same batch are still processed and cleanup still runs. To find stuck rows, look
-for `Failed to process original <checksum>.<extension>` in the error log
-(`private/logs/error.log` by default) and inspect pending rows in the `image`
-table. Clean them up manually by restoring or replacing the original with bytes
-matching its stored checksum, or by removing the image. A `MOD` user can queue
-and permanently delete the row through the delete-queue API
-(`POST /api/image/delete?id=<id>` followed by
+Each failed row receives a persistent attempt count and capped exponential
+backoff. After three failed attempts the row is quarantined and excluded from
+normal candidate selection, so it cannot occupy every worker batch or grow the
+error log indefinitely. Other candidates in the same batch continue to process,
+and cleanup still runs. To find stuck rows, look for `Failed to process original
+<checksum>.<extension>` in the error log (`private/logs/error.log` by default) and
+inspect `processing_attempts`, `processing_next_attempt_at`, and
+`processing_quarantined_at` in the `image` table. Quarantined rows require
+operator cleanup or a controlled retry-metadata reset before processing resumes.
+A `MOD` user can queue and permanently delete the row through the delete-queue
+API (`POST /api/image/delete?id=<id>` followed by
 `POST /api/delete-queue/delete?id=<id>`), which removes the row and unreferenced
 files including the original. Alternatively, stop the application and worker and
-delete the row directly in SQLite with foreign keys enabled; the next worker
-pass removes the orphaned original. Take a backup before manual database
-changes.
+delete the row directly in SQLite with foreign keys enabled; the next worker pass
+removes the orphaned original. Take a backup before manual database changes.
 
 `GET /api/images` returns accepted images to anonymous viewers, plus the
 signed-in viewer's own pending-review images; `MOD` and higher can see all
