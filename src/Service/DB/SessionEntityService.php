@@ -130,6 +130,41 @@ readonly class SessionEntityService extends EntityService
     }
 
     /**
+     * Inserts an authenticated session only while the user's logout generation
+     * still matches. The generation predicate and INSERT are one SQLite
+     * statement, so a concurrent logout cannot slip between a separate check
+     * and the insert. Returns false when the generation is stale or the user is
+     * missing.
+     */
+    public function insertForGeneration(
+        string $sessionId,
+        string $data,
+        DateTime $created,
+        int $userId,
+        int $expectedGeneration,
+    ): bool {
+        $qc = new QueryCriteria();
+        $qc->insertSelect(
+            SessionEntity::class,
+            ['session_id', 'created', 'data'],
+            UserLogoutEntity::class,
+        )
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'expected_user_id')
+            ->andWhereColumn('logout_generation', QueryCriteria::OPERATOR_EQUALS, 'expected_generation')
+            ->withParameters([
+                'session_id' => $sessionId,
+                'created' => $created->format(DateTimeFormat::SQL),
+                'data' => $data,
+                'expected_user_id' => $userId,
+                'expected_generation' => $expectedGeneration,
+            ]);
+        $statement = $this->prepare($qc);
+        $statement->execute();
+
+        return $statement->rowCount() > 0;
+    }
+
+    /**
      * Updates a session only while its row still exists and reports whether it
      * did. A false return means a concurrent logout or rotation deleted the row;
      * callers must discard the write instead of inserting it again.

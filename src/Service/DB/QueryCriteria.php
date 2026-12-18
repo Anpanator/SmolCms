@@ -25,6 +25,7 @@ class QueryCriteria
     public const TYPE_SELECT = 'SELECT';
     public const TYPE_DELETE = 'DELETE';
     public const TYPE_UPDATE = 'UPDATE';
+    public const TYPE_INSERT_SELECT = 'INSERT_SELECT';
 
     public const CONNECTOR_AND = 'AND';
     public const CONNECTOR_OR = 'OR';
@@ -78,6 +79,8 @@ class QueryCriteria
     private array $parameters = [];
     /** @var list<string>|null Columns to assign for an UPDATE; null means every mapped column. */
     private ?array $updateFields = null;
+    /** @var array{targetEntity: class-string, columns: list<string>}|null */
+    private ?array $insertSelect = null;
     /** @var list<array{type: string, column?: string, expression?: string, direction: string}> */
     private array $orderBy = [];
     private ?int $offset = null;
@@ -104,6 +107,32 @@ class QueryCriteria
         $this->checkQueryTypeSet();
         $this->mainEntity = $entityClass;
         $this->type = self::TYPE_UPDATE;
+        return $this;
+    }
+
+    /**
+     * Builds an INSERT ... SELECT with values supplied as parameters. The source
+     * entity owns the WHERE conditions; the target entity owns the inserted
+     * columns. This keeps conditional writes in the query builder rather than
+     * in a service's hand-written SQL.
+     *
+     * @param list<string> $targetColumns Snake-case target entity columns.
+     */
+    public function insertSelect(
+        string $targetEntityClass,
+        array $targetColumns,
+        string $sourceEntityClass,
+    ): static {
+        $this->checkQueryTypeSet();
+        if ($targetColumns === []) {
+            throw new InvalidStateException('An INSERT ... SELECT query needs at least one target column.');
+        }
+        $this->mainEntity = $sourceEntityClass;
+        $this->type = self::TYPE_INSERT_SELECT;
+        $this->insertSelect = [
+            'targetEntity' => $targetEntityClass,
+            'columns' => array_values(array_unique($targetColumns)),
+        ];
         return $this;
     }
 
@@ -278,6 +307,12 @@ class QueryCriteria
     public function getUpdateFields(): ?array
     {
         return $this->updateFields;
+    }
+
+    /** @return array{targetEntity: class-string, columns: list<string>}|null */
+    public function getInsertSelect(): ?array
+    {
+        return $this->insertSelect;
     }
 
     public function getMainEntity(): string

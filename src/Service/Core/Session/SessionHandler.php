@@ -19,8 +19,9 @@ use SmolCms\Service\Validation\Validator;
  * updated only while its row still exists, so a write that races a logout or
  * identifier rotation cannot recreate the deleted row. The missing row is a
  * silent discard, not an insert; only a genuinely new identifier created by
- * login or rotation is inserted. Fresh inserts also recheck the user's logout
- * generation, and an invalidated request discards all later writes. No
+ * login or rotation is inserted. Fresh authenticated inserts use a
+ * generation-conditioned SQL statement, and an invalidated request discards all
+ * later writes. No
  * cross-request lock is held, so concurrent writers for a live row use
  * last-write-wins semantics.
  *
@@ -126,18 +127,6 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
             return true;
         }
 
-        if ($cached === null && $this->securityService !== null
-            && !$this->securityService->isCurrent(fresh: true)
-        ) {
-            // A fresh identifier produced by login or rotation must not be
-            // inserted after logout advances the user's generation. Existing
-            // rows retain their existence-checked update path; a later resume
-            // validates their generation before authenticating them.
-            $this->securityService->invalidate();
-            $this->discardWrite($id);
-            return true;
-        }
-
         $session = new SessionEntity(
             id: $cached?->getId(),
             sessionId: $id,
@@ -157,7 +146,26 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
         } else {
             // A missing cached row means this request created the identifier
             // (login or rotation); resumed sessions always have a cached row.
-            $this->sessionEntityService->insert($id, $data, $created);
+            // Authenticated inserts use one generation-conditioned statement,
+            // rather than a separate check followed by an autocommit INSERT.
+            $inserted = true;
+            if ($this->securityService?->isAuthenticated()) {
+                $userId = $this->securityService->getUserId();
+                $inserted = $userId !== null && $this->sessionEntityService->insertForGeneration(
+                    $id,
+                    $data,
+                    $created,
+                    $userId,
+                    $this->securityService->getLogoutGeneration(),
+                );
+            } else {
+                $this->sessionEntityService->insert($id, $data, $created);
+            }
+            if (!$inserted) {
+                $this->securityService?->invalidate();
+                $this->discardWrite($id);
+                return true;
+            }
         }
         $this->cachedSessionId = $id;
         $this->cachedSession = $session;

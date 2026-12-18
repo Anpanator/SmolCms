@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Session;
 
+use Closure;
 use DateTime;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Data\Constant\AccessLevel;
@@ -40,6 +41,7 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
     private SessionHandler $secondHandler;
     private UserService $firstUsers;
     private UserService $secondUsers;
+    private GenerationRaceHook $hook;
 
     public static function setUpBeforeClass(): void
     {
@@ -88,11 +90,13 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
         $caseConverter = new CaseConverter();
         $processor = new EntityAttributeProcessor($caseConverter);
         $queryBuilder = new QueryBuilder($processor);
-        $this->firstSessions = new SessionEntityService(
+        $this->hook = new GenerationRaceHook();
+        $this->firstSessions = new GenerationRaceSessionEntityService(
             $this->firstConnection,
             $caseConverter,
             $queryBuilder,
             $processor,
+            $this->hook,
         );
         $this->secondSessions = new SessionEntityService(
             $this->secondConnection,
@@ -121,7 +125,9 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
 
     protected function tearDown(): void
     {
+        $this->hook->reset();
         unset(
+            $this->hook,
             $this->firstHandler,
             $this->secondHandler,
             $this->firstSecurity,
@@ -187,6 +193,50 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
         self::assertNotNull($this->secondUsers->findOneById($userId));
     }
 
+    public function testLogoutBetweenRotationAndConditionalInsertPreventsFreshRowAndResume(): void
+    {
+        $user = new UserEntity(
+            id: null,
+            loginName: 'logout-rotation-atomic-' . bin2hex(random_bytes(4)),
+            password: 'unused',
+            displayName: 'Logout Rotation Atomic User',
+            state: 'active',
+            registerDate: new DateTime(),
+            lastLoginDate: null,
+            accessLevel: AccessLevel::NOVICE,
+        );
+        $this->firstUsers->saveAsNew($user);
+        $userId = $user->getId();
+        self::assertNotNull($userId);
+        $oldSessionId = 'logout-rotation-atomic-old-' . bin2hex(random_bytes(8));
+        $this->firstSessions->insert($oldSessionId, 'old-authenticated-data', new DateTime());
+        $this->firstSecurity->bind($userId, 0);
+        $freshRotatedId = 'logout-rotation-atomic-fresh-' . bin2hex(random_bytes(8));
+        $hookRan = false;
+
+        // Pause immediately before the single generation-conditioned INSERT.
+        // Connection B can now commit logout before that statement executes;
+        // the statement must observe generation 1 and insert no fresh row.
+        $this->hook->setBeforeInsert(function () use ($userId, $oldSessionId, &$hookRan): void {
+            $this->secondSessions->runInTransaction(function () use ($userId, $oldSessionId): void {
+                $this->secondSessions->advanceLogoutGeneration($userId);
+                $this->secondSessions->deleteBySessionId($oldSessionId);
+            });
+            $hookRan = true;
+        });
+
+        self::assertTrue($this->firstHandler->write($freshRotatedId, 'stale-authenticated-data'));
+        self::assertTrue($hookRan, 'The synchronized logout must run before the conditional INSERT.');
+        self::assertSame(1, $this->firstSessions->getLogoutGeneration($userId));
+        self::assertNull($this->firstSessions->findOneBySessionId($freshRotatedId));
+        self::assertNull($this->secondSessions->findOneBySessionId($freshRotatedId));
+        self::assertFalse($this->firstHandler->validateId($freshRotatedId));
+        self::assertFalse($this->secondHandler->validateId($freshRotatedId));
+        self::assertSame('', $this->secondHandler->read($freshRotatedId));
+        self::assertNull($this->firstSessions->findOneBySessionId($oldSessionId));
+        self::assertNull($this->secondSessions->findOneBySessionId($oldSessionId));
+    }
+
     private function createUserService(
         DatabaseConnection $connection,
         CaseConverter $caseConverter,
@@ -202,5 +252,53 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
             $audit,
             new UserManagementPolicy(),
         );
+    }
+}
+
+final class GenerationRaceHook
+{
+    private ?Closure $beforeInsert = null;
+
+    public function setBeforeInsert(?Closure $callback): void
+    {
+        $this->beforeInsert = $callback;
+    }
+
+    public function runBeforeInsert(): void
+    {
+        $callback = $this->beforeInsert;
+        $this->beforeInsert = null;
+        if ($callback !== null) {
+            $callback();
+        }
+    }
+
+    public function reset(): void
+    {
+        $this->beforeInsert = null;
+    }
+}
+
+readonly class GenerationRaceSessionEntityService extends SessionEntityService
+{
+    public function __construct(
+        DatabaseConnection $connection,
+        CaseConverter $caseConverter,
+        QueryBuilder $queryBuilder,
+        EntityAttributeProcessor $processor,
+        private GenerationRaceHook $hook,
+    ) {
+        parent::__construct($connection, $caseConverter, $queryBuilder, $processor);
+    }
+
+    public function insertForGeneration(
+        string $sessionId,
+        string $data,
+        DateTime $created,
+        int $userId,
+        int $expectedGeneration,
+    ): bool {
+        $this->hook->runBeforeInsert();
+        return parent::insertForGeneration($sessionId, $data, $created, $userId, $expectedGeneration);
     }
 }

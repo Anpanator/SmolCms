@@ -44,8 +44,10 @@ the row still exists. A write that races a logout or an identifier rotation
 therefore discards its data instead of recreating the deleted identifier. Each
 authenticated session also carries the user's logout generation. Login binds
 the current generation, while logout advances it in the same transaction as
-the captured-row deletion and audit entry. Resume, role-refresh rotation, and
-new-session inserts recheck that generation; existing-row updates retain their
+the captured-row deletion and audit entry. Resume and role-refresh rotation
+recheck that generation; each authenticated new-session insert uses one
+generation-conditioned SQL statement, so logout cannot advance the generation
+between a separate check and the insert. Existing-row updates retain their
 existence checks and are validated again on the next resume. If logout wins the
 race, the stale request is destroyed or its write is discarded; it cannot insert
 or resume a fresh authenticated identifier. Normal login and

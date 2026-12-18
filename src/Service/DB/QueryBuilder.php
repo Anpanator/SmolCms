@@ -15,6 +15,10 @@ class QueryBuilder
 
     public function buildQuery(QueryCriteria $qc): string
     {
+        if ($qc->getType() === QueryCriteria::TYPE_INSERT_SELECT) {
+            return $this->buildInsertSelectQuery($qc);
+        }
+
         $mainEntity = $qc->getMainEntity();
         $table = $this->entityAttributeProcessor->getEntityTableName($mainEntity);
 
@@ -64,6 +68,42 @@ class QueryBuilder
             // SQLite requires a LIMIT before OFFSET; -1 means no limit.
             $queryParts[] = 'LIMIT -1 OFFSET';
             $queryParts[] = (string)$offset;
+        }
+
+        return implode(' ', $queryParts);
+    }
+
+    private function buildInsertSelectQuery(QueryCriteria $qc): string
+    {
+        $insertSelect = $qc->getInsertSelect();
+        if ($insertSelect === null) {
+            throw new InvalidStateException('INSERT ... SELECT criteria are missing their target definition.');
+        }
+
+        $targetEntity = $insertSelect['targetEntity'];
+        $sourceEntity = $qc->getMainEntity();
+        $targetTable = $this->entityAttributeProcessor->getEntityTableName($targetEntity);
+        $sourceTable = $this->entityAttributeProcessor->getEntityTableName($sourceEntity);
+        $fields = $insertSelect['columns'];
+        $placeholders = [];
+        foreach ($fields as $field) {
+            $this->assertEntityColumn($targetEntity, $field);
+            $placeholders[] = ":$field";
+        }
+
+        $queryParts = [
+            'INSERT INTO',
+            $targetTable,
+            '(' . implode(', ', $fields) . ')',
+            'SELECT',
+            implode(', ', $placeholders),
+            'FROM',
+            $sourceTable,
+        ];
+        $whereParts = $this->buildWhereParts($qc);
+        if ($whereParts !== []) {
+            $queryParts[] = 'WHERE 1';
+            array_push($queryParts, ...$whereParts);
         }
 
         return implode(' ', $queryParts);

@@ -132,6 +132,19 @@ class QueryBuilderTest extends SimpleTestCase
         );
     }
 
+    public function testInsertSelectBuildsAConditionalInsert(): void
+    {
+        $criteria = new QueryCriteria();
+        $criteria->insertSelect(TestEntity::class, ['test_field'], TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'expected_id')
+            ->withParameters(['test_field' => 'value', 'expected_id' => 1]);
+
+        self::assertSame(
+            'insert into test_table (test_field) select :test_field from test_table where 1 and id = :expected_id',
+            strtolower($this->queryBuilder->buildQuery($criteria)),
+        );
+    }
+
     public function testBuildDeleteQuery_successWithWhere(): void
     {
         $expectedQuery = 'delete from test_table where 1 and id = :id';

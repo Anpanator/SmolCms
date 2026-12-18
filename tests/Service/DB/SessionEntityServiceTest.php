@@ -4,13 +4,17 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
+use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class SessionEntityServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private SessionEntityService $sessionEntityService;
 
@@ -97,6 +101,40 @@ class SessionEntityServiceTest extends FunctionalTestCase
         self::assertSame('2026-11-01 10:00:00', $session->getCreated()?->format('Y-m-d H:i:s'));
 
         self::assertTrue($this->sessionEntityService->sessionIdExists('session-service-insert'));
+    }
+
+    public function testInsertForGenerationOnlyInsertsWhileGenerationMatches(): void
+    {
+        $user = $this->createUserFixture('generation-conditional', 'Generation Conditional', AccessLevel::NOVICE);
+        $userId = $user->getId();
+        self::assertNotNull($userId);
+        $created = new DateTime('2026-11-01 10:00:00');
+
+        self::assertTrue($this->sessionEntityService->insertForGeneration(
+            'generation-current',
+            'current',
+            $created,
+            $userId,
+            0,
+        ));
+        self::assertNotNull($this->sessionEntityService->findOneBySessionId('generation-current'));
+        self::assertSame(1, $this->sessionEntityService->advanceLogoutGeneration($userId));
+
+        self::assertFalse($this->sessionEntityService->insertForGeneration(
+            'generation-stale',
+            'stale',
+            $created,
+            $userId,
+            0,
+        ));
+        self::assertNull($this->sessionEntityService->findOneBySessionId('generation-stale'));
+        self::assertTrue($this->sessionEntityService->insertForGeneration(
+            'generation-current-1',
+            'current-1',
+            $created,
+            $userId,
+            1,
+        ));
     }
 
     public function testUpdateBySessionId_ReplacesTheExistingRowAndReportsAMissingOne(): void
