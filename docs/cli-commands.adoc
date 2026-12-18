@@ -58,6 +58,13 @@ overwrite.
 application and worker before restoring. The backup file must be inside
 `FS_CLI_LEVEL_WHITELIST`.
 
+| `--delete-projects <id>[,<id>...]`
+| Deletes only the explicitly listed whole project units, including their tasks
+and dependent rows. It prompts unless `--noconfirm` is supplied, verifies the
+requested projects, and refuses to remove a task shared with a project outside
+the cleanup set. Verify a backup before running it; never substitute individual
+membership deletes for whole-unit cleanup.
+
 | `--worker [batch-size]`
 | Runs the image worker until terminated, reusing one process and one database
 connection. It holds the same lock as `--process-images`. Failed pending images

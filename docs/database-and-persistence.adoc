@@ -90,7 +90,11 @@ data; it is not used by the runtime or by `--init-db`. Historical SQL migration
 files were consolidated into the initialization scripts and deleted from
 `private/sql` (git history preserves them). New migrations are forward upgrades
 for existing databases: generate them in `private/sql`, apply them with
-`--migrations`, and never edit an applied file.
+`--migrations`, and never edit an applied file. Global Project Short and
+Project ID uniqueness migrations abort before changing indexes when duplicates
+(including case variants) or unsafe membership mismatches exist; operators must
+resolve those rows explicitly before retrying, and fresh installs record the
+consolidated schema migration as its baseline.
 
 `task.revision` implements optimistic concurrency for task content PATCHes:
 the task row and its field values are read, compared, and written in one

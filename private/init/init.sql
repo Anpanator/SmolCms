@@ -6265,7 +6265,8 @@ CREATE TABLE project
     owner_id         INT UNSIGNED NOT NULL,
     next_task_number INT UNSIGNED NOT NULL DEFAULT 1,
     created          DATETIME NOT NULL,
-    CONSTRAINT fk_project_owner FOREIGN KEY (owner_id) REFERENCES user (id) ON DELETE CASCADE
+    CONSTRAINT fk_project_owner FOREIGN KEY (owner_id) REFERENCES user (id) ON DELETE CASCADE,
+    UNIQUE KEY idx_project_task_short (task_short)
 ) ENGINE = InnoDB;
 
 CREATE TABLE project_member
@@ -6338,7 +6339,7 @@ CREATE TABLE project_task
     CONSTRAINT fk_project_task_project FOREIGN KEY (project_id) REFERENCES project (id) ON DELETE CASCADE,
     CONSTRAINT fk_project_task_task FOREIGN KEY (task_id) REFERENCES task (id) ON DELETE CASCADE,
     CONSTRAINT fk_project_task_state FOREIGN KEY (state_id) REFERENCES project_state (id) ON DELETE CASCADE,
-    KEY idx_project_task_project_id_value (project_id_value),
+    UNIQUE KEY idx_project_task_project_id_value (project_id_value),
     KEY idx_project_task_project_state_changed (project_id, state_id, state_changed_at DESC, id DESC),
     KEY idx_project_task_project_state_priority (project_id, state_id, sequence ASC, id ASC),
     KEY idx_project_task_task (task_id),

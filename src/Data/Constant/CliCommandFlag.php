@@ -13,6 +13,7 @@ enum CliCommandFlag: string
     case MIGRATIONS = 'migrations';
     case BACKUP = 'backup';
     case RESTORE = 'restore';
+    case DELETE_PROJECTS = 'delete-projects';
     case WORKER = 'worker';
     case NOCONFIRM = 'noconfirm';
     case INIT_DB = 'init-db';

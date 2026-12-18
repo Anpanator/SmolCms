@@ -34,6 +34,7 @@ use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\TaskDependencyEntityService;
 use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
+use Throwable;
 
 /**
  * Task-domain rules: multi-project membership, per-project Project IDs and
@@ -630,16 +631,40 @@ readonly class TaskService extends EntityService
         $this->projectEntityService->update($project);
 
         $now = new DateTime();
-        $this->projectTaskEntityService->saveAsNew(new ProjectTaskEntity(
-            id: null,
-            projectId: $projectId,
-            taskId: $taskId,
-            stateId: $stateIdValue,
-            projectIdValue: $project->getTaskShort() . '-' . $sequence,
-            sequence: $sequence,
-            added: $now,
-            stateChangedAt: $now,
-        ));
+        try {
+            $this->projectTaskEntityService->saveAsNew(new ProjectTaskEntity(
+                id: null,
+                projectId: $projectId,
+                taskId: $taskId,
+                stateId: $stateIdValue,
+                projectIdValue: $project->getTaskShort() . '-' . $sequence,
+                sequence: $sequence,
+                added: $now,
+                stateChangedAt: $now,
+            ));
+        } catch (PersistenceException $exception) {
+            if (self::isProjectIdUniqueViolation($exception)) {
+                throw new ProjectTaskConflictException(
+                    'Project ID already exists; audit the duplicate before retrying.',
+                );
+            }
+            throw $exception;
+        }
+    }
+
+    private static function isProjectIdUniqueViolation(Throwable $exception): bool
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            $message = $current->getMessage();
+            if (str_contains($message, 'idx_project_task_project_id_value')
+                || str_contains($message, 'uq_project_task_project_id_value')
+                || str_contains($message, 'project_task.project_id_value')
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function resolveState(int $projectId, ?int $stateId): ProjectStateEntity

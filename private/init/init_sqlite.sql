@@ -6274,12 +6274,15 @@ CREATE TABLE project
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     name             TEXT    NOT NULL,
     slug             TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-    task_short       TEXT    NOT NULL,
+    task_short       TEXT    NOT NULL COLLATE NOCASE,
     owner_id         INTEGER NOT NULL,
     next_task_number INTEGER NOT NULL DEFAULT 1,
     created          DATETIME NOT NULL,
     FOREIGN KEY (owner_id) REFERENCES user (id) ON DELETE CASCADE
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_task_short
+    ON project (task_short);
 
 CREATE TABLE project_member
 (
@@ -6359,7 +6362,7 @@ CREATE TABLE project_task
     FOREIGN KEY (state_id) REFERENCES project_state (id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_project_task_project_id_value
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_task_project_id_value
     ON project_task (project_id_value);
 CREATE INDEX IF NOT EXISTS idx_project_task_project_state_changed
     ON project_task (project_id, state_id, state_changed_at DESC, id DESC);

@@ -74,6 +74,19 @@ readonly class ProjectEntityService extends EntityService
         return $result[0] ?? null;
     }
 
+    public function findOneByTaskShort(string $taskShort): ?ProjectEntity
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectEntity::class)
+            // The forward migration cannot change an existing column's
+            // collation, so make the lookup explicitly case-insensitive too.
+            ->andWhereRaw('task_short COLLATE NOCASE = :task_short')
+            ->withParameters(['task_short' => $taskShort])
+            ->maxResults(1);
+        $result = $this->execute($criteria);
+        return $result[0] ?? null;
+    }
+
     /** @return list<ProjectEntity> */
     public function findAllOwnedBy(int $ownerId): array
     {

@@ -90,6 +90,100 @@ class MigrationsExecutorTest extends FunctionalTestCase
         $this->createMigration($filename, "CREATE TABLE $tableName (id INTEGER PRIMARY KEY);");
     }
 
+    private function prepareGlobalUniquenessMigration(): string
+    {
+        $filename = '2026-12-18_04-00-00__enforce_global_project_identifier_uniqueness.sql';
+        $sql = file_get_contents(ROOT_DIR . '/private/sql/' . $filename);
+        self::assertIsString($sql);
+        $this->createMigration($filename, $sql);
+        $this->pdo->exec('DROP INDEX idx_project_task_short');
+        $this->pdo->exec('DROP INDEX idx_project_task_project_id_value');
+        $this->insertMigrationUser();
+
+        return $filename;
+    }
+
+    private function insertMigrationUser(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO user (id, login_name, password, display_name, state, register_date, access_level) "
+            . "VALUES (1, 'migration-owner', 'hash', 'Migration Owner', 'active', "
+            . "'2026-12-12 01:00:00', 10)"
+        );
+    }
+
+    private function insertMigrationProject(int $id, string $taskShort): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO project (id, name, slug, task_short, owner_id, next_task_number, created) '
+            . 'VALUES (:id, :name, :slug, :task_short, 1, 1, :created)'
+        );
+        $statement->execute([
+            'id' => $id,
+            'name' => 'Migration Project ' . $id,
+            'slug' => 'migration-project-' . $id,
+            'task_short' => $taskShort,
+            'created' => '2026-12-12 01:00:00',
+        ]);
+    }
+
+    private function insertMigrationMembership(
+        int $id,
+        int $projectId,
+        string $projectIdValue,
+        int $sequence = 1,
+    ): void {
+        $this->pdo->exec(
+            "INSERT INTO project_state (id, project_id, name, kind, position) "
+            . "VALUES ($id, $projectId, 'State $id', 'custom', 1); "
+            . "INSERT INTO task (id, title, description, priority, created, updated) "
+            . "VALUES ($id, 'Task $id', '', 5, '2026-12-12 01:00:00', '2026-12-12 01:00:00');"
+        );
+        $statement = $this->pdo->prepare(
+            'INSERT INTO project_task '
+            . '(id, project_id, task_id, state_id, project_id_value, sequence, added, state_changed_at) '
+            . 'VALUES (:id, :project_id, :task_id, :state_id, :project_id_value, :sequence, :added, :added)'
+        );
+        $statement->execute([
+            'id' => $id,
+            'project_id' => $projectId,
+            'task_id' => $id,
+            'state_id' => $id,
+            'project_id_value' => $projectIdValue,
+            'sequence' => $sequence,
+            'added' => '2026-12-12 01:00:00',
+        ]);
+    }
+
+    private function runMigrationCapturingOutput(): string
+    {
+        ob_start();
+        try {
+            $this->testee->execute([], true);
+        } finally {
+            $output = ob_get_clean();
+        }
+        self::assertIsString($output);
+        return $output;
+    }
+
+    private function runMigrationCapturingFailure(): RuntimeException
+    {
+        $failure = null;
+        ob_start();
+        try {
+            $this->testee->execute([], true);
+        } catch (RuntimeException $exception) {
+            $failure = $exception;
+        } finally {
+            ob_end_clean();
+        }
+        if ($failure === null) {
+            self::fail('Expected the global uniqueness migration to abort.');
+        }
+        return $failure;
+    }
+
     public function testHandles_returnsMigrations(): void
     {
         $this->assertSame(CliCommandFlag::MIGRATIONS, $this->testee->handles());
@@ -279,6 +373,107 @@ class MigrationsExecutorTest extends FunctionalTestCase
             hash('sha256', (string)file_get_contents($this->migrationDir . '/' . $filename)),
             $stmt->fetchColumn(),
         );
+    }
+
+    public function testGlobalUniquenessMigrationCreatesUniqueIndexesAndRecordsChecksum(): void
+    {
+        $filename = $this->prepareGlobalUniquenessMigration();
+        $this->insertMigrationProject(1, 'ABC');
+        $this->insertMigrationMembership(1, 1, 'ABC-1');
+
+        $output = $this->runMigrationCapturingOutput();
+
+        self::assertStringContainsString("Executed migration: $filename", $output);
+        foreach (['idx_project_task_short', 'idx_project_task_project_id_value'] as $index) {
+            $sql = $this->pdo->query(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '$index'"
+            )->fetchColumn();
+            self::assertIsString($sql);
+            self::assertStringContainsString('CREATE UNIQUE INDEX', $sql);
+        }
+        $statement = $this->pdo->prepare('SELECT checksum FROM migration WHERE filename = :filename');
+        $statement->execute(['filename' => $filename]);
+        self::assertSame(
+            hash('sha256', (string)file_get_contents($this->migrationDir . '/' . $filename)),
+            $statement->fetchColumn(),
+        );
+    }
+
+    public function testGlobalUniquenessMigrationRejectsChangedAppliedFile(): void
+    {
+        $filename = $this->prepareGlobalUniquenessMigration();
+        $this->insertMigrationProject(1, 'ABC');
+        $this->runMigrationCapturingOutput();
+        file_put_contents($this->migrationDir . '/' . $filename, '-- changed after apply');
+
+        $failure = $this->runMigrationCapturingFailure();
+
+        self::assertStringContainsString("Applied migration changed: $filename", $failure->getMessage());
+    }
+
+    public function testGlobalUniquenessMigrationAbortsOnCaseVariantShortDuplicates(): void
+    {
+        $filename = $this->prepareGlobalUniquenessMigration();
+        $this->insertMigrationProject(1, 'ABC');
+        $this->insertMigrationProject(2, 'abc');
+
+        $failure = $this->runMigrationCapturingFailure();
+
+        self::assertStringContainsString('duplicate task_short', $failure->getMessage());
+        $this->assertGlobalUniquenessIndexesMissing();
+        self::assertSame(2, (int)$this->pdo->query('SELECT COUNT(*) FROM project')->fetchColumn());
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM migration WHERE filename = :filename');
+        $statement->execute(['filename' => $filename]);
+        $ledgerCount = (int)$statement->fetchColumn();
+        $statement->closeCursor();
+        unset($statement);
+        self::assertSame(0, $ledgerCount);
+
+        // An operator can resolve the duplicate explicitly and retry; the
+        // migration never chooses a surviving Short or renames either row.
+        $this->pdo->exec('DELETE FROM project WHERE id = 2');
+        $this->runMigrationCapturingOutput();
+        self::assertSame('ABC', $this->pdo->query('SELECT task_short FROM project WHERE id = 1')->fetchColumn());
+    }
+
+    public function testGlobalUniquenessMigrationAbortsOnCaseVariantProjectIdDuplicates(): void
+    {
+        $this->prepareGlobalUniquenessMigration();
+        $this->insertMigrationProject(1, 'AAA');
+        $this->insertMigrationProject(2, 'BBB');
+        $this->insertMigrationMembership(1, 1, 'AAA-1');
+        $this->insertMigrationMembership(2, 2, 'aaa-1');
+
+        $failure = $this->runMigrationCapturingFailure();
+
+        self::assertStringContainsString('duplicate project_id_value', $failure->getMessage());
+        $this->assertGlobalUniquenessIndexesMissing();
+        self::assertSame(
+            ['AAA-1', 'aaa-1'],
+            $this->pdo->query('SELECT project_id_value FROM project_task ORDER BY id')->fetchAll(PDO::FETCH_COLUMN),
+        );
+    }
+
+    public function testGlobalUniquenessMigrationAbortsOnMismatchedMembership(): void
+    {
+        $this->prepareGlobalUniquenessMigration();
+        $this->insertMigrationProject(1, 'ABC');
+        $this->insertMigrationMembership(1, 1, 'XYZ-1');
+
+        $failure = $this->runMigrationCapturingFailure();
+
+        self::assertStringContainsString('does not match its current project Short and sequence', $failure->getMessage());
+        $this->assertGlobalUniquenessIndexesMissing();
+        self::assertSame('XYZ-1', $this->pdo->query('SELECT project_id_value FROM project_task')->fetchColumn());
+    }
+
+    private function assertGlobalUniquenessIndexesMissing(): void
+    {
+        $indexes = $this->pdo->query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            . "AND name IN ('idx_project_task_short', 'idx_project_task_project_id_value')"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        self::assertSame([], $indexes);
     }
 
     public function testExecute_missingMigrationDirectory_outputsError(): void

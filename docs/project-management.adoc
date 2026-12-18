@@ -25,10 +25,17 @@ error.
 
 A task can belong to one or more projects and has a separate state in each.
 Each membership receives a Project ID of the form `{taskShort}-{sequence}`,
-allocated per project and shown on board cards and in search results. Removing
-a task from a project checks and deletes the membership in one immediate
-transaction, so concurrent removals cannot drop the last membership; removing
-the only membership returns `409 Conflict`.
+allocated per project and shown on board cards and in search results. Project
+Shorts and displayed Project IDs are globally unique case-insensitively;
+duplicate creation or membership races return `409 Conflict`. The forward
+schema migration stops for an operator audit if it finds duplicate Shorts or
+Project IDs (including case variants), or memberships whose Project ID does not
+match the current Short and sequence. It never renames Shorts, rewrites public
+Project IDs, or chooses a surviving row; resolve the data and retry.
+
+Removing a task from a project checks and deletes the membership in one
+immediate transaction, so concurrent removals cannot drop the last membership;
+removing the only membership returns `409 Conflict`.
 
 Project states default to Refinement, TODO, WIP, QA, Done, and Rejected. TODO,
 WIP, Done, and Rejected are mandatory; removing a custom state requires a

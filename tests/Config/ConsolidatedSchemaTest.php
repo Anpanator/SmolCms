@@ -85,6 +85,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'idx_project_task_project_id_value',
             'idx_project_task_project_state_changed',
             'idx_project_task_project_state_priority',
+            'idx_project_task_short',
             'idx_project_task_state',
             'idx_project_task_task',
             'idx_rate_limit_blocked_until',
@@ -129,6 +130,58 @@ class ConsolidatedSchemaTest extends SimpleTestCase
         ] as $table) {
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");
+        }
+    }
+
+    public function testProjectShortIsGloballyUniqueCaseInsensitively(): void
+    {
+        $pdo = $this->createDatabase();
+        $this->insertUser($pdo, 1);
+        $pdo->exec(
+            "INSERT INTO project (id, name, slug, task_short, owner_id, next_task_number, created) "
+            . "VALUES (1, 'First', 'first', 'ABC', 1, 1, '2026-12-12 01:00:00')"
+        );
+
+        try {
+            $pdo->exec(
+                "INSERT INTO project (id, name, slug, task_short, owner_id, next_task_number, created) "
+                . "VALUES (2, 'Second', 'second', 'abc', 1, 1, '2026-12-12 01:00:00')"
+            );
+            self::fail('A case variant of a global Project Short must be rejected.');
+        } catch (PDOException $exception) {
+            self::assertStringContainsString('UNIQUE constraint failed: project.task_short', $exception->getMessage());
+        }
+    }
+
+    public function testProjectIdIsGloballyUniqueCaseInsensitively(): void
+    {
+        $pdo = $this->createDatabase();
+        $this->insertUser($pdo, 1);
+        $pdo->exec(
+            "INSERT INTO project (id, name, slug, task_short, owner_id, next_task_number, created) VALUES "
+            . "(1, 'First', 'first', 'AAA', 1, 1, '2026-12-12 01:00:00'), "
+            . "(2, 'Second', 'second', 'BBB', 1, 1, '2026-12-12 01:00:00'); "
+            . "INSERT INTO project_state (id, project_id, name, kind, position) VALUES "
+            . "(1, 1, 'State one', 'custom', 1), (2, 2, 'State two', 'custom', 1); "
+            . "INSERT INTO task (id, title, description, priority, created, updated) VALUES "
+            . "(1, 'Task one', '', 5, '2026-12-12 01:00:00', '2026-12-12 01:00:00'), "
+            . "(2, 'Task two', '', 5, '2026-12-12 01:00:00', '2026-12-12 01:00:00');"
+        );
+        $pdo->exec(
+            "INSERT INTO project_task "
+            . "(id, project_id, task_id, state_id, project_id_value, sequence, added, state_changed_at) VALUES "
+            . "(1, 1, 1, 1, 'AAA-1', 1, '2026-12-12 01:00:00', '2026-12-12 01:00:00')"
+        );
+
+        try {
+            $pdo->exec(
+                "INSERT INTO project_task "
+                . "(id, project_id, task_id, state_id, project_id_value, sequence, added, state_changed_at) VALUES "
+                . "(2, 2, 2, 2, 'aaa-1', 1, '2026-12-12 01:00:00', '2026-12-12 01:00:00')"
+            );
+            self::fail('A case variant of a global Project ID must be rejected across projects.');
+        } catch (PDOException $exception) {
+            self::assertStringContainsString('UNIQUE constraint failed: project_task.project_id_value', $exception->getMessage());
         }
     }
 

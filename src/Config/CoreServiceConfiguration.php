@@ -31,6 +31,7 @@ use SmolCms\Service\Core\CliCommand\GenerateValidationContractExecutor;
 use SmolCms\Service\Core\CliCommand\InitializeDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\MigrationsExecutor;
 use SmolCms\Service\Core\CliCommand\ProcessImagesExecutor;
+use SmolCms\Service\Core\CliCommand\ProjectCleanupExecutor;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
@@ -69,6 +70,7 @@ use SmolCms\Service\Image\ImageVariantGenerator;
 use SmolCms\Service\Image\JpegImageTypeDetector;
 use SmolCms\Service\Image\PngImageTypeDetector;
 use SmolCms\Service\Image\WebpImageTypeDetector;
+use SmolCms\Service\Project\ProjectCleanupService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagQueryService;
 use SmolCms\Service\Tag\TagService;
@@ -231,6 +233,12 @@ class CoreServiceConfiguration
                 ]
             ),
             new Service(
+                identifier: ProjectCleanupExecutor::class,
+                parameters: [
+                    ProjectCleanupService::class,
+                ]
+            ),
+            new Service(
                 identifier: CliCommandHandler::class,
                 parameters: [
                     ContextService::class,
@@ -242,6 +250,7 @@ class CoreServiceConfiguration
                     InitializeDatabaseExecutor::class,
                     BackupDatabaseExecutor::class,
                     RestoreDatabaseExecutor::class,
+                    ProjectCleanupExecutor::class,
                     ProcessImagesExecutor::class,
                     WorkerExecutor::class,
                 ]

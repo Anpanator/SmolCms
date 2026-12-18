@@ -95,6 +95,9 @@ readonly class ProjectService extends EntityService
             if ($this->projectEntityService->findOneBySlug($normalizedSlug) !== null) {
                 throw new ProjectConflictException('A project with this slug already exists.');
             }
+            if ($this->projectEntityService->findOneByTaskShort($normalizedTaskShort) !== null) {
+                throw new ProjectConflictException('A project with this task short already exists.');
+            }
 
             $project = new ProjectEntity(
                 id: null,
@@ -105,7 +108,14 @@ readonly class ProjectService extends EntityService
                 nextTaskNumber: 1,
                 created: new DateTime(),
             );
-            $this->projectEntityService->saveAsNew($project);
+            try {
+                $this->projectEntityService->saveAsNew($project);
+            } catch (PersistenceException $exception) {
+                if (SqlHelper::isUniqueConstraintViolation($exception)) {
+                    throw new ProjectConflictException(self::projectCreateConflictMessage($exception));
+                }
+                throw $exception;
+            }
 
             foreach (self::defaultStates() as $position => [$stateName, $kind]) {
                 $this->projectStateEntityService->saveAsNew(new ProjectStateEntity(
@@ -956,6 +966,23 @@ readonly class ProjectService extends EntityService
                 |> array_filter(?, is_string(...))
                 |> array_values(...)
             : [];
+    }
+
+    private static function projectCreateConflictMessage(PersistenceException $exception): string
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            $message = $current->getMessage();
+            if (str_contains($message, 'project.task_short')
+                || str_contains($message, 'idx_project_task_short')
+            ) {
+                return 'A project with this task short already exists.';
+            }
+            if (str_contains($message, 'project.slug') || str_contains($message, 'slug')) {
+                return 'A project with this slug already exists.';
+            }
+        }
+
+        return 'A project with this slug or task short already exists.';
     }
 
     private static function isMandatoryStateKindConflict(PersistenceException $exception): bool

@@ -73,7 +73,11 @@ The project management endpoints have a generated OpenAPI 3.0 document at
 `SmolCms\Controller\Project` routes and their request DTOs, contains only those
 endpoints, and is regenerated during the image build by
 `php src/app.php --generate-openapi` (run it locally after changing the project
-controllers or request classes). The generated file is not tracked.
+controllers or request classes). The generated file is not tracked. Project
+task Shorts and displayed Project IDs are globally unique case-insensitively.
+A schema migration stops for manual audit when existing duplicates or
+inconsistent memberships are found; it does not rename Shorts or rewrite public
+Project IDs.
 Task comments may carry a one-time decision; see <<_comments>> for the payload
 and resolution endpoint.
 
@@ -90,6 +94,10 @@ API-key generation are rate-limited in the database; clients receive `429` with
 `Referrer-Policy`, frame denial, and HSTS on HTTPS. Session writes are
 existence-checked, so a stale write cannot recreate the session identifier that
 logout deleted. These behaviours are described in <<_security_considerations>>.
+
+For an authorized operator cleanup, `--delete-projects` removes only whole
+project units after a verified backup and refuses tasks shared with projects
+outside the requested set; individual membership deletes are not a substitute.
 
 Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
 `ALLOWED_ORIGINS` (exact trusted origins for same-origin fallback checks and

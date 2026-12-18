@@ -46,6 +46,14 @@ class ProjectServiceTest extends FunctionalTestCase
     #[Autowire]
     private TaskService $taskService;
 
+    private int $projectShortSequence = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->projectShortSequence = 0;
+    }
+
     public function testCreateProjectCreatesDefaultStatesAndOwnerDetail(): void
     {
         $ownerId = $this->loginUserWithSuffix('create-owner');
@@ -130,6 +138,21 @@ class ProjectServiceTest extends FunctionalTestCase
                 self::assertTrue(true);
             }
         }
+    }
+
+    public function testCreateProjectRejectsDuplicateTaskShortCaseInsensitively(): void
+    {
+        $ownerId = $this->loginUserWithSuffix('duplicate-short-owner');
+        $this->createProjectFixture($ownerId, 'dup');
+
+        try {
+            $this->projectService->createProject($ownerId, 'Duplicate short', 'duplicate-short', 'DUP');
+            self::fail('Expected a task short conflict.');
+        } catch (ProjectConflictException $exception) {
+            self::assertSame('A project with this task short already exists.', $exception->getMessage());
+        }
+
+        self::assertCount(1, $this->projectService->listVisibleProjects($ownerId)['owned']);
     }
 
     public function testRenameKeepsSlugAndTaskShortImmutable(): void
@@ -222,7 +245,7 @@ class ProjectServiceTest extends FunctionalTestCase
     public function testStatesCanBeAddedRemovedWithReplacementAndMandatoryStatesAreProtected(): void
     {
         $ownerId = $this->loginUserWithSuffix('state-owner');
-        $projectId = self::projectId($this->createProject($ownerId, 'state-project'));
+        $projectId = self::projectId($this->createProject($ownerId, 'state-project', 'SP'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $created = $this->projectService->createState($ownerId, $projectId, '  Review  ');
@@ -404,7 +427,7 @@ class ProjectServiceTest extends FunctionalTestCase
     public function testFieldDefinitionChangesRequireAllStoredValuesToRemainValid(): void
     {
         $ownerId = $this->loginUserWithSuffix('field-change-owner');
-        $created = $this->createProject($ownerId, 'field-change-project');
+        $created = $this->createProject($ownerId, 'field-change-project', 'FC');
         $projectId = self::projectId($created);
         $states = self::stateIds($created['project']['states']);
 
@@ -597,7 +620,7 @@ class ProjectServiceTest extends FunctionalTestCase
     public function testBoardOrdersColumnsAndPaginatesDoneTasks(): void
     {
         $ownerId = $this->loginUserWithSuffix('board-owner');
-        $projectId = self::projectId($this->createProject($ownerId, 'board-project'));
+        $projectId = self::projectId($this->createProject($ownerId, 'board-project', 'BP'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $sequence = 1;
@@ -756,7 +779,7 @@ class ProjectServiceTest extends FunctionalTestCase
     public function testBoardMarksTasksWithUnresolvedDecisionComments(): void
     {
         $ownerId = $this->loginUserWithSuffix('board-decision-owner');
-        $projectId = self::projectId($this->createProject($ownerId, 'board-decision-project'));
+        $projectId = self::projectId($this->createProject($ownerId, 'board-decision-project', 'BD'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $unresolvedTodoId = IdTestUtils::requireId($this->createTaskFixture('Unresolved todo', 3)->getId());
@@ -847,7 +870,7 @@ class ProjectServiceTest extends FunctionalTestCase
     public function testBoardBreaksEqualPriorityTiesByTaskId(): void
     {
         $ownerId = $this->loginUserWithSuffix('board-tie-owner');
-        $projectId = self::projectId($this->createProject($ownerId, 'board-tie-project'));
+        $projectId = self::projectId($this->createProject($ownerId, 'board-tie-project', 'TIE'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $taskIds = [];
@@ -871,7 +894,7 @@ class ProjectServiceTest extends FunctionalTestCase
     public function testBoardFiltersBySearchTextAndCustomFieldValues(): void
     {
         $ownerId = $this->loginUserWithSuffix('board-filter-owner');
-        $projectId = self::projectId($this->createProject($ownerId, 'board-filter-project'));
+        $projectId = self::projectId($this->createProject($ownerId, 'board-filter-project', 'BF'));
         $states = $this->stateIds($this->projectService->getStates($ownerId, $projectId));
 
         $this->projectService->createField(
@@ -1153,13 +1176,15 @@ class ProjectServiceTest extends FunctionalTestCase
     }
 
     /** @return array{project: array<string, mixed>, isOwner: bool} */
-    private function createProject(int $ownerId, string $slug): array
+    private function createProject(int $ownerId, string $slug, ?string $taskShort = null): array
     {
+        $taskShort ??= 'P' . str_pad((string)++$this->projectShortSequence, 8, '0', STR_PAD_LEFT);
+
         return $this->projectService->createProject(
             $ownerId,
             'Project ' . $slug,
             $slug,
-            'P' . (random_bytes(2) |> bin2hex(...) |> strtoupper(...)),
+            $taskShort,
         );
     }
 

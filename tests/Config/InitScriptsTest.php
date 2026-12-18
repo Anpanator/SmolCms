@@ -86,6 +86,14 @@ class InitScriptsTest extends SimpleTestCase
             $mysqlTables['project_state'],
         );
         self::assertStringContainsString(
+            'UNIQUE KEY idx_project_task_short (task_short)',
+            $mysqlTables['project'],
+        );
+        self::assertStringContainsString(
+            'UNIQUE KEY idx_project_task_project_id_value (project_id_value)',
+            $mysqlTables['project_task'],
+        );
+        self::assertStringContainsString(
             "INSERT IGNORE INTO tag_category (name) VALUES ('General'), ('Artist'), ('Copyright');",
             $mysql,
         );

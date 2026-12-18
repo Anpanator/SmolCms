@@ -226,6 +226,110 @@ class ProjectDuplicateInsertRaceTest extends FunctionalTestCase
         );
     }
 
+    public function testConcurrentDuplicateProjectShortInsertReturnsConflict(): void
+    {
+        $owner = $this->createUserFixture($this->uniqueLogin('project-short-race-owner'), 'Project Owner');
+        $trigger = $this->createUniqueTrigger(
+            'project',
+            "NEW.task_short = 'RACE'",
+            'project.task_short',
+        );
+
+        try {
+            $exception = $this->captureThrowable(
+                fn() => $this->projectService->createProject(
+                    $owner->getId(),
+                    'Race project',
+                    'race-project',
+                    'race',
+                ),
+            );
+            self::assertInstanceOf(ProjectConflictException::class, $exception);
+            self::assertSame(HttpStatus::CONFLICT, $exception->getStatus());
+            self::assertSame('A project with this task short already exists.', $exception->getMessage());
+        } finally {
+            $this->dropTrigger($trigger);
+        }
+
+        self::assertSame([], $this->projectService->listVisibleProjects($owner->getId())['owned']);
+    }
+
+    public function testConcurrentDuplicateProjectIdInsertReturnsProjectIdConflict(): void
+    {
+        $owner = $this->createUserFixture($this->uniqueLogin('project-id-race-owner'), 'Task Owner');
+        $first = $this->createProjectFixture($owner->getId(), 'FRS');
+        $second = $this->createProjectFixture($owner->getId(), 'SND', nextTaskNumber: 5);
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Existing task for Project ID race',
+            '',
+            5,
+            [$firstProjectId],
+        );
+        $trigger = $this->createUniqueTrigger(
+            'project_task',
+            "NEW.project_id = $secondProjectId AND NEW.project_id_value = 'SND-5'",
+            'project_task.project_id_value',
+        );
+
+        try {
+            $exception = $this->captureThrowable(
+                fn() => $this->taskService->addProject($owner->getId(), $task['id'], $secondProjectId),
+            );
+            self::assertInstanceOf(ProjectTaskConflictException::class, $exception);
+            self::assertSame(HttpStatus::CONFLICT, $exception->getStatus());
+            self::assertStringContainsString('Project ID', $exception->getMessage());
+            self::assertStringNotContainsString('Task already belongs to the project.', $exception->getMessage());
+        } finally {
+            $this->dropTrigger($trigger);
+        }
+
+        self::assertCount(1, $this->taskService->getTask($owner->getId(), $task['id'])['projects']);
+        self::assertSame(
+            5,
+            $this->projectEntityService->findOneById($secondProjectId)?->getNextTaskNumber(),
+        );
+    }
+
+    public function testPerProjectProjectIdViolationAlsoReturnsProjectIdConflict(): void
+    {
+        $owner = $this->createUserFixture($this->uniqueLogin('per-project-id-race-owner'), 'Task Owner');
+        $first = $this->createProjectFixture($owner->getId(), 'FRS');
+        $second = $this->createProjectFixture($owner->getId(), 'SND', nextTaskNumber: 5);
+        $firstProjectId = $first['project']->getId();
+        $secondProjectId = $second['project']->getId();
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Existing task for per-project Project ID race',
+            '',
+            5,
+            [$firstProjectId],
+        );
+        $trigger = $this->createUniqueTrigger(
+            'project_task',
+            "NEW.project_id = $secondProjectId AND NEW.project_id_value = 'SND-5'",
+            'project_task.project_id, project_task.project_id_value',
+        );
+
+        try {
+            $exception = $this->captureThrowable(
+                fn() => $this->taskService->addProject($owner->getId(), $task['id'], $secondProjectId),
+            );
+            self::assertInstanceOf(ProjectTaskConflictException::class, $exception);
+            self::assertStringContainsString('Project ID', $exception->getMessage());
+            self::assertStringNotContainsString('Task already belongs to the project.', $exception->getMessage());
+        } finally {
+            $this->dropTrigger($trigger);
+        }
+
+        self::assertSame(
+            5,
+            $this->projectEntityService->findOneById($secondProjectId)?->getNextTaskNumber(),
+        );
+    }
+
     public function testNonUniquePersistenceFailureStillPropagates(): void
     {
         $owner = $this->createUserFixture($this->uniqueLogin('non-unique-owner'), 'Owner');
