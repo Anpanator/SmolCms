@@ -4,17 +4,26 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Controller;
 
+use PDO;
 use SmolCms\Data\Business\Url;
+use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\TagInputLimits;
+use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\Request\ImageTagsRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Controller\ImageTagController;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\Image\ImageAccessPolicy;
+use SmolCms\Service\Image\ImageTagMutationPolicy;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
@@ -22,10 +31,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageTagControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -44,6 +55,9 @@ class ImageTagControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private UserTagUsageService $userTagUsageService;
+
+    #[Autowire]
+    private PDO $pdo;
 
     public function testAddActionRequiresAuthenticationAppliesOnlyExistingTagsAndAuditsNewAssociations(): void
     {
@@ -181,6 +195,84 @@ class ImageTagControllerTest extends FunctionalTestCase
 
         $removeResponse = $this->simulateImageTagsPost('/api/image/tags/remove', ['tag' => 'valid']);
         self::assertSame(HttpStatus::BAD_REQUEST, $removeResponse->getStatus());
+    }
+
+    public function testStaleForeignReaddIsDeniedWhenTagmeIsRemovedBeforeWrite(): void
+    {
+        $owner = $this->createUserFixture('tag-race-owner-' . bin2hex(random_bytes(4)), 'Tag Race Owner');
+        $foreign = $this->createUserFixture('tag-race-foreign-' . bin2hex(random_bytes(4)), 'Tag Race Foreign');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $owner->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $imageId = $image->getId();
+        $this->tagAssociationService->attachTagToImage($imageId, 'tagme');
+        for ($index = 0; $index < 10; $index++) {
+            $this->tagAssociationService->attachTagToImage(
+                $imageId,
+                'tag-race-ordinary-' . $index . '-' . bin2hex(random_bytes(2)),
+            );
+        }
+
+        $identity = new RequestIdentityService(new ContextService());
+        $identity->setSessionUser(
+            new SessionUserData($foreign->getId(), 'Tag Race Foreign', AccessLevel::NOVICE),
+            $foreign,
+        );
+        $policy = new ImageAccessPolicy(
+            $this->imageEntityService,
+            $this->tagAssociationService,
+            new ImageTagMutationPolicy(),
+        );
+        $pausingService = $this->getMockBuilder(TagAssociationService::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['addTagsToImageWithChanges'])
+            ->getMock();
+        $pauseRan = false;
+        $transactionAtPause = null;
+        $pausingService->expects(self::once())
+            ->method('addTagsToImageWithChanges')
+            ->willReturnCallback(
+                function (int $imageId, array $tagNames, ?int $actorId) use (
+                    $owner,
+                    &$pauseRan,
+                    &$transactionAtPause,
+                ): array {
+                    $pauseRan = true;
+                    $transactionAtPause = $this->pdo->inTransaction();
+                    self::assertTrue(
+                        $this->tagAssociationService->removeTagFromImage($imageId, 'tagme', $owner->getId()),
+                    );
+                    return $this->tagAssociationService->addTagsToImageWithChanges($imageId, $tagNames, $actorId);
+                },
+            );
+        $controller = new ImageTagController(
+            $pausingService,
+            $policy,
+            $identity,
+            $this->userTagUsageService,
+        );
+        $rawRequest = new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/image/tags'),
+            method: HttpMethod::POST,
+            postParams: ['imageId' => $imageId, 'tags' => 'tagme'],
+        );
+
+        $response = $controller->addAction(new ImageTagsRequest($rawRequest, $imageId, 'tagme'));
+
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        self::assertTrue($pauseRan, 'The competing removal must run at the paused service entry.');
+        self::assertFalse($transactionAtPause, 'The pause must precede the stale write transaction.');
+        self::assertNotContains('tagme', $this->tagAssociationService->getTagsForImage($imageId));
+        self::assertSame(10, $this->tagAssociationService->countTagsForImage($imageId));
+        self::assertSame(0, $this->tagService->getUsageCount('tagme'));
+        $currentImage = $this->imageEntityService->findOneById($imageId);
+        self::assertNotNull($currentImage);
+        self::assertFalse($policy->canMutateTags($currentImage, AccessLevel::NOVICE, $foreign->getId()));
+        self::assertFalse($policy->canViewSampleForTagme($currentImage, AccessLevel::NOVICE, $foreign->getId()));
+        self::assertFalse($policy->canDownload($currentImage, AccessLevel::NOVICE, $foreign->getId()));
+        self::assertFalse($policy->canViewDetail($currentImage, AccessLevel::NOVICE, $foreign->getId()));
     }
 
     public function testPendingReviewImagesAreForbiddenUnlessTaggedTagmeOrOwned(): void

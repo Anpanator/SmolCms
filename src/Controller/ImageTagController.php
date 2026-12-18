@@ -10,6 +10,7 @@ use SmolCms\Data\Request\ImageTagRemoveRequest;
 use SmolCms\Data\Request\ImageTagsRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
+use SmolCms\Exception\ImageTagMutationForbiddenException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
@@ -43,7 +44,11 @@ readonly class ImageTagController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $result = $this->tagAssociationService->addTagsToImageWithChanges($imageId, $tagNames, $user->id);
+        try {
+            $result = $this->tagAssociationService->addTagsToImageWithChanges($imageId, $tagNames, $user->id);
+        } catch (ImageTagMutationForbiddenException) {
+            return new Response(HttpStatus::FORBIDDEN);
+        }
         foreach ($result['newlyAttached'] as $tagName) {
             $this->userTagUsageService->recordTagAdded($user->id, $tagName);
         }
@@ -71,6 +76,8 @@ readonly class ImageTagController
         $normalizedTagName = TagName::normalizeTag($tagName);
         try {
             $removed = $this->tagAssociationService->removeTagFromImage($imageId, $normalizedTagName, $user->id);
+        } catch (ImageTagMutationForbiddenException) {
+            return new Response(HttpStatus::FORBIDDEN);
         } catch (TagmeRemovalBlockedException) {
             return new Response(HttpStatus::CONFLICT);
         }

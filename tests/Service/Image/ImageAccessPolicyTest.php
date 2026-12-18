@@ -13,6 +13,7 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
+use SmolCms\Service\Image\ImageTagMutationPolicy;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
@@ -35,7 +36,11 @@ class ImageAccessPolicyTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->policy = new ImageAccessPolicy($this->imageEntityService, $this->tagAssociationService);
+        $this->policy = new ImageAccessPolicy(
+            $this->imageEntityService,
+            $this->tagAssociationService,
+            new ImageTagMutationPolicy(),
+        );
     }
 
     /**

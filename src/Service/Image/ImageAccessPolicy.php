@@ -37,6 +37,7 @@ final readonly class ImageAccessPolicy
     public function __construct(
         private ImageEntityService $imageEntityService,
         private TagAssociationService $tagAssociationService,
+        private ImageTagMutationPolicy $tagMutationPolicy,
     )
     {
     }
@@ -143,18 +144,12 @@ final readonly class ImageAccessPolicy
     /** Add or remove tags directly on an image. */
     public function canMutateTags(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
     {
-        if ($userId === null) {
-            return false;
-        }
-        if ($image->isDeleted()) {
-            return $this->isModerator($accessLevel);
-        }
-
-        return match ($image->getStatus()) {
-            ImageStatus::ACCEPTED => true,
-            ImageStatus::PENDING_REVIEW => $this->canAccessPendingReview($image, $accessLevel, $userId, includeTagme: true),
-            ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
-        };
+        return $this->tagMutationPolicy->canMutateTags(
+            $image,
+            $accessLevel,
+            $userId,
+            fn(): bool => $this->isTagmeTagged($image),
+        );
     }
 
     /**

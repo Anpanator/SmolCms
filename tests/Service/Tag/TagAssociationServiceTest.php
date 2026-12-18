@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Exception\ImageTagMutationForbiddenException;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -106,6 +107,41 @@ class TagAssociationServiceTest extends FunctionalTestCase
         self::assertSame(10, $this->tagAssociationService->countTagsForImage($image->getId()));
         self::assertNotContains('tagme', $this->tagAssociationService->getTagsForImage($image->getId()));
         self::assertFalse($this->tagAssociationService->removeTagFromImage($image->getId(), 'tagme'));
+    }
+
+    public function testForeignPendingReviewReaddIsDeniedAfterTagmeIsRemoved(): void
+    {
+        $owner = $this->createUserFixture('tag-readd-owner-' . bin2hex(random_bytes(4)), 'Tag Readd Owner');
+        $foreign = $this->createUserFixture('tag-readd-foreign-' . bin2hex(random_bytes(4)), 'Tag Readd Foreign');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $owner->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $imageId = $image->getId();
+        $this->tagAssociationService->attachTagToImage($imageId, 'tagme');
+        for ($index = 0; $index < 10; $index++) {
+            $this->tagAssociationService->attachTagToImage(
+                $imageId,
+                'tag-readd-ordinary-' . $index . '-' . bin2hex(random_bytes(2)),
+            );
+        }
+
+        self::assertTrue($this->tagAssociationService->removeTagFromImage($imageId, 'tagme', $owner->getId()));
+        self::assertNotContains('tagme', $this->tagAssociationService->getTagsForImage($imageId));
+
+        try {
+            $this->tagAssociationService->addTagsToImageWithChanges($imageId, ['tagme'], $foreign->getId());
+            self::fail('A stale foreign re-add must not restore tagme after eligibility was revoked.');
+        } catch (ImageTagMutationForbiddenException) {
+            // Expected: the fresh in-transaction policy denies the write.
+        }
+
+        self::assertNotContains('tagme', $this->tagAssociationService->getTagsForImage($imageId));
+        self::assertSame(10, $this->tagAssociationService->countTagsForImage($imageId));
+        self::assertSame(0, $this->tagService->getUsageCount('tagme'));
+        self::assertCount(1, $this->auditEntriesFor($owner->getId(), AuditActionType::TAG_REMOVED));
+        self::assertSame([], $this->auditEntriesFor($foreign->getId(), AuditActionType::TAG_ADDED));
     }
 
     public function testImageTagChangesRecordAuditForDirectServiceCalls(): void

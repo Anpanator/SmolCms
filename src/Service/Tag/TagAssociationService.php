@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Persistence\ImageTagEntity;
 use SmolCms\Data\Persistence\TagEntity;
+use SmolCms\Exception\ImageTagMutationForbiddenException;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\TagmeRemovalBlockedException;
 use SmolCms\Service\Core\CaseConverter;
@@ -19,6 +20,8 @@ use SmolCms\Service\DB\EntityService;
 use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\QueryCriteria;
 use SmolCms\Service\DB\SqlHelper;
+use SmolCms\Service\DB\UserService;
+use SmolCms\Service\Image\ImageTagMutationPolicy;
 
 /**
  * Image/tag associations, the maintained global tag usage counter, tagme
@@ -33,6 +36,8 @@ readonly class TagAssociationService extends EntityService
         EntityAttributeProcessor $entityAttributeProcessor,
         private AuditLogService $auditLogService,
         private TagService $tagService,
+        private UserService $userService,
+        private ImageTagMutationPolicy $tagMutationPolicy,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -42,68 +47,86 @@ readonly class TagAssociationService extends EntityService
      * Attaches a tag to an existing image. Repeated attachment is a no-op and never
      * increments usage_count more than once for the image/tag pair.
      */
-    public function attachTagToImage(int $imageId, string $tagName): bool
+    public function attachTagToImage(int $imageId, string $tagName, ?int $actorId = null): bool
     {
         if ($imageId < 1) {
             return false;
         }
         $normalizedName = TagName::normalizeTag($tagName);
 
-        return $this->withinTransaction(function () use ($imageId, $normalizedName): bool {
-            if (!$this->imageExists($imageId)) {
+        return $this->withinTransaction(function () use ($imageId, $normalizedName, $actorId): bool {
+            $image = $this->findImage($imageId);
+            if ($image === null) {
                 return false;
             }
-
-            $tagId = $this->tagService->findOrCreateTagId($normalizedName);
-            try {
-                $this->saveAsNew(new ImageTagEntity($imageId, $tagId));
-            } catch (PersistenceException $exception) {
-                if (SqlHelper::isUniqueConstraintViolation($exception)) {
-                    return false;
-                }
-                throw $exception;
-            }
-
-            $tag = $this->tagService->findTagByName($normalizedName);
-            if ($tag === null) {
-                throw new RuntimeException('Could not find the tag that was just attached.');
-            }
-            $tag->setUsageCount($tag->getUsageCount() + 1);
-            $this->update($tag);
-            return true;
+            $this->assertTagMutationAllowed($image, $actorId);
+            return $this->attachTagToImageWithinTransaction($imageId, $normalizedName);
         });
+    }
+
+    /** Attaches an already authorized association inside the current transaction. */
+    private function attachTagToImageWithinTransaction(int $imageId, string $normalizedName): bool
+    {
+        $tagId = $this->tagService->findOrCreateTagId($normalizedName);
+        try {
+            $this->saveAsNew(new ImageTagEntity($imageId, $tagId));
+        } catch (PersistenceException $exception) {
+            if (SqlHelper::isUniqueConstraintViolation($exception)) {
+                return false;
+            }
+            throw $exception;
+        }
+
+        $tag = $this->tagService->findTagByName($normalizedName);
+        if ($tag === null) {
+            throw new RuntimeException('Could not find the tag that was just attached.');
+        }
+        $tag->setUsageCount($tag->getUsageCount() + 1);
+        $this->update($tag);
+        return true;
     }
 
     /**
      * Removes one image/tag association and decrements usage_count only when it existed.
      */
-    public function detachTagFromImage(int $imageId, string $tagName): bool
+    public function detachTagFromImage(int $imageId, string $tagName, ?int $actorId = null): bool
     {
         if ($imageId < 1) {
             return false;
         }
         $normalizedName = TagName::normalizeTag($tagName);
 
-        return $this->withinTransaction(function () use ($imageId, $normalizedName): bool {
-            $tag = $this->tagService->findTagByName($normalizedName);
-            if ($tag === null) {
+        return $this->withinTransaction(function () use ($imageId, $normalizedName, $actorId): bool {
+            $image = $this->findImage($imageId);
+            if ($image === null) {
                 return false;
             }
-
-            $associationCriteria = new QueryCriteria();
-            $associationCriteria->delete(ImageTagEntity::class)
-                ->andWhereColumn('image_id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
-                ->andWhereColumn('tag_id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
-                ->withParameters(['image_id' => $imageId, 'tag_id' => $tag->getId()]);
-            $statement = $this->prepare($associationCriteria);
-            $statement->execute();
-            if ($statement->rowCount() === 0) {
-                return false;
-            }
-
-            $this->decrementUsageCount($tag);
-            return true;
+            $this->assertTagMutationAllowed($image, $actorId);
+            return $this->detachTagFromImageWithinTransaction($imageId, $normalizedName);
         });
+    }
+
+    /** Detaches an already authorized association inside the current transaction. */
+    private function detachTagFromImageWithinTransaction(int $imageId, string $normalizedName): bool
+    {
+        $tag = $this->tagService->findTagByName($normalizedName);
+        if ($tag === null) {
+            return false;
+        }
+
+        $associationCriteria = new QueryCriteria();
+        $associationCriteria->delete(ImageTagEntity::class)
+            ->andWhereColumn('image_id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
+            ->andWhereColumn('tag_id', QueryCriteria::OPERATOR_EQUALS, 'tag_id')
+            ->withParameters(['image_id' => $imageId, 'tag_id' => $tag->getId()]);
+        $statement = $this->prepare($associationCriteria);
+        $statement->execute();
+        if ($statement->rowCount() === 0) {
+            return false;
+        }
+
+        $this->decrementUsageCount($tag);
+        return true;
     }
 
     /**
@@ -121,13 +144,15 @@ readonly class TagAssociationService extends EntityService
             $newlyAttached = [];
             $seen = [];
 
-            if ($imageId < 1 || !$this->imageExists($imageId)) {
+            $image = $imageId < 1 ? null : $this->findImage($imageId);
+            if ($image === null) {
                 return [
                     'applied' => $applied,
                     'unknown' => $unknown,
                     'newlyAttached' => $newlyAttached,
                 ];
             }
+            $this->assertTagMutationAllowed($image, $actorId);
 
             foreach ($tagNames as $tagName) {
                 $normalizedName = TagName::normalizeTag($tagName);
@@ -142,7 +167,7 @@ readonly class TagAssociationService extends EntityService
                 }
 
                 $applied[] = $normalizedName;
-                if ($this->attachTagToImage($imageId, $normalizedName)) {
+                if ($this->attachTagToImageWithinTransaction($imageId, $normalizedName)) {
                     $newlyAttached[] = $normalizedName;
                     $this->recordImageTagAudit($actorId, AuditActionType::TAG_ADDED, $imageId, $normalizedName);
                 }
@@ -169,6 +194,12 @@ readonly class TagAssociationService extends EntityService
         $normalizedName = TagName::normalizeTag($tagName);
 
         return $this->withinTransaction(function () use ($imageId, $normalizedName, $actorId): bool {
+            $image = $this->findImage($imageId);
+            if ($image === null) {
+                return false;
+            }
+            $this->assertTagMutationAllowed($image, $actorId);
+
             $tag = $this->tagService->findTagByName($normalizedName);
             if ($tag === null) {
                 return false;
@@ -192,7 +223,7 @@ readonly class TagAssociationService extends EntityService
                 );
             }
 
-            $removed = $this->detachTagFromImage($imageId, $normalizedName);
+            $removed = $this->detachTagFromImageWithinTransaction($imageId, $normalizedName);
             if ($removed) {
                 $this->recordImageTagAudit($actorId, AuditActionType::TAG_REMOVED, $imageId, $normalizedName);
             }
@@ -275,14 +306,42 @@ readonly class TagAssociationService extends EntityService
         return $this->findTagsByIds(array_values($tagIds));
     }
 
-    private function imageExists(int $imageId): bool
+    private function findImage(int $imageId): ?ImageEntity
     {
         $criteria = new QueryCriteria();
         $criteria->select(ImageEntity::class)
             ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'image_id')
             ->withParameters(['image_id' => $imageId])
             ->maxResults(1);
-        return ($this->execute($criteria) ?? []) !== [];
+        return ($this->execute($criteria) ?? [])[0] ?? null;
+    }
+
+    /**
+     * Rechecks the current row and actor while the write transaction is open.
+     * A null actor denotes an internal/system association write, not a user request.
+     *
+     * @throws ImageTagMutationForbiddenException When the fresh policy denies the actor.
+     */
+    private function assertTagMutationAllowed(ImageEntity $image, ?int $actorId): void
+    {
+        if ($actorId === null) {
+            return;
+        }
+        $imageId = $image->getId();
+        $actor = $this->userService->findOneById($actorId);
+        if ($imageId === null || $actor === null) {
+            throw new ImageTagMutationForbiddenException();
+        }
+
+        $allowed = $this->tagMutationPolicy->canMutateTags(
+            $image,
+            $actor->getAccessLevel(),
+            $actorId,
+            fn(): bool => in_array('tagme', $this->getTagsForImage($imageId), true),
+        );
+        if (!$allowed) {
+            throw new ImageTagMutationForbiddenException();
+        }
     }
 
     /** Decrements the usage counter, never letting it drop below zero. */
