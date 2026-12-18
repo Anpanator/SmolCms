@@ -17,6 +17,7 @@ use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
+use SmolCms\Service\Tag\UserTagUsageService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
@@ -43,6 +44,9 @@ class TagAssociationServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private AuditLogQueryService $auditLogQueryService;
+
+    #[Autowire]
+    private UserTagUsageService $userTagUsageService;
 
     public function testAddTagsToImageWithChangesDoesNotCreateUnknownTagsAndReportsNewAssociations(): void
     {
@@ -252,6 +256,71 @@ class TagAssociationServiceTest extends FunctionalTestCase
         self::assertSame([], $this->tagAssociationService->getTagsForImage($image->getId()));
         self::assertSame(0, $this->tagService->getUsageCount($tagName));
         self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_ADDED));
+    }
+
+    public function testAddTagsRollsBackAssociationAndUserUsageWhenUsageWriteFails(): void
+    {
+        $actor = $this->createUserFixture('tag-add-usage-rollback-' . bin2hex(random_bytes(4)), 'Tag Add Usage Rollback');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+        );
+        $tagName = 'tag-add-usage-rollback-' . bin2hex(random_bytes(4));
+        $this->tagService->createTag($tagName);
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_user_tag_usage_insert BEFORE INSERT ON user_tag_usage
+             BEGIN SELECT RAISE(ABORT, 'user usage write failure'); END"
+        );
+
+        try {
+            $this->tagAssociationService->addTagsToImageWithChanges(
+                $image->getId(),
+                [$tagName],
+                $actor->getId(),
+            );
+            self::fail('Tagging must fail when the per-user usage write fails.');
+        } catch (PersistenceException) {
+            // Expected: the nested usage write aborts the outer association transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_user_tag_usage_insert');
+        }
+
+        self::assertSame([], $this->tagAssociationService->getTagsForImage($image->getId()));
+        self::assertSame(0, $this->tagService->getUsageCount($tagName));
+        self::assertNull($this->userTagUsageService->findUsageForUserAndTag($actor->getId(), $tagName));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_ADDED));
+    }
+
+    public function testRemoveTagRollsBackAssociationAndUserUsageWhenUsageWriteFails(): void
+    {
+        $actor = $this->createUserFixture('tag-remove-usage-rollback-' . bin2hex(random_bytes(4)), 'Tag Remove Usage Rollback');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $actor->getId(),
+            status: ImageStatus::ACCEPTED,
+        );
+        $tagName = 'tag-remove-usage-rollback-' . bin2hex(random_bytes(4));
+        $this->tagService->createTag($tagName);
+        self::assertTrue($this->tagAssociationService->attachTagToImage($image->getId(), $tagName));
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_user_tag_usage_insert BEFORE INSERT ON user_tag_usage
+             BEGIN SELECT RAISE(ABORT, 'user usage write failure'); END"
+        );
+
+        try {
+            $this->tagAssociationService->removeTagFromImage($image->getId(), $tagName, $actor->getId());
+            self::fail('Tag removal must fail when the per-user usage write fails.');
+        } catch (PersistenceException) {
+            // Expected: the nested usage write aborts the outer removal transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_user_tag_usage_insert');
+        }
+
+        self::assertSame([$tagName], $this->tagAssociationService->getTagsForImage($image->getId()));
+        self::assertSame(1, $this->tagService->getUsageCount($tagName));
+        self::assertNull($this->userTagUsageService->findUsageForUserAndTag($actor->getId(), $tagName));
+        self::assertSame([], $this->auditEntriesFor($actor->getId(), AuditActionType::TAG_REMOVED));
     }
 
     public function testAttachAndDetachMaintainUsageCountIdempotentlyAndCaseInsensitively(): void

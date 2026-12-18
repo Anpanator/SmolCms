@@ -252,7 +252,6 @@ class ImageTagControllerTest extends FunctionalTestCase
             $pausingService,
             $policy,
             $identity,
-            $this->userTagUsageService,
         );
         $rawRequest = new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/image/tags'),
@@ -332,7 +331,6 @@ class ImageTagControllerTest extends FunctionalTestCase
             $pausingService,
             $policy,
             $identity,
-            $this->userTagUsageService,
         );
         $rawRequest = new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/image/tags/remove'),

@@ -55,9 +55,11 @@ PHP session state. A session write is an existence-checked `UPDATE`, so a
 request that overlaps a logout cannot re-insert the deleted row.
 `user_tag_usage` increments counts and updates recency for newly attached tags;
 removals decrement counts to a zero floor without changing the last-use time.
-"Your recent" quick tags are the user's most recently applied tags that are
-still attached (positive usage count); the list may overlap "Your most used"
-and excludes `tagme`.
+The image-tag add/remove use cases commit the association, global usage counter,
+audit entry, and per-user usage update in one transaction. Internal association
+writes without an actor do not create per-user usage rows. "Your recent" quick
+tags are the user's most recently applied tags that are still attached (positive
+usage count); the list may overlap "Your most used" and excludes `tagme`.
 Tag persistence is split by responsibility: `TagService` owns the tag and
 tag-category catalog, `TagAssociationService` owns image/tag associations, the
 global `tag.usage_count` invariant, and tagme removal, and `TagQueryService`
@@ -110,6 +112,13 @@ single-connection invariant is what makes `EntityService::withinTransaction()`
 detect nested transactions correctly: a second connection would not see the
 outer transaction and could commit or roll back independently. Do not create a
 second `PDO` or register an alternate connection.
+
+`EntityService::runInTransaction()` is the opt-in boundary for related writes.
+It joins an existing transaction on that shared connection; only the outermost
+caller commits or rolls back, and exceptions are rethrown unchanged. A nested
+call that joins an open transaction does not roll back its own writes when an
+outer callback catches its exception (there are no savepoints), so the outer
+callback must rethrow when all-or-nothing behavior is required.
 
 Entity services map database columns to typed entities, including dates and
 backed enums. Date-times are stored as text in `DateTimeFormat::SQL`

@@ -537,6 +537,97 @@ class EntityServiceTest extends SimpleTestCase
         $this->entityService->saveAll(['not-an-entity']);
     }
 
+    public function testRunInTransactionCommitsTheOwningTransaction(): void
+    {
+        $this->PDOStatement->expects(self::never())->method('execute');
+        $this->pdo
+            ->expects(self::once())
+            ->method('inTransaction')
+            ->willReturn(false);
+        $this->pdo
+            ->expects(self::once())
+            ->method('beginTransaction');
+        $this->pdo
+            ->expects(self::once())
+            ->method('commit');
+        $this->pdo
+            ->expects(self::never())
+            ->method('rollBack')
+            ->seal();
+
+        $result = $this->entityService->runInTransaction(static fn(): string => 'operation result');
+
+        self::assertSame('operation result', $result);
+    }
+
+    public function testRunInTransactionRollsBackAndRethrowsTheOriginalException(): void
+    {
+        $this->PDOStatement->expects(self::never())->method('execute');
+        $exception = new RuntimeException('operation failed');
+        $this->pdo
+            ->method('inTransaction')
+            ->willReturn(false, true);
+        $this->pdo
+            ->expects(self::once())
+            ->method('beginTransaction');
+        $this->pdo
+            ->expects(self::once())
+            ->method('rollBack');
+        $this->pdo
+            ->expects(self::never())
+            ->method('commit')
+            ->seal();
+
+        try {
+            $this->entityService->runInTransaction(static function () use ($exception): void {
+                throw $exception;
+            });
+            self::fail('The operation exception must be rethrown.');
+        } catch (RuntimeException $caught) {
+            self::assertSame($exception, $caught);
+        }
+    }
+
+    public function testRunInTransactionNestedServiceCanJoinAndRethrowToOuterCatch(): void
+    {
+        $this->PDOStatement->expects(self::never())->method('execute');
+        $exception = new RuntimeException('nested operation failed');
+        $nestedService = new TestEntityService(
+            $this->pdo,
+            $this->caseConverter,
+            $this->queryBuilder,
+            $this->entityAttributeProcessor,
+        );
+        $this->pdo
+            ->method('inTransaction')
+            ->willReturn(false, true);
+        $this->pdo
+            ->expects(self::once())
+            ->method('beginTransaction');
+        $this->pdo
+            ->expects(self::once())
+            ->method('commit');
+        $this->pdo
+            ->expects(self::never())
+            ->method('rollBack')
+            ->seal();
+
+        $result = $this->entityService->runInTransaction(
+            function () use ($nestedService, $exception): string {
+                try {
+                    $nestedService->runInTransaction(static function () use ($exception): void {
+                        throw $exception;
+                    });
+                } catch (RuntimeException $caught) {
+                    self::assertSame($exception, $caught);
+                }
+                return 'outer result';
+            },
+        );
+
+        self::assertSame('outer result', $result);
+    }
+
     public function testCountResults_countsMatchingRows(): void
     {
         $this->queryBuilder

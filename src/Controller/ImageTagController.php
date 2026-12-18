@@ -17,7 +17,6 @@ use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagName;
-use SmolCms\Service\Tag\UserTagUsageService;
 
 readonly class ImageTagController
 {
@@ -25,7 +24,6 @@ readonly class ImageTagController
         private TagAssociationService     $tagAssociationService,
         private ImageAccessPolicy         $imageAccessPolicy,
         private RequestIdentityService    $requestIdentityService,
-        private UserTagUsageService       $userTagUsageService,
     )
     {
     }
@@ -49,10 +47,6 @@ readonly class ImageTagController
         } catch (ImageTagMutationForbiddenException) {
             return new Response(HttpStatus::FORBIDDEN);
         }
-        foreach ($result['newlyAttached'] as $tagName) {
-            $this->userTagUsageService->recordTagAdded($user->id, $tagName);
-        }
-
         return new JsonResponse([
             'applied' => $result['applied'],
             'unknown' => $result['unknown'],
@@ -84,8 +78,6 @@ readonly class ImageTagController
         if (!$removed) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-
-        $this->userTagUsageService->recordTagRemoved($user->id, $normalizedTagName);
 
         return new JsonResponse(status: HttpStatus::NO_CONTENT);
     }

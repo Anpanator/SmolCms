@@ -24,8 +24,8 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImageTagMutationPolicy;
 
 /**
- * Image/tag associations, the maintained global tag usage counter, tagme
- * removal rules, and their audit entries.
+ * Image/tag associations, the maintained global and per-user usage counters,
+ * tagme removal rules, and their audit entries.
  */
 readonly class TagAssociationService extends EntityService
 {
@@ -36,6 +36,7 @@ readonly class TagAssociationService extends EntityService
         EntityAttributeProcessor $entityAttributeProcessor,
         private AuditLogService $auditLogService,
         private TagService $tagService,
+        private UserTagUsageService $userTagUsageService,
         private UserService $userService,
         private ImageTagMutationPolicy $tagMutationPolicy,
     )
@@ -138,7 +139,7 @@ readonly class TagAssociationService extends EntityService
      */
     public function addTagsToImageWithChanges(int $imageId, array $tagNames, ?int $actorId = null): array
     {
-        return $this->withinTransaction(function () use ($imageId, $tagNames, $actorId): array {
+        return $this->runInTransaction(function () use ($imageId, $tagNames, $actorId): array {
             $applied = [];
             $unknown = [];
             $newlyAttached = [];
@@ -170,6 +171,9 @@ readonly class TagAssociationService extends EntityService
                 if ($this->attachTagToImageWithinTransaction($imageId, $normalizedName)) {
                     $newlyAttached[] = $normalizedName;
                     $this->recordImageTagAudit($actorId, AuditActionType::TAG_ADDED, $imageId, $normalizedName);
+                    if ($actorId !== null) {
+                        $this->userTagUsageService->recordTagAdded($actorId, $normalizedName);
+                    }
                 }
             }
 
@@ -193,7 +197,7 @@ readonly class TagAssociationService extends EntityService
         }
         $normalizedName = TagName::normalizeTag($tagName);
 
-        return $this->withinTransaction(function () use ($imageId, $normalizedName, $actorId): bool {
+        return $this->runInTransaction(function () use ($imageId, $normalizedName, $actorId): bool {
             $image = $this->findImage($imageId);
             if ($image === null) {
                 return false;
@@ -226,6 +230,9 @@ readonly class TagAssociationService extends EntityService
             $removed = $this->detachTagFromImageWithinTransaction($imageId, $normalizedName);
             if ($removed) {
                 $this->recordImageTagAudit($actorId, AuditActionType::TAG_REMOVED, $imageId, $normalizedName);
+                if ($actorId !== null) {
+                    $this->userTagUsageService->recordTagRemoved($actorId, $normalizedName);
+                }
             }
             return $removed;
         });
