@@ -144,6 +144,68 @@ class TagAssociationServiceTest extends FunctionalTestCase
         self::assertSame([], $this->auditEntriesFor($foreign->getId(), AuditActionType::TAG_ADDED));
     }
 
+    public function testOrdinaryRemovalSerialControlsPreserveMinimumAndFreshEligibility(): void
+    {
+        $owner = $this->createUserFixture('tag-serial-owner-' . bin2hex(random_bytes(4)), 'Tag Serial Owner');
+        $foreign = $this->createUserFixture('tag-serial-foreign-' . bin2hex(random_bytes(4)), 'Tag Serial Foreign');
+        $otherForeign = $this->createUserFixture('tag-serial-other-' . bin2hex(random_bytes(4)), 'Tag Serial Other');
+        $prefix = 'tag-serial-' . bin2hex(random_bytes(4));
+        $ordinaryTags = [];
+        for ($index = 1; $index <= 10; $index++) {
+            $ordinaryTags[] = $prefix . '-' . $index;
+        }
+
+        $firstImage = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $owner->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $this->tagAssociationService->attachTagToImage($firstImage->getId(), 'tagme');
+        foreach ($ordinaryTags as $ordinaryTag) {
+            $this->tagAssociationService->attachTagToImage($firstImage->getId(), $ordinaryTag);
+        }
+
+        self::assertTrue(
+            $this->tagAssociationService->removeTagFromImage($firstImage->getId(), $ordinaryTags[0], $foreign->getId()),
+        );
+        try {
+            $this->tagAssociationService->removeTagFromImage($firstImage->getId(), 'tagme', $foreign->getId());
+            self::fail('The minimum-tag guard must still block tagme removal.');
+        } catch (TagmeRemovalBlockedException) {
+            // Expected: ordinary removal left only nine other tags.
+        }
+        self::assertContains('tagme', $this->tagAssociationService->getTagsForImage($firstImage->getId()));
+        self::assertCount(10, $this->tagAssociationService->getTagsForImage($firstImage->getId()));
+
+        $secondImage = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $owner->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $this->tagAssociationService->attachTagToImage($secondImage->getId(), 'tagme');
+        foreach ($ordinaryTags as $ordinaryTag) {
+            $this->tagAssociationService->attachTagToImage($secondImage->getId(), $ordinaryTag);
+        }
+        self::assertTrue(
+            $this->tagAssociationService->removeTagFromImage($secondImage->getId(), 'tagme', $otherForeign->getId()),
+        );
+
+        try {
+            $this->tagAssociationService->removeTagFromImage(
+                $secondImage->getId(),
+                $ordinaryTags[0],
+                $foreign->getId(),
+            );
+            self::fail('A fresh foreign ordinary removal must be denied after tagme removal.');
+        } catch (ImageTagMutationForbiddenException) {
+            // Expected: the fresh transaction policy denies the stale serial order.
+        }
+        $remainingTags = $this->tagAssociationService->getTagsForImage($secondImage->getId());
+        self::assertContains($ordinaryTags[0], $remainingTags);
+        self::assertNotContains('tagme', $remainingTags);
+        self::assertCount(10, $remainingTags);
+    }
+
     public function testImageTagChangesRecordAuditForDirectServiceCalls(): void
     {
         $actor = $this->createUserFixture('tag-audit-actor-' . bin2hex(random_bytes(4)), 'Tag Audit Actor');

@@ -13,6 +13,7 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\Request\ImageTagRemoveRequest;
 use SmolCms\Data\Request\ImageTagsRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
@@ -273,6 +274,87 @@ class ImageTagControllerTest extends FunctionalTestCase
         self::assertFalse($policy->canViewSampleForTagme($currentImage, AccessLevel::NOVICE, $foreign->getId()));
         self::assertFalse($policy->canDownload($currentImage, AccessLevel::NOVICE, $foreign->getId()));
         self::assertFalse($policy->canViewDetail($currentImage, AccessLevel::NOVICE, $foreign->getId()));
+    }
+
+    public function testStaleOrdinaryRemovalIsDeniedAfterTagmeIsRemoved(): void
+    {
+        $owner = $this->createUserFixture('tag-remove-race-owner-' . bin2hex(random_bytes(4)), 'Tag Remove Race Owner');
+        $foreign = $this->createUserFixture('tag-remove-race-foreign-' . bin2hex(random_bytes(4)), 'Tag Remove Race Foreign');
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $owner->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $imageId = $image->getId();
+        $prefix = 'tag-remove-race-' . bin2hex(random_bytes(4));
+        $ordinaryTags = [];
+        for ($index = 1; $index <= 10; $index++) {
+            $ordinaryTags[] = $prefix . '-' . $index;
+        }
+        $this->tagAssociationService->attachTagToImage($imageId, 'tagme');
+        foreach ($ordinaryTags as $ordinaryTag) {
+            $this->tagAssociationService->attachTagToImage($imageId, $ordinaryTag);
+        }
+
+        $identity = new RequestIdentityService(new ContextService());
+        $identity->setSessionUser(
+            new SessionUserData($foreign->getId(), 'Tag Remove Race Foreign', AccessLevel::NOVICE),
+            $foreign,
+        );
+        $policy = new ImageAccessPolicy(
+            $this->imageEntityService,
+            $this->tagAssociationService,
+            new ImageTagMutationPolicy(),
+        );
+        $pausingService = $this->getMockBuilder(TagAssociationService::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['removeTagFromImage'])
+            ->getMock();
+        $pauseRan = false;
+        $transactionAtPause = null;
+        $pausingService->expects(self::once())
+            ->method('removeTagFromImage')
+            ->willReturnCallback(
+                function (int $imageId, string $tagName, ?int $actorId) use (
+                    $owner,
+                    &$pauseRan,
+                    &$transactionAtPause,
+                ): bool {
+                    $pauseRan = true;
+                    $transactionAtPause = $this->pdo->inTransaction();
+                    self::assertTrue(
+                        $this->tagAssociationService->removeTagFromImage($imageId, 'tagme', $owner->getId()),
+                    );
+                    return $this->tagAssociationService->removeTagFromImage($imageId, $tagName, $actorId);
+                },
+            );
+        $controller = new ImageTagController(
+            $pausingService,
+            $policy,
+            $identity,
+            $this->userTagUsageService,
+        );
+        $rawRequest = new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/image/tags/remove'),
+            method: HttpMethod::POST,
+            postParams: ['imageId' => $imageId, 'tag' => $ordinaryTags[0]],
+        );
+
+        $response = $controller->removeAction(new ImageTagRemoveRequest($rawRequest, $imageId, $ordinaryTags[0]));
+
+        self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
+        self::assertTrue($pauseRan, 'The competing tagme removal must run at the paused service entry.');
+        self::assertFalse($transactionAtPause, 'The pause must precede the stale removal transaction.');
+        $remainingTags = $this->tagAssociationService->getTagsForImage($imageId);
+        self::assertEqualsCanonicalizing($ordinaryTags, $remainingTags);
+        self::assertNotContains('tagme', $remainingTags);
+        self::assertContains($ordinaryTags[0], $remainingTags);
+        self::assertSame(0, $this->tagService->getUsageCount('tagme'));
+        self::assertSame(1, $this->tagService->getUsageCount($ordinaryTags[0]));
+        $foreignRemovals = $this->auditLogService->getRecentEntriesForUser($foreign->getId(), 50)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::TAG_REMOVED->value)
+            |> array_values(...);
+        self::assertSame([], $foreignRemovals);
     }
 
     public function testPendingReviewImagesAreForbiddenUnlessTaggedTagmeOrOwned(): void
