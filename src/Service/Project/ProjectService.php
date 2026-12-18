@@ -231,22 +231,43 @@ readonly class ProjectService extends EntityService
             throw new ProjectConflictException('The user already owns this project.');
         }
 
-        $this->withinTransaction(function () use ($project, $projectId, $newOwnerId): void {
-            if ($this->projectMemberEntityService->findOne($projectId, $project->getOwnerId()) === null) {
+        $updatedProject = $this->withinTransaction(function () use ($actorId, $projectId, $newOwnerId): ProjectEntity {
+            // The initial checks are only an early rejection path. Re-read after
+            // BEGIN IMMEDIATE so an overlapping transfer cannot authorize a stale owner.
+            $currentProject = $this->projectEntityService->findOneById($projectId);
+            if ($currentProject === null) {
+                throw new ProjectNotFoundException('The project does not exist.');
+            }
+            if (!$this->projectAccessService->isOwner($currentProject, $actorId)) {
+                throw new ProjectForbiddenException('Only the project owner may transfer ownership.');
+            }
+            if ($this->projectAccessService->userById($newOwnerId) === null) {
+                throw new ProjectNotFoundException('The new owner does not exist.');
+            }
+            if ($newOwnerId === $currentProject->getOwnerId()) {
+                throw new ProjectConflictException('The user already owns this project.');
+            }
+
+            $previousOwnerId = $currentProject->getOwnerId();
+            if (!$this->projectEntityService->transferOwner($projectId, $previousOwnerId, $newOwnerId)) {
+                throw new ProjectConflictException('The project ownership changed; reload and try again.');
+            }
+
+            if ($this->projectMemberEntityService->findOne($projectId, $previousOwnerId) === null) {
                 $this->projectMemberEntityService->saveAsNew(new ProjectMemberEntity(
                     id: null,
                     projectId: $projectId,
-                    userId: $project->getOwnerId(),
+                    userId: $previousOwnerId,
                     added: new DateTime(),
                 ));
             }
             $this->projectMemberEntityService->deleteForProjectAndUser($projectId, $newOwnerId);
 
-            $project->setOwnerId($newOwnerId);
-            $this->projectEntityService->update($project);
+            $currentProject->setOwnerId($newOwnerId);
+            return $currentProject;
         });
 
-        return $this->buildDetail($project, $actorId);
+        return $this->buildDetail($updatedProject, $actorId);
     }
 
     /**

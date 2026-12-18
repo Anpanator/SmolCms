@@ -119,6 +119,19 @@ class QueryBuilderTest extends SimpleTestCase
         }
     }
 
+    public function testUpdateCanSelectOnlyTheChangedFields(): void
+    {
+        $criteria = new QueryCriteria();
+        $criteria->update(TestEntity::class)
+            ->updateFields(['test_field'])
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id');
+
+        self::assertSame(
+            'update test_table set test_field = :test_field where 1 and id = :id',
+            strtolower($this->queryBuilder->buildQuery($criteria)),
+        );
+    }
+
     public function testBuildDeleteQuery_successWithWhere(): void
     {
         $expectedQuery = 'delete from test_table where 1 and id = :id';

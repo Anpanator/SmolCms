@@ -31,9 +31,10 @@ class QueryBuilder
 
         if ($qc->getType() === QueryCriteria::TYPE_UPDATE) {
             $queryParts[] = 'SET';
-            $fields = $this->getEntityFields($qc->getMainEntity());
+            $fields = $qc->getUpdateFields() ?? $this->getEntityFields($qc->getMainEntity());
             $fieldPart = [];
             foreach ($fields as $field) {
+                $this->assertEntityColumn($mainEntity, $field);
                 $fieldPart[] = "$field = :$field";
             }
             $queryParts[] = implode(',', $fieldPart);

@@ -76,6 +76,8 @@ class QueryCriteria
      */
     private array $whereConditions = [];
     private array $parameters = [];
+    /** @var list<string>|null Columns to assign for an UPDATE; null means every mapped column. */
+    private ?array $updateFields = null;
     /** @var list<array{type: string, column?: string, expression?: string, direction: string}> */
     private array $orderBy = [];
     private ?int $offset = null;
@@ -102,6 +104,24 @@ class QueryCriteria
         $this->checkQueryTypeSet();
         $this->mainEntity = $entityClass;
         $this->type = self::TYPE_UPDATE;
+        return $this;
+    }
+
+    /**
+     * Restricts an UPDATE to the supplied mapped columns. Omitting this method
+     * retains the full-row update used by EntityService::update().
+     *
+     * @param list<string> $fields Snake-case entity columns.
+     */
+    public function updateFields(array $fields): static
+    {
+        if (!isset($this->type) || $this->type !== self::TYPE_UPDATE) {
+            throw new InvalidStateException('Update fields can only be selected for an UPDATE query.');
+        }
+        if ($fields === []) {
+            throw new InvalidStateException('An UPDATE query needs at least one field.');
+        }
+        $this->updateFields = array_values(array_unique($fields));
         return $this;
     }
 
@@ -252,6 +272,12 @@ class QueryCriteria
     public function getType(): string
     {
         return $this->type;
+    }
+
+    /** @return list<string>|null */
+    public function getUpdateFields(): ?array
+    {
+        return $this->updateFields;
     }
 
     public function getMainEntity(): string

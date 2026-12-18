@@ -18,6 +18,29 @@ readonly class ProjectEntityService extends EntityService
         return $result[0] ?? null;
     }
 
+    /**
+     * Changes only the owner column, and only while the expected owner is still
+     * current. The caller checks the affected-row result and rolls back any
+     * membership changes if another writer won the race.
+     */
+    public function transferOwner(int $projectId, int $expectedOwnerId, int $newOwnerId): bool
+    {
+        $criteria = new QueryCriteria();
+        $criteria->update(ProjectEntity::class)
+            ->updateFields(['owner_id'])
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereColumn('owner_id', QueryCriteria::OPERATOR_EQUALS, 'expected_owner_id')
+            ->withParameters([
+                'id' => $projectId,
+                'expected_owner_id' => $expectedOwnerId,
+                'owner_id' => $newOwnerId,
+            ]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
+
+        return $statement->rowCount() > 0;
+    }
+
     public function findOneBySlug(string $slug): ?ProjectEntity
     {
         $criteria = new QueryCriteria();
