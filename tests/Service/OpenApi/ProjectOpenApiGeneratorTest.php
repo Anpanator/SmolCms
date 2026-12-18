@@ -216,6 +216,25 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
     }
 
+    public function testTaskDetailDocumentsNumericAndProjectIdIdentifiers(): void
+    {
+        $spec = $this->generator->generate();
+        $operation = $spec['paths']['/api/projects/tasks/{taskId}']['get'];
+        $parameter = $operation['parameters'][0];
+
+        self::assertSame('taskId', $parameter['name']);
+        self::assertSame(['type' => 'string'], $parameter['schema']);
+        self::assertSame(
+            'Positive numeric task ID or canonical globally unique Project ID.',
+            $parameter['description'],
+        );
+        self::assertSame(
+            'object',
+            $operation['responses']['200']['content']['application/json']['schema']['type'],
+        );
+        self::assertArrayHasKey('404', $operation['responses']);
+    }
+
     public function testResponsesCoverSuccessAndErrorCases(): void
     {
         $spec = $this->generator->generate();

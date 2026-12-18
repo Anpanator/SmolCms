@@ -33,6 +33,14 @@ Project IDs (including case variants), or memberships whose Project ID does not
 match the current Short and sequence. It never renames Shorts, rewrites public
 Project IDs, or chooses a surviving row; resolve the data and retry.
 
+`GET /api/projects/tasks/{taskId}` accepts either a positive numeric task ID or
+the displayed `{taskShort}-{sequence}` Project ID, matched case-insensitively.
+The Project ID lookup is global, but the membership carrying that exact ID must
+belong to a project visible to the actor. Unknown, malformed, or invisible
+lookups return the same empty `404` response as numeric task lookups. Both forms
+return the same task-detail object, with memberships, fields, and related tasks
+filtered to the actor's visible projects.
+
 Removing a task from a project checks and deletes the membership in one
 immediate transaction, so concurrent removals cannot drop the last membership;
 removing the only membership returns `409 Conflict`.

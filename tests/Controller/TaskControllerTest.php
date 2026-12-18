@@ -1331,6 +1331,143 @@ class TaskControllerTest extends FunctionalTestCase
         );
     }
 
+    public function testGetTaskAcceptsNumericAndProjectIdAndSupportsApiKeys(): void
+    {
+        $ownerId = $this->loginTaskUser('project-id');
+        $fixture = $this->createProjectFixture($ownerId, 'PID', nextTaskNumber: 7);
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+        $task = $this->createTaskViaApi('Project ID lookup', [$projectId]);
+
+        $numeric = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $task['id']);
+        $byProjectId = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/PID-7');
+        self::assertSame(HttpStatus::OK, $numeric->getStatus());
+        self::assertSame(HttpStatus::OK, $byProjectId->getStatus());
+        self::assertSame($task, $this->decode($numeric));
+        self::assertSame($this->decode($numeric), $this->decode($byProjectId));
+        $caseVariant = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/pid-7');
+        self::assertSame(HttpStatus::OK, $caseVariant->getStatus());
+        self::assertSame($this->decode($numeric), $this->decode($caseVariant));
+
+        $apiKey = $this->apiKeyService->generateForUser($ownerId);
+        $this->sessionService->destroySession();
+        $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey];
+        $apiKeyResponse = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/PID-7',
+            headers: $headers,
+        );
+        self::assertSame(HttpStatus::OK, $apiKeyResponse->getStatus());
+        self::assertSame($task, $this->decode($apiKeyResponse));
+    }
+
+    public function testGetTaskRejectsUnknownMalformedAndOverflowIdentifiers(): void
+    {
+        $ownerId = $this->loginTaskUser('project-id-invalid');
+        $fixture = $this->createProjectFixture($ownerId, 'PID', nextTaskNumber: 7);
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+        $this->createTaskViaApi('Known task', [$projectId]);
+
+        $overflow = str_repeat('9', strlen((string)PHP_INT_MAX) + 1);
+        foreach ([
+            '999999',
+            'PID-999',
+            'abc',
+            '0',
+            '-1',
+            '1.2',
+            'PID-',
+            'PID-0',
+            'PID-01',
+            'PID-1.2',
+            'PID-' . $overflow,
+            $overflow,
+        ] as $identifier) {
+            $response = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/' . $identifier,
+            );
+            self::assertSame(HttpStatus::NOT_FOUND, $response->getStatus(), $identifier);
+            self::assertNull($response->getContent(), $identifier);
+        }
+    }
+
+    public function testProjectIdLookupRequiresTheRequestedMembershipToBeVisible(): void
+    {
+        $this->loginUser('project-id-owner', 'Project ID Owner');
+        $owner = $this->sessionService->getUserData();
+        self::assertNotNull($owner);
+        $ownerId = $owner->id;
+        $this->loginUser('project-id-member', 'Project ID Member');
+        $member = $this->sessionService->getUserData();
+        self::assertNotNull($member);
+        $memberId = $member->id;
+        $this->loginUser('project-id-other-owner', 'Other Project Owner');
+        $otherOwner = $this->sessionService->getUserData();
+        self::assertNotNull($otherOwner);
+        $otherOwnerId = $otherOwner->id;
+        $this->loginUser('project-id-stranger', 'Project ID Stranger');
+
+        $visibleFixture = $this->createProjectFixture($ownerId, 'VIS');
+        $hiddenFixture = $this->createProjectFixture($otherOwnerId, 'HID');
+        $visibleProjectId = IdTestUtils::requireId($visibleFixture['project']->getId());
+        $hiddenProjectId = IdTestUtils::requireId($hiddenFixture['project']->getId());
+        $task = $this->createTaskFixture('Shared task', 5);
+        $taskId = IdTestUtils::requireId($task->getId());
+        $this->addTaskToProjectFixture(
+            $visibleProjectId,
+            $taskId,
+            $visibleFixture['states']['TODO']->getId(),
+            'VIS-1',
+        );
+        $this->addTaskToProjectFixture(
+            $hiddenProjectId,
+            $taskId,
+            $hiddenFixture['states']['TODO']->getId(),
+            'HID-1',
+        );
+        $this->addProjectMemberFixture($visibleProjectId, $memberId);
+
+        $this->loginUser('project-id-owner', 'Project ID Owner');
+        $ownerNumeric = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $taskId);
+        $ownerByProjectId = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/VIS-1');
+        self::assertSame(HttpStatus::OK, $ownerNumeric->getStatus());
+        self::assertSame(HttpStatus::OK, $ownerByProjectId->getStatus());
+        self::assertSame($this->decode($ownerNumeric), $this->decode($ownerByProjectId));
+        self::assertCount(1, $this->decode($ownerByProjectId)['projects']);
+        self::assertSame('VIS-1', $this->decode($ownerByProjectId)['projects'][0]['projectIdValue']);
+        $hiddenFromOwner = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/HID-1');
+        self::assertSame(HttpStatus::NOT_FOUND, $hiddenFromOwner->getStatus());
+        self::assertNull($hiddenFromOwner->getContent());
+
+        $this->loginUser('project-id-member', 'Project ID Member');
+        $memberByProjectId = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/VIS-1');
+        self::assertSame(HttpStatus::OK, $memberByProjectId->getStatus());
+        self::assertSame($this->decode($ownerByProjectId), $this->decode($memberByProjectId));
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/HID-1')->getStatus(),
+        );
+
+        $this->loginUser('project-id-other-owner', 'Other Project Owner');
+        $otherNumeric = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $taskId);
+        $otherByProjectId = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/HID-1');
+        self::assertSame(HttpStatus::OK, $otherNumeric->getStatus());
+        self::assertSame(HttpStatus::OK, $otherByProjectId->getStatus());
+        self::assertSame($this->decode($otherNumeric), $this->decode($otherByProjectId));
+        self::assertSame('HID-1', $this->decode($otherByProjectId)['projects'][0]['projectIdValue']);
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/VIS-1')->getStatus(),
+        );
+
+        $this->loginUser('project-id-stranger', 'Project ID Stranger');
+        foreach (['VIS-1', 'HID-1', (string)$taskId] as $identifier) {
+            $response = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $identifier);
+            self::assertSame(HttpStatus::NOT_FOUND, $response->getStatus(), $identifier);
+            self::assertNull($response->getContent(), $identifier);
+        }
+    }
+
     private function loginTaskUser(string $prefix): int
     {
         $this->loginUser($prefix . '-' . bin2hex(random_bytes(4)), 'Task Controller User');

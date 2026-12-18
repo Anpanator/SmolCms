@@ -85,6 +85,19 @@ readonly class ProjectTaskEntityService extends EntityService
         return $this->execute($criteria) ?? [];
     }
 
+    public function findOneByProjectIdValue(string $projectIdValue): ?ProjectTaskEntity
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(ProjectTaskEntity::class)
+            // Keep the global lookup case-insensitive even if an existing
+            // database has not had its column collation changed.
+            ->andWhereRaw('project_id_value COLLATE NOCASE = :project_id_value')
+            ->withParameters(['project_id_value' => $projectIdValue])
+            ->maxResults(1);
+        $result = $this->execute($criteria);
+        return $result[0] ?? null;
+    }
+
     /** @return list<ProjectTaskEntity> */
     public function findForProjectState(
         int $projectId,

@@ -50,6 +50,7 @@ readonly class TaskService extends EntityService
     private const int DEFAULT_PER_PAGE = 25;
     private const int MAX_PER_PAGE = 100;
     private const int MAX_PAGE = 1_000_000_000;
+    private const string PROJECT_ID_PATTERN = '/^([A-Z][A-Z0-9]{0,9})-([1-9][0-9]*)$/Di';
 
     public function __construct(
         PDO                              $pdo,
@@ -189,6 +190,35 @@ readonly class TaskService extends EntityService
         }
         $visibleProjects = $this->visibleProjectMap($actorId);
         if ($this->visibleMemberships($taskId, $visibleProjects) === []) {
+            return null;
+        }
+        return $this->buildTaskDetail($task, $visibleProjects);
+    }
+
+    /** @return array<string, mixed>|null Task detail. */
+    public function getTaskByProjectId(int $actorId, string $projectIdValue): ?array
+    {
+        if (preg_match(self::PROJECT_ID_PATTERN, $projectIdValue, $matches) !== 1) {
+            return null;
+        }
+        $sequence = self::parseNumericId($matches[2]);
+        if ($sequence === null || $sequence < 1) {
+            return null;
+        }
+
+        $membership = $this->projectTaskEntityService->findOneByProjectIdValue($projectIdValue);
+        if ($membership === null) {
+            return null;
+        }
+        $visibleProjects = $this->visibleProjectMap($actorId);
+        // A task can be visible through another project while the membership
+        // carrying this Project ID is still private. Do not use that fact to
+        // disclose the requested Project ID or its detail.
+        if (!isset($visibleProjects[$membership->getProjectId()])) {
+            return null;
+        }
+        $task = $this->taskEntityService->findOneById($membership->getTaskId());
+        if ($task === null) {
             return null;
         }
         return $this->buildTaskDetail($task, $visibleProjects);

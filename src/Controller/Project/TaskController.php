@@ -21,6 +21,7 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Service\Project\TaskService;
 
@@ -75,15 +76,17 @@ readonly class TaskController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function getAction(EmptyRequest $request, string $taskId): Response
+    public function getAction(
+        EmptyRequest $request,
+        #[OpenApiProperty(description: 'Positive numeric task ID or canonical globally unique Project ID.')]
+        string       $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
-        if ($taskId === null) {
-            return new Response(HttpStatus::NOT_FOUND);
-        }
-
-        $task = $this->taskService->getTask($actor->id, $taskId);
+        $numericTaskId = self::parsePositiveInt($taskId);
+        $task = $numericTaskId === null
+            ? $this->taskService->getTaskByProjectId($actor->id, $taskId)
+            : $this->taskService->getTask($actor->id, $numericTaskId);
         return $task === null
             ? new Response(HttpStatus::NOT_FOUND)
             : new JsonResponse($task);
@@ -319,7 +322,16 @@ readonly class TaskController
         if ($value === '' || !ctype_digit($value)) {
             return null;
         }
-        $parsed = (int)$value;
-        return $parsed > 0 ? $parsed : null;
+        $digits = ltrim($value, '0');
+        if ($digits === '') {
+            return null;
+        }
+        $maximum = (string)PHP_INT_MAX;
+        $lengthComparison = strlen($digits) <=> strlen($maximum);
+        if ($lengthComparison > 0 || ($lengthComparison === 0 && strcmp($digits, $maximum) > 0)) {
+            return null;
+        }
+
+        return (int)$digits;
     }
 }

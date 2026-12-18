@@ -176,15 +176,10 @@ final readonly class ProjectOpenApiGenerator
         $operationId = $this->operationId($route->controller, $handler->getName());
         $tag = $this->tag($route->controller);
         $pathParameters = $this->pathParameterNames($route->path);
-        $parameters = array_map(
-            static fn(string $name): array => [
-                'name' => $name,
-                'in' => 'path',
-                'required' => true,
-                'schema' => ['type' => 'string'],
-            ],
-            $pathParameters,
-        );
+        $parameters = [];
+        foreach ($pathParameters as $name) {
+            $parameters[] = $this->pathParameter($handler, $name);
+        }
 
         $requestClass = $this->requestClass($handler);
         $operation = [
@@ -278,6 +273,36 @@ final readonly class ProjectOpenApiGenerator
             $summary .= ' ' . (strlen($word) > 1 && strtoupper($word) === $word ? $word : strtolower($word));
         }
         return $summary;
+    }
+
+    /** @return array<string, mixed> */
+    private function pathParameter(ReflectionMethod $handler, string $name): array
+    {
+        $parameter = [
+            'name' => $name,
+            'in' => 'path',
+            'required' => true,
+            'schema' => ['type' => 'string'],
+        ];
+        foreach ($handler->getParameters() as $candidate) {
+            if ($candidate->getName() !== $name) {
+                continue;
+            }
+            $openApiProperty = $this->firstAttribute(null, $candidate, OpenApiProperty::class);
+            if ($openApiProperty instanceof OpenApiProperty) {
+                if ($openApiProperty->description !== null) {
+                    $parameter['description'] = $openApiProperty->description;
+                }
+                if ($openApiProperty->schema !== null) {
+                    $parameter['schema'] = $openApiProperty->schema;
+                }
+                if ($openApiProperty->format !== null) {
+                    $parameter['schema']['format'] = $openApiProperty->format;
+                }
+            }
+            break;
+        }
+        return $parameter;
     }
 
     /**
