@@ -94,6 +94,8 @@ conflict banner; comments remain independent of the edit-form conflict flow.
 === Comments
 
 Any user who can see a task can read and add comments from the task panel.
+Comment lists recheck task visibility after loading comment and decision
+metadata, so revocation during the read returns not found instead of a stale DTO.
 Comments show their author and timestamps and are shared across every project
 the task belongs to. Only the author can edit or delete a comment; deleting the
 task deletes its comments. The API exposes

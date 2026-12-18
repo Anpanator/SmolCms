@@ -56,7 +56,13 @@ readonly class TaskCommentService extends EntityService
             return null;
         }
         $comments = $this->taskCommentEntityService->findForTask($taskId);
-        return $this->buildComments($comments, $actorId);
+        $result = $this->buildComments($comments, $actorId);
+        // All comment, author, and decision reads finish before this final
+        // authorization check. A revocation during any of them denies the DTO.
+        if (!$this->taskService->isTaskVisible($actorId, $taskId)) {
+            return null;
+        }
+        return $result;
     }
 
     /**
