@@ -1,4 +1,4 @@
-import {assertDeepEqual, assertEqual, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertThrows, assertTrue, settle} from './assert.js';
 import {assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
 import {createTaskPanel, TASK_AUTO_SAVE_DELAY_MS} from '../../public/js/projects/taskPanel.js';
 import {
@@ -488,7 +488,7 @@ function assertDraftControlsContained(row, label) {
     assertSingleLine(cancel, `${label}: draft cancel`);
 }
 
-function assertDependencyResponsiveColumns(table) {
+function assertDependencyResponsiveColumns(table, expectedContentWidths = null) {
     const rows = [...table.querySelectorAll('tr.project-task-dependency')];
     assertTrue(rows.length > 0, 'the responsive layout fixture should contain rows');
     const tableWidth = widthOf(rows[0]);
@@ -523,6 +523,16 @@ function assertDependencyResponsiveColumns(table) {
             assertSingleLine(action, 'responsive dependency action');
         }
         const columnWidths = [...row.children].map((cell) => widthOf(cell));
+        if (expectedContentWidths !== null) {
+            assertWidthClose(columnWidths[0], expectedContentWidths.relationWidth,
+                'the relation column should be content-sized');
+            assertWidthClose(columnWidths[1], expectedContentWidths.projectWidth,
+                'the Project ID column should be content-sized');
+            assertWidthClose(columnWidths[3], expectedContentWidths.stateWidth,
+                'the state column should size to its content up to the measured cap');
+            assertWidthClose(columnWidths[4], expectedContentWidths.actionWidth,
+                'the action column should size to its unbroken content');
+        }
         assertWidthClose(
             columnWidths[2],
             tableWidth - columnWidths[0] - columnWidths[1] - columnWidths[3] - columnWidths[4],
@@ -532,10 +542,10 @@ function assertDependencyResponsiveColumns(table) {
     }
     return {
         rows,
-        relationWidth: widthOf(rows[0].children[0]),
-        projectWidth: widthOf(rows[0].children[1]),
-        stateWidth: widthOf(rows[0].children[3]),
-        actionWidth: widthOf(rows[0].children[4]),
+        relationWidth: expectedContentWidths?.relationWidth ?? widthOf(rows[0].children[0]),
+        projectWidth: expectedContentWidths?.projectWidth ?? widthOf(rows[0].children[1]),
+        stateWidth: expectedContentWidths?.stateWidth ?? widthOf(rows[0].children[3]),
+        actionWidth: expectedContentWidths?.actionWidth ?? widthOf(rows[0].children[4]),
         tableWidth,
     };
 }
@@ -547,6 +557,7 @@ function assertDependencyPanelLayout(
     pageScrollExpected = false,
     minimumPanelWidth = 0,
     checkIntrinsicSizing = true,
+    expectedContentWidths = null,
 ) {
     const panel = table.closest('.project-task-panel');
     assertTrue(panel !== null, `${label}: the dependency table needs its panel`);
@@ -558,11 +569,11 @@ function assertDependencyPanelLayout(
     assertEqual(section.scrollWidth, section.clientWidth,
         `${label}: section scrollWidth must equal clientWidth`);
     assertEqual(table.scrollWidth, table.clientWidth, `${label}: table scrollWidth must equal clientWidth`);
-    // Intrinsic probes are valuable in the six-width matrices, but repeating them
-    // for every responsive state/theme sample dominates the sweep runtime.
+    // Measure natural widths on a sizing-cache miss, then compare those
+    // expectations with actual cells on lightweight repeats.
     const layout = checkIntrinsicSizing
         ? assertDependencyContentColumns(table)
-        : assertDependencyResponsiveColumns(table);
+        : assertDependencyResponsiveColumns(table, expectedContentWidths);
     const panelRect = panel.getBoundingClientRect();
     const tableRect = table.getBoundingClientRect();
     const sectionRect = section.getBoundingClientRect();
@@ -7755,6 +7766,59 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
     const doc = frame.contentDocument;
     const view = frame.contentWindow;
     assertTrue(doc !== null && view !== null);
+    const intrinsicWidthCache = new Map();
+    const sizingCacheKey = (table, panel, variant, state) => {
+        const queryWidth = dependencyQueryWidth(panel);
+        const queryBand = queryWidth <= 384 ? '384'
+            : queryWidth <= 480 ? '480'
+                : queryWidth <= 768 ? '768' : 'wide';
+        const rows = [...table.querySelectorAll('tr.project-task-dependency')].map((row) => [
+            row.getAttribute('data-relation'),
+            row.classList.contains('project-task-dependency-draft'),
+            [...row.children].map((cell) => {
+                const cellStyle = styleFor(cell);
+                const content = cell.firstElementChild;
+                const contentStyle = content === null ? null : styleFor(content);
+                return [
+                    cell.className,
+                    cellStyle.paddingLeft,
+                    cellStyle.paddingRight,
+                    cellStyle.minWidth,
+                    cellStyle.maxWidth,
+                    content?.className ?? null,
+                    content?.textContent ?? null,
+                    content?.value ?? null,
+                    contentStyle?.fontSize ?? null,
+                    contentStyle?.fontFamily ?? null,
+                    contentStyle?.fontWeight ?? null,
+                    contentStyle?.fontStyle ?? null,
+                    contentStyle?.letterSpacing ?? null,
+                    contentStyle?.textTransform ?? null,
+                    contentStyle?.paddingLeft ?? null,
+                    contentStyle?.paddingRight ?? null,
+                    contentStyle?.marginLeft ?? null,
+                    contentStyle?.marginRight ?? null,
+                    contentStyle?.borderLeftWidth ?? null,
+                    contentStyle?.borderRightWidth ?? null,
+                    contentStyle?.whiteSpace ?? null,
+                    contentStyle?.overflowWrap ?? null,
+                    contentStyle?.wordBreak ?? null,
+                    contentStyle?.boxSizing ?? null,
+                    contentStyle?.minWidth ?? null,
+                ];
+            }),
+        ]);
+        return JSON.stringify([
+            variant.stage,
+            variant.direction,
+            state,
+            queryBand,
+            view.innerWidth <= 768 ? 'compact-media' : 'wide-media',
+            styleFor(doc.documentElement).fontSize,
+            styleFor(table).borderCollapse,
+            rows,
+        ]);
+    };
     try {
         for (const viewportWidth of orderedWidths) {
             frame.style.width = `${viewportWidth}px`;
@@ -7790,20 +7854,29 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                     if (!criticalWidths.has(viewportWidth) && !['Refinement', longState].includes(state)) {
                         continue;
                     }
+                    for (const row of existingRows) {
+                        const badge = row.querySelector('.project-task-dependency-state');
+                        const direction = row.getAttribute('data-relation') === 'blocks'
+                            ? 'Blocked task'
+                            : 'Dependency';
+                        badge.textContent = state;
+                        badge.setAttribute('aria-label', `${direction} state for ${wideId}: ${state}`);
+                    }
+                    const cacheKey = sizingCacheKey(table, boardPanel, variant, state);
+                    let expectedContentWidths = intrinsicWidthCache.get(cacheKey) ?? null;
                     let lightSignature = null;
                     for (const theme of ['light', 'dark']) {
                         doc.documentElement.dataset.theme = theme;
-                        for (const row of existingRows) {
-                            const badge = row.querySelector('.project-task-dependency-state');
-                            const direction = row.getAttribute('data-relation') === 'blocks'
-                                ? 'Blocked task'
-                                : 'Dependency';
-                            badge.textContent = state;
-                            badge.setAttribute('aria-label', `${direction} state for ${wideId}: ${state}`);
-                        }
                         const label = `${variant.stage}/${variant.direction ?? 'both'}/${theme}/${viewportWidth}/${state}`;
+                        const measureIntrinsic = theme === 'light' && expectedContentWidths === null;
                         const signature = assertDependencyPanelLayout(
-                            table, label, 24, viewportWidth < 430, 430, false,
+                            table,
+                            label,
+                            24,
+                            viewportWidth < 430,
+                            430,
+                            measureIntrinsic,
+                            expectedContentWidths ?? lightSignature,
                         );
                         for (const row of table.querySelectorAll('tr.project-task-dependency')) {
                             const isDraft = row.classList.contains('project-task-dependency-draft');
@@ -7843,6 +7916,15 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                             }
                         }
                         if (theme === 'light') {
+                            if (measureIntrinsic) {
+                                expectedContentWidths = {
+                                    relationWidth: signature.relationWidth,
+                                    projectWidth: signature.projectWidth,
+                                    stateWidth: signature.stateWidth,
+                                    actionWidth: signature.actionWidth,
+                                };
+                                intrinsicWidthCache.set(cacheKey, expectedContentWidths);
+                            }
                             lightSignature = signature;
                         } else {
                             assertDeepEqual(signature, lightSignature, `${label}: light/dark geometry must match`);
@@ -7850,6 +7932,48 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                     }
                 }
             }
+        }
+
+        // Mutation regression at the exact 641px container query used by the
+        // registered 675px viewport. The override is local to this clone.
+        frame.style.width = '675px';
+        await settle(1);
+        const mutationBoard = doc.importNode(dependsOnTemplate, true);
+        doc.body.replaceChildren(mutationBoard);
+        doc.documentElement.dataset.theme = 'light';
+        const mutationPanel = mutationBoard.querySelector('.project-task-panel');
+        const mutationTable = mutationPanel.querySelector('.project-task-dependencies-table');
+        for (const row of mutationTable.querySelectorAll(
+            'tr.project-task-dependency:not(.project-task-dependency-draft)',
+        )) {
+            const badge = row.querySelector('.project-task-dependency-state');
+            const direction = row.getAttribute('data-relation') === 'blocks' ? 'Blocked task' : 'Dependency';
+            badge.textContent = 'Refinement';
+            badge.setAttribute('aria-label', `${direction} state for ${wideId}: Refinement`);
+        }
+        assertEqual(view.innerWidth, 675, 'the mutation control must use the registered 675px viewport');
+        assertEqual(dependencyQueryWidth(mutationPanel), 641,
+            'the mutation control must hit the exact 641px container query');
+        const mutationStyle = doc.createElement('style');
+        mutationStyle.textContent = `
+            @container task-panel (min-width: 641px) and (max-width: 641px) {
+                .project-task-dependencies-table td:nth-child(2) {
+                    min-width: 180px;
+                }
+            }
+        `;
+        doc.head.append(mutationStyle);
+        try {
+            const error = assertThrows(
+                () => assertDependencyContentColumns(mutationTable),
+                'the 675px Project ID minimum-width mutation must fail the content-sizing guard',
+            );
+            assertTrue(error.message.includes('the Project ID column should be content-sized'),
+                `the mutation must fail with the content-sizing message: ${error.message}`);
+            assertTrue(error.message.includes('got 180px'),
+                `the mutation must report the forced 180px cell: ${error.message}`);
+        } finally {
+            mutationStyle.remove();
         }
     } finally {
         frame.remove();
