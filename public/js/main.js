@@ -196,11 +196,12 @@ export function syncHeaderHeight(header, root = document.documentElement) {
 }
 
 /**
- * Builds the single global 401 handler. Open modals belong to the page that is
- * being abandoned, so they are closed before the login view replaces it.
+ * Builds the single global 401 handler. Login is forced past unsaved-change
+ * guards because the session is no longer authorized. Page teardown closes
+ * modals; the explicit callback also covers standalone navigation adapters.
  *
- * @param {{navigate: (path: string) => void, getPath?: () => string|null,
- *   closeModals?: () => void}} options
+ * @param {{navigate: (path: string, options?: {force?: boolean}) => *,
+ *   getPath?: () => string|null, closeModals?: () => void}} options
  * @returns {() => void}
  */
 export function createUnauthorizedRedirect({
@@ -209,9 +210,15 @@ export function createUnauthorizedRedirect({
     closeModals = closeAllModals,
 }) {
     return () => {
-        closeModals();
-        if (getPath() !== RoutePath.LOGIN) {
-            navigate(RoutePath.LOGIN);
+        if (getPath() === RoutePath.LOGIN) {
+            closeModals();
+            return;
+        }
+        const result = navigate(RoutePath.LOGIN, {force: true});
+        if (result !== null && typeof result?.then === 'function') {
+            void Promise.resolve(result).then(() => closeModals(), () => closeModals());
+        } else {
+            closeModals();
         }
     };
 }

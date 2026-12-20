@@ -179,6 +179,11 @@ export function createProjectSearchView({
         attributes: {'aria-label': 'Task details'},
     });
     panelSlot.hidden = true;
+    panelSlot.addEventListener('click', (event) => {
+        if (event.target instanceof Element && event.target.closest('.project-task-close') !== null) {
+            panelActionId++;
+        }
+    });
     const workspace = el('div', {
         className: 'projects-search-workspace',
         children: [
@@ -636,15 +641,17 @@ export function createProjectSearchView({
             taskId: task.id,
             projectId: currentFilters?.projectId ?? null,
             onClose: () => {
+                if (panel === newPanel && row.isConnected) {
+                    row.focus({preventScroll: true});
+                }
+            },
+            onTeardown: () => {
                 if (panel !== newPanel) {
                     return;
                 }
                 panel = null;
                 panelRow = null;
                 clearPanelSlot();
-                if (row.isConnected) {
-                    row.focus({preventScroll: true});
-                }
             },
         });
         panel = newPanel;

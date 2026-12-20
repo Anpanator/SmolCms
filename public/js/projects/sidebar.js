@@ -204,12 +204,32 @@ export function createProjectsSidebar({
     }
 
     function render() {
+        const activeElement = document.activeElement;
+        const item = activeElement instanceof HTMLElement
+            ? activeElement.closest('.projects-sidebar-item[data-project-id]')
+            : null;
+        const link = item !== null && element.contains(activeElement)
+            ? activeElement.closest('a')
+            : null;
+        const focus = link !== null && element.contains(link)
+            ? {
+                projectId: item.getAttribute('data-project-id'),
+                selector: link.classList.contains('projects-sidebar-edit')
+                    ? '.projects-sidebar-edit'
+                    : '.projects-sidebar-link',
+            }
+            : null;
         ownedSection.replaceChildren(
             projectSection('Owned by you', ownedProjects, active, 'projects-sidebar-section--owned'),
         );
         assignedSection.replaceChildren(
             projectSection('Shared with you', assignedProjects, active, 'projects-sidebar-section--assigned'),
         );
+        if (focus !== null) {
+            const restoredItem = [...element.querySelectorAll('.projects-sidebar-item[data-project-id]')]
+                .find((entry) => entry.getAttribute('data-project-id') === focus.projectId);
+            restoredItem?.querySelector(focus.selector)?.focus({preventScroll: true});
+        }
     }
 
     render();

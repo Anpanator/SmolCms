@@ -94,6 +94,11 @@ export function createProjectBoardView({
         className: 'page project-board-page',
         children: layout,
     });
+    layout.addEventListener('click', (event) => {
+        if (event.target instanceof Element && event.target.closest('.project-task-close') !== null) {
+            panelActionId++;
+        }
+    });
 
     onCleanup(cleanupView);
     onBeforeNavigate(guardNavigation);
@@ -128,9 +133,18 @@ export function createProjectBoardView({
         const focusTarget = document.activeElement;
         const operation = ++panelActionId;
         const currentPanel = panel;
+        const clearTaskUrl = () => {
+            if (currentPanel !== null) {
+                updateTaskUrl(projectId === null ? null : projectBoardHref(projectId), true);
+            }
+        };
         if (currentPanel !== null) {
             const closed = await currentPanel.close({
-                discardAction: () => changeBoardSearch(query),
+                notify: false,
+                discardAction: () => {
+                    clearTaskUrl();
+                    return changeBoardSearch(query);
+                },
             });
             if (!closed || operation !== panelActionId || signal?.aborted) {
                 return;
@@ -139,6 +153,7 @@ export function createProjectBoardView({
         if (operation !== panelActionId || signal?.aborted) {
             return;
         }
+        clearTaskUrl();
         filters = {q: query};
         resetScrollOnLoad = true;
         await loadBoard();
@@ -358,6 +373,11 @@ export function createProjectBoardView({
             projectId,
             onOpenTask: openRelatedTask,
             onClose: () => {
+                if (panel === newPanel) {
+                    updateTaskUrl(projectId === null ? null : projectBoardHref(projectId), true);
+                }
+            },
+            onTeardown: () => {
                 if (panel !== newPanel) {
                     return;
                 }
@@ -365,7 +385,6 @@ export function createProjectBoardView({
                 activeTaskId = null;
                 board.setActiveTask(null);
                 layout.classList.remove('project-board-layout--panel-open');
-                updateTaskUrl(projectId === null ? null : projectBoardHref(projectId), true);
             },
             onChanged: () => Promise.all([loadBoard(), loadSidebar()]),
         });

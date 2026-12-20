@@ -498,6 +498,7 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  *   projectId?: number|string|null,
  *   onOpenTask?: ((task: {taskId: *, projectId: *}) => void|Promise<void>)|null,
  *   onClose?: () => void,
+ *   onTeardown?: () => void,
  *   onChanged?: () => void|Promise<void>,
  *   autoSaveDelayMs?: number,
  *   setTimeoutFn?: (callback: () => void, delay: number) => *,
@@ -513,6 +514,7 @@ export function createTaskPanel({
     projectId = null,
     onOpenTask = null,
     onClose = () => {},
+    onTeardown = () => {},
     onChanged = () => {},
     autoSaveDelayMs = TASK_AUTO_SAVE_DELAY_MS,
     setTimeoutFn = (callback, delay) => window.setTimeout(callback, delay),
@@ -630,6 +632,7 @@ export function createTaskPanel({
     let saveFailure = false;
     let conflictBlocked = false;
     let deleteInProgress = false;
+    let deleteWaiters = [];
     let saveTimer = null;
     let automaticDueAt = null;
     let lastAutomaticStart = null;
@@ -643,6 +646,7 @@ export function createTaskPanel({
     let pendingDiscardAction = null;
     let pendingDiscardNotify = true;
     let closeDiscardBusy = false;
+    let closeNotify = true;
 
     closeButton.addEventListener('click', () => void close());
     loadLatestButton.addEventListener('click', () => {
@@ -678,6 +682,9 @@ export function createTaskPanel({
         if (closed) {
             return true;
         }
+        // Callers share one flush, but the newest close determines whether its
+        // notification and URL/focus cleanup must run during teardown.
+        closeNotify = notify;
         const saved = await flush();
         if (closed) {
             // A concurrent close/task switch already completed the teardown.
@@ -689,7 +696,7 @@ export function createTaskPanel({
             offerDiscard(discardAction, notify);
             return false;
         }
-        finalizeClose(notify);
+        finalizeClose(closeNotify);
         return true;
     }
 
@@ -702,6 +709,7 @@ export function createTaskPanel({
             return;
         }
         closed = true;
+        notifyDeleteFinished();
         lifecycleId++;
         saveRequestId++;
         requestId++;
@@ -713,8 +721,12 @@ export function createTaskPanel({
         eventTarget.removeEventListener('beforeunload', handleBeforeUnload);
         eventTarget.removeEventListener('pagehide', handlePageHide);
         element.remove();
-        if (notify) {
-            onClose();
+        try {
+            if (notify) {
+                onClose();
+            }
+        } finally {
+            onTeardown();
         }
     }
 
@@ -737,10 +749,7 @@ export function createTaskPanel({
             const notify = pendingDiscardNotify;
             pendingDiscardAction = null;
             closeFailureBanner.hidden = true;
-            finalizeClose(false);
-            if (notify) {
-                onClose();
-            }
+            finalizeClose(notify);
             if (typeof action === 'function') {
                 await action();
             }
@@ -858,7 +867,9 @@ export function createTaskPanel({
         // A content edit may have started while the action was in flight. Drain
         // it before replacing any action-owned sections, then preserve the
         // newest draft rather than the draft from the action's start.
-        await flushForMutation();
+        if (!(await flushForMutation()) || closed) {
+            return;
+        }
         const preserved = captureEditState();
         if (isTaskDetailResponse(data)) {
             applyTask(data, preserved);
@@ -906,12 +917,24 @@ export function createTaskPanel({
         const keepState = preserved !== null && typeof preserved === 'object';
         const previousTask = currentTask;
         const normalized = normalizeTaskDetail(data, projectId);
+        let conflictWithNewerRevision = false;
         if (!keepState) {
             resetContentState(normalized.revision);
+        } else if (normalized.revision > currentRevision) {
+            if (!dirty && !conflictBlocked) {
+                // A clean form can advance only together with its content.
+                // Keep action-owned sections and view state, but render the new
+                // core values instead of pairing an old draft with a new token.
+                currentRevision = normalized.revision;
+                preserved = {...preserved, draft: null};
+            } else {
+                conflictWithNewerRevision = true;
+            }
         } else if (!dirty && !conflictBlocked) {
             currentRevision = Math.max(currentRevision, normalized.revision);
         }
-        if (keepState && previousTask !== null && normalized.revision < currentRevision) {
+        if (keepState && previousTask !== null
+            && (normalized.revision < currentRevision || conflictWithNewerRevision)) {
             // Membership/dependency responses do not bump revisions. If a
             // content save finished while one was in flight, retain the newer
             // content metadata but still apply the action's section changes.
@@ -927,6 +950,9 @@ export function createTaskPanel({
             ? `Task ${membership.projectIdValue}`
             : 'Task';
         renderTask(preserved);
+        if (conflictWithNewerRevision) {
+            showConflict();
+        }
     }
 
     function resetContentState(revision) {
@@ -1315,7 +1341,14 @@ export function createTaskPanel({
     }
 
     function markEdited(immediate) {
-        if (closed || deleteInProgress || currentEditForm === null || !element.isConnected) {
+        if (closed || currentEditForm === null || !element.isConnected) {
+            return;
+        }
+        if (deleteInProgress) {
+            // The DELETE invalidates older work, not edits made while it is
+            // pending. Track them now so a failed DELETE can still flush them.
+            editGeneration++;
+            dirty = true;
             return;
         }
         editGeneration++;
@@ -1437,7 +1470,7 @@ export function createTaskPanel({
         notifySaveQueueIdle();
     }
 
-    function startContentSave(explicit) {
+    function startContentSave(explicit, keepalive = false) {
         const form = currentEditForm;
         const values = form?.readDraft() ?? null;
         if (form === null || form === undefined || values === null) {
@@ -1456,6 +1489,7 @@ export function createTaskPanel({
             generation: editGeneration,
             revision: currentRevision,
             explicit,
+            keepalive,
             promise: null,
         };
         pendingSave = null;
@@ -1473,6 +1507,7 @@ export function createTaskPanel({
                 data = await request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
                     method: 'PATCH',
                     body: {...values, revision: entry.revision},
+                    ...(entry.keepalive ? {keepalive: true} : {}),
                 });
             } catch (error) {
                 handleContentSaveError(entry, error);
@@ -1576,6 +1611,18 @@ export function createTaskPanel({
         return new Promise((resolve) => idleWaiters.push(resolve));
     }
 
+    function waitForDelete() {
+        if (!deleteInProgress) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => deleteWaiters.push(resolve));
+    }
+
+    function notifyDeleteFinished() {
+        deleteInProgress = false;
+        deleteWaiters.splice(0).forEach((resolve) => resolve());
+    }
+
     function flush({discardAction = null} = {}) {
         if (closed) {
             // Teardown invalidates all queued content work, so there is nothing
@@ -1599,12 +1646,13 @@ export function createTaskPanel({
     }
 
     async function performFlush() {
-        if (conflictBlocked) {
-            return false;
-        }
         // An explicit flush is the retry path after a network/validation error.
         saveFailure = false;
         while (!closed) {
+            if (deleteInProgress) {
+                await waitForDelete();
+                continue;
+            }
             if (conflictBlocked) {
                 return false;
             }
@@ -1615,6 +1663,9 @@ export function createTaskPanel({
             await waitForSaveQueueIdle();
             if (closed) {
                 return false;
+            }
+            if (deleteInProgress) {
+                continue;
             }
             if (conflictBlocked || saveFailure) {
                 return false;
@@ -1629,7 +1680,7 @@ export function createTaskPanel({
     async function flushForMutation() {
         // SMC-95 permits state/membership/dependency actions while an existing
         // conflict draft is suspended. New content work is still drained first.
-        if (conflictBlocked && inFlightSave === null && pendingSave === null) {
+        if (!deleteInProgress && conflictBlocked && inFlightSave === null && pendingSave === null) {
             return true;
         }
         const saved = await flush();
@@ -1659,20 +1710,11 @@ export function createTaskPanel({
             || attemptedRevisions.has(currentRevision) || currentEditForm === null) {
             return;
         }
-        const values = currentEditForm.readDraft();
-        if (values === null) {
-            return;
-        }
-        const revision = currentRevision;
-        attemptedRevisions.add(revision);
-        clearSaveTimer();
-        // Deliberately best effort: the browser may terminate before this
-        // request finishes, and its response cannot safely update this page.
-        void request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
-            method: 'PATCH',
-            body: {...values, revision},
-            keepalive: true,
-        }).catch(() => {});
+        // Capture synchronously and represent the keepalive as the panel's one
+        // in-flight save. A flush during page dismissal therefore waits instead
+        // of issuing a duplicate PATCH with the same revision. Browser
+        // termination can still prevent the best-effort request from finishing.
+        startContentSave(true, true);
     }
 
     async function overwriteWithDraft() {
@@ -2873,7 +2915,7 @@ export function createTaskPanel({
                 handleError(error);
             }
         } finally {
-            deleteInProgress = false;
+            notifyDeleteFinished();
             if (button.isConnected) {
                 button.disabled = false;
             }

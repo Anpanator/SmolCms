@@ -75,8 +75,9 @@ backend field rules for faster feedback using the limits of the generated
 
 The session layer owns authentication failure handling. `api.js` notifies
 `session.js` about a 401, the session clears its cached user and CSRF token
-once, and `main.js` performs the single navigation to the login page. Views
-must not redirect on 401 themselves; they may still show a context-specific
+once, and `main.js` performs the single forced navigation to the login page,
+bypassing unsaved-change guards because the session is no longer authorized.
+Views must not redirect on 401 themselves; they may still show a context-specific
 message before the global navigation replaces them. The global redirect also
 closes every open modal, so a dialog from the abandoned page cannot survive on
 top of the login view; the router's navigation teardown hook provides the same

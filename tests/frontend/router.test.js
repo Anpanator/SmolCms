@@ -755,3 +755,118 @@ export async function testNewerNavigationWinsWhenAnOlderAsyncGuardFinishesLate()
         }
     });
 }
+
+export async function testMixedPopstateAndProgrammaticFailureRestoresVisibleUrl() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guards = [deferred(), deferred()];
+        let guardCalls = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onBeforeNavigate(() => guards[guardCalls++].promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+                [location.pathname]: textView('section', 'current-location'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.render('/first');
+            const replacements = history.replace.length;
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            const programmatic = router.navigate('/second');
+            assertEqual(guardCalls, 2, 'both navigation guards should be pending');
+
+            guards[1].resolve(false);
+            assertEqual(await programmatic, undefined);
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first');
+            assertEqual(router.getPath(), '/first');
+            assertEqual(history.replace.length, replacements + 1,
+                'the newer programmatic failure should restore the popstate destination URL');
+            assertEqual(history.replace.at(-1).url, '/first');
+
+            guards[0].resolve(false);
+            await settle();
+            assertEqual(history.replace.length, replacements + 1,
+                'the stale popstate completion must not restore a second time');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testLateSyncUrlDoesNotCancelNewerNavigation() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    syncUrl = context.syncUrl;
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const navigation = router.navigate('/second');
+            syncUrl('/first?panel=closed', {replace: true});
+            guard.resolve(true);
+
+            assertEqual(await navigation, '/second',
+                'an older close notification must not invalidate the newer route request');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'second');
+            assertEqual(router.getPath(), '/second');
+            assertEqual(history.push.at(-1).url, '/second');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testForcedNavigationBypassesAndInvalidatesPendingGuards() {
+    await withHistoryStub(async () => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let guardCalls = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onBeforeNavigate(() => {
+                        guardCalls++;
+                        return guard.promise;
+                    });
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+                '/login': textView('section', 'login'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const pending = router.navigate('/second');
+            assertEqual(router.navigate('/login', {force: true}), '/login');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'login');
+            assertEqual(guardCalls, 1, 'forced navigation should not invoke another guard');
+
+            guard.resolve(false);
+            assertEqual(await pending, undefined, 'the older guarded navigation should be stale');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'login');
+            assertEqual(router.getPath(), '/login');
+        } finally {
+            router.stop();
+        }
+    });
+}

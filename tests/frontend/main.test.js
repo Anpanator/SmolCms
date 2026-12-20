@@ -2,6 +2,7 @@ import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {setUnauthorizedHandler} from '../../public/js/api.js';
 import {
     bootstrap,
+    createUnauthorizedRedirect,
     createErrorBoundary,
     createErrorPanel,
     createRouteMap,
@@ -11,6 +12,8 @@ import {
     syncHeaderHeight,
 } from '../../public/js/main.js';
 import {closeAllModals, createConfirmDialog} from '../../public/js/modal.js';
+import {createRouter} from '../../public/js/router.js';
+import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 import {RoutePath} from '../../public/js/routes.js';
 import {deferred, mockFetch, sessionResponse, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 
@@ -402,5 +405,146 @@ export function testMainTracksWrappedHeaderHeight(fixture) {
             root.style.setProperty('--site-header-height', previousHeight);
         }
         header.remove();
+    }
+}
+
+export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModal(fixture) {
+    const patchResponse = deferred();
+    const states = [{id: 11, name: 'TODO', kind: 'todo', position: 2}];
+    const fetchMock = mockFetch((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === RoutePath.API_SESSION) {
+            return sessionResponse(testUser({accessLevel: 500}));
+        }
+        if (path === '/api/projects') {
+            return {status: 200, body: {owned: [{id: 1, name: 'Alpha'}], assigned: []}};
+        }
+        if (path === '/api/projects/1/board') {
+            return {
+                status: 200,
+                body: {
+                    project: {id: 1, name: 'Alpha'},
+                    columns: [{
+                        state: states[0],
+                        tasks: [{
+                            id: 101,
+                            title: 'Task',
+                            projectIdValue: 'ALP-101',
+                            priority: 5,
+                            created: '2026-12-01T10:00:00Z',
+                        }],
+                        hasMore: false,
+                    }],
+                },
+            };
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {
+                status: 200,
+                body: {
+                    task: {
+                        id: 101,
+                        title: 'Task',
+                        description: '',
+                        priority: 5,
+                        revision: 1,
+                        created: '2026-12-01T10:00:00Z',
+                        memberships: [{
+                            projectId: 1,
+                            projectName: 'Alpha',
+                            projectIdValue: 'ALP-101',
+                            stateId: 11,
+                            stateName: 'TODO',
+                            states,
+                        }],
+                        availableFields: [],
+                        fieldValues: [],
+                        dependencies: [],
+                        dependents: [],
+                        hiddenDependencyCount: 0,
+                    },
+                },
+            };
+        }
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const appRoot = document.createElement('div');
+    appRoot.id = 'app';
+    fixture.append(appRoot);
+    let app = null;
+    try {
+        await withHistoryStub(async (history) => {
+            const router = createRouter({
+                container: appRoot,
+                routes: {
+                    [RoutePath.PROJECT_BOARD]: (context) => createProjectBoardView({
+                        ...context,
+                        query: new URLSearchParams('project=1'),
+                        session: {getUser: () => testUser()},
+                    }),
+                    [RoutePath.LOGIN]: () => {
+                        const node = document.createElement('div');
+                        node.dataset.view = 'login';
+                        return node;
+                    },
+                },
+                notFound: () => document.createElement('div'),
+                onTeardown: closeAllModals,
+            });
+            app = {router, destroy: () => router.stop()};
+            setUnauthorizedHandler(createUnauthorizedRedirect({
+                navigate: (path, options) => router.navigate(path, options),
+                getPath: () => router.getPath(),
+            }));
+            router.render(`${RoutePath.PROJECT_BOARD}?project=1`);
+            await settle();
+            const cardButton = appRoot.querySelector(
+                '.project-board-card[data-task-id="101"] .project-board-card-button',
+            );
+            assertTrue(cardButton !== null, 'the board card should render');
+            cardButton.click();
+            await settle();
+            const form = appRoot.querySelector('.project-task-edit-form');
+            assertTrue(form !== null, 'the task edit form should render');
+            const title = form.querySelector('input[name="title"]');
+            title.value = 'Unauthorized draft';
+            title.dispatchEvent(new Event('input', {bubbles: true}));
+            form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+            await settle();
+            const deleteButton = appRoot.querySelector('.project-task-delete');
+            assertTrue(deleteButton !== null, 'the delete control should render');
+            deleteButton.click();
+            await settle();
+            assertTrue(document.querySelector('.modal-backdrop') !== null,
+                'the delete confirmation should be open while the PATCH is pending');
+
+            patchResponse.resolve({status: 401, body: null});
+            await settle();
+
+            assertEqual(app.router.getPath(), RoutePath.LOGIN,
+                'global 401 must bypass the failed unsaved-change guard');
+            assertEqual(appRoot.querySelector('.project-board-page'), null,
+                'the protected board must be torn down');
+            assertEqual(document.querySelector('.modal-backdrop'), null,
+                'the abandoned delete modal must be closed');
+            assertEqual(history.push.filter((call) => call.url === RoutePath.LOGIN).length, 1,
+                'exactly one forced login navigation should be recorded');
+        });
+    } finally {
+        if (app !== null) {
+            app.destroy();
+        }
+        patchResponse.resolve({status: 401, body: null});
+        setUnauthorizedHandler(null);
+        closeAllModals();
+        restoreFetch();
+        appRoot.remove();
     }
 }

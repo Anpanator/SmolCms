@@ -3142,3 +3142,217 @@ export async function testImmediateEditsAndExplicitFlushQueueExactlyOneTrailingS
         restore();
     }
 }
+
+export async function testCleanActionResponseAdvancesFormAndRevisionTogether() {
+    const actionResponse = deferred();
+    const initial = taskDetail({revision: 1});
+    initial.task.title = 'Local';
+    const remote = taskDetail({revision: 2});
+    remote.task.title = 'Remote';
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            return actionResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return successfulPatch(JSON.parse(options.body));
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: initial};
+        }
+        return {status: 204};
+    });
+    try {
+        const commentInput = panel.element.querySelector('.project-task-comment-form textarea');
+        commentInput.value = 'Keep this composer';
+        const dependencyForm = panel.element.querySelector('.project-task-dependency-form');
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        actionResponse.resolve({status: 200, body: remote});
+        await settle();
+
+        const title = panel.element.querySelector('input[name="title"]');
+        assertEqual(title.value, 'Remote',
+            'a clean form must render the newer content with its newer revision');
+        assertEqual(panel.element.querySelector('.project-task-conflict').hidden, true);
+        assertEqual(commentInput.value, 'Keep this composer');
+        assertEqual(taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length, 1);
+
+        inputValue(title, 'Edit after seeing Remote');
+        await submitForm(panel.element.querySelector('.project-task-edit-form'));
+        const patch = patchCalls(fetchMock)[0];
+        assertEqual(JSON.parse(patch.options.body).revision, 2,
+            'the next edit must use the revision whose content is visible');
+        assertEqual(JSON.parse(patch.options.body).title, 'Edit after seeing Remote');
+    } finally {
+        actionResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testActionResponseDoesNotRenderAfterFailedPostActionFlush() {
+    const clock = fakeClock();
+    const actionResponse = deferred();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            return actionResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const dependencyForm = panel.element.querySelector('.project-task-dependency-form');
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, '');
+        actionResponse.resolve({status: 200, body: taskDetail()});
+        await settle();
+
+        assertTrue(panel.element.querySelector('.project-task-edit-form') === form,
+            'a failed post-action flush must not rebuild the form');
+        assertEqual(title.value, '');
+        const error = title.closest('.field').querySelector('.field-error');
+        assertEqual(error.hidden, false, 'the validation feedback must remain visible');
+        assertEqual(error.textContent, 'Enter a title.');
+        assertEqual(patchCalls(fetchMock).length, 0, 'invalid input must not send a PATCH');
+    } finally {
+        actionResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testFlushDuringKeepaliveWaitsInsteadOfDuplicatingRevision() {
+    const clock = fakeClock();
+    const eventTarget = new EventTarget();
+    const keepaliveResponse = deferred();
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(() => keepaliveResponse.promise), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget,
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Unload draft');
+        eventTarget.dispatchEvent(new Event('pagehide'));
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertEqual(patchCalls(fetchMock)[0].options.keepalive, true);
+
+        let settled = false;
+        const flushing = panel.flush().then((result) => {
+            settled = true;
+            return result;
+        });
+        await settle();
+        assertEqual(settled, false, 'flush should wait for the keepalive request');
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'flush must not issue an ordinary duplicate while keepalive is pending');
+
+        keepaliveResponse.resolve(successfulPatch(JSON.parse(patchCalls(fetchMock)[0].options.body)));
+        assertEqual(await flushing, true);
+        assertEqual(patchCalls(fetchMock).length, 1);
+    } finally {
+        keepaliveResponse.resolve(successfulPatch({revision: 1}));
+        restore();
+    }
+}
+
+export async function testFlushWaitsForPendingDeleteInsteadOfSpinning() {
+    const clock = fakeClock();
+    const deleteResponse = deferred();
+    const baseHandler = autoSaveHandler();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Dirty before DELETE');
+        const dialog = openConfirmDialog(panel.element.querySelector('.project-task-delete'));
+        await confirmOpenDialog(dialog);
+        let settled = false;
+        const flushing = panel.flush().then((result) => {
+            settled = true;
+            return result;
+        });
+        await settle();
+        assertEqual(settled, false, 'flush should yield while DELETE is pending');
+        assertEqual(patchCalls(fetchMock).length, 0);
+
+        deleteResponse.resolve({status: 500});
+        assertEqual(await flushing, true, 'a failed DELETE should release the flush to save the draft');
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertEqual(JSON.parse(patchCalls(fetchMock)[0].options.body).title, 'Dirty before DELETE');
+        assertTrue(panel.element.isConnected);
+    } finally {
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testEditsDuringFailedDeleteAreWarnableAndFlushed() {
+    const clock = fakeClock();
+    const eventTarget = new EventTarget();
+    const deleteResponse = deferred();
+    const baseHandler = autoSaveHandler();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget,
+        },
+    });
+    try {
+        const dialog = openConfirmDialog(panel.element.querySelector('.project-task-delete'));
+        await confirmOpenDialog(dialog);
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'Typed during DELETE');
+        assertEqual(clock.pending, 0, 'DELETE pending should not start a content timer');
+        const unload = new Event('beforeunload', {cancelable: true});
+        eventTarget.dispatchEvent(unload);
+        assertEqual(unload.defaultPrevented, true,
+            'edits made during DELETE must participate in unload warning');
+
+        deleteResponse.resolve({status: 500});
+        await settle();
+        assertEqual(await panel.close(), true, 'close should flush the tracked edit after DELETE fails');
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertEqual(JSON.parse(patchCalls(fetchMock)[0].options.body).title, 'Typed during DELETE');
+        assertEqual(JSON.parse(patchCalls(fetchMock)[0].options.body).revision, 1);
+        assertEqual(panel.element.isConnected, false);
+    } finally {
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}

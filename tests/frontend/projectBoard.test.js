@@ -2282,3 +2282,167 @@ export async function testBoardTaskUrlsUseRouterSyncWhenProvided() {
         restore();
     }
 }
+
+export async function testContentRefreshPreservesFocusedSidebarProjectLink() {
+    const patchResponse = deferred();
+    const sidebarResponse = deferred();
+    let projectGets = 0;
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            projectGets++;
+            return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const panel = await openBoardPanel(view, 101);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        title.value = 'Refresh sidebar';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        await submitForm(form);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+
+        const oldLink = [...view.querySelectorAll('.projects-sidebar-link')]
+            .find((link) => link.textContent === 'Beta');
+        assertTrue(oldLink !== undefined);
+        oldLink.focus({preventScroll: true});
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(projectGets, 2, 'content success should refresh the sidebar');
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+
+        const newLink = [...view.querySelectorAll('.projects-sidebar-link')]
+            .find((link) => link.textContent === 'Beta');
+        assertTrue(newLink !== undefined && newLink !== oldLink,
+            'the sidebar refresh should replace the project link');
+        assertEqual(document.activeElement, newLink,
+            'content-save refresh should restore focus to the equivalent project link');
+    } finally {
+        patchResponse.resolve({status: 500});
+        sidebarResponse.resolve(projectListResponse());
+        restore();
+    }
+}
+
+export async function testDirectCloseIsNewerThanPendingTaskSelection() {
+    await withHistoryStub(async (history) => {
+        const patchResponse = deferred();
+        const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
+            if (match !== null) {
+                const taskId = Number(match[1]);
+                return {status: 200, body: taskDetail({id: taskId})};
+            }
+            return {status: 204};
+        });
+        try {
+            const panel = await openBoardPanel(view, 101);
+            const form = panel.querySelector('.project-task-edit-form');
+            const title = form.querySelector('input[name="title"]');
+            title.value = 'Close wins';
+            title.dispatchEvent(new Event('input', {bubbles: true}));
+            await submitForm(form);
+            view.querySelector('.project-board-card[data-task-id="102"] .project-board-card-button').click();
+            await settle();
+            panel.querySelector('.project-task-close').click();
+
+            patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+                boardContentPatches(fetchMock, 101)[0].options.body,
+            )));
+            await settle();
+            await settle();
+
+            assertEqual(view.querySelector('.project-task-panel'), null,
+                'the latest direct Close should prevent the older task selection');
+            assertEqual(boardTaskGets(fetchMock, 102).length, 0);
+            assertEqual(view.querySelector('.project-board-layout').classList
+                .contains('project-board-layout--panel-open'), false);
+            assertEqual(history.replace.at(-1).url, '/projects/board?project=1',
+                'the latest Close notification should still clear the task URL');
+        } finally {
+            patchResponse.resolve({status: 500});
+            restore();
+        }
+    });
+}
+
+export async function testSearchAfterPendingTaskSwitchClearsAllPanelState() {
+    await withHistoryStub(async (history) => {
+        const patchResponse = deferred();
+        const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
+            if (match !== null) {
+                const taskId = Number(match[1]);
+                return {status: 200, body: taskDetail({id: taskId})};
+            }
+            return {status: 204};
+        });
+        try {
+            const panel = await openBoardPanel(view, 101);
+            const form = panel.querySelector('.project-task-edit-form');
+            const title = form.querySelector('input[name="title"]');
+            title.value = 'Search wins';
+            title.dispatchEvent(new Event('input', {bubbles: true}));
+            await submitForm(form);
+            view.querySelector('.project-board-card[data-task-id="102"] .project-board-card-button').click();
+            await settle();
+            const searchForm = view.querySelector('.projects-sidebar-search');
+            searchForm.querySelector('.projects-sidebar-search-input').value = 'Beta';
+            searchForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+
+            patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+                boardContentPatches(fetchMock, 101)[0].options.body,
+            )));
+            await settle();
+            await settle();
+
+            assertEqual(view.querySelector('.project-task-panel'), null);
+            assertEqual(boardTaskGets(fetchMock, 102).length, 0,
+                'the newer search should cancel the older task switch');
+            assertEqual(view.querySelector('.project-board-layout').classList
+                .contains('project-board-layout--panel-open'), false,
+                'search must clear the panel-open layout left by a suppressed notification');
+            assertEqual(view.querySelectorAll('.project-board-card--active').length, 0,
+                'search must clear the old active card');
+            assertEqual(history.replace.at(-1).url, '/projects/board?project=1',
+                'search must clear the old task URL');
+        } finally {
+            patchResponse.resolve({status: 500});
+            restore();
+        }
+    });
+}

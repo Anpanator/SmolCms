@@ -719,3 +719,43 @@ export async function testSearchNavigationGuardFlushesAndConfirmedDiscardNavigat
         restore();
     }
 }
+
+export async function testDirectCloseIsNewerThanPendingSearchTaskSelection() {
+    const patchResponse = deferred();
+    const {view, fetchMock, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const {panel, row} = await openSearchPanel(view, 42);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        title.value = 'Close wins in search';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        view.querySelector('.project-search-row[data-task-id="43"]').click();
+        await settle();
+        panel.querySelector('.project-task-close').click();
+
+        patchResponse.resolve(successfulTaskPatch(42, JSON.parse(
+            contentPatches(fetchMock, 42)[0].options.body,
+        )));
+        await settle();
+        await settle();
+
+        assertEqual(view.querySelector('.project-task-panel'), null,
+            'the latest Close should cancel the older search task selection');
+        assertEqual(contentPatches(fetchMock, 43).length, 0);
+        assertTrue(view.querySelector('.projects-search-panel-slot').hidden);
+        assertEqual(document.activeElement, row,
+            'the latest Close notification should retain its row-focus behavior');
+    } finally {
+        patchResponse.resolve({status: 500});
+        restore();
+    }
+}

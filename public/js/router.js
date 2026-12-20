@@ -26,7 +26,7 @@ const HISTORY_INDEX = '__smolcmsRouterIndex';
  * @param {{
  *   container: HTMLElement,
  *   routes: Record<string, (ctx: {
- *     navigate: (path: string, options?: {replace?: boolean}) => string|undefined|Promise<string|undefined>,
+ *     navigate: (path: string, options?: {replace?: boolean, force?: boolean}) => string|undefined|Promise<string|undefined>,
  *     syncUrl: (path: string, options?: {replace?: boolean}) => string|undefined,
  *     path: string,
  *     signal: AbortSignal,
@@ -62,6 +62,7 @@ export function createRouter({
     let navigationId = 0;
     let currentHistoryIndex = 0;
     let correctiveHistoryIndex = null;
+    let browserUrl = null;
 
     // Programmatic navigation moves focus to this container so keyboard and
     // screen-reader users start at the new page instead of the old content.
@@ -184,6 +185,7 @@ export function createRouter({
         try {
             const state = {...(history.state ?? {}), [HISTORY_INDEX]: index};
             history[method](state, '', path);
+            browserUrl = path;
             currentHistoryIndex = index;
         } catch {
             // history API is unavailable (e.g. file:// origins): keep rendering
@@ -196,9 +198,8 @@ export function createRouter({
         updateHistory(targetUrl, replace ? 'replaceState' : 'pushState', index);
         currentUrl = targetUrl;
         currentPath = normalizePath(targetUrl);
-        // A newer in-view task selection supersedes any older pending route
-        // guard; its panel has already performed its own content flush.
-        navigationId++;
+        // URL synchronization reports an in-view action; it must not cancel a
+        // newer route request merely because that older action finished late.
         return currentPath;
     }
 
@@ -240,13 +241,13 @@ export function createRouter({
 
     function requestNavigation(
         path,
-        {replace = false, source = 'programmatic', destinationIndex = null} = {},
+        {replace = false, source = 'programmatic', destinationIndex = null, force = false} = {},
     ) {
         const targetUrl = normalizeUrl(path);
         const id = ++navigationId;
         const previousUrl = currentUrl ?? currentPath;
         const previousIndex = currentHistoryIndex;
-        const guards = [
+        const guards = force ? [] : [
             ...(activeView?.navigationGuards ?? []),
             ...(typeof beforeNavigate === 'function' ? [beforeNavigate] : []),
         ];
@@ -257,8 +258,13 @@ export function createRouter({
                 return undefined;
             }
             if (allowed === false) {
-                if (source === 'popstate') {
-                    restoreCancelledPopstate(previousUrl, previousIndex, destinationIndex);
+                const visibleUrl = currentUrl ?? previousUrl;
+                if (source === 'popstate' || (browserUrl !== null && browserUrl !== visibleUrl)) {
+                    restoreCancelledPopstate(
+                        visibleUrl,
+                        currentHistoryIndex,
+                        source === 'popstate' ? destinationIndex : null,
+                    );
                 }
                 return undefined;
             }
@@ -289,8 +295,8 @@ export function createRouter({
         return finish(guarded);
     }
 
-    function navigate(path, {replace = false} = {}) {
-        return requestNavigation(path, {replace, source: 'programmatic'});
+    function navigate(path, {replace = false, force = false} = {}) {
+        return requestNavigation(path, {replace, source: 'programmatic', force});
     }
 
     function isInternalLink(link) {
@@ -328,6 +334,8 @@ export function createRouter({
     }
 
     function handlePopState(event) {
+        const targetUrl = location.pathname + location.search + location.hash;
+        browserUrl = targetUrl;
         const destinationIndex = readHistoryIndex(event?.state?.[HISTORY_INDEX]);
         if (correctiveHistoryIndex !== null) {
             const expectedIndex = correctiveHistoryIndex;
@@ -336,7 +344,7 @@ export function createRouter({
                 return;
             }
         }
-        void requestNavigation(location.pathname + location.search + location.hash, {
+        void requestNavigation(targetUrl, {
             source: 'popstate',
             destinationIndex,
         });
@@ -350,6 +358,7 @@ export function createRouter({
             if (started) {
                 return;
             }
+            browserUrl = location.pathname + location.search + location.hash;
             let initialIndex = currentHistoryIndex;
             let tagged = false;
             try {
@@ -374,6 +383,7 @@ export function createRouter({
         stop() {
             navigationId++;
             correctiveHistoryIndex = null;
+            browserUrl = null;
             if (started) {
                 document.removeEventListener('click', handleClick);
                 window.removeEventListener('popstate', handlePopState);
