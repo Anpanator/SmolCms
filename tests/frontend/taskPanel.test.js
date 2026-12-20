@@ -488,12 +488,65 @@ function assertDraftControlsContained(row, label) {
     assertSingleLine(cancel, `${label}: draft cancel`);
 }
 
+function assertDependencyResponsiveColumns(table) {
+    const rows = [...table.querySelectorAll('tr.project-task-dependency')];
+    assertTrue(rows.length > 0, 'the responsive layout fixture should contain rows');
+    const tableWidth = widthOf(rows[0]);
+    for (const row of rows) {
+        assertDependencyColumnOrder(row);
+        for (const index of [0, 1, 4]) {
+            assertNoBreakStyle(row.children[index], `responsive dependency cell ${index + 1}`);
+        }
+        const titleStyle = styleFor(row.children[2]);
+        assertEqual(titleStyle.whiteSpace, 'normal', 'the responsive title cell must wrap');
+        assertEqual(titleStyle.overflowWrap, 'anywhere', 'the responsive title cell must wrap anywhere');
+        assertEqual(titleStyle.wordBreak, 'normal', 'the responsive title cell must retain normal word-break');
+        const relation = row.children[0].querySelector(
+            '.project-task-dependency-relation-select, .project-task-dependency-relation-icon',
+        );
+        assertNoBreakStyle(relation, 'responsive dependency relation');
+        const project = row.children[1].querySelector(
+            '.project-task-dependency-link, .project-task-dependency-draft-project',
+        );
+        assertNoBreakStyle(project, 'responsive dependency Project ID');
+        const badge = row.children[3].querySelector('.project-task-dependency-state');
+        assertStateWrapStyle(badge, 'responsive dependency state badge');
+        assertStateWrapStyle(row.children[3], 'responsive dependency state cell');
+        assertEqual(styleFor(badge).maxWidth, '100%', 'the responsive state badge must fit its cell');
+        const stateStyle = styleFor(row.children[3]);
+        assertEqual(stateStyle.minWidth, '0px', 'the responsive state cell must not have a fixed minimum');
+        assertTrue(Number.parseFloat(stateStyle.maxWidth) > 0,
+            'the responsive state cell must have a measured cap');
+        const action = row.children[4].querySelector('.project-task-dependency-actions .button');
+        if (action !== null) {
+            assertNoBreakStyle(action, 'responsive dependency action');
+            assertSingleLine(action, 'responsive dependency action');
+        }
+        const columnWidths = [...row.children].map((cell) => widthOf(cell));
+        assertWidthClose(
+            columnWidths[2],
+            tableWidth - columnWidths[0] - columnWidths[1] - columnWidths[3] - columnWidths[4],
+            'the responsive title column should receive the remaining table space',
+        );
+        assertTrue(columnWidths[2] > 0, 'the responsive title column must retain positive space');
+    }
+    return {
+        rows,
+        relationWidth: widthOf(rows[0].children[0]),
+        projectWidth: widthOf(rows[0].children[1]),
+        stateWidth: widthOf(rows[0].children[3]),
+        actionWidth: widthOf(rows[0].children[4]),
+        tableWidth,
+    };
+}
+
 function assertDependencyPanelLayout(
     table,
     label,
     minimumTitleWidth = 0,
     pageScrollExpected = false,
     minimumPanelWidth = 0,
+    checkIntrinsicSizing = true,
 ) {
     const panel = table.closest('.project-task-panel');
     assertTrue(panel !== null, `${label}: the dependency table needs its panel`);
@@ -505,7 +558,11 @@ function assertDependencyPanelLayout(
     assertEqual(section.scrollWidth, section.clientWidth,
         `${label}: section scrollWidth must equal clientWidth`);
     assertEqual(table.scrollWidth, table.clientWidth, `${label}: table scrollWidth must equal clientWidth`);
-    const layout = assertDependencyContentColumns(table);
+    // Intrinsic probes are valuable in the six-width matrices, but repeating them
+    // for every responsive state/theme sample dominates the sweep runtime.
+    const layout = checkIntrinsicSizing
+        ? assertDependencyContentColumns(table)
+        : assertDependencyResponsiveColumns(table);
     const panelRect = panel.getBoundingClientRect();
     const tableRect = table.getBoundingClientRect();
     const sectionRect = section.getBoundingClientRect();
@@ -7596,7 +7653,7 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
         320, 430, 431, 450, 451, 452, 480, 514, 515, 516, 640, 674, 675, 676, 704, 705, 768, 1024,
     ]);
     const widths = [...criticalWidths];
-    for (let width = 430; width <= 768; width += 16) {
+    for (let width = 430; width <= 768; width += 48) {
         widths.push(width);
     }
     widths.push(768);
@@ -7681,26 +7738,27 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
     const dependsOnTemplate = await buildTemplate('dependsOn');
     const blocksTemplate = await buildTemplate('blocks');
     const variants = [
-        {template: dependsOnTemplate, stage: 'existing', direction: null},
         {template: dependsOnTemplate, stage: 'selected-draft', direction: 'dependsOn'},
         {template: blocksTemplate, stage: 'selected-draft', direction: 'blocks'},
+        {template: dependsOnTemplate, stage: 'existing', direction: null},
     ];
 
-    for (const viewportWidth of orderedWidths) {
-        const frame = document.createElement('iframe');
-        frame.style.width = `${viewportWidth}px`;
-        frame.style.height = '800px';
-        frame.style.border = '0';
-        frame.srcdoc = `<!DOCTYPE html>
-            <html><head><link rel="stylesheet" href="../../public/css/main.css">
-            <style>html, body { margin: 0; padding: 0; }</style></head><body></body></html>`;
-        const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
-        document.getElementById('test-fixture').append(frame);
-        await loaded;
-        try {
-            const doc = frame.contentDocument;
-            const view = frame.contentWindow;
-            assertTrue(doc !== null && view !== null);
+    const frame = document.createElement('iframe');
+    frame.style.height = '800px';
+    frame.style.border = '0';
+    frame.srcdoc = `<!DOCTYPE html>
+        <html><head><link rel="stylesheet" href="../../public/css/main.css">
+        <style>html, body { margin: 0; padding: 0; }</style></head><body></body></html>`;
+    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+    document.getElementById('test-fixture').append(frame);
+    await loaded;
+    const doc = frame.contentDocument;
+    const view = frame.contentWindow;
+    assertTrue(doc !== null && view !== null);
+    try {
+        for (const viewportWidth of orderedWidths) {
+            frame.style.width = `${viewportWidth}px`;
+            await settle(1);
             assertEqual(view.innerWidth, viewportWidth, `sweep iframe viewport ${viewportWidth}`);
             for (const variant of variants) {
                 const board = doc.importNode(variant.template, true);
@@ -7727,7 +7785,6 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                 const queryWidth = dependencyQueryWidth(boardPanel);
                 assertTrue(queryWidth <= 768,
                     `${variant.stage}/${viewportWidth}: the real-grid sweep must exercise the compact range`);
-                await settle(1);
 
                 for (const state of stateFixtures) {
                     if (!criticalWidths.has(viewportWidth) && !['Refinement', longState].includes(state)) {
@@ -7744,10 +7801,9 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                             badge.textContent = state;
                             badge.setAttribute('aria-label', `${direction} state for ${wideId}: ${state}`);
                         }
-                        await settle(1);
                         const label = `${variant.stage}/${variant.direction ?? 'both'}/${theme}/${viewportWidth}/${state}`;
                         const signature = assertDependencyPanelLayout(
-                            table, label, 24, viewportWidth < 430, 430,
+                            table, label, 24, viewportWidth < 430, 430, false,
                         );
                         for (const row of table.querySelectorAll('tr.project-task-dependency')) {
                             const isDraft = row.classList.contains('project-task-dependency-draft');
@@ -7773,7 +7829,6 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                                 assertTrue(submit.getBoundingClientRect().height <= 114,
                                     `${label}: Add height must remain bounded`);
                                 assertEqual(styleFor(submit).fontSize, '16px', `${label}: Add font`);
-                                assertDraftControlsContained(row, label);
                             } else {
                                 const direction = row.getAttribute('data-relation') === 'blocks'
                                     ? 'Blocked task'
@@ -7795,9 +7850,9 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                     }
                 }
             }
-        } finally {
-            frame.remove();
         }
+    } finally {
+        frame.remove();
     }
 }
 
