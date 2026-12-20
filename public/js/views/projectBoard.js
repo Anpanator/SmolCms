@@ -83,7 +83,7 @@ export function createProjectBoardView({
     const board = createProjectBoard({
         activeTaskId: initialTaskId,
         onOpenTask: (taskId) => openTask(taskId),
-        loadColumnPage: (stateId, offset) => loadColumnPage(offset),
+        loadColumnPage: (stateId, offset, isCurrentRender) => loadColumnPage(offset, isCurrentRender),
         onCreateTask: (stateId) => createEmptyTask(stateId),
         onMoveTask: (taskId, stateId) => moveTask(taskId, stateId),
     });
@@ -319,12 +319,12 @@ export function createProjectBoardView({
         }
     }
 
-    async function loadColumnPage(offset) {
+    async function loadColumnPage(offset, isCurrentRender = () => true) {
         try {
             const data = await get(boardUrl(projectId, offset, filters));
-            return signal?.aborted ? null : data;
+            return signal?.aborted || !isCurrentRender() ? null : data;
         } catch (error) {
-            if (signal?.aborted) {
+            if (signal?.aborted || !isCurrentRender()) {
                 return null;
             }
             showError(error);

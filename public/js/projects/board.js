@@ -394,14 +394,15 @@ function createColumn(column, onCreateTask, activeTaskId) {
 }
 
 /**
- * Builds the board content area. `loadColumnPage(stateId, offset)` must return
- * the next board response (or null when the request failed);
+ * Builds the board content area. `loadColumnPage(stateId, offset, isCurrentRender)`
+ * must return the next board response (or null when the request failed or its
+ * originating render was replaced);
  * `onOpenTask(taskId)` is called for card clicks. Filtering lives in the
  * Projects sidebar.
  *
  * @param {{
  *   onOpenTask?: (taskId: *, card: HTMLElement) => void,
- *   loadColumnPage?: (stateId: *, offset: number) => Promise<*>,
+ *   loadColumnPage?: (stateId: *, offset: number, isCurrentRender?: () => boolean) => Promise<*>,
  *   onCreateTask?: (stateId: *) => Promise<*>|*,
  *   onMoveTask?: (taskId: *, stateId: *) => Promise<boolean>|boolean,
  *   activeTaskId?: *,
@@ -737,6 +738,9 @@ export function createProjectBoard({
             return;
         }
         const generation = renderGeneration;
+        const isCurrentRender = () => generation === renderGeneration
+            && rendered.element.isConnected
+            && renderedColumns.includes(rendered);
         rendered.loading = true;
         loadingPages++;
         const button = rendered.showMore;
@@ -746,10 +750,9 @@ export function createProjectBoard({
             const payload = await loadColumnPage(
                 rendered.column.state.id,
                 rendered.column.tasks.length,
+                isCurrentRender,
             );
-            if (generation === renderGeneration
-                && rendered.element.isConnected
-                && renderedColumns.includes(rendered)) {
+            if (isCurrentRender()) {
                 appendColumnPage(payload, rendered.column.state.id);
             }
         } finally {
