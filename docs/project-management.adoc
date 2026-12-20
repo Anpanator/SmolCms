@@ -129,9 +129,10 @@ is immediate, disables that row while pending, and flushes pending content
 first. Success refreshes the current detail while preserving content drafts,
 conflicts, comments, focus, and scroll; errors retain the draft for retry.
 Mutations are sequenced from action start, including while content flushes are
-pending. Superseded responses are reconciled through a fresh detail read; late
-GETs and older deferred renders cannot restore stale relationship rows or
-replace newer action state.
+pending. Superseded responses join a shared reconciliation barrier that waits
+for already-sent mutations and then rereads the complete detail; a new mutation
+during that read restarts it. Late GETs, direct snapshots, and partial state
+syncs cannot cancel the barrier or restore stale relationship rows.
 Content auto-save itself never rerenders these action tables or comments.
 
 === Dynamic project fields

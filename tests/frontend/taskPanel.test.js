@@ -4553,6 +4553,281 @@ export async function testOlderDirectResponseCannotOverwriteNewerMutationWhileDr
     }
 }
 
+export async function testDirectSnapshotCannotCancelNewerReconciliationRead() {
+    const removeResponse = deferred();
+    const addResponse = deferred();
+    const reconciliationRead = deferred();
+    const initial = taskDetail();
+    const added = {
+        taskId: 103,
+        title: 'New blocker',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const olderSnapshot = taskDetail({dependencies: [initial.task.dependencies[0], added]});
+    const final = taskDetail({dependencies: [added]});
+    let gets = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            return gets === 1
+                ? {status: 200, body: initial}
+                : reconciliationRead.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/dependencies/remove' && options.method === 'POST') {
+            return removeResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            return addResponse.promise;
+        }
+        return {status: 204};
+    });
+    try {
+        const remove = panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+        );
+        const dialog = openConfirmDialog(remove);
+        dialog.querySelector('.modal-actions .button--primary').click();
+        await settle();
+
+        const form = openDependencyDraft(panel);
+        form.querySelector('input[name="taskId"]').value = '103';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+
+        // A committed second and has the final [103] snapshot, but its response
+        // arrives first. B committed first and carries the older [102,103].
+        removeResponse.resolve({status: 200, body: final});
+        await settle();
+        addResponse.resolve({status: 200, body: olderSnapshot});
+        await settle();
+        assertEqual(gets, 2, 'a fresh reconciliation read should be pending');
+
+        reconciliationRead.resolve({status: 200, body: final});
+        await settle();
+        assertEqual(panel.element.querySelector('.project-task-dependency[data-task-id="102"]'), null,
+            'an older direct snapshot must not cancel the fresher reconciliation read');
+        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
+    } finally {
+        removeResponse.resolve({status: 500});
+        addResponse.resolve({status: 500});
+        reconciliationRead.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testMutationDuringReconciliationRestartsTheFreshRead() {
+    const removeResponse = deferred();
+    const addResponse = deferred();
+    const stateResponse = deferred();
+    const firstRead = deferred();
+    const secondRead = deferred();
+    const initial = taskDetail();
+    const added = {
+        taskId: 103,
+        title: 'New blocker',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const olderSnapshot = taskDetail({dependencies: [initial.task.dependencies[0], added]});
+    const final = taskDetail({dependencies: [added], stateId: 12, stateName: 'WIP'});
+    let gets = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            if (gets === 1) {
+                return {status: 200, body: initial};
+            }
+            return gets === 2 ? firstRead.promise : secondRead.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/dependencies/remove' && options.method === 'POST') {
+            return removeResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            return addResponse.promise;
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return stateResponse.promise;
+        }
+        return {status: 204};
+    });
+    try {
+        const remove = panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+        );
+        const dialog = openConfirmDialog(remove);
+        dialog.querySelector('.modal-actions .button--primary').click();
+        await settle();
+        const form = openDependencyDraft(panel);
+        form.querySelector('input[name="taskId"]').value = '103';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+
+        removeResponse.resolve({status: 200, body: taskDetail({dependencies: [added]})});
+        await settle();
+        addResponse.resolve({status: 200, body: olderSnapshot});
+        await settle();
+        assertEqual(gets, 2, 'the first reconciliation read should be pending');
+
+        changeValue(panel.element.querySelector('.project-task-state-select'), '12');
+        await settle();
+        firstRead.resolve({status: 200, body: olderSnapshot});
+        await settle();
+        stateResponse.resolve({status: 200, body: final});
+        await settle();
+        assertEqual(gets, 3, 'a mutation during the read must cause a fresh second read');
+
+        secondRead.resolve({status: 200, body: final});
+        await settle();
+        assertEqual(panel.element.querySelector('.project-task-dependency[data-task-id="102"]'), null);
+        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
+        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'WIP');
+    } finally {
+        removeResponse.resolve({status: 500});
+        addResponse.resolve({status: 500});
+        stateResponse.resolve({status: 500});
+        firstRead.resolve({status: 500});
+        secondRead.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testStateResponseCannotCancelCompleteReconciliation() {
+    const firstState = deferred();
+    const secondState = deferred();
+    const reconciliationRead = deferred();
+    const initial = withSecondMembership(taskDetail());
+    initial.task.memberships[1].stateId = 11;
+    initial.task.memberships[1].stateName = 'TODO';
+    const final = withSecondMembership(taskDetail({stateId: 12, stateName: 'WIP'}));
+    final.task.memberships[1].stateId = 12;
+    final.task.memberships[1].stateName = 'WIP';
+    let gets = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            return gets === 1
+                ? {status: 200, body: initial}
+                : reconciliationRead.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return firstState.promise;
+        }
+        if (path === '/api/projects/2/tasks/101/state' && options.method === 'POST') {
+            return secondState.promise;
+        }
+        return {status: 204};
+    });
+    try {
+        changeValue(panel.element.querySelector(
+            '.project-task-membership[data-project-id="1"] .project-task-state-select',
+        ), '12');
+        await settle();
+        changeValue(panel.element.querySelector(
+            '.project-task-membership[data-project-id="2"] .project-task-state-select',
+        ), '12');
+        await settle();
+
+        firstState.resolve({status: 204});
+        await settle();
+        secondState.resolve({status: 200, body: final});
+        await settle();
+        assertEqual(gets, 2, 'the complete reconciliation read should remain pending');
+
+        reconciliationRead.resolve({status: 200, body: final});
+        await settle();
+        for (const projectId of [1, 2]) {
+            const row = panel.element.querySelector(`.project-task-membership[data-project-id="${projectId}"]`);
+            assertEqual(row.querySelector('.project-task-state-select').value, '12',
+                `project ${projectId} should retain the complete reconciled state`);
+            assertEqual(row.querySelector('.project-task-state-name').textContent, 'WIP');
+        }
+    } finally {
+        firstState.resolve({status: 500});
+        secondState.resolve({status: 500});
+        reconciliationRead.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testFullStateResponseCannotCancelDependencyReconciliation() {
+    const addResponse = deferred();
+    const stateResponse = deferred();
+    const reconciliationRead = deferred();
+    const initial = withSecondMembership(taskDetail({dependencies: []}));
+    initial.task.memberships[1].stateId = 11;
+    initial.task.memberships[1].stateName = 'TODO';
+    const added = {
+        taskId: 103,
+        title: 'New blocker',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const final = withSecondMembership(taskDetail({dependencies: [added]}));
+    final.task.memberships[1].stateId = 12;
+    final.task.memberships[1].stateName = 'WIP';
+    let gets = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            return gets === 1
+                ? {status: 200, body: initial}
+                : reconciliationRead.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            return addResponse.promise;
+        }
+        if (path === '/api/projects/2/tasks/101/state' && options.method === 'POST') {
+            return stateResponse.promise;
+        }
+        return {status: 204};
+    });
+    try {
+        const form = openDependencyDraft(panel);
+        form.querySelector('input[name="taskId"]').value = '103';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        changeValue(panel.element.querySelector(
+            '.project-task-membership[data-project-id="2"] .project-task-state-select',
+        ), '12');
+        await settle();
+
+        addResponse.resolve({status: 200, body: taskDetail({dependencies: [added]})});
+        await settle();
+        stateResponse.resolve({status: 200, body: final});
+        await settle();
+        assertEqual(gets, 2, 'the dependency reconciliation read should remain pending');
+
+        reconciliationRead.resolve({status: 200, body: final});
+        await settle();
+        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null,
+            'the complete state detail and reconciliation must retain the added dependency');
+        assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
+        const secondRow = panel.element.querySelector('.project-task-membership[data-project-id="2"]');
+        assertEqual(secondRow.querySelector('.project-task-state-name').textContent, 'WIP');
+    } finally {
+        addResponse.resolve({status: 500});
+        stateResponse.resolve({status: 500});
+        reconciliationRead.resolve({status: 500});
+        restore();
+    }
+}
+
 export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRetries() {
     const clock = fakeClock();
     let patches = 0;

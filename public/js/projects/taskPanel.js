@@ -734,6 +734,11 @@ export function createTaskPanel({
     let requestId = 0;
     let appliedRequestId = 0;
     let mutationId = 0;
+    let reconciliationGeneration = 0;
+    let reconciliationPromise = null;
+    const reconciliationDiscards = new Set();
+    const pendingMutations = new Set();
+    const mutationWaiters = [];
 
     // Content saves have one queue per panel. A generation identifies the
     // newest edit, while the revision is the server's optimistic-lock token.
@@ -851,6 +856,9 @@ export function createTaskPanel({
         lifecycleId++;
         saveRequestId++;
         requestId++;
+        pendingMutations.clear();
+        mutationWaiters.splice(0).forEach((resolve) => resolve());
+        reconciliationDiscards.clear();
         commentsRequestId++;
         clearSaveTimer();
         pendingSave = null;
@@ -1020,46 +1028,153 @@ export function createTaskPanel({
     }
 
     function beginMutation() {
-        const operation = {id: ++mutationId};
+        const operation = {id: ++mutationId, reconciliationGeneration};
+        pendingMutations.add(operation);
         // A newer mutation invalidates detail reads that started before it,
         // even while its own POST is still pending.
         requestId++;
         return operation;
     }
 
+    function settleMutation(operation) {
+        if (!pendingMutations.delete(operation)) {
+            return;
+        }
+        if (pendingMutations.size === 0) {
+            mutationWaiters.splice(0).forEach((resolve) => resolve());
+        }
+    }
+
+    function waitForMutations() {
+        if (pendingMutations.size === 0) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => mutationWaiters.push(resolve));
+    }
+
+    async function postMutation(operation, url, body) {
+        try {
+            return await postJson(url, body);
+        } finally {
+            // Response processing may join a reconciliation barrier, but the
+            // POST itself is no longer pending and must not block that barrier.
+            settleMutation(operation);
+        }
+    }
+
     function isSupersededMutation(operation) {
         return operation !== null && operation.id < mutationId;
     }
 
+    function needsReconciliation(operation, generationAtStart = null) {
+        const mutationGeneration = generationAtStart
+            ?? operation?.reconciliationGeneration
+            ?? reconciliationGeneration;
+        return reconciliationPromise !== null
+            || reconciliationGeneration !== mutationGeneration
+            || isSupersededMutation(operation);
+    }
+
+    function reconcileTask(discardDraft = null) {
+        if (discardDraft !== null) {
+            reconciliationDiscards.add(discardDraft);
+        }
+        if (reconciliationPromise === null) {
+            reconciliationGeneration++;
+            const promise = performReconciliation();
+            reconciliationPromise = promise;
+            const cleanup = () => {
+                if (reconciliationPromise === promise) {
+                    reconciliationPromise = null;
+                    reconciliationDiscards.clear();
+                }
+            };
+            void promise.then(cleanup, cleanup);
+        }
+        return reconciliationPromise;
+    }
+
+    async function performReconciliation() {
+        while (!closed) {
+            // Start the read only after every already-sent mutation has
+            // settled. A response snapshot cannot establish commit freshness.
+            await waitForMutations();
+            if (closed) {
+                return false;
+            }
+            const mutationAtStart = mutationId;
+            const currentRequest = ++requestId;
+            let data;
+            try {
+                data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
+            } catch (error) {
+                if (closed) {
+                    return false;
+                }
+                if (currentRequest !== requestId || mutationAtStart !== mutationId
+                    || pendingMutations.size > 0) {
+                    continue;
+                }
+                handleError(error);
+                return false;
+            }
+            if (closed) {
+                return false;
+            }
+            if (currentRequest !== requestId || mutationAtStart !== mutationId
+                || pendingMutations.size > 0) {
+                // A new mutation or read started during the GET. Wait for the
+                // mutation and read again rather than applying a stale snapshot.
+                continue;
+            }
+            if (!(await flushForMutation()) || closed) {
+                return false;
+            }
+            if (currentRequest !== requestId || mutationAtStart !== mutationId
+                || pendingMutations.size > 0) {
+                continue;
+            }
+            const preserved = captureEditState();
+            if (dependencyDraft !== null && reconciliationDiscards.has(dependencyDraft)) {
+                preserved.dependencyDraft = null;
+                preserved.discardDependencyDraft = true;
+            }
+            return applyTask(data, preserved, currentRequest);
+        }
+        return false;
+    }
+
     async function applyActionTaskResponse(data, {discardDependencyDraft = null, operation = null} = {}) {
+        const generationAtStart = operation?.reconciliationGeneration ?? reconciliationGeneration;
+        if (reconciliationPromise !== null) {
+            return await reconcileTask(discardDependencyDraft);
+        }
         // A content edit may have started while the action was in flight. Drain
         // it before replacing any action-owned sections, then preserve the
         // newest draft rather than the draft from the action's start.
         if (!(await flushForMutation()) || closed) {
             return false;
         }
+        if (needsReconciliation(operation, generationAtStart)) {
+            // Already-sent responses join the same fresh-read barrier instead
+            // of cancelling it with an older direct snapshot.
+            return await reconcileTask(discardDependencyDraft);
+        }
         const preserved = captureEditState();
         if (discardDependencyDraft !== null && dependencyDraft === discardDependencyDraft) {
             preserved.dependencyDraft = null;
             preserved.discardDependencyDraft = true;
         }
-        if (isSupersededMutation(operation)) {
-            // Never render an older mutation snapshot. Re-read the current
-            // detail so independent newer mutations and this completed mutation
-            // are reconciled without resurrecting removed rows.
-            return await loadTask(preserved, {reconcile: true});
-        }
         if (isTaskDetailResponse(data)) {
-            // A direct action response is newer than every detail GET that is
-            // still in flight. Advance the generation before applying it so a
-            // late GET cannot restore an older action-owned table.
+            // With no reconciliation needed, a direct action response advances
+            // the generation so an older detail GET cannot replace it.
             const currentRequest = ++requestId;
             return applyTask(data, preserved, currentRequest);
         }
         return await loadTask(preserved, {operation});
     }
 
-    async function loadTask(preserved = null, {operation = null, reconcile = false} = {}) {
+    async function loadTask(preserved = null, {operation = null} = {}) {
         if (closed) {
             return false;
         }
@@ -1067,7 +1182,7 @@ export function createTaskPanel({
         const keepState = preserved !== null && typeof preserved === 'object';
         const discardDependencyDraft = keepState && preserved.discardDependencyDraft === true;
         const supersededReadResult = () => appliedRequestId > currentRequest
-            && (reconcile || (keepState && discardDependencyDraft));
+            && keepState && discardDependencyDraft;
         if (!keepState) {
             hideConflict();
             showStatus('Loading task…');
@@ -1104,11 +1219,8 @@ export function createTaskPanel({
             }
             return applyTask(data, keepState ? preserved : null, currentRequest);
         } catch (error) {
-            if (closed || !element.isConnected) {
+            if (closed || currentRequest !== requestId || !element.isConnected) {
                 return false;
-            }
-            if (currentRequest !== requestId) {
-                return reconcile && supersededReadResult();
             }
             if (handleError(error) && !keepState) {
                 showStatus('Could not load this task.');
@@ -2306,32 +2418,44 @@ export function createTaskPanel({
                 return;
             }
             const currentId = currentTask?.id ?? taskId;
-            const data = await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
+            const data = await postMutation(operation, projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
                 projectId: membership.projectId,
                 taskId: currentId,
             }), {stateId});
             if (closed) {
                 return;
             }
-            if (isSupersededMutation(operation)) {
-                await loadTask(captureEditState(), {reconcile: true});
+            if (needsReconciliation(operation)) {
+                await reconcileTask();
+                return;
+            }
+            const response = asObject(data);
+            const responseTask = asObject(firstValue(response.task, response));
+            const responseId = firstValue(responseTask.id, responseTask.taskId, response.taskId);
+            const completeDetail = isTaskDetailResponse(data)
+                && responseId !== undefined && responseId !== null
+                && String(responseId) === String(currentId);
+            if (completeDetail && pendingMutations.size > 0) {
+                // An overlapping full response must update every action-owned
+                // section, not just the membership named by this POST.
+                succeeded = await applyActionTaskResponse(data, {operation});
                 return;
             }
             const currentRequest = ++requestId;
             showMessage(message, 'Task state updated.', 'success');
             notifyChanged();
-            if (isSupersededMutation(operation)) {
-                await loadTask(captureEditState(), {reconcile: true});
+            if (needsReconciliation(operation)) {
+                await reconcileTask();
                 return;
             }
             if (currentRequest !== requestId) {
                 return;
             }
+            // The ordinary isolated transition keeps its no-GET, same-form
+            // behavior; only overlapping responses need complete reconciliation.
             syncState(currentId, membership.projectId, stateId, data);
             appliedRequestId = currentRequest;
             if (dependencyDraft?.pending === true) {
-                // Keep the old controls until the pending row finishes, but
-                // retain this newer state for that final render.
                 renderTask(captureEditState(), currentRequest);
             }
             succeeded = true;
@@ -2345,6 +2469,7 @@ export function createTaskPanel({
                 );
             }
         } finally {
+            settleMutation(operation);
             if (button.isConnected) {
                 if (!succeeded) {
                     // Restore the newest persisted value so selecting the same
@@ -2368,7 +2493,7 @@ export function createTaskPanel({
             if (!(await flushForMutation()) || closed || isSupersededMutation(operation)) {
                 return false;
             }
-            const data = await postJson(url, body);
+            const data = await postMutation(operation, url, body);
             if (closed) {
                 return false;
             }
@@ -2382,6 +2507,8 @@ export function createTaskPanel({
                 handleError(error, conflictMessage);
             }
             return false;
+        } finally {
+            settleMutation(operation);
         }
     }
 
@@ -2876,7 +3003,7 @@ export function createTaskPanel({
             if (!(await flushForMutation()) || closed || isSupersededMutation(operation)) {
                 return false;
             }
-            const data = await postJson(url, {dependsOnTaskId: dependencyTaskId});
+            const data = await postMutation(operation, url, {dependsOnTaskId: dependencyTaskId});
             if (closed) {
                 return false;
             }
@@ -2905,15 +3032,15 @@ export function createTaskPanel({
                 // A Blocks mutation returns the selected task, not the task in
                 // this panel. Re-read the current task instead of applying that
                 // response to the wrong detail view.
+                if (needsReconciliation(operation)) {
+                    return await reconcileTask(draft) !== false;
+                }
                 const preserved = captureEditState();
                 if (draft !== null && dependencyDraft === draft) {
                     preserved.dependencyDraft = null;
                     preserved.discardDependencyDraft = true;
                 }
-                return await loadTask(
-                    preserved,
-                    isSupersededMutation(operation) ? {reconcile: true} : {operation},
-                ) !== false;
+                return await loadTask(preserved, {operation}) !== false;
             }
             return await applyActionTaskResponse(data, {operation}) !== false;
         } catch (error) {
@@ -2921,6 +3048,8 @@ export function createTaskPanel({
                 handleError(error, conflictMessage);
             }
             return false;
+        } finally {
+            settleMutation(operation);
         }
     }
 
