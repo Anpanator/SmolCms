@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {deferred, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProjectEditView} from '../../public/js/views/projectEdit.js';
 
@@ -91,6 +91,43 @@ function requests(fetchMock, method, pathname) {
 
 function jsonBody(call) {
     return JSON.parse(call.options.body);
+}
+
+function openConfirmDialog(button) {
+    button.click();
+    const dialog = document.querySelector('.modal-backdrop');
+    assertTrue(dialog !== null, 'the destructive action should open a confirmation dialog');
+    return dialog;
+}
+
+function assertConfirmDialog(dialog, messageParts, confirmLabel, cancelLabel) {
+    const message = dialog.querySelector('.modal-message').textContent;
+    for (const part of messageParts) {
+        assertTrue(message.includes(part), `the confirmation should mention ${part}`);
+    }
+    assertEqual(dialog.querySelector('.modal-actions .button--primary').textContent, confirmLabel);
+    assertEqual(dialog.querySelector('.modal-cancel').textContent, cancelLabel);
+}
+
+async function confirmOpenDialog(dialog) {
+    dialog.querySelector('.modal-actions .button--primary').click();
+    await flush();
+}
+
+async function dismissOpenDialog(dialog, method) {
+    if (method === 'cancel') {
+        dialog.querySelector('.modal-cancel').click();
+    } else if (method === 'escape') {
+        document.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        }));
+    } else {
+        dialog.click();
+    }
+    await flush();
+    assertEqual(document.querySelector('.modal-backdrop'), null, `${method} should close the dialog`);
 }
 
 export async function testEditLoadsProjectMembersStatesAndFields() {
@@ -202,8 +239,17 @@ export async function testMemberAddAndRemovePayloads() {
         assertEqual(newMember.querySelector('.project-member-name').textContent, 'New User');
         assertEqual(addForm.querySelector('input[name="memberUserId"]').value, '');
 
-        newMember.querySelector('.project-member-remove').click();
-        await flush();
+        const removeButton = newMember.querySelector('.project-member-remove');
+        const dialog = openConfirmDialog(removeButton);
+        assertConfirmDialog(
+            dialog,
+            ['New User', 'user #5', 'Alpha', 'assigned access'],
+            'Remove member',
+            'Keep member',
+        );
+        assertTrue(removeButton.disabled, 'the member control should be guarded while confirmation is pending');
+        assertEqual(requests(fetchMock, 'POST', '/api/projects/7/members/remove').length, 0);
+        await confirmOpenDialog(dialog);
         const removeCalls = requests(fetchMock, 'POST', '/api/projects/7/members/remove');
         assertEqual(removeCalls.length, 1);
         assertEqual(JSON.stringify(jsonBody(removeCalls[0])), JSON.stringify({userId: 5}));
@@ -295,8 +341,17 @@ export async function testStateAddAndRemoveWithReplacementPayload() {
 
         const refinement = view.querySelector('.project-state-row[data-state-id="20"]');
         refinement.querySelector('.project-state-replacement').value = '21';
-        refinement.querySelector('.project-state-remove').click();
-        await flush();
+        const removeButton = refinement.querySelector('.project-state-remove');
+        const dialog = openConfirmDialog(removeButton);
+        assertConfirmDialog(
+            dialog,
+            ['Refinement', 'Alpha', 'TODO', 'reassigns all of its tasks'],
+            'Remove state',
+            'Keep state',
+        );
+        assertTrue(removeButton.disabled, 'the state control should be guarded while confirmation is pending');
+        assertEqual(requests(fetchMock, 'POST', '/api/projects/7/states/remove').length, 0);
+        await confirmOpenDialog(dialog);
 
         const removeCalls = requests(fetchMock, 'POST', '/api/projects/7/states/remove');
         assertEqual(removeCalls.length, 1);
@@ -318,6 +373,8 @@ export async function testStateRemovalRequiresAReplacement() {
         refinement.querySelector('.project-state-remove').click();
         await flush();
         assertEqual(requests(fetchMock, 'POST', '/api/projects/7/states/remove').length, 0);
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'validation should run before confirmation');
+        assertTrue(!refinement.querySelector('.project-state-remove').disabled);
         const message = view.querySelector('.project-states-section .form-message');
         assertTrue(!message.hidden);
         assertTrue(message.textContent.includes('replacement'));
@@ -405,8 +462,17 @@ export async function testFieldCreateUpdateRemovePayloads() {
         );
 
         const platform = view.querySelector('.project-field-row[data-field-id="31"]');
-        platform.querySelector('.project-field-remove').click();
-        await flush();
+        const removeButton = platform.querySelector('.project-field-remove');
+        const dialog = openConfirmDialog(removeButton);
+        assertConfirmDialog(
+            dialog,
+            ['Platform', 'Alpha', 'deletes the field definition', 'stored task values'],
+            'Remove field',
+            'Keep field',
+        );
+        assertTrue(removeButton.disabled, 'the field control should be guarded while confirmation is pending');
+        assertEqual(requests(fetchMock, 'POST', '/api/projects/7/fields/remove').length, 0);
+        await confirmOpenDialog(dialog);
         const removeCalls = requests(fetchMock, 'POST', '/api/projects/7/fields/remove');
         assertEqual(removeCalls.length, 1);
         assertEqual(JSON.stringify(jsonBody(removeCalls[0])), JSON.stringify({fieldId: 31}));
@@ -498,6 +564,106 @@ export async function testFieldCreatePayloadUsesFieldTypeForEveryType() {
         );
     } finally {
         restore();
+    }
+}
+
+export async function testMemberStateAndFieldRemovalDismissalsSendNoRequest() {
+    const {view, fetchMock, restore} = await createView();
+    try {
+        const state = view.querySelector('.project-state-row[data-state-id="20"]');
+        state.querySelector('.project-state-replacement').value = '21';
+        const cases = [
+            {
+                button: view.querySelector('.project-member[data-user-id="2"] .project-member-remove'),
+                path: '/api/projects/7/members/remove',
+            },
+            {
+                button: state.querySelector('.project-state-remove'),
+                path: '/api/projects/7/states/remove',
+            },
+            {
+                button: view.querySelector('.project-field-row[data-field-id="31"] .project-field-remove'),
+                path: '/api/projects/7/fields/remove',
+            },
+        ];
+        for (const testCase of cases) {
+            for (const method of ['cancel', 'escape', 'backdrop']) {
+                const dialog = openConfirmDialog(testCase.button);
+                assertEqual(document.querySelectorAll('.modal-backdrop').length, 1);
+                await dismissOpenDialog(dialog, method);
+                assertEqual(
+                    requests(fetchMock, 'POST', testCase.path).length,
+                    0,
+                    `${method} must not send ${testCase.path}`,
+                );
+                assertTrue(!testCase.button.disabled, `${method} should re-enable the source control`);
+            }
+        }
+    } finally {
+        document.querySelectorAll('.modal-backdrop .modal-cancel').forEach((cancel) => cancel.click());
+        restore();
+    }
+}
+
+export async function testRemovalConfirmationGuardsDoubleActivationAndShowsErrors() {
+    const cases = [
+        {
+            selector: '.project-member[data-user-id="2"] .project-member-remove',
+            path: '/api/projects/7/members/remove',
+            messageSelector: '.project-members-section .form-message',
+        },
+        {
+            selector: '.project-state-row[data-state-id="20"] .project-state-remove',
+            path: '/api/projects/7/states/remove',
+            messageSelector: '.project-states-section .form-message',
+            prepare(view) {
+                view.querySelector('.project-state-row[data-state-id="20"] .project-state-replacement').value = '21';
+            },
+        },
+        {
+            selector: '.project-field-row[data-field-id="31"] .project-field-remove',
+            path: '/api/projects/7/fields/remove',
+            messageSelector: '.project-fields-section .form-message',
+        },
+    ];
+    for (const testCase of cases) {
+        const response = deferred();
+        const {view, fetchMock, restore} = await createView((url, options) => {
+            if (new URL(url, 'http://localhost').pathname === testCase.path && options.method === 'POST') {
+                return response.promise;
+            }
+            return undefined;
+        });
+        try {
+            testCase.prepare?.(view);
+            const button = view.querySelector(testCase.selector);
+            button.click();
+            button.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+            const dialogs = document.querySelectorAll('.modal-backdrop');
+            assertEqual(dialogs.length, 1, 'double activation should open only one dialog');
+            const confirm = dialogs[0].querySelector('.modal-actions .button--primary');
+            confirm.click();
+            confirm.click();
+            await flush();
+
+            assertEqual(requests(fetchMock, 'POST', testCase.path).length, 1, 'confirmation should POST exactly once');
+            assertTrue(button.disabled, 'the source control should stay disabled while the request is pending');
+            button.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+            assertEqual(requests(fetchMock, 'POST', testCase.path).length, 1, 'a pending request should not be duplicated');
+
+            response.resolve({status: 500, body: null});
+            await flush();
+            const message = view.querySelector(testCase.messageSelector);
+            assertTrue(!message.hidden, 'the failure should appear in the existing section message box');
+            assertTrue(message.textContent.includes('Something went wrong on the server'));
+            assertTrue(!button.disabled, 'the source control should be re-enabled after an error');
+            assertEqual(requests(fetchMock, 'POST', testCase.path).length, 1);
+        } finally {
+            response.resolve({status: 500, body: null});
+            document.querySelectorAll('.modal-backdrop .modal-cancel').forEach((cancel) => cancel.click());
+            await flush();
+            restore();
+        }
     }
 }
 

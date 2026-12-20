@@ -396,6 +396,11 @@ export function createProjectEditView({
         await Promise.all([loadDetail(), loadProjects()]);
     }
 
+    function projectDisplayName() {
+        const name = detail?.project?.name;
+        return typeof name === 'string' && name !== '' ? name : `Project #${projectId}`;
+    }
+
     async function renameProject(event) {
         event.preventDefault();
         clearMessage(renameMessage);
@@ -524,6 +529,15 @@ export function createProjectEditView({
         clearMessage(memberMessage);
         button.disabled = true;
         try {
+            const dialog = createConfirmDialog({
+                message: `Remove ${memberLabel(member)} from project "${projectDisplayName()}"? `
+                    + `This revokes user #${userId}'s assigned access to the project.`,
+                confirmLabel: 'Remove member',
+                cancelLabel: 'Keep member',
+            });
+            if (!(await dialog.result) || isStale()) {
+                return;
+            }
             await postJson(
                 projectApiPath(RoutePath.API_PROJECT_MEMBER_REMOVE, {projectId}),
                 {userId},
@@ -541,7 +555,10 @@ export function createProjectEditView({
                 return;
             }
             handleApiError(error, memberMessage);
-            button.disabled = false;
+        } finally {
+            if (!isStale()) {
+                button.disabled = false;
+            }
         }
     }
 
@@ -730,7 +747,23 @@ export function createProjectEditView({
 
         button.disabled = true;
         const stateName = typeof state?.name === 'string' ? state.name : `#${stateId}`;
+        const replacement = detail.states.find(
+            (candidate) => parseEntityId(candidate?.id) === replacementStateId,
+        );
+        const replacementName = typeof replacement?.name === 'string' && replacement.name !== ''
+            ? replacement.name
+            : `#${replacementStateId}`;
         try {
+            const dialog = createConfirmDialog({
+                message: `Remove state "${stateName}" from project "${projectDisplayName()}" and move its tasks `
+                    + `to "${replacementName}"? This deletes the state and reassigns all of its tasks `
+                    + 'to the replacement state.',
+                confirmLabel: 'Remove state',
+                cancelLabel: 'Keep state',
+            });
+            if (!(await dialog.result) || isStale()) {
+                return;
+            }
             const data = await postJson(
                 projectApiPath(RoutePath.API_PROJECT_STATE_REMOVE, {projectId}),
                 {stateId, replacementStateId},
@@ -754,7 +787,10 @@ export function createProjectEditView({
                 stateMessage,
                 'That state cannot be removed. Choose another replacement state.',
             );
-            button.disabled = false;
+        } finally {
+            if (!isStale()) {
+                button.disabled = false;
+            }
         }
     }
 
@@ -999,6 +1035,15 @@ export function createProjectEditView({
         button.disabled = true;
         const fieldName = typeof field?.name === 'string' ? field.name : `#${fieldId}`;
         try {
+            const dialog = createConfirmDialog({
+                message: `Remove field "${fieldName}" from project "${projectDisplayName()}"? `
+                    + 'This deletes the field definition and all stored task values for this field.',
+                confirmLabel: 'Remove field',
+                cancelLabel: 'Keep field',
+            });
+            if (!(await dialog.result) || isStale()) {
+                return;
+            }
             const data = await postJson(
                 projectApiPath(RoutePath.API_PROJECT_FIELD_REMOVE, {projectId}),
                 {fieldId},
@@ -1018,7 +1063,10 @@ export function createProjectEditView({
                 return;
             }
             handleApiError(error, fieldsMessage);
-            button.disabled = false;
+        } finally {
+            if (!isStale()) {
+                button.disabled = false;
+            }
         }
     }
 

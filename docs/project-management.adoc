@@ -21,6 +21,16 @@ transaction; a unique-constraint race during the insert returns the same
 `409 Conflict` response as the normal duplicate check instead of an internal
 error.
 
+=== Destructive-action confirmations
+
+Project administration uses the shared confirmation dialog before removing a
+member, a custom state (whose tasks move to the chosen replacement), or a
+dynamic field (whose stored task values are deleted). The task panel also
+confirms removal of a project membership or an existing dependency. Cancel,
+Escape, and backdrop dismissal send no request. Ordinary edits, additions, and
+state transitions do not gain confirmation steps; the existing ownership
+transfer, task, comment, and conflict-draft confirmations are unchanged.
+
 === Tasks and Project IDs
 
 A task can belong to one or more projects and has a separate state in each.

@@ -84,6 +84,13 @@ function patchCalls(fetchMock) {
     return taskCalls(fetchMock).filter((call) => call.options.method === 'PATCH');
 }
 
+function pathCalls(fetchMock, path, method = null) {
+    return fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === path
+        && (method === null || call.options.method === method)
+    ));
+}
+
 function fillDraft(form, {
     title = 'Draft title',
     description = 'Draft description',
@@ -198,6 +205,43 @@ async function mountPanel(handler, {
             restore();
         },
     };
+}
+
+function openConfirmDialog(button) {
+    button.click();
+    const dialog = document.querySelector('.modal-backdrop');
+    assertTrue(dialog !== null, 'the destructive action should open a confirmation dialog');
+    return dialog;
+}
+
+function assertConfirmDialog(dialog, messageParts, confirmLabel, cancelLabel) {
+    const message = dialog.querySelector('.modal-message').textContent;
+    for (const part of messageParts) {
+        assertTrue(message.includes(part), `the confirmation should mention ${part}`);
+    }
+    assertEqual(dialog.querySelector('.modal-actions .button--primary').textContent, confirmLabel);
+    assertEqual(dialog.querySelector('.modal-cancel').textContent, cancelLabel);
+}
+
+async function confirmOpenDialog(dialog) {
+    dialog.querySelector('.modal-actions .button--primary').click();
+    await settle();
+}
+
+async function dismissOpenDialog(dialog, method) {
+    if (method === 'cancel') {
+        dialog.querySelector('.modal-cancel').click();
+    } else if (method === 'escape') {
+        document.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        }));
+    } else {
+        dialog.click();
+    }
+    await settle();
+    assertEqual(document.querySelector('.modal-backdrop'), null, `${method} should close the dialog`);
 }
 
 export async function testPanelRendersCoreDetailsAndDynamicFields() {
@@ -705,16 +749,33 @@ export async function testPanelDependencyAndProjectControlsCallTheRightEndpoints
         );
         assertEqual(removeDependency.textContent, 'Remove');
         assertEqual(removeDependency.getAttribute('aria-label'), 'Remove dependency ALP-2');
-        removeDependency.click();
-        await settle();
+        let dialog = openConfirmDialog(removeDependency);
+        assertConfirmDialog(
+            dialog,
+            ['Blocker', 'ALP-2', 'Ship the board', 'deletes the dependency'],
+            'Remove dependency',
+            'Keep dependency',
+        );
+        assertTrue(removeDependency.disabled, 'the dependency control should be guarded while confirmation is pending');
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101/dependencies/remove', 'POST').length, 0);
+        await confirmOpenDialog(dialog);
         call = fetchMock.calls.find((item) => (
             new URL(item.url, 'http://localhost').pathname === '/api/projects/tasks/101/dependencies/remove'
         ));
         assertTrue(call !== undefined, 'removing a dependency should use the remove endpoint');
         assertEqual(JSON.parse(call.options.body).dependsOnTaskId, 102);
 
-        panel.element.querySelector('.project-task-project-remove').click();
-        await settle();
+        const removeProject = panel.element.querySelector('.project-task-project-remove');
+        dialog = openConfirmDialog(removeProject);
+        assertConfirmDialog(
+            dialog,
+            ['Ship the board', 'Alpha', 'membership and state', 'task itself is not deleted'],
+            'Remove from project',
+            'Keep in project',
+        );
+        assertTrue(removeProject.disabled, 'the membership control should be guarded while confirmation is pending');
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101/projects/remove', 'POST').length, 0);
+        await confirmOpenDialog(dialog);
         call = fetchMock.calls.find((item) => (
             new URL(item.url, 'http://localhost').pathname === '/api/projects/tasks/101/projects/remove'
         ));
@@ -1723,10 +1784,10 @@ export async function testPanelRemoveProjectKeepsDraftAndConflictBanner() {
         const banner = panel.element.querySelector('.project-task-conflict');
         assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
 
-        panel.element.querySelector(
+        const removeButton = panel.element.querySelector(
             '.project-task-membership[data-project-id="2"] .project-task-project-remove',
-        ).click();
-        await settle();
+        );
+        await confirmOpenDialog(openConfirmDialog(removeButton));
 
         assertEqual(
             fetchMock.calls.filter((call) => (
@@ -1839,10 +1900,10 @@ export async function testPanelRemoveDependencyKeepsDraftAndConflictBanner() {
         const banner = panel.element.querySelector('.project-task-conflict');
         assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
 
-        panel.element.querySelector(
+        const removeButton = panel.element.querySelector(
             '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
-        ).click();
-        await settle();
+        );
+        await confirmOpenDialog(openConfirmDialog(removeButton));
 
         assertEqual(
             fetchMock.calls.filter((call) => (
@@ -1866,5 +1927,105 @@ export async function testPanelRemoveDependencyKeepsDraftAndConflictBanner() {
         assertEqual(panel.element.querySelector('.form-message').textContent, 'Dependency removed.');
     } finally {
         restore();
+    }
+}
+
+export async function testMembershipAndDependencyRemovalDismissalsSendNoRequest() {
+    const {panel, fetchMock, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const cases = [
+            {
+                button: panel.element.querySelector('.project-task-project-remove'),
+                path: '/api/projects/tasks/101/projects/remove',
+            },
+            {
+                button: panel.element.querySelector(
+                    '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+                ),
+                path: '/api/projects/tasks/101/dependencies/remove',
+            },
+        ];
+        for (const testCase of cases) {
+            for (const method of ['cancel', 'escape', 'backdrop']) {
+                const dialog = openConfirmDialog(testCase.button);
+                assertEqual(document.querySelectorAll('.modal-backdrop').length, 1);
+                await dismissOpenDialog(dialog, method);
+                assertEqual(
+                    pathCalls(fetchMock, testCase.path, 'POST').length,
+                    0,
+                    `${method} must not send ${testCase.path}`,
+                );
+                assertTrue(!testCase.button.disabled, `${method} should re-enable the source control`);
+            }
+        }
+    } finally {
+        document.querySelectorAll('.modal-backdrop .modal-cancel').forEach((cancel) => cancel.click());
+        restore();
+    }
+}
+
+export async function testRemovalConfirmationGuardsDoubleActivationAndShowsPanelErrors() {
+    const cases = [
+        {
+            selector: '.project-task-project-remove',
+            path: '/api/projects/tasks/101/projects/remove',
+            error: 'A task must belong to at least one project.',
+        },
+        {
+            selector: '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+            path: '/api/projects/tasks/101/dependencies/remove',
+            error: 'The dependency could not be removed.',
+        },
+    ];
+    for (const testCase of cases) {
+        const response = deferred();
+        const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === testCase.path && options.method === 'POST') {
+                return response.promise;
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 200, body: taskDetail()};
+        });
+        try {
+            const button = panel.element.querySelector(testCase.selector);
+            button.click();
+            button.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+            const dialogs = document.querySelectorAll('.modal-backdrop');
+            assertEqual(dialogs.length, 1, 'double activation should open only one dialog');
+            const confirm = dialogs[0].querySelector('.modal-actions .button--primary');
+            confirm.click();
+            confirm.click();
+            await settle();
+
+            assertEqual(pathCalls(fetchMock, testCase.path, 'POST').length, 1, 'confirmation should POST exactly once');
+            assertTrue(button.disabled, 'the source control should stay disabled while the request is pending');
+            button.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+            assertEqual(pathCalls(fetchMock, testCase.path, 'POST').length, 1, 'a pending request should not be duplicated');
+
+            response.resolve({status: 409, body: null});
+            await settle();
+            assertEqual(panel.element.querySelector('.form-message').textContent, testCase.error);
+            assertTrue(!button.disabled, 'the source control should be re-enabled after an error');
+            assertEqual(pathCalls(fetchMock, testCase.path, 'POST').length, 1);
+            assertEqual(
+                taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length,
+                1,
+                'an error should not refresh the task',
+            );
+        } finally {
+            response.resolve({status: 409, body: null});
+            document.querySelectorAll('.modal-backdrop .modal-cancel').forEach((cancel) => cancel.click());
+            await settle();
+            restore();
+        }
     }
 }

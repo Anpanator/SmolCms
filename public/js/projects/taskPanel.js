@@ -1045,7 +1045,7 @@ export function createTaskPanel({
             className: 'project-task-memberships',
             children: task.memberships.length === 0
                 ? el('li', {className: 'project-task-empty', children: 'No project memberships.'})
-                : task.memberships.map((membership) => createMembership(membership)),
+                : task.memberships.map((membership) => createMembership(task, membership)),
         });
         const projectInput = el('input', {
             className: 'field-input',
@@ -1093,7 +1093,7 @@ export function createTaskPanel({
         });
     }
 
-    function createMembership(membership) {
+    function createMembership(task, membership) {
         const stateSelect = el('select', {
             className: 'field-input project-task-state-select',
             attributes: {'aria-label': `State in ${membership.projectName || `project ${membership.projectId}`}`},
@@ -1124,12 +1124,7 @@ export function createTaskPanel({
             children: 'Remove from project',
         });
         removeProject.addEventListener('click', () => {
-            void changeProject(
-                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_PROJECT, {taskId}),
-                {projectId: membership.projectId},
-                'Task removed from project.',
-                'A task must belong to at least one project.',
-            );
+            void removeMembership(task, membership, removeProject);
         });
 
         return el('li', {
@@ -1160,6 +1155,41 @@ export function createTaskPanel({
                 removeProject,
             ],
         });
+    }
+
+    async function removeMembership(task, membership, button) {
+        if (closed || button.disabled) {
+            return;
+        }
+        button.disabled = true;
+        const projectName = membership.projectName || `Project #${membership.projectId}`;
+        const taskName = task.title || `Task #${task.id ?? taskId}`;
+        try {
+            const dialog = createConfirmDialog({
+                message: `Remove task "${taskName}" from project "${projectName}"? `
+                    + `This removes the task's membership and state in ${projectName}; the task itself is not deleted.`,
+                confirmLabel: 'Remove from project',
+                cancelLabel: 'Keep in project',
+            });
+            if (!(await dialog.result) || closed) {
+                return;
+            }
+            clearMessage(message);
+            await changeProject(
+                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_PROJECT, {taskId}),
+                {projectId: membership.projectId},
+                'Task removed from project.',
+                'A task must belong to at least one project.',
+            );
+        } catch (error) {
+            if (!closed) {
+                handleError(error, 'A task must belong to at least one project.');
+            }
+        } finally {
+            if (button.isConnected) {
+                button.disabled = false;
+            }
+        }
     }
 
     async function changeState(membership, stateId, button) {
@@ -1223,7 +1253,7 @@ export function createTaskPanel({
                         }),
                     }),
                     el('tbody', {
-                        children: task.dependencies.map((dependency) => createDependency(dependency)),
+                        children: task.dependencies.map((dependency) => createDependency(task, dependency)),
                     }),
                 ],
             });
@@ -1282,7 +1312,7 @@ export function createTaskPanel({
         });
     }
 
-    function createDependency(dependency) {
+    function createDependency(task, dependency) {
         const reference = dependency.projectIdValue === ''
             ? `Task #${dependency.taskId}`
             : dependency.projectIdValue;
@@ -1296,12 +1326,7 @@ export function createTaskPanel({
             children: 'Remove',
         });
         remove.addEventListener('click', () => {
-            void changeDependency(
-                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_DEPENDENCY, {taskId}),
-                dependency.taskId,
-                'Dependency removed.',
-                'The dependency could not be removed.',
-            );
+            void removeDependency(task, dependency, remove);
         });
         const projectIdLink = dependency.projectIdValue === ''
             ? null
@@ -1382,6 +1407,46 @@ export function createTaskPanel({
             });
         }
         return link;
+    }
+
+    async function removeDependency(task, dependency, button) {
+        if (closed || button.disabled) {
+            return;
+        }
+        button.disabled = true;
+        const reference = dependency.projectIdValue === ''
+            ? `Task #${dependency.taskId}`
+            : dependency.projectIdValue;
+        const dependencyName = dependency.title === ''
+            ? reference
+            : `${dependencyTitle(dependency)} (${reference})`;
+        const taskName = task.title || `Task #${task.id ?? taskId}`;
+        try {
+            const dialog = createConfirmDialog({
+                message: `Remove dependency "${dependencyName}" from task "${taskName}"? `
+                    + 'This deletes the dependency and removes its block on this task\'s state transitions.',
+                confirmLabel: 'Remove dependency',
+                cancelLabel: 'Keep dependency',
+            });
+            if (!(await dialog.result) || closed) {
+                return;
+            }
+            clearMessage(message);
+            await changeDependency(
+                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_DEPENDENCY, {taskId}),
+                dependency.taskId,
+                'Dependency removed.',
+                'The dependency could not be removed.',
+            );
+        } catch (error) {
+            if (!closed) {
+                handleError(error, 'The dependency could not be removed.');
+            }
+        } finally {
+            if (button.isConnected) {
+                button.disabled = false;
+            }
+        }
     }
 
     async function changeDependency(url, dependencyTaskId, successMessage, conflictMessage) {
