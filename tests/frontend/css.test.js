@@ -543,6 +543,20 @@ export function testUploadPageUsesOneThirdTwoThirdsColumns() {
         'the upload error column should stay hidden until there are errors');
 }
 
+export function testProjectBoardOpenPanelUsesConfirmedGridTrackSizing() {
+    const rules = collectRules(findMainStylesheet());
+    const panelRule = rules.find((rule) => (
+        rule.selector === '.project-board-layout.project-board-layout--panel-open'
+        && rule.text.includes('grid-template-columns:')
+    ));
+    assertTrue(panelRule !== undefined, 'the open task panel should have its own grid track rule');
+    assertMatches(
+        panelRule?.text ?? '',
+        /grid-template-columns:var\(--sidebar-width\)minmax\(0(?:px)?,2fr\)minmax\(23rem,1fr\);/,
+        'the open panel should keep the sidebar and 2fr/1fr tracks while using a 23rem (368px at the default root size) minimum',
+    );
+}
+
 export function testSearchInputAndPaginationStylesAreAvailable() {
     const rules = collectRules(findMainStylesheet());
     const searchInputRule = findRule(rules, '.search-input', 'overflow:hidden');

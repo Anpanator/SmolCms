@@ -13,7 +13,7 @@
 }
 
 .project-board-layout.project-board-layout--panel-open {
-    grid-template-columns: var(--sidebar-width) minmax(0, 2fr) minmax(18rem, 1fr);
+    grid-template-columns: var(--sidebar-width) minmax(0, 2fr) minmax(23rem, 1fr);
 }
 
 /* ------------------------------------------------------------------ */
