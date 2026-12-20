@@ -40,16 +40,10 @@ class PhpVersionConfigurationTest extends SimpleTestCase
     public function testDocumentationRequiresPhp86(): void
     {
         $root = dirname(__DIR__, 2);
-        $agentGuidePath = $root . '/AGENTS.md';
-        if (is_file($agentGuidePath)) {
-            self::assertStringContainsString(
-                'PHP requires `>=8.6`',
-                $this->readFile($agentGuidePath),
-            );
-        } else {
-            // The external guide is optional; tracked documentation covers the requirement.
-            self::assertFileDoesNotExist($agentGuidePath);
-        }
+        self::assertStringContainsString(
+            'PHP requires `>=8.6`',
+            $this->readFile($root . '/AGENTS.md'),
+        );
         self::assertStringContainsString(
             'It requires PHP 8.6 or newer',
             $this->readFile($root . '/README.adoc'),
