@@ -19,6 +19,10 @@ import {projectApiPath, projectTaskHref, RoutePath} from '../routes.js';
 import {VALIDATION_CONTRACT} from '../validationContract.js';
 
 const MAX_COMMENT_BODY_LENGTH = 10000;
+export const TASK_AUTO_SAVE_DELAY_MS = 5000;
+const TASK_TITLE_MAX_LENGTH = 255;
+const TASK_DESCRIPTION_MAX_LENGTH = 10000;
+const TASK_TEXT_FIELD_MAX_LENGTH = 1000;
 const DECISION_OPTION_MAX = VALIDATION_CONTRACT.limits.decisionOptionMax;
 const DECISION_LABEL_MAX = VALIDATION_CONTRACT.limits.decisionLabelMax;
 const DECISION_TEXT_MAX = VALIDATION_CONTRACT.limits.decisionTextMax;
@@ -425,6 +429,16 @@ function isChecked(value) {
     return value === true || value === 1 || value === '1' || value === 'true' || value === 'on';
 }
 
+function supportsTextSelection(control) {
+    if (control instanceof HTMLTextAreaElement) {
+        return true;
+    }
+    if (!(control instanceof HTMLInputElement)) {
+        return false;
+    }
+    return ['text', 'search', 'tel', 'url', 'password'].includes(control.type.toLowerCase());
+}
+
 function resizeDescription(control) {
     control.style.height = 'auto';
     control.style.height = `${control.scrollHeight}px`;
@@ -482,11 +496,17 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  * @param {{
  *   taskId?: number|string|null,
  *   projectId?: number|string|null,
- *   onOpenTask?: ((task: {taskId: *, projectId: *}) => void)|null,
+ *   onOpenTask?: ((task: {taskId: *, projectId: *}) => void|Promise<void>)|null,
  *   onClose?: () => void,
- *   onChanged?: () => void,
+ *   onChanged?: () => void|Promise<void>,
+ *   autoSaveDelayMs?: number,
+ *   setTimeoutFn?: (callback: () => void, delay: number) => *,
+ *   clearTimeoutFn?: (timerId: *) => void,
+ *   nowFn?: () => number,
+ *   eventTarget?: EventTarget,
  * }} [options]
- * @returns {{element: HTMLElement, close: () => void, reload: () => Promise<void>, syncState: Function}}
+ * @returns {{element: HTMLElement, close: (options?: *) => Promise<boolean>, cancel: () => void,
+ *   flush: (options?: *) => Promise<boolean>, reload: () => Promise<void>, syncState: Function}}
  */
 export function createTaskPanel({
     taskId = null,
@@ -494,6 +514,11 @@ export function createTaskPanel({
     onOpenTask = null,
     onClose = () => {},
     onChanged = () => {},
+    autoSaveDelayMs = TASK_AUTO_SAVE_DELAY_MS,
+    setTimeoutFn = (callback, delay) => window.setTimeout(callback, delay),
+    clearTimeoutFn = (timerId) => window.clearTimeout(timerId),
+    nowFn = () => Date.now(),
+    eventTarget = window,
 } = {}) {
     const closeButton = el('button', {
         className: 'button project-task-close',
@@ -546,6 +571,30 @@ export function createTaskPanel({
         attributes: {role: 'alert', hidden: 'hidden'},
         children: [conflictMessage, conflictActions, conflictConfirm],
     });
+    const closeDiscardButton = el('button', {
+        className: 'button button--danger project-task-close-discard',
+        attributes: {type: 'button'},
+        children: 'Discard changes…',
+    });
+    const keepPanelButton = el('button', {
+        className: 'button project-task-close-keep',
+        attributes: {type: 'button'},
+        children: 'Keep editing',
+    });
+    const closeFailureBanner = el('section', {
+        className: 'project-task-conflict project-task-close-failure',
+        attributes: {role: 'alert', hidden: 'hidden'},
+        children: [
+            el('p', {
+                className: 'project-task-conflict-message',
+                children: 'Your changes could not be saved. Keep this panel open, or explicitly discard them.',
+            }),
+            el('div', {
+                className: 'project-task-conflict-actions',
+                children: [closeDiscardButton, keepPanelButton],
+            }),
+        ],
+    });
     const body = el('div', {className: 'project-task-panel-body'});
     const element = el('aside', {
         className: 'project-task-panel',
@@ -557,9 +606,13 @@ export function createTaskPanel({
             }),
             message,
             conflictBanner,
+            closeFailureBanner,
             body,
         ],
     });
+    // Action-owned sections are rebuilt without changing the reader's place.
+    // Explicit scroll restoration must win over browser scroll anchoring.
+    element.style.overflowAnchor = 'none';
     let currentTask = null;
     let currentEditForm = null;
     let comments = [];
@@ -569,7 +622,29 @@ export function createTaskPanel({
     let conflictBusy = false;
     let requestId = 0;
 
-    closeButton.addEventListener('click', () => close());
+    // Content saves have one queue per panel. A generation identifies the
+    // newest edit, while the revision is the server's optimistic-lock token.
+    let editGeneration = 0;
+    let currentRevision = 1;
+    let dirty = false;
+    let saveFailure = false;
+    let conflictBlocked = false;
+    let deleteInProgress = false;
+    let saveTimer = null;
+    let automaticDueAt = null;
+    let lastAutomaticStart = null;
+    let pendingSave = null;
+    let inFlightSave = null;
+    let flushPromise = null;
+    let idleWaiters = [];
+    let saveRequestId = 0;
+    let lifecycleId = 0;
+    const attemptedRevisions = new Set();
+    let pendingDiscardAction = null;
+    let pendingDiscardNotify = true;
+    let closeDiscardBusy = false;
+
+    closeButton.addEventListener('click', () => void close());
     loadLatestButton.addEventListener('click', () => {
         if (conflictBusy) {
             return;
@@ -588,17 +663,102 @@ export function createTaskPanel({
     });
     overwriteButton.addEventListener('click', () => void overwriteWithDraft());
     discardButton.addEventListener('click', () => void loadLatestAfterDiscard());
+    keepPanelButton.addEventListener('click', () => {
+        pendingDiscardAction = null;
+        closeFailureBanner.hidden = true;
+    });
+    closeDiscardButton.addEventListener('click', () => void confirmDiscardChanges());
+    eventTarget.addEventListener('beforeunload', handleBeforeUnload);
+    eventTarget.addEventListener('pagehide', handlePageHide);
     void loadTask();
 
-    return {element, close, reload: loadTask, syncState};
+    return {element, close, cancel, flush, flushForMutation, reload: loadTask, syncState};
 
-    function close() {
+    async function close({notify = true, discardAction = null} = {}) {
+        if (closed) {
+            return true;
+        }
+        const saved = await flush();
+        if (closed) {
+            // A concurrent close/task switch already completed the teardown.
+            // Let the newest view operation continue instead of reviving the
+            // panel or silently discarding a newer draft.
+            return true;
+        }
+        if (!saved) {
+            offerDiscard(discardAction, notify);
+            return false;
+        }
+        finalizeClose(notify);
+        return true;
+    }
+
+    function cancel() {
+        finalizeClose(false);
+    }
+
+    function finalizeClose(notify) {
         if (closed) {
             return;
         }
         closed = true;
+        lifecycleId++;
+        saveRequestId++;
+        requestId++;
+        commentsRequestId++;
+        clearSaveTimer();
+        pendingSave = null;
+        automaticDueAt = null;
+        idleWaiters.splice(0).forEach((resolve) => resolve());
+        eventTarget.removeEventListener('beforeunload', handleBeforeUnload);
+        eventTarget.removeEventListener('pagehide', handlePageHide);
         element.remove();
-        onClose();
+        if (notify) {
+            onClose();
+        }
+    }
+
+    async function confirmDiscardChanges() {
+        if (closed || closeDiscardBusy) {
+            return;
+        }
+        closeDiscardBusy = true;
+        closeDiscardButton.disabled = true;
+        try {
+            const dialog = createConfirmDialog({
+                message: 'Discard the unsaved task changes? This cannot be undone.',
+                confirmLabel: 'Discard changes',
+                cancelLabel: 'Keep editing',
+            });
+            if (!(await dialog.result) || closed) {
+                return;
+            }
+            const action = pendingDiscardAction;
+            const notify = pendingDiscardNotify;
+            pendingDiscardAction = null;
+            closeFailureBanner.hidden = true;
+            finalizeClose(false);
+            if (notify) {
+                onClose();
+            }
+            if (typeof action === 'function') {
+                await action();
+            }
+        } finally {
+            closeDiscardBusy = false;
+            if (closeDiscardButton.isConnected) {
+                closeDiscardButton.disabled = false;
+            }
+        }
+    }
+
+    function offerDiscard(action = null, notify = false) {
+        if (closed) {
+            return;
+        }
+        pendingDiscardAction = action;
+        pendingDiscardNotify = notify;
+        closeFailureBanner.hidden = false;
     }
 
     function handleError(error, conflictMessage = 'This change conflicts with the task\u2019s current state.') {
@@ -617,6 +777,7 @@ export function createTaskPanel({
     }
 
     function showConflict() {
+        conflictBlocked = true;
         conflictMessage.textContent = 'This task changed while you were editing. Your draft is still here. '
             + 'Load the latest version or overwrite it with your draft.';
         conflictBanner.hidden = false;
@@ -625,6 +786,7 @@ export function createTaskPanel({
     }
 
     function hideConflict() {
+        conflictBlocked = false;
         conflictBanner.hidden = true;
         conflictActions.hidden = false;
         conflictConfirm.hidden = true;
@@ -693,6 +855,10 @@ export function createTaskPanel({
     }
 
     async function applyActionTaskResponse(data) {
+        // A content edit may have started while the action was in flight. Drain
+        // it before replacing any action-owned sections, then preserve the
+        // newest draft rather than the draft from the action's start.
+        await flushForMutation();
         const preserved = captureEditState();
         if (isTaskDetailResponse(data)) {
             applyTask(data, preserved);
@@ -713,12 +879,21 @@ export function createTaskPanel({
         }
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
-            if (closed || currentRequest !== requestId) {
+            if (closed || currentRequest !== requestId || !element.isConnected) {
                 return;
+            }
+            if (keepState) {
+                // The action fallback started with an older snapshot. Drain and
+                // recapture edits made while its GET was pending before rendering.
+                if (!(await flushForMutation())
+                    || closed || currentRequest !== requestId || !element.isConnected) {
+                    return;
+                }
+                preserved = captureEditState();
             }
             applyTask(data, keepState ? preserved : null);
         } catch (error) {
-            if (closed || currentRequest !== requestId) {
+            if (closed || currentRequest !== requestId || !element.isConnected) {
                 return;
             }
             if (handleError(error) && !keepState) {
@@ -728,12 +903,47 @@ export function createTaskPanel({
     }
 
     function applyTask(data, preserved = null) {
-        currentTask = normalizeTaskDetail(data, projectId);
+        const keepState = preserved !== null && typeof preserved === 'object';
+        const previousTask = currentTask;
+        const normalized = normalizeTaskDetail(data, projectId);
+        if (!keepState) {
+            resetContentState(normalized.revision);
+        } else if (!dirty && !conflictBlocked) {
+            currentRevision = Math.max(currentRevision, normalized.revision);
+        }
+        if (keepState && previousTask !== null && normalized.revision < currentRevision) {
+            // Membership/dependency responses do not bump revisions. If a
+            // content save finished while one was in flight, retain the newer
+            // content metadata but still apply the action's section changes.
+            normalized.revision = currentRevision;
+            normalized.title = previousTask.title;
+            normalized.description = previousTask.description;
+            normalized.priority = previousTask.priority;
+            normalized.fieldValues = previousTask.fieldValues;
+        }
+        currentTask = normalized;
         const membership = membershipForProject(currentTask, projectId);
         title.textContent = membership?.projectIdValue
             ? `Task ${membership.projectIdValue}`
             : 'Task';
         renderTask(preserved);
+    }
+
+    function resetContentState(revision) {
+        lifecycleId++;
+        saveRequestId++;
+        clearSaveTimer();
+        pendingSave = null;
+        automaticDueAt = null;
+        lastAutomaticStart = null;
+        editGeneration++;
+        currentRevision = positiveInteger(revision) ?? 1;
+        dirty = false;
+        saveFailure = false;
+        closeFailureBanner.hidden = true;
+        pendingDiscardAction = null;
+        attemptedRevisions.clear();
+        idleWaiters.splice(0).forEach((resolve) => resolve());
     }
 
     function renderTask(preserved = null) {
@@ -742,25 +952,139 @@ export function createTaskPanel({
             return;
         }
         const keepState = preserved !== null && typeof preserved === 'object';
+        const viewState = keepState ? captureViewState() : null;
         const draft = keepState ? preserved.draft : null;
         const editForm = createEditForm(task, draft);
         currentEditForm = editForm;
         if (!keepState || !preserved.conflictVisible) {
             hideConflict();
+        } else {
+            conflictBanner.hidden = false;
         }
+        const commentsSection = keepState
+            ? body.querySelector('.project-task-comment-section') ?? createCommentsSection()
+            : createCommentsSection();
+        const commentsWereRendered = commentsSection.isConnected;
         body.replaceChildren(
             editForm.element,
             createMembershipsSection(task),
             createDependenciesSection(task),
             createDependentsSection(task),
-            createCommentsSection(),
+            commentsSection,
             el('section', {
                 className: 'project-task-danger-zone',
                 children: createDeleteButton(task),
             }),
         );
         resizeDescription(editForm.descriptionControl);
-        void loadComments();
+        if (!commentsWereRendered) {
+            void loadComments();
+        }
+        if (viewState !== null) {
+            restoreViewState(viewState);
+        }
+    }
+
+    function captureViewState() {
+        const documentedActive = document.activeElement;
+        const active = documentedActive instanceof HTMLElement && element.contains(documentedActive)
+            ? documentedActive
+            : null;
+        const selection = active !== null && supportsTextSelection(active)
+            ? {
+                start: active.selectionStart,
+                end: active.selectionEnd,
+                direction: active.selectionDirection,
+            }
+            : null;
+        return {
+            panelScroll: element.scrollTop,
+            pageX: window.scrollX,
+            pageY: window.scrollY,
+            boardScroll: element.closest('.project-board-layout')
+                ?.querySelector('.project-board-columns')?.scrollLeft ?? null,
+            active,
+            activeSelector: active === null ? null : focusSelector(active),
+            selection,
+        };
+    }
+
+    function focusSelector(active) {
+        if (active.id !== '') {
+            return `#${CSS.escape(active.id)}`;
+        }
+        const name = active.getAttribute('name');
+        const form = active.closest('form');
+        if (name !== null && form !== null) {
+            const formClass = [...form.classList].find((entry) => entry.startsWith('project-task-'));
+            const formSelector = formClass === undefined ? 'form' : `form.${CSS.escape(formClass)}`;
+            return `${formSelector} [name="${CSS.escape(name)}"]`;
+        }
+        const controlClass = [...active.classList].find((entry) => entry.startsWith('project-task-'));
+        if (controlClass === undefined) {
+            return null;
+        }
+        const row = active.closest('[data-project-id], [data-task-id], [data-field-id]');
+        if (row !== null) {
+            const attribute = ['data-project-id', 'data-task-id', 'data-field-id']
+                .find((entry) => row.hasAttribute(entry));
+            if (attribute !== undefined) {
+                const rowSelector = `${row.tagName.toLowerCase()}[${attribute}="${CSS.escape(row.getAttribute(attribute))}"]`;
+                return row === active
+                    ? `${rowSelector}.${CSS.escape(controlClass)}`
+                    : `${rowSelector} .${CSS.escape(controlClass)}`;
+            }
+        }
+        return `.${CSS.escape(controlClass)}`;
+    }
+
+    function restoreViewState(state) {
+        element.scrollTop = state.panelScroll;
+        const boardColumns = element.closest('.project-board-layout')
+            ?.querySelector('.project-board-columns');
+        if (boardColumns !== null && boardColumns !== undefined && state.boardScroll !== null) {
+            boardColumns.scrollLeft = state.boardScroll;
+        }
+        window.scrollTo(state.pageX, state.pageY);
+        const target = state.active?.isConnected
+            ? state.active
+            : state.activeSelector === null
+                ? null
+                : element.querySelector(state.activeSelector);
+        if (target instanceof HTMLElement) {
+            target.focus({preventScroll: true});
+            if (state.selection !== null && supportsTextSelection(target)) {
+                target.setSelectionRange(
+                    state.selection.start,
+                    state.selection.end,
+                    state.selection.direction,
+                );
+            }
+        }
+        element.scrollTop = state.panelScroll;
+    }
+
+    function notifyChanged() {
+        const viewState = captureViewState();
+        const generation = editGeneration;
+        const lifecycle = lifecycleId;
+        const restore = () => {
+            if (!closed && generation === editGeneration && lifecycle === lifecycleId) {
+                restoreViewState(viewState);
+            }
+        };
+        let result;
+        try {
+            result = onChanged();
+        } finally {
+            restore();
+        }
+        if (result !== null && typeof result?.then === 'function') {
+            // The board preserves its own state at the actual render. Never
+            // reapply this older snapshot after a delayed refresh: the user may
+            // have typed, moved focus, scrolled, or closed the panel meanwhile.
+            void Promise.resolve(result).then(() => {}, () => {});
+        }
     }
 
     function createEditForm(task, draft = null) {
@@ -770,18 +1094,32 @@ export function createTaskPanel({
             name: 'title',
             value: draftValues === null ? task.title : (draftValues.title ?? task.title),
         });
+        titleField.input.setAttribute('maxlength', String(TASK_TITLE_MAX_LENGTH));
+        titleField.input.addEventListener('input', () => markEdited(false));
         const descriptionControl = el('textarea', {
             className: 'field-input project-task-description',
-            attributes: {name: 'description', rows: '1'},
+            attributes: {
+                name: 'description',
+                rows: '1',
+                maxlength: String(TASK_DESCRIPTION_MAX_LENGTH),
+            },
         });
         descriptionControl.value = draftValues === null
             ? task.description
             : (draftValues.description ?? task.description);
-        descriptionControl.addEventListener('input', () => resizeDescription(descriptionControl));
+        descriptionControl.addEventListener('input', () => {
+            resizeDescription(descriptionControl);
+            markEdited(false);
+        });
+        const descriptionError = el('p', {
+            className: 'field-error',
+            attributes: {hidden: 'hidden'},
+        });
         const descriptionField = createControlField({
             label: 'Description',
             name: 'description',
             control: descriptionControl,
+            errorElement: descriptionError,
         });
         const priorityControl = el('input', {
             className: 'field-input project-task-field-control',
@@ -790,6 +1128,8 @@ export function createTaskPanel({
         priorityControl.value = draftValues === null
             ? String(task.priority)
             : String(draftValues.priority ?? task.priority);
+        priorityControl.addEventListener('input', () => markEdited(false));
+        priorityControl.addEventListener('change', () => markEdited(true));
         const priorityError = el('p', {
             className: 'field-error',
             attributes: {hidden: 'hidden'},
@@ -805,6 +1145,16 @@ export function createTaskPanel({
             task.fieldValues,
             draftFieldValues,
         ));
+        for (const entry of dynamicEntries) {
+            if (['select', 'checkbox', 'date'].includes(entry.field.type)) {
+                entry.control.addEventListener('change', () => markEdited(true));
+            } else {
+                entry.control.addEventListener('input', () => markEdited(false));
+                if (entry.field.type === 'number') {
+                    entry.control.addEventListener('change', () => markEdited(true));
+                }
+            }
+        }
         const fieldsTable = createFieldsTable(
             task,
             priorityControl,
@@ -812,11 +1162,6 @@ export function createTaskPanel({
             dynamicEntries,
             membershipForProject(task, projectId),
         );
-        const submit = el('button', {
-            className: 'button button--primary project-task-save',
-            attributes: {type: 'submit'},
-            children: 'Save changes',
-        });
         const form = el('form', {
             className: 'form project-task-edit-form',
             attributes: {novalidate: 'novalidate'},
@@ -824,14 +1169,17 @@ export function createTaskPanel({
                 fieldsTable,
                 titleField.wrapper,
                 descriptionField.wrapper,
-                submit,
             ],
         });
         const fields = {
             title: titleField,
+            description: descriptionField,
             priority: {input: priorityControl, errorElement: priorityError},
+            ...Object.fromEntries(dynamicEntries.map((entry) => [
+                `dynamic-${entry.field.id}`,
+                {input: entry.control, errorElement: entry.errorElement},
+            ])),
         };
-        const loadedRevision = positiveInteger(draftValues?.revision) ?? task.revision;
 
         function captureDraft() {
             return {
@@ -842,7 +1190,7 @@ export function createTaskPanel({
                     String(entry.field.id),
                     readDynamicValue(entry.field, entry.control),
                 ])),
-                revision: loadedRevision,
+                revision: currentRevision,
             };
         }
 
@@ -850,11 +1198,36 @@ export function createTaskPanel({
             const titleValue = titleField.input.value.trim();
             const priority = Number(priorityControl.value);
             const errors = {
-                title: titleValue === '' ? 'Enter a title.' : null,
-                priority: Number.isInteger(priority) && priority >= 1 && priority <= 10
+                title: titleValue === ''
+                    ? 'Enter a title.'
+                    : [...titleValue].length > TASK_TITLE_MAX_LENGTH
+                        ? `Title must be at most ${TASK_TITLE_MAX_LENGTH} characters.`
+                        : null,
+                description: [...descriptionControl.value].length > TASK_DESCRIPTION_MAX_LENGTH
+                    ? `Description must be at most ${TASK_DESCRIPTION_MAX_LENGTH} characters.`
+                    : null,
+                priority: !priorityControl.validity.badInput
+                    && Number.isInteger(priority) && priority >= 1 && priority <= 10
                     ? null
                     : 'Priority must be between 1 (highest) and 10 (lowest).',
             };
+            for (const entry of dynamicEntries) {
+                const {field, control} = entry;
+                const value = readDynamicValue(field, control);
+                let error = null;
+                if (control.validity.badInput) {
+                    error = `Enter a valid ${field.type} value.`;
+                } else if (field.type === 'text' && [...value].length > TASK_TEXT_FIELD_MAX_LENGTH) {
+                    error = `Text must be at most ${TASK_TEXT_FIELD_MAX_LENGTH} characters.`;
+                } else if (field.type === 'number' && value !== '' && !Number.isFinite(Number(value))) {
+                    error = 'Enter a numeric value.';
+                } else if (field.type === 'date' && value !== '' && !isValidDateValue(value)) {
+                    error = 'Enter a date in Y-m-d format.';
+                } else if (field.type === 'select' && value !== '' && !field.options.includes(value)) {
+                    error = 'Choose one of the available options.';
+                }
+                errors[`dynamic-${field.id}`] = error;
+            }
             setFieldErrors(fields, errors);
             if (Object.values(errors).some(Boolean)) {
                 return null;
@@ -872,15 +1245,7 @@ export function createTaskPanel({
 
         form.addEventListener('submit', (event) => {
             event.preventDefault();
-            clearMessage(message);
-            if (submit.disabled) {
-                return;
-            }
-            const values = readDraft();
-            if (values === null) {
-                return;
-            }
-            void saveChanges(values, submit, loadedRevision);
+            markEdited(true);
         });
 
         return {
@@ -888,8 +1253,15 @@ export function createTaskPanel({
             descriptionControl,
             readDraft,
             captureDraft,
-            submit,
         };
+    }
+
+    function isValidDateValue(value) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+            return false;
+        }
+        const date = new Date(`${value}T00:00:00Z`);
+        return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
     }
 
     function createDynamicField(field, values, draftValues = null) {
@@ -927,36 +1299,380 @@ export function createTaskPanel({
         const name = `projectField-${field.id}`;
         control.id = `field-${name}`;
         control.setAttribute('name', name);
+        if (field.type === 'text') {
+            control.setAttribute('maxlength', String(TASK_TEXT_FIELD_MAX_LENGTH));
+        }
+        const errorElement = el('p', {
+            className: 'field-error',
+            attributes: {hidden: 'hidden'},
+        });
         return {
             field,
-            row: createControlFieldRow(field.name, control, null, field.id),
+            row: createControlFieldRow(field.name, control, errorElement, field.id),
             control,
+            errorElement,
         };
     }
 
-    async function saveChanges(values, submit, revision) {
-        submit.disabled = true;
-        try {
-            await request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
-                method: 'PATCH',
-                body: {...values, revision},
-            });
-            hideConflict();
-            showMessage(message, 'Task updated.', 'success');
-            onChanged();
-            await loadTask();
-        } catch (error) {
-            if (error?.status === 409) {
-                clearMessage(message);
-                showConflict();
-            } else {
-                handleError(error);
+    function markEdited(immediate) {
+        if (closed || deleteInProgress || currentEditForm === null || !element.isConnected) {
+            return;
+        }
+        editGeneration++;
+        dirty = true;
+        saveFailure = false;
+        closeFailureBanner.hidden = true;
+        pendingDiscardAction = null;
+        if (conflictBlocked) {
+            return;
+        }
+        if (immediate) {
+            automaticDueAt = null;
+            requestImmediateSave();
+            return;
+        }
+        // This timestamp is deliberately not moved by subsequent keystrokes.
+        if (automaticDueAt === null) {
+            automaticDueAt = nowFn() + autoSaveDelayMs;
+        }
+        scheduleAutomaticSave();
+    }
+
+    function clearSaveTimer() {
+        if (saveTimer !== null) {
+            clearTimeoutFn(saveTimer);
+            saveTimer = null;
+        }
+    }
+
+    function canSaveAutomatically() {
+        return !closed && !deleteInProgress && !conflictBlocked && !saveFailure
+            && dirty && currentEditForm !== null && element.isConnected;
+    }
+
+    function scheduleAutomaticSave() {
+        if (saveTimer !== null || !canSaveAutomatically() || pendingSave?.explicit === true) {
+            return;
+        }
+        if (automaticDueAt === null) {
+            automaticDueAt = nowFn() + autoSaveDelayMs;
+        }
+        const intervalDue = lastAutomaticStart === null ? 0 : lastAutomaticStart + autoSaveDelayMs;
+        const due = Math.max(automaticDueAt, intervalDue);
+        automaticDueAt = due;
+        saveTimer = setTimeoutFn(() => {
+            saveTimer = null;
+            if (!canSaveAutomatically()) {
+                return;
             }
-        } finally {
-            if (submit.isConnected) {
-                submit.disabled = false;
+            pendingSave = coalescePendingSave(false, automaticDueAt);
+            pumpSaveQueue();
+        }, Math.max(0, due - nowFn()));
+    }
+
+    function coalescePendingSave(explicit, due = 0) {
+        const previous = pendingSave;
+        const keepExplicit = explicit || previous?.explicit === true;
+        pendingSave = {
+            explicit: keepExplicit,
+            due: keepExplicit
+                ? 0
+                : Math.min(previous?.due ?? Number.POSITIVE_INFINITY, due),
+        };
+        return pendingSave;
+    }
+
+    function requestImmediateSave() {
+        if (closed || deleteInProgress || conflictBlocked) {
+            return;
+        }
+        saveFailure = false;
+        clearSaveTimer();
+        automaticDueAt = null;
+        // An explicit close during an already-current request only waits for
+        // that request; it must not create a duplicate trailing PATCH.
+        if (inFlightSave !== null && inFlightSave.generation === editGeneration && pendingSave === null) {
+            return;
+        }
+        if (dirty || inFlightSave !== null || pendingSave !== null) {
+            coalescePendingSave(true);
+        }
+        pumpSaveQueue();
+    }
+
+    function pumpSaveQueue() {
+        if (closed || deleteInProgress || !element.isConnected) {
+            notifySaveQueueIdle();
+            return;
+        }
+        if (inFlightSave !== null) {
+            return;
+        }
+        if (conflictBlocked || saveFailure) {
+            pendingSave = null;
+            clearSaveTimer();
+            automaticDueAt = null;
+            notifySaveQueueIdle();
+            return;
+        }
+        if (pendingSave === null) {
+            if (canSaveAutomatically() && automaticDueAt !== null) {
+                scheduleAutomaticSave();
+            }
+            notifySaveQueueIdle();
+            return;
+        }
+        if (!pendingSave.explicit) {
+            const intervalDue = lastAutomaticStart === null ? 0 : lastAutomaticStart + autoSaveDelayMs;
+            const due = Math.max(pendingSave.due, automaticDueAt ?? 0, intervalDue, nowFn());
+            if (due > nowFn()) {
+                automaticDueAt = due;
+                pendingSave = null;
+                scheduleAutomaticSave();
+                notifySaveQueueIdle();
+                return;
             }
         }
+        startContentSave(pendingSave.explicit);
+        notifySaveQueueIdle();
+    }
+
+    function startContentSave(explicit) {
+        const form = currentEditForm;
+        const values = form?.readDraft() ?? null;
+        if (form === null || form === undefined || values === null) {
+            pendingSave = null;
+            automaticDueAt = null;
+            clearSaveTimer();
+            saveFailure = true;
+            notifySaveQueueIdle();
+            return;
+        }
+        const entry = {
+            id: ++saveRequestId,
+            lifecycle: lifecycleId,
+            form,
+            values,
+            generation: editGeneration,
+            revision: currentRevision,
+            explicit,
+            promise: null,
+        };
+        pendingSave = null;
+        automaticDueAt = null;
+        clearSaveTimer();
+        if (!explicit) {
+            // Record the actual request start, not the timer's scheduled time.
+            lastAutomaticStart = nowFn();
+        }
+        attemptedRevisions.add(entry.revision);
+        inFlightSave = entry;
+        entry.promise = (async () => {
+            let data;
+            try {
+                data = await request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
+                    method: 'PATCH',
+                    body: {...values, revision: entry.revision},
+                });
+            } catch (error) {
+                handleContentSaveError(entry, error);
+                return;
+            }
+            // Callback failures are not PATCH failures: the server may already
+            // have committed this revision and must not be retried blindly.
+            handleContentSaveSuccess(entry, data);
+        })();
+        void entry.promise.then(
+            () => finishContentSave(entry),
+            () => finishContentSave(entry),
+        );
+    }
+
+    function isCurrentContentSave(entry) {
+        return !closed && element.isConnected
+            && entry.id === saveRequestId
+            && entry.lifecycle === lifecycleId
+            && currentEditForm === entry.form;
+    }
+
+    function handleContentSaveSuccess(entry, data) {
+        if (!isCurrentContentSave(entry) || entry.revision !== currentRevision) {
+            return;
+        }
+        const returned = isTaskDetailResponse(data) ? normalizeTaskDetail(data, projectId) : null;
+        const returnedRevision = returned?.revision ?? entry.revision + 1;
+        if (returnedRevision < entry.revision) {
+            return;
+        }
+        currentRevision = returnedRevision;
+        if (returned !== null) {
+            currentTask = {...currentTask, ...returned};
+            const membership = membershipForProject(currentTask, projectId);
+            title.textContent = membership?.projectIdValue
+                ? `Task ${membership.projectIdValue}`
+                : 'Task';
+        } else if (currentTask !== null) {
+            currentTask = {
+                ...currentTask,
+                title: entry.values.title,
+                description: entry.values.description,
+                priority: entry.values.priority,
+                revision: currentRevision,
+            };
+        }
+        dirty = entry.generation !== editGeneration;
+        saveFailure = false;
+        if (!dirty) {
+            automaticDueAt = null;
+            clearSaveTimer();
+        }
+        hideConflict();
+        closeFailureBanner.hidden = true;
+        pendingDiscardAction = null;
+        // No renderTask(), comment reload, success message, or follow-up GET:
+        // the current controls, selection, scroll and composers stay untouched.
+        notifyChanged();
+    }
+
+    function handleContentSaveError(entry, error) {
+        if (!isCurrentContentSave(entry)) {
+            return;
+        }
+        dirty = true;
+        pendingSave = null;
+        automaticDueAt = null;
+        clearSaveTimer();
+        if (error?.status === 409) {
+            saveFailure = false;
+            clearMessage(message);
+            showConflict();
+        } else {
+            // Failed automatic saves stay idle until another edit or an
+            // explicit flush; there is no tight retry loop.
+            saveFailure = true;
+            handleError(error);
+        }
+    }
+
+    function finishContentSave(entry) {
+        if (inFlightSave === entry) {
+            inFlightSave = null;
+        }
+        pumpSaveQueue();
+        notifySaveQueueIdle();
+    }
+
+    function notifySaveQueueIdle() {
+        if (inFlightSave !== null || pendingSave !== null || idleWaiters.length === 0) {
+            return;
+        }
+        idleWaiters.splice(0).forEach((resolve) => resolve());
+    }
+
+    function waitForSaveQueueIdle() {
+        if (inFlightSave === null && pendingSave === null) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => idleWaiters.push(resolve));
+    }
+
+    function flush({discardAction = null} = {}) {
+        if (closed) {
+            // Teardown invalidates all queued content work, so there is nothing
+            // left that could block a confirmed discard or a newer navigation.
+            return Promise.resolve(true);
+        }
+        if (flushPromise === null) {
+            flushPromise = performFlush().finally(() => {
+                flushPromise = null;
+            });
+        }
+        if (typeof discardAction !== 'function') {
+            return flushPromise;
+        }
+        return flushPromise.then((saved) => {
+            if (!saved) {
+                offerDiscard(discardAction);
+            }
+            return saved;
+        });
+    }
+
+    async function performFlush() {
+        if (conflictBlocked) {
+            return false;
+        }
+        // An explicit flush is the retry path after a network/validation error.
+        saveFailure = false;
+        while (!closed) {
+            if (conflictBlocked) {
+                return false;
+            }
+            if (!dirty && inFlightSave === null && pendingSave === null) {
+                return true;
+            }
+            requestImmediateSave();
+            await waitForSaveQueueIdle();
+            if (closed) {
+                return false;
+            }
+            if (conflictBlocked || saveFailure) {
+                return false;
+            }
+            if (!dirty && inFlightSave === null && pendingSave === null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    async function flushForMutation() {
+        // SMC-95 permits state/membership/dependency actions while an existing
+        // conflict draft is suspended. New content work is still drained first.
+        if (conflictBlocked && inFlightSave === null && pendingSave === null) {
+            return true;
+        }
+        const saved = await flush();
+        return saved || conflictBlocked;
+    }
+
+    function invalidateContentWork() {
+        lifecycleId++;
+        saveRequestId++;
+        clearSaveTimer();
+        pendingSave = null;
+        automaticDueAt = null;
+        notifySaveQueueIdle();
+    }
+
+    function handleBeforeUnload(event) {
+        if (closed || (!dirty && !conflictBlocked && inFlightSave === null && pendingSave === null)) {
+            return;
+        }
+        event.preventDefault();
+        event.returnValue = '';
+    }
+
+    function handlePageHide() {
+        if (closed || deleteInProgress || !dirty || conflictBlocked || saveFailure
+            || inFlightSave !== null || pendingSave !== null
+            || attemptedRevisions.has(currentRevision) || currentEditForm === null) {
+            return;
+        }
+        const values = currentEditForm.readDraft();
+        if (values === null) {
+            return;
+        }
+        const revision = currentRevision;
+        attemptedRevisions.add(revision);
+        clearSaveTimer();
+        // Deliberately best effort: the browser may terminate before this
+        // request finishes, and its response cannot safely update this page.
+        void request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
+            method: 'PATCH',
+            body: {...values, revision},
+            keepalive: true,
+        }).catch(() => {});
     }
 
     async function overwriteWithDraft() {
@@ -964,50 +1680,50 @@ export function createTaskPanel({
         if (closed || conflictBusy || editForm === null) {
             return;
         }
-        const currentRequest = requestId;
+        const currentRequest = ++requestId;
         conflictBusy = true;
         setConflictBusy(true);
-        editForm.submit.disabled = true;
         clearMessage(message);
+        let succeeded = false;
+        let latestFetched = false;
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
             if (closed || currentRequest !== requestId || currentEditForm !== editForm) {
                 return;
             }
             const latest = normalizeTaskDetail(data, projectId);
-            const values = editForm.readDraft();
-            if (values === null) {
+            currentRevision = latest.revision;
+            currentTask = {...currentTask, ...latest};
+            latestFetched = true;
+            // Only this explicit action lifts the conflict suspension. The
+            // draft still goes through the same serialized queue as every
+            // other content save, including edits made during the GET.
+            conflictBlocked = false;
+            conflictBanner.hidden = true;
+            dirty = true;
+            saveFailure = false;
+            succeeded = await flush();
+            if (!succeeded && !saveFailure) {
                 showConflict();
-                return;
             }
-            await request(projectApiPath(RoutePath.API_PROJECT_TASK_UPDATE, {taskId}), {
-                method: 'PATCH',
-                body: {...values, revision: latest.revision},
-            });
-            if (closed || currentRequest !== requestId || currentEditForm !== editForm) {
-                return;
-            }
-            hideConflict();
-            showMessage(message, 'Task updated.', 'success');
-            onChanged();
-            await loadTask();
         } catch (error) {
             if (closed || currentRequest !== requestId) {
                 return;
             }
             if (error?.status === 409) {
                 clearMessage(message);
-                showConflict();
             } else {
                 handleError(error);
             }
+            showConflict();
         } finally {
             conflictBusy = false;
             if (conflictBanner.isConnected) {
                 setConflictBusy(false);
             }
-            if (editForm.submit.isConnected) {
-                editForm.submit.disabled = false;
+            if (!succeeded && !closed && currentRequest === requestId && (!latestFetched || !saveFailure)) {
+                conflictBlocked = true;
+                conflictBanner.hidden = false;
             }
         }
     }
@@ -1016,13 +1732,22 @@ export function createTaskPanel({
         if (closed || conflictBusy) {
             return;
         }
-        const currentRequest = requestId;
+        const currentRequest = ++requestId;
+        const generation = editGeneration;
         conflictBusy = true;
         setConflictBusy(true);
+        invalidateContentWork();
         clearMessage(message);
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
             if (closed || currentRequest !== requestId) {
+                return;
+            }
+            if (generation !== editGeneration) {
+                // The user confirmed discarding the old draft, not edits made
+                // while the GET was pending. Keep those edits and require a new
+                // explicit Load latest confirmation.
+                showConflict();
                 return;
             }
             applyTask(data);
@@ -1062,7 +1787,7 @@ export function createTaskPanel({
                 }),
                 projectInput,
                 el('button', {
-                    className: 'button',
+                    className: 'button project-task-project-submit',
                     attributes: {type: 'submit'},
                     children: 'Add project',
                 }),
@@ -1198,12 +1923,15 @@ export function createTaskPanel({
         }
         button.disabled = true;
         try {
+            if (!(await flushForMutation()) || closed) {
+                return;
+            }
             const data = await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
                 projectId: membership.projectId,
                 taskId,
             }), {stateId});
             showMessage(message, 'Task state updated.', 'success');
-            onChanged();
+            notifyChanged();
             syncState(taskId, membership.projectId, stateId, data);
         } catch (error) {
             handleError(
@@ -1221,9 +1949,12 @@ export function createTaskPanel({
 
     async function changeProject(url, body, successMessage, conflictMessage) {
         try {
+            if (!(await flushForMutation()) || closed) {
+                return;
+            }
             const data = await postJson(url, body);
             showMessage(message, successMessage, 'success');
-            onChanged();
+            notifyChanged();
             await applyActionTaskResponse(data);
         } catch (error) {
             handleError(error, conflictMessage);
@@ -1272,7 +2003,7 @@ export function createTaskPanel({
                 }),
                 dependencyInput,
                 el('button', {
-                    className: 'button',
+                    className: 'button project-task-dependency-submit',
                     attributes: {type: 'submit'},
                     children: 'Add dependency',
                 }),
@@ -1451,9 +2182,12 @@ export function createTaskPanel({
 
     async function changeDependency(url, dependencyTaskId, successMessage, conflictMessage) {
         try {
+            if (!(await flushForMutation()) || closed) {
+                return;
+            }
             const data = await postJson(url, {dependsOnTaskId: dependencyTaskId});
             showMessage(message, successMessage, 'success');
-            onChanged();
+            notifyChanged();
             await applyActionTaskResponse(data);
         } catch (error) {
             handleError(error, conflictMessage);
@@ -2123,16 +2857,23 @@ export function createTaskPanel({
                 confirmLabel: 'Delete task',
                 cancelLabel: 'Keep task',
             });
-            if (!(await dialog.result)) {
+            if (!(await dialog.result) || closed) {
                 return;
             }
             clearMessage(message);
+            deleteInProgress = true;
+            invalidateContentWork();
+            saveFailure = true;
             await request(projectApiPath(RoutePath.API_PROJECT_TASK_DELETE, {taskId}), {method: 'DELETE'});
-            onChanged();
-            close();
+            notifyChanged();
+            finalizeClose(true);
         } catch (error) {
-            handleError(error);
+            if (!closed) {
+                saveFailure = true;
+                handleError(error);
+            }
         } finally {
+            deleteInProgress = false;
             if (button.isConnected) {
                 button.disabled = false;
             }

@@ -5,35 +5,38 @@
  * active view into a container element, intercepts clicks on internal links
  * and handles popstate. Unknown paths render the notFound view.
  *
- * Every render owns an AbortController and a cleanup registry. The view factory
- * receives { navigate, path, signal, onCleanup }; the navigate passed to the
- * view is scoped to that render, so it becomes a no-op after teardown. Cleanup
- * callbacks run once before the old view is removed and before the signal is
- * aborted. Importing this module has no side effects; everything happens in
- * factories.
+ * Every render owns an AbortController, a cleanup registry, and an optional
+ * async navigation-guard registry. Guards may return false or a Promise for
+ * false to keep the current view mounted. Routes without guards retain the
+ * original synchronous navigate/render behaviour. Cleanup callbacks run once
+ * before the old view is removed and before its signal is aborted.
  */
 
 const defaultReportError = (error) => {
-    console.error('View cleanup failed.', error);
+    console.error('Router callback failed.', error);
 };
+
+const isPromiseLike = (value) => value !== null
+    && (typeof value === 'object' || typeof value === 'function')
+    && typeof value.then === 'function';
+
+const HISTORY_INDEX = '__smolcmsRouterIndex';
 
 /**
  * @param {{
  *   container: HTMLElement,
  *   routes: Record<string, (ctx: {
- *     navigate: (path: string, options?: {replace?: boolean}) => string|undefined,
+ *     navigate: (path: string, options?: {replace?: boolean}) => string|undefined|Promise<string|undefined>,
+ *     syncUrl: (path: string, options?: {replace?: boolean}) => string|undefined,
  *     path: string,
  *     signal: AbortSignal,
  *     onCleanup: (cleanup: () => void) => void,
+ *     onBeforeNavigate: (guard: Function) => void,
  *   }) => Node>,
- *   notFound: (ctx: {
- *     navigate: (path: string, options?: {replace?: boolean}) => string|undefined,
- *     path: string,
- *     signal: AbortSignal,
- *     onCleanup: (cleanup: () => void) => void,
- *   }) => Node,
+ *   notFound: Function,
  *   onNavigate?: (path: string) => void,
  *   onTeardown?: (() => void)|null,
+ *   beforeNavigate?: ((target: string, details: *) => boolean|void|Promise<boolean|void>)|null,
  *   reportError?: (error: *) => void,
  *   titles?: Record<string, string>|null,
  *   titleSuffix?: string,
@@ -46,6 +49,7 @@ export function createRouter({
     notFound,
     onNavigate,
     onTeardown = null,
+    beforeNavigate = null,
     reportError = defaultReportError,
     titles = null,
     titleSuffix = 'SmolCms',
@@ -53,7 +57,11 @@ export function createRouter({
 }) {
     let started = false;
     let currentPath = null;
+    let currentUrl = null;
     let activeView = null;
+    let navigationId = 0;
+    let currentHistoryIndex = 0;
+    let correctiveHistoryIndex = null;
 
     // Programmatic navigation moves focus to this container so keyboard and
     // screen-reader users start at the new page instead of the old content.
@@ -65,6 +73,15 @@ export function createRouter({
         return Object.hasOwn(routes, path) ? routes[path] : notFound;
     }
 
+    function normalizeUrl(path) {
+        const url = new URL(path, 'http://localhost/');
+        return `${url.pathname}${url.search}${url.hash}`;
+    }
+
+    function normalizePath(path) {
+        return new URL(path, 'http://localhost/').pathname || '/';
+    }
+
     function updateTitle(pathname) {
         if (titles === null) {
             return;
@@ -73,11 +90,7 @@ export function createRouter({
         document.title = pageTitle === '' ? titleSuffix : `${pageTitle} · ${titleSuffix}`;
     }
 
-    /**
-     * Runs the previous view's cleanup callbacks once, aborts its signal, and
-     * lets the shell close page-scoped overlays before the DOM is replaced.
-     * Cleanup failures are reported but never stop navigation.
-     */
+    /** Run synchronous cleanup once; guard approval happens before this. */
     function teardown() {
         const view = activeView;
         if (view === null) {
@@ -103,36 +116,55 @@ export function createRouter({
         container.replaceChildren();
     }
 
+    /** Render immediately. Navigation guards belong to navigate/popstate. */
     function render(path) {
-        const pathname = normalizePath(path);
+        navigationId++;
+        const targetUrl = normalizeUrl(path);
+        const pathname = normalizePath(targetUrl);
         const factory = resolve(pathname);
         teardown();
 
         const controller = new AbortController();
         const cleanups = [];
+        const navigationGuards = [];
         const view = {
             controller,
             cleanups,
+            navigationGuards,
             navigate(target, options) {
                 if (controller.signal.aborted || activeView !== view) {
                     return undefined;
                 }
                 return navigate(target, options);
             },
+            syncUrl(target, options) {
+                if (controller.signal.aborted || activeView !== view) {
+                    return undefined;
+                }
+                return syncUrl(target, options);
+            },
             onCleanup(cleanup) {
                 if (typeof cleanup === 'function' && !controller.signal.aborted && activeView === view) {
                     cleanups.push(cleanup);
                 }
             },
+            onBeforeNavigate(guard) {
+                if (typeof guard === 'function' && !controller.signal.aborted && activeView === view) {
+                    navigationGuards.push(guard);
+                }
+            },
         };
         activeView = view;
         currentPath = pathname;
+        currentUrl = targetUrl;
 
         const node = factory({
             navigate: (target, options) => view.navigate(target, options),
+            syncUrl: (target, options) => view.syncUrl(target, options),
             path: pathname,
             signal: controller.signal,
             onCleanup: (cleanup) => view.onCleanup(cleanup),
+            onBeforeNavigate: (guard) => view.onBeforeNavigate(guard),
         });
         container.append(node);
 
@@ -144,23 +176,121 @@ export function createRouter({
         return pathname;
     }
 
-    function normalizePath(path) {
-        const url = new URL(path, 'http://localhost/');
-        const pathname = url.pathname;
-        return pathname === '' ? '/' : pathname;
+    function readHistoryIndex(value) {
+        return Number.isSafeInteger(value) ? value : null;
     }
 
-    function updateHistory(path, method) {
+    function updateHistory(path, method, index = currentHistoryIndex) {
         try {
-            history[method]({}, '', path);
+            const state = {...(history.state ?? {}), [HISTORY_INDEX]: index};
+            history[method](state, '', path);
+            currentHistoryIndex = index;
         } catch {
             // history API is unavailable (e.g. file:// origins): keep rendering
         }
     }
 
-    function navigate(path, { replace = false } = {}) {
-        updateHistory(path, replace ? 'replaceState' : 'pushState');
-        return render(path);
+    function syncUrl(path, {replace = false} = {}) {
+        const targetUrl = normalizeUrl(path);
+        const index = replace ? currentHistoryIndex : currentHistoryIndex + 1;
+        updateHistory(targetUrl, replace ? 'replaceState' : 'pushState', index);
+        currentUrl = targetUrl;
+        currentPath = normalizePath(targetUrl);
+        // A newer in-view task selection supersedes any older pending route
+        // guard; its panel has already performed its own content flush.
+        navigationId++;
+        return currentPath;
+    }
+
+    function restoreCancelledPopstate(previousUrl, previousIndex, destinationIndex) {
+        if (previousUrl === null) {
+            return;
+        }
+        if (destinationIndex !== null && destinationIndex !== previousIndex) {
+            correctiveHistoryIndex = previousIndex;
+            try {
+                history[destinationIndex < previousIndex ? 'forward' : 'back']();
+                return;
+            } catch {
+                correctiveHistoryIndex = null;
+            }
+        }
+        // Untagged entries cannot be traversed directionally with certainty.
+        // This fallback restores the visible URL without touching the view.
+        updateHistory(previousUrl, 'replaceState', previousIndex);
+    }
+
+    function runGuardSequence(guards, target, details, index = 0) {
+        while (index < guards.length) {
+            const result = guards[index](target, details);
+            if (isPromiseLike(result)) {
+                return Promise.resolve(result).then((allowed) => (
+                    allowed === false
+                        ? false
+                        : runGuardSequence(guards, target, details, index + 1)
+                ));
+            }
+            if (result === false) {
+                return false;
+            }
+            index++;
+        }
+        return true;
+    }
+
+    function requestNavigation(
+        path,
+        {replace = false, source = 'programmatic', destinationIndex = null} = {},
+    ) {
+        const targetUrl = normalizeUrl(path);
+        const id = ++navigationId;
+        const previousUrl = currentUrl ?? currentPath;
+        const previousIndex = currentHistoryIndex;
+        const guards = [
+            ...(activeView?.navigationGuards ?? []),
+            ...(typeof beforeNavigate === 'function' ? [beforeNavigate] : []),
+        ];
+        const details = {from: currentPath, replace, source};
+
+        const finish = (allowed) => {
+            if (id !== navigationId) {
+                return undefined;
+            }
+            if (allowed === false) {
+                if (source === 'popstate') {
+                    restoreCancelledPopstate(previousUrl, previousIndex, destinationIndex);
+                }
+                return undefined;
+            }
+            if (source === 'popstate') {
+                if (destinationIndex !== null) {
+                    currentHistoryIndex = destinationIndex;
+                }
+            } else {
+                const index = replace ? previousIndex : previousIndex + 1;
+                updateHistory(targetUrl, replace ? 'replaceState' : 'pushState', index);
+            }
+            return render(targetUrl);
+        };
+
+        let guarded;
+        try {
+            guarded = runGuardSequence(guards, targetUrl, details);
+        } catch (error) {
+            reportError(error);
+            return finish(false);
+        }
+        if (isPromiseLike(guarded)) {
+            return Promise.resolve(guarded).then(finish, (error) => {
+                reportError(error);
+                return finish(false);
+            });
+        }
+        return finish(guarded);
+    }
+
+    function navigate(path, {replace = false} = {}) {
+        return requestNavigation(path, {replace, source: 'programmatic'});
     }
 
     function isInternalLink(link) {
@@ -194,26 +324,56 @@ export function createRouter({
             return;
         }
         event.preventDefault();
-        navigate(url.pathname + url.search);
+        void navigate(url.pathname + url.search + url.hash);
     }
 
-    function handlePopState() {
-        render(location.pathname + location.search);
+    function handlePopState(event) {
+        const destinationIndex = readHistoryIndex(event?.state?.[HISTORY_INDEX]);
+        if (correctiveHistoryIndex !== null) {
+            const expectedIndex = correctiveHistoryIndex;
+            correctiveHistoryIndex = null;
+            if (destinationIndex === expectedIndex) {
+                return;
+            }
+        }
+        void requestNavigation(location.pathname + location.search + location.hash, {
+            source: 'popstate',
+            destinationIndex,
+        });
     }
 
     return {
         render,
         navigate,
+        syncUrl,
         start() {
             if (started) {
                 return;
             }
+            let initialIndex = currentHistoryIndex;
+            let tagged = false;
+            try {
+                const indexed = readHistoryIndex(history.state?.[HISTORY_INDEX]);
+                if (indexed !== null) {
+                    initialIndex = indexed;
+                    tagged = true;
+                }
+            } catch {
+                // Keep the in-memory index when history state is unavailable.
+            }
+            currentHistoryIndex = initialIndex;
+            if (!tagged) {
+                const path = location.pathname + location.search + location.hash;
+                updateHistory(path, 'replaceState', initialIndex);
+            }
             document.addEventListener('click', handleClick);
             window.addEventListener('popstate', handlePopState);
             started = true;
-            render(location.pathname + location.search);
+            render(location.pathname + location.search + location.hash);
         },
         stop() {
+            navigationId++;
+            correctiveHistoryIndex = null;
             if (started) {
                 document.removeEventListener('click', handleClick);
                 window.removeEventListener('popstate', handlePopState);

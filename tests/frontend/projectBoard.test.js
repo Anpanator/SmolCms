@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
+import {deferred, mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 
 const OWNED = [
@@ -89,6 +89,18 @@ function taskDetail(overrides = {}) {
     };
 }
 
+function successfulBoardPatch(taskId, body) {
+    const detail = taskDetail({
+        id: taskId,
+        title: body.title,
+        description: body.description,
+        priority: body.priority,
+        revision: body.revision + 1,
+    });
+    detail.task.fieldValues = body.fieldValues;
+    return {status: 200, body: detail};
+}
+
 function projectListResponse() {
     return {status: 200, body: {owned: OWNED, assigned: ASSIGNED}};
 }
@@ -123,11 +135,21 @@ async function mountBoard(handler, query = {project: '1'}, options = {}) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
     const navigateCalls = [];
+    const cleanups = [];
+    const navigationGuards = [];
     const view = createProjectBoardView({
         session: {getUser: () => testUser()},
         navigate: (path) => navigateCalls.push(path),
         query: new URLSearchParams(query),
         ...options,
+        onCleanup: (cleanup) => {
+            cleanups.push(cleanup);
+            options.onCleanup?.(cleanup);
+        },
+        onBeforeNavigate: (guard) => {
+            navigationGuards.push(guard);
+            options.onBeforeNavigate?.(guard);
+        },
     });
     document.getElementById('test-fixture').append(view);
     await settle();
@@ -135,7 +157,11 @@ async function mountBoard(handler, query = {project: '1'}, options = {}) {
         view,
         fetchMock,
         navigateCalls,
+        navigationGuards,
         restore() {
+            for (const cleanup of cleanups.splice(0).reverse()) {
+                cleanup();
+            }
             view.remove();
             restore();
         },
@@ -1064,7 +1090,7 @@ export async function testDraggingUnrelatedCardDoesNotReloadTheOpenTaskPanel() {
 }
 
 export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheDraft() {
-    const detail = taskDetail({
+    let detail = taskDetail({
         availableFields: [{
             id: 21,
             projectId: 1,
@@ -1083,6 +1109,10 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
         }
         if (path === '/api/projects/1/board') {
             return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            detail = successfulBoardPatch(101, JSON.parse(options.body)).body;
+            return {status: 200, body: detail};
         }
         if (path === '/api/projects/tasks/101') {
             return {status: 200, body: detail};
@@ -1107,10 +1137,16 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
         await settle();
         const panel = view.querySelector('.project-task-panel');
         const form = panel.querySelector('.project-task-edit-form');
-        form.querySelector('input[name="title"]').value = 'Draft title';
-        form.querySelector('textarea[name="description"]').value = 'Draft description';
-        form.querySelector('input[name="priority"]').value = '3';
-        form.querySelector('[data-field-id="21"] input').value = 'Draft note';
+        for (const [selector, value] of [
+            ['input[name="title"]', 'Draft title'],
+            ['textarea[name="description"]', 'Draft description'],
+            ['input[name="priority"]', '3'],
+            ['[data-field-id="21"] input', 'Draft note'],
+        ]) {
+            const control = form.querySelector(selector);
+            control.value = value;
+            control.dispatchEvent(new Event('input', {bubbles: true}));
+        }
 
         const card = view.querySelector('.project-board-card[data-task-id="101"]');
         const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
@@ -1119,13 +1155,19 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
         await settle();
 
         assertEqual(view.querySelector('.project-task-panel'), panel, 'the open panel should not be replaced');
-        assertEqual(
-            fetchMock.calls.filter((call) => (
-                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
-            )).length,
-            1,
-            'moving the open task must not refetch and rerender the task detail',
-        );
+        const taskCalls = fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+        ));
+        assertEqual(taskCalls.filter((call) => (call.options.method ?? 'GET') === 'GET').length, 1,
+            'moving the open task must not refetch and rerender the task detail');
+        const patches = taskCalls.filter((call) => call.options.method === 'PATCH');
+        assertEqual(patches.length, 1, 'dragging the open task should flush its content first');
+        const stateIndex = fetchMock.calls.findIndex((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/1/tasks/101/state'
+            && call.options.method === 'POST'
+        ));
+        assertTrue(fetchMock.calls.indexOf(patches[0]) < stateIndex,
+            'the content PATCH should precede the drag state POST');
         assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
         assertEqual(form.querySelector('textarea[name="description"]').value, 'Draft description');
         assertEqual(form.querySelector('input[name="priority"]').value, '3');
@@ -1866,4 +1908,377 @@ function collectRules(sheet) {
 
 function findRule(rules, selectorPart, textPart = '') {
     return rules.find((rule) => rule.selector.includes(selectorPart) && rule.text.includes(textPart));
+}
+
+function boardContentPatches(fetchMock, taskId) {
+    return fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === `/api/projects/tasks/${taskId}`
+        && call.options.method === 'PATCH'
+    ));
+}
+
+function boardTaskGets(fetchMock, taskId) {
+    return fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === `/api/projects/tasks/${taskId}`
+        && (call.options.method ?? 'GET') === 'GET'
+    ));
+}
+
+async function openBoardPanel(view, taskId) {
+    const button = view.querySelector(`.project-board-card[data-task-id="${taskId}"] .project-board-card-button`);
+    assertTrue(button !== null, `board card ${taskId} should be rendered`);
+    button.click();
+    await settle();
+    const panel = view.querySelector('.project-task-panel');
+    assertTrue(panel !== null, 'the board task panel should open');
+    return panel;
+}
+
+async function confirmBoardDiscard(panel) {
+    panel.querySelector('.project-task-close-discard').click();
+    const dialog = document.querySelector('.modal-backdrop');
+    assertTrue(dialog !== null, 'board discard should require confirmation');
+    dialog.querySelector('.modal-actions .button--primary').click();
+    await settle();
+}
+
+export async function testBoardSearchWaitsForFlushAndFailurePreservesTheDraft() {
+    const firstPatch = deferred();
+    let attempts = 0;
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            attempts++;
+            return attempts === 1 ? firstPatch.promise : {status: 500};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const firstPanel = await openBoardPanel(view, 101);
+        const firstTitle = firstPanel.querySelector('input[name="title"]');
+        firstTitle.value = 'Draft before board search';
+        firstTitle.dispatchEvent(new Event('input', {bubbles: true}));
+        const searchForm = view.querySelector('.projects-sidebar-search');
+        const searchInput = searchForm.querySelector('.projects-sidebar-search-input');
+        searchInput.value = 'ALP';
+        searchInput.focus({preventScroll: true});
+        searchForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+        assertEqual(boardCalls(fetchMock).length, 1,
+            'board search should wait for the content flush and its refresh');
+        assertTrue(firstPanel.isConnected);
+        const firstCall = boardContentPatches(fetchMock, 101)[0];
+        firstPatch.resolve(successfulBoardPatch(101, JSON.parse(firstCall.options.body)));
+        await settle();
+        const callsAfterFirstSearch = boardCalls(fetchMock).length;
+        assertTrue(callsAfterFirstSearch >= 3,
+            'content success and the approved search should each refresh the board');
+        assertEqual(new URL(boardCalls(fetchMock).at(-1).url, 'http://localhost').searchParams.get('q'), 'ALP');
+        assertEqual(firstPanel.isConnected, false);
+        assertEqual(document.activeElement, searchInput,
+            'a successful board search should retain its initiating input focus');
+
+        const secondPanel = await openBoardPanel(view, 101);
+        const secondTitle = secondPanel.querySelector('input[name="title"]');
+        secondTitle.value = 'Draft before failed search';
+        secondTitle.dispatchEvent(new Event('input', {bubbles: true}));
+        searchInput.value = 'Beta';
+        searchForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+
+        assertEqual(boardContentPatches(fetchMock, 101).length, 2);
+        assertEqual(boardCalls(fetchMock).length, callsAfterFirstSearch,
+            'a failed flush should cancel the board search reload');
+        assertTrue(secondPanel.isConnected);
+        assertEqual(secondTitle.value, 'Draft before failed search');
+        assertEqual(secondPanel.querySelector('.project-task-close-failure').hidden, false);
+
+        await confirmBoardDiscard(secondPanel);
+        assertEqual(secondPanel.isConnected, false);
+        assertEqual(boardCalls(fetchMock).length, callsAfterFirstSearch + 1,
+            'confirmed discard should continue exactly one pending board search');
+        assertEqual(new URL(boardCalls(fetchMock).at(-1).url, 'http://localhost').searchParams.get('q'), 'Beta');
+        assertEqual(boardContentPatches(fetchMock, 101).length, 2);
+    } finally {
+        firstPatch.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testBoardTaskSwitchWaitsForFlushAndFailureKeepsCurrentPanel() {
+    const firstPatch = deferred();
+    let firstPatchUsed = false;
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
+        if (match !== null && options.method === 'PATCH') {
+            const taskId = Number(match[1]);
+            if (taskId === 101 && !firstPatchUsed) {
+                firstPatchUsed = true;
+                return firstPatch.promise;
+            }
+            return taskId === 102 ? {status: 500} : successfulBoardPatch(taskId, JSON.parse(options.body));
+        }
+        if (match !== null) {
+            const taskId = Number(match[1]);
+            return {
+                status: 200,
+                body: taskDetail({
+                    id: taskId,
+                    title: taskId === 101 ? 'Refine the board' : 'Write the tests',
+                }),
+            };
+        }
+        return {status: 204};
+    });
+    try {
+        const firstPanel = await openBoardPanel(view, 101);
+        const firstTitle = firstPanel.querySelector('input[name="title"]');
+        firstTitle.value = 'Board draft 101';
+        firstTitle.dispatchEvent(new Event('input', {bubbles: true}));
+        view.querySelector('.project-board-card[data-task-id="102"] .project-board-card-button').click();
+        await settle();
+
+        assertTrue(firstPanel.isConnected);
+        assertEqual(boardTaskGets(fetchMock, 102).length, 0,
+            'the target task should not load before the current draft is saved');
+        const firstCall = boardContentPatches(fetchMock, 101)[0];
+        firstPatch.resolve(successfulBoardPatch(101, JSON.parse(firstCall.options.body)));
+        await settle();
+
+        assertEqual(firstPanel.isConnected, false);
+        const secondPanel = view.querySelector('.project-task-panel');
+        assertTrue(secondPanel !== null && secondPanel !== firstPanel);
+        assertEqual(secondPanel.querySelector('input[name="title"]').value, 'Write the tests');
+        const secondTitle = secondPanel.querySelector('input[name="title"]');
+        secondTitle.value = 'Board draft 102';
+        secondTitle.dispatchEvent(new Event('input', {bubbles: true}));
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+
+        assertTrue(secondPanel.isConnected, 'a failed task switch should preserve the current panel');
+        assertEqual(secondTitle.value, 'Board draft 102');
+        assertEqual(secondPanel.querySelector('.project-task-close-failure').hidden, false);
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1);
+        assertEqual(boardContentPatches(fetchMock, 102).length, 1);
+
+        await confirmBoardDiscard(secondPanel);
+        const revertedPanel = view.querySelector('.project-task-panel');
+        assertTrue(revertedPanel !== null && revertedPanel !== secondPanel);
+        assertEqual(revertedPanel.querySelector('input[name="title"]').value, 'Refine the board');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 2);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+        assertEqual(boardContentPatches(fetchMock, 102).length, 1);
+    } finally {
+        firstPatch.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testFailedContentFlushCancelsDraggingTheOpenTask() {
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 500};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const panel = await openBoardPanel(view, 101);
+        const title = panel.querySelector('input[name="title"]');
+        title.value = 'Do not move before this saves';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, doneColumn);
+        await settle();
+        await settle();
+
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+        assertEqual(fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/1/tasks/101/state'
+            && call.options.method === 'POST'
+        )).length, 0, 'a failed content flush must cancel the state mutation');
+        assertTrue(panel.isConnected);
+        assertEqual(title.value, 'Do not move before this saves');
+    } finally {
+        restore();
+    }
+}
+
+export async function testBoardNavigationGuardFlushesAndConfirmedDiscardNavigates() {
+    const firstPatch = deferred();
+    let attempts = 0;
+    const {view, fetchMock, navigateCalls, navigationGuards, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            attempts++;
+            return attempts === 1 ? firstPatch.promise : {status: 500};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    });
+    try {
+        const panel = await openBoardPanel(view, 101);
+        assertEqual(navigationGuards.length, 1);
+        const guard = navigationGuards[0];
+        const title = panel.querySelector('input[name="title"]');
+        title.value = 'First board navigation draft';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        const firstNavigation = guard('/projects', {source: 'programmatic'});
+        await settle();
+        assertTrue(panel.isConnected);
+        assertEqual(navigateCalls.length, 0);
+        const firstCall = boardContentPatches(fetchMock, 101)[0];
+        firstPatch.resolve(successfulBoardPatch(101, JSON.parse(firstCall.options.body)));
+        assertEqual(await firstNavigation, true);
+        assertEqual(navigateCalls.length, 0);
+
+        title.value = 'Failed board navigation draft';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        const secondNavigation = guard('/projects', {source: 'programmatic'});
+        assertEqual(await secondNavigation, false);
+        assertTrue(panel.isConnected);
+        assertEqual(panel.querySelector('.project-task-close-failure').hidden, false);
+        assertEqual(navigateCalls.length, 0);
+
+        await confirmBoardDiscard(panel);
+        assertEqual(navigateCalls.join(','), '/projects');
+        assertEqual(panel.isConnected, false);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 2);
+    } finally {
+        firstPatch.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testBoardRefreshesPreservePageScrollAndFocusedCard() {
+    const intervals = manualIntervals();
+    const previousPageX = window.scrollX;
+    const previousPageY = window.scrollY;
+    const {view, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        setIntervalFn: intervals.setIntervalFn,
+        clearIntervalFn: intervals.clearIntervalFn,
+    });
+    try {
+        const tall = document.createElement('div');
+        tall.style.height = '2000px';
+        document.getElementById('test-fixture').prepend(tall);
+        scrollBoard(view, 160);
+        window.scrollTo(0, 120);
+        const firstButton = view.querySelector(
+            '.project-board-card[data-task-id="102"] .project-board-card-button',
+        );
+        firstButton.focus({preventScroll: true});
+        const searchForm = view.querySelector('.projects-sidebar-search');
+        const searchInput = searchForm.querySelector('.projects-sidebar-search-input');
+        searchInput.value = 'ALP';
+        searchInput.focus();
+        const expectedPageY = window.scrollY;
+        assertTrue(expectedPageY > 0);
+        searchForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+
+        const secondButton = view.querySelector(
+            '.project-board-card[data-task-id="102"] .project-board-card-button',
+        );
+        assertTrue(secondButton !== firstButton, 'the refresh should rebuild the card');
+        assertEqual(document.activeElement, searchInput,
+            'a search should retain focus on its initiating control');
+        assertEqual(window.scrollY, expectedPageY,
+            'the loading-state DOM replacement should not move page scroll');
+        assertEqual(view.querySelector('.project-board-columns').scrollLeft, 0,
+            'a new search should still reset horizontal scroll');
+
+        scrollBoard(view, 160);
+        secondButton.focus({preventScroll: true});
+        window.scrollTo(0, expectedPageY);
+        toggleAutoRefresh(view, true);
+        intervals.tick();
+        await settle();
+        const thirdButton = view.querySelector(
+            '.project-board-card[data-task-id="102"] .project-board-card-button',
+        );
+        assertTrue(thirdButton !== secondButton);
+        assertEqual(document.activeElement, thirdButton,
+            'a silent auto-refresh should preserve the currently focused card');
+        assertEqual(window.scrollY, expectedPageY);
+        assertEqual(view.querySelector('.project-board-columns').scrollLeft, 160);
+    } finally {
+        restore();
+        window.scrollTo(previousPageX, previousPageY);
+    }
+}
+
+export async function testBoardTaskUrlsUseRouterSyncWhenProvided() {
+    const syncCalls = [];
+    const {view, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        syncUrl: (path, options) => syncCalls.push({path, ...options}),
+    });
+    try {
+        const panel = await openBoardPanel(view, 101);
+        panel.querySelector('.project-task-close').click();
+        await settle();
+        assertEqual(JSON.stringify(syncCalls), JSON.stringify([
+            {path: '/projects/board?project=1&task=101', replace: false},
+            {path: '/projects/board?project=1', replace: true},
+        ]), 'task open and close should update router-owned history state');
+    } finally {
+        restore();
+    }
 }

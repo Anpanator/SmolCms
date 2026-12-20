@@ -238,7 +238,7 @@ export async function bootstrap({
 
     /** Hoisted so nav, route factories and the 401 handler can reference it. */
     function navigate(path, options) {
-        router?.navigate(path, options);
+        return router?.navigate(path, options);
     }
 
     const session = createSession({

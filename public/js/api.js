@@ -103,14 +103,15 @@ function networkError() {
  * Perform a request against the backend.
  *
  * @param {string} url
- * @param {{ method?: string, body?: *|FormData, headers?: Record<string, string> }} [options]
+ * @param {{ method?: string, body?: *|FormData, headers?: Record<string, string>, keepalive?: boolean }} [options]
  * - JSON objects are serialized and sent with the standard JSON content type.
  * - FormData instances are passed through untouched (multipart handling,
  *   including the multipart boundary, is left to the browser).
+ * - `keepalive` is forwarded to fetch for best-effort page-dismissal requests.
  * @returns {Promise<*>} decoded JSON body, raw text for non-JSON bodies, null for empty bodies
  * @throws {ApiError} on non-2xx status and network failure
  */
-export async function request(url, { method = 'GET', body = null, headers = {} } = {}) {
+export async function request(url, { method = 'GET', body = null, headers = {}, keepalive = false } = {}) {
     let payload = null;
     const requestHeaders = addCsrfHeader(method, { ...headers });
 
@@ -123,7 +124,12 @@ export async function request(url, { method = 'GET', body = null, headers = {} }
 
     let response;
     try {
-        response = await fetch(url, { method, headers: requestHeaders, body: payload });
+        response = await fetch(url, {
+            method,
+            headers: requestHeaders,
+            body: payload,
+            ...(keepalive ? {keepalive: true} : {}),
+        });
     } catch {
         throw networkError();
     }

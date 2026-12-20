@@ -234,17 +234,27 @@ export function assertNoMarkup(root, message = 'hostile markup must render as te
 export async function withHistoryStub(callback) {
     const originalPush = History.prototype.pushState;
     const originalReplace = History.prototype.replaceState;
-    const calls = { push: [], replace: [] };
+    const calls = { push: [], replace: [], back: 0, forward: 0 };
+    const originalBack = History.prototype.back;
+    const originalForward = History.prototype.forward;
     History.prototype.pushState = function (data, title, url) {
         calls.push.push({ data, title, url });
     };
     History.prototype.replaceState = function (data, title, url) {
         calls.replace.push({ data, title, url });
     };
+    History.prototype.back = function () {
+        calls.back++;
+    };
+    History.prototype.forward = function () {
+        calls.forward++;
+    };
     try {
         await callback(calls);
     } finally {
         History.prototype.pushState = originalPush;
         History.prototype.replaceState = originalReplace;
+        History.prototype.back = originalBack;
+        History.prototype.forward = originalForward;
     }
 }

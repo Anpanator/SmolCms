@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {deferred, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProjectSearchView} from '../../public/js/views/projectSearch.js';
 
@@ -34,7 +34,7 @@ const TASKS = [
     },
 ];
 
-async function createView(handler = () => undefined, query = '') {
+async function createView(handler = () => undefined, query = '', options = {}) {
     const fetchMock = mockFetch(async (url, options) => {
         if (url === '/api/session') {
             return sessionResponse(testUser({id: 1}));
@@ -44,14 +44,69 @@ async function createView(handler = () => undefined, query = '') {
     });
     const restore = useFetch(fetchMock);
     const navigateCalls = [];
+    const cleanups = [];
+    const navigationGuards = [];
     const session = createSession({onUnauthorized: () => navigateCalls.push('/login')});
     await session.load();
     const view = createProjectSearchView({
         session,
         query: new URLSearchParams(query),
+        ...options,
+        navigate: options.navigate ?? ((path) => navigateCalls.push(path)),
+        onCleanup: (cleanup) => {
+            cleanups.push(cleanup);
+            options.onCleanup?.(cleanup);
+        },
+        onBeforeNavigate: (guard) => {
+            navigationGuards.push(guard);
+            options.onBeforeNavigate?.(guard);
+        },
     });
+    document.getElementById('test-fixture').append(view);
     await flush();
-    return {view, fetchMock, navigateCalls, session, restore};
+    return {
+        view,
+        fetchMock,
+        navigateCalls,
+        navigationGuards,
+        session,
+        restore() {
+            for (const cleanup of cleanups.splice(0).reverse()) {
+                cleanup();
+            }
+            view.remove();
+            restore();
+        },
+    };
+}
+
+function taskDetailResponse(taskId, revision = 1, overrides = {}) {
+    const task = TASKS.find((entry) => String(entry.id) === String(taskId)) ?? TASKS[0];
+    return {
+        task: {
+            ...task,
+            id: taskId,
+            revision,
+            memberships: [],
+            fieldValues: {},
+            availableFields: [],
+            dependencies: [],
+            dependents: [],
+            ...overrides,
+        },
+    };
+}
+
+function successfulTaskPatch(taskId, body) {
+    return {
+        status: 200,
+        body: taskDetailResponse(taskId, body.revision + 1, {
+            title: body.title,
+            description: body.description,
+            priority: body.priority,
+            fieldValues: body.fieldValues,
+        }),
+    };
 }
 
 function defaultResponse(url, options = {}) {
@@ -66,20 +121,7 @@ function defaultResponse(url, options = {}) {
     }
     const detailMatch = parsed.pathname.match(/^\/api\/projects\/tasks\/(\d+)$/);
     if (detailMatch && (options.method ?? 'GET') === 'GET') {
-        const task = TASKS.find((entry) => String(entry.id) === detailMatch[1]);
-        if (task !== undefined) {
-            return {
-                status: 200,
-                body: {
-                    task: {
-                        ...task,
-                        fieldValues: {},
-                        availableFields: [],
-                        dependencies: [],
-                    },
-                },
-            };
-        }
+        return {status: 200, body: taskDetailResponse(Number(detailMatch[1]))};
     }
     return {status: 200, body: null};
 }
@@ -447,6 +489,233 @@ export async function testSearchRedirectsToLoginWhenUnauthorized() {
     try {
         assertEqual(navigateCalls.join(','), '/login');
     } finally {
+        restore();
+    }
+}
+
+async function openSearchPanel(view, taskId) {
+    const row = view.querySelector(`.project-search-row[data-task-id="${taskId}"]`);
+    assertTrue(row !== null, `search row ${taskId} should be rendered`);
+    row.click();
+    await settle();
+    const panel = view.querySelector('.project-task-panel');
+    assertTrue(panel !== null, 'the task panel should open');
+    return {row, panel};
+}
+
+function contentPatches(fetchMock, taskId) {
+    return fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === `/api/projects/tasks/${taskId}`
+        && call.options.method === 'PATCH'
+    ));
+}
+
+async function confirmCloseDiscard(panel) {
+    panel.querySelector('.project-task-close-discard').click();
+    const dialog = document.querySelector('.modal-backdrop');
+    assertTrue(dialog !== null, 'discard should require confirmation');
+    dialog.querySelector('.modal-actions .button--primary').click();
+    await settle();
+}
+
+export async function testNewSearchWaitsForPanelFlushBeforeLoadingResults() {
+    const patchResponse = deferred();
+    const {view, fetchMock, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        return undefined;
+    });
+    try {
+        const form = view.querySelector('.project-search-filters');
+        await submit(form);
+        assertEqual(searchCalls(fetchMock).length, 1);
+        const {panel} = await openSearchPanel(view, 42);
+        const title = panel.querySelector('input[name="title"]');
+        title.value = 'Draft before new search';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        const filterTitle = form.querySelector('input[name="title"]');
+        filterTitle.value = 'new query';
+        filterTitle.focus({preventScroll: true});
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+
+        assertEqual(contentPatches(fetchMock, 42).length, 1);
+        assertEqual(searchCalls(fetchMock).length, 1,
+            'the new search must wait until the content flush succeeds');
+        assertTrue(panel.isConnected);
+        const patch = contentPatches(fetchMock, 42)[0];
+        patchResponse.resolve(successfulTaskPatch(42, JSON.parse(patch.options.body)));
+        await settle();
+
+        assertEqual(searchCalls(fetchMock).length, 2);
+        assertEqual(searchParams(searchCalls(fetchMock)[1]).get('q'), 'new query');
+        assertEqual(panel.isConnected, false);
+        assertEqual(document.activeElement, filterTitle,
+            'a successful search flush should retain the initiating filter focus');
+        assertTrue(view.querySelector('.projects-search-panel-slot').hidden);
+        const patchIndex = fetchMock.calls.indexOf(patch);
+        const searchIndex = fetchMock.calls.indexOf(searchCalls(fetchMock)[1]);
+        assertTrue(patchIndex < searchIndex, 'the PATCH should precede the new search GET');
+    } finally {
+        patchResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testResetFailureKeepsPanelAndConfirmedDiscardResets() {
+    const {view, fetchMock, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'PATCH') {
+            return {status: 500};
+        }
+        return undefined;
+    });
+    try {
+        const form = view.querySelector('.project-search-filters');
+        form.querySelector('input[name="title"]').value = 'fix';
+        await submit(form);
+        const {panel} = await openSearchPanel(view, 42);
+        const title = panel.querySelector('input[name="title"]');
+        title.value = 'Draft before reset';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+
+        view.querySelector('.project-search-reset').click();
+        await settle();
+        assertEqual(contentPatches(fetchMock, 42).length, 1);
+        assertTrue(panel.isConnected, 'a failed flush should cancel reset teardown');
+        assertEqual(form.querySelector('input[name="title"]').value, 'fix');
+        assertEqual(searchCalls(fetchMock).length, 1);
+        assertEqual(panel.querySelector('.project-task-close-failure').hidden, false);
+
+        await confirmCloseDiscard(panel);
+        assertEqual(panel.isConnected, false);
+        assertEqual(form.querySelector('input[name="title"]').value, '');
+        assertEqual(view.querySelector('.project-search-status').textContent, 'Set filters and choose Search.');
+        assertEqual(contentPatches(fetchMock, 42).length, 1,
+            'confirmed discard should not retry the failed content PATCH');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskSwitchWaitsForFlushAndFailureKeepsTheCurrentDraft() {
+    const firstPatch = deferred();
+    let firstPatchUsed = false;
+    const {view, fetchMock, restore} = await createView((url, options = {}) => {
+        const match = new URL(url, 'http://localhost').pathname.match(/^\/api\/projects\/tasks\/(\d+)$/);
+        if (match !== null && options.method === 'PATCH') {
+            const taskId = Number(match[1]);
+            if (taskId === 42 && !firstPatchUsed) {
+                firstPatchUsed = true;
+                return firstPatch.promise;
+            }
+            if (taskId === 43) {
+                return {status: 500};
+            }
+            return successfulTaskPatch(taskId, JSON.parse(options.body));
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const first = await openSearchPanel(view, 42);
+        const firstTitle = first.panel.querySelector('input[name="title"]');
+        firstTitle.value = 'Draft 42';
+        firstTitle.dispatchEvent(new Event('input', {bubbles: true}));
+        const secondRow = view.querySelector('.project-search-row[data-task-id="43"]');
+        secondRow.click();
+        await settle();
+
+        assertTrue(first.panel.isConnected, 'task switch should wait for the pending flush');
+        assertEqual(contentPatches(fetchMock, 42).length, 1);
+        assertEqual(fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/43'
+            && (call.options.method ?? 'GET') === 'GET'
+        )).length, 0, 'the next task should not load before the old draft is saved');
+        const patch = contentPatches(fetchMock, 42)[0];
+        firstPatch.resolve(successfulTaskPatch(42, JSON.parse(patch.options.body)));
+        await settle();
+
+        assertEqual(first.panel.isConnected, false);
+        const secondPanel = view.querySelector('.project-task-panel');
+        assertTrue(secondPanel !== null && secondPanel !== first.panel);
+        assertEqual(secondPanel.querySelector('input[name="title"]').value, 'Write docs');
+        const secondTitle = secondPanel.querySelector('input[name="title"]');
+        secondTitle.value = 'Draft 43';
+        secondTitle.dispatchEvent(new Event('input', {bubbles: true}));
+        const firstRow = view.querySelector('.project-search-row[data-task-id="42"]');
+        firstRow.click();
+        await settle();
+
+        assertTrue(secondPanel.isConnected, 'a failed switch should keep the current panel open');
+        assertEqual(secondTitle.value, 'Draft 43');
+        assertEqual(secondPanel.querySelector('.project-task-close-failure').hidden, false);
+        assertEqual(contentPatches(fetchMock, 43).length, 1);
+        assertEqual(fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/42'
+            && (call.options.method ?? 'GET') === 'GET'
+        )).length, 1, 'the failed switch should not load the target task');
+
+        await confirmCloseDiscard(secondPanel);
+        const revertedPanel = view.querySelector('.project-task-panel');
+        assertTrue(revertedPanel !== null && revertedPanel !== secondPanel,
+            'confirmed discard should continue the pending task switch');
+        assertEqual(revertedPanel.querySelector('input[name="title"]').value, 'Fix board');
+        assertEqual(contentPatches(fetchMock, 42).length, 1);
+        assertEqual(contentPatches(fetchMock, 43).length, 1);
+    } finally {
+        firstPatch.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testSearchNavigationGuardFlushesAndConfirmedDiscardNavigates() {
+    const firstPatch = deferred();
+    let attempts = 0;
+    const {view, fetchMock, navigateCalls, navigationGuards, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'PATCH') {
+            attempts++;
+            return attempts === 1 ? firstPatch.promise : {status: 500};
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const {panel} = await openSearchPanel(view, 42);
+        assertEqual(navigationGuards.length, 1);
+        const guard = navigationGuards[0];
+        const title = panel.querySelector('input[name="title"]');
+        title.value = 'First navigation draft';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+
+        const firstNavigation = guard('/projects', {source: 'programmatic'});
+        await settle();
+        assertTrue(panel.isConnected);
+        assertEqual(navigateCalls.length, 0);
+        const firstCall = contentPatches(fetchMock, 42)[0];
+        firstPatch.resolve(successfulTaskPatch(42, JSON.parse(firstCall.options.body)));
+        assertEqual(await firstNavigation, true, 'the SPA guard should approve a successful flush');
+        assertEqual(navigateCalls.length, 0, 'the router, not the guard, performs approved navigation');
+
+        title.value = 'Failed navigation draft';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        const secondNavigation = guard('/projects', {source: 'programmatic'});
+        assertEqual(await secondNavigation, false, 'a failed flush should cancel SPA navigation');
+        assertTrue(panel.isConnected);
+        assertEqual(panel.querySelector('.project-task-close-failure').hidden, false);
+        assertEqual(navigateCalls.length, 0);
+        assertEqual(contentPatches(fetchMock, 42).length, 2);
+
+        await confirmCloseDiscard(panel);
+        assertEqual(navigateCalls.join(','), '/projects',
+            'confirmed discard should continue the cancelled navigation');
+        assertEqual(panel.isConnected, false);
+        assertEqual(contentPatches(fetchMock, 42).length, 2);
+    } finally {
+        firstPatch.resolve({status: 500});
         restore();
     }
 }

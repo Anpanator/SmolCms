@@ -107,14 +107,47 @@ or bumping. An empty `fieldValues` object does not clear stored values; send a
 null value for an individual field instead. State, dependency, membership, and
 comment endpoints do not change the revision.
 
-The task panel captures the detail revision when it renders the edit form and
-sends it with each content save. If a save returns `409`, the form keeps the
-user's draft and shows an inline conflict banner. "Load latest" asks for
-confirmation before replacing the draft with the current detail. "Overwrite
-with my draft" fetches the current revision and resubmits the draft; a repeat
-conflict shows the same banner without clearing the form. Panel state,
+The task panel tracks the detail revision and the revision returned by each
+content PATCH. If a save returns `409`, the form keeps the user's draft and
+shows an inline conflict banner. "Load latest" asks for confirmation before
+replacing the draft with the current detail. "Overwrite with my draft" fetches
+the current revision and resubmits the draft through the same save queue; a
+repeat conflict shows the same banner without clearing the form. Panel state,
 dependency, and membership actions preserve both the draft and a visible
 conflict banner; comments remain independent of the edit-form conflict flow.
+
+=== Task auto-save and panel lifecycle
+
+The first dirty text-like input (title, description, text fields, or an
+uncommitted number/priority) starts one 5,000 ms timer. More typing updates the
+pending value without restarting that timer, and automatic request starts are
+at least 5,000 ms apart. Select, checkbox, date, and committed number/priority
+changes, form submit, and explicit flushes save immediately and cancel the
+timer. One request is in flight per panel; newer edits remain dirty and release
+exactly one trailing snapshot of the latest valid form. Explicit flushes may
+bypass the delay, never serialization. State, membership, and dependency
+mutations wait for pending content saves first.
+
+Invalid input sends no request and keeps its inline errors. Network and other
+non-409 failures keep the whole draft and wait for another edit or an explicit
+flush rather than retrying tightly. A `409` suspends automatic saves until the
+user chooses "Load latest" or "Overwrite with my draft"; remote changes are
+never overwritten automatically. Edits made during a request or detail refresh
+cannot be marked clean or discarded by an older response.
+
+Close, task switches, search/reset, and SPA navigation await a successful
+flush. Failure keeps the panel open and offers a separately confirmed discard;
+cancelling a popstate also restores its previous URL. Delete and teardown
+invalidate timers and queued content work. `beforeunload` warns while content
+is dirty, conflicted, or saving. `pagehide` makes only a best-effort `keepalive`
+PATCH for the latest valid snapshot when no request is in flight, and never
+duplicates a PATCH with the same revision. Browser termination cannot be
+guaranteed, so unload saving is not a reliability promise.
+
+Content-save success uses the returned detail without another GET or a form
+render. It preserves panel, board, and page scroll plus focus and text
+selection. Comments remain explicit: content saves do not reload comments or
+reset an unsent comment, comment edit, or decision composer.
 
 === Comments
 

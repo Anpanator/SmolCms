@@ -504,3 +504,254 @@ export async function testStopRemovesListeners() {
         router.stop();
     }
 }
+
+export async function testAsyncNavigationGuardDelaysTeardownUntilApproved() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let cleanups = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onCleanup(() => {
+                        cleanups++;
+                    });
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const navigation = router.navigate('/second');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first');
+            assertEqual(cleanups, 0, 'a pending guard must not tear down the current view');
+            assertEqual(history.push.length, 0, 'history should wait for guard approval');
+
+            guard.resolve(true);
+            assertEqual(await navigation, '/second');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'second');
+            assertEqual(cleanups, 1);
+            assertEqual(history.push.length, 1);
+            assertEqual(history.push[0].url, '/second');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testAsyncNavigationGuardFailureKeepsTheCurrentViewMounted() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let cleanups = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onCleanup(() => {
+                        cleanups++;
+                    });
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const navigation = router.navigate('/second');
+            guard.resolve(false);
+            assertEqual(await navigation, undefined);
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first');
+            assertEqual(router.getPath(), '/first');
+            assertEqual(cleanups, 0, 'a cancelled navigation must not clean up the current view');
+            assertEqual(history.push.length, 0);
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testCancelledPopstateRestoresThePreviousUrlAfterAnAsyncGuard() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let firstRenders = 0;
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    firstRenders++;
+                    syncUrl = context.syncUrl;
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'first')(context);
+                },
+                [location.pathname]: textView('section', 'current-location'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.render('/first');
+            assertEqual(firstRenders, 1);
+            assertEqual(syncUrl('/first?task=101#draft', {replace: true}), '/first');
+            const replacementsBeforePopstate = history.replace.length;
+            window.dispatchEvent(new PopStateEvent('popstate'));
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first',
+                'popstate should wait for the asynchronous guard');
+            assertEqual(history.replace.length, replacementsBeforePopstate);
+
+            guard.resolve(false);
+            await settle();
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first');
+            assertEqual(router.getPath(), '/first');
+            assertEqual(firstRenders, 1, 'a cancelled popstate must not render the target');
+            assertEqual(history.replace.length, replacementsBeforePopstate + 1);
+            assertEqual(history.replace.at(-1).url, '/first?task=101#draft',
+                'cancellation should restore the router-synced URL, including query and hash');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testCancelledBackNavigationTraversesForwardWithoutRewritingEntries() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let guardCalls = 0;
+        let firstRenders = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    firstRenders++;
+                    context.onBeforeNavigate(() => {
+                        guardCalls++;
+                        return guard.promise;
+                    });
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+                [location.pathname]: textView('section', 'current-location'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.render('/second');
+            router.navigate('/first?task=101#draft');
+            assertEqual(history.push.at(-1).data.__smolcmsRouterIndex, 1);
+            const replacements = history.replace.length;
+            const pushes = history.push.length;
+
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 0},
+            }));
+            guard.resolve(false);
+            await settle();
+            assertEqual(history.forward, 1,
+                'cancelling a back navigation should traverse forward to the original entry');
+            assertEqual(history.back, 0);
+            assertEqual(history.replace.length, replacements,
+                'the destination entry must not be rewritten');
+            assertEqual(history.push.length, pushes);
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first');
+            assertEqual(router.getPath(), '/first');
+
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 1},
+            }));
+            await settle();
+            assertEqual(guardCalls, 1, 'the corrective popstate should be suppressed');
+            assertEqual(firstRenders, 1);
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testCancelledForwardNavigationTraversesBackWithoutRewritingEntries() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let guardCalls = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onBeforeNavigate(() => {
+                        guardCalls++;
+                        return guard.promise;
+                    });
+                    return textView('section', 'first')(context);
+                },
+                [location.pathname]: textView('section', 'current-location'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.render('/first');
+            const replacements = history.replace.length;
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 1},
+            }));
+            guard.resolve(false);
+            await settle();
+            assertEqual(history.back, 1,
+                'cancelling a forward navigation should traverse back to the original entry');
+            assertEqual(history.forward, 0);
+            assertEqual(history.replace.length, replacements);
+
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 0},
+            }));
+            await settle();
+            assertEqual(guardCalls, 1, 'the corrective popstate should not run guards again');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testNewerNavigationWinsWhenAnOlderAsyncGuardFinishesLate() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guards = [deferred(), deferred()];
+        let guardCalls = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onBeforeNavigate(() => guards[guardCalls++].promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+                '/third': textView('section', 'third'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const firstNavigation = router.navigate('/second');
+            const secondNavigation = router.navigate('/third');
+            guards[1].resolve(true);
+            assertEqual(await secondNavigation, '/third');
+            guards[0].resolve(true);
+            assertEqual(await firstNavigation, undefined,
+                'the stale navigation should not render after a newer navigation');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'third');
+            assertEqual(router.getPath(), '/third');
+            assertDeepEqualLocal(history.push.map((entry) => entry.url), ['/third']);
+        } finally {
+            router.stop();
+        }
+    });
+}

@@ -47,6 +47,20 @@ export async function testPatchJsonUsesPatchAndJsonContentType() {
     }
 }
 
+export async function testKeepaliveIsForwardedToFetch() {
+    const fetchMock = mockFetch(() => ({status: 200, body: {ok: true}}));
+    const restore = useFetch(fetchMock);
+    try {
+        await request('/anything', {method: 'PATCH', body: {value: 1}, keepalive: true});
+        await request('/anything');
+        assertEqual(fetchMock.calls[0].options.keepalive, true);
+        assertEqual(fetchMock.calls[1].options.keepalive, undefined,
+            'ordinary requests should keep their original fetch options');
+    } finally {
+        restore();
+    }
+}
+
 export async function testNon2xxThrowsApiErrorWithStatus() {
     const fetchMock = mockFetch(() => ({ status: 409, body: null }));
     const restore = useFetch(fetchMock);

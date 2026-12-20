@@ -1,6 +1,6 @@
-import {assertEqual, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertTrue, settle} from './assert.js';
 import {assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
-import {createTaskPanel} from '../../public/js/projects/taskPanel.js';
+import {createTaskPanel, TASK_AUTO_SAVE_DELAY_MS} from '../../public/js/projects/taskPanel.js';
 
 const STATES = [
     {id: 11, name: 'TODO', kind: 'todo', position: 2},
@@ -84,6 +84,32 @@ function patchCalls(fetchMock) {
     return taskCalls(fetchMock).filter((call) => call.options.method === 'PATCH');
 }
 
+function successfulPatch(body) {
+    const detail = taskDetail({revision: body.revision + 1});
+    detail.task.title = body.title;
+    detail.task.description = body.description;
+    detail.task.priority = body.priority;
+    detail.task.fieldValues = body.fieldValues;
+    return {status: 200, body: detail};
+}
+
+function autoSaveHandler(onPatch = null) {
+    return (url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            const body = JSON.parse(options.body);
+            return onPatch === null ? successfulPatch(body) : onPatch(body, options);
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    };
+}
+
 function pathCalls(fetchMock, path, method = null) {
     return fetchMock.calls.filter((call) => (
         new URL(call.url, 'http://localhost').pathname === path
@@ -102,6 +128,59 @@ function fillDraft(form, {
     form.querySelector('input[name="priority"]').value = priority;
     form.querySelector('[data-field-id="21"] input').value = note;
     return form;
+}
+
+function inputValue(control, value) {
+    control.value = value;
+    control.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+function changeValue(control, value) {
+    if (control.type === 'checkbox') {
+        control.checked = value;
+    } else {
+        control.value = value;
+    }
+    control.dispatchEvent(new Event('change', {bubbles: true}));
+}
+
+function fakeClock() {
+    let now = 0;
+    let nextId = 1;
+    const timers = new Map();
+    return {
+        nowFn: () => now,
+        setTimeoutFn(callback, delay) {
+            const id = nextId++;
+            timers.set(id, {id, callback, at: now + Math.max(0, Number(delay) || 0)});
+            return id;
+        },
+        clearTimeoutFn(id) {
+            timers.delete(id);
+        },
+        advance(milliseconds) {
+            const target = now + milliseconds;
+            let runs = 0;
+            while (true) {
+                const due = [...timers.values()]
+                    .filter((timer) => timer.at <= target)
+                    .sort((left, right) => left.at - right.at || left.id - right.id)[0];
+                if (due === undefined) {
+                    break;
+                }
+                if (++runs > 1000) {
+                    throw new Error('fake clock detected a tight timer loop');
+                }
+                now = due.at;
+                timers.delete(due.id);
+                due.callback();
+            }
+            now = target;
+        },
+        get pending() {
+            return timers.size;
+        },
+    };
 }
 
 function stateCalls(fetchMock) {
@@ -181,6 +260,7 @@ async function mountPanel(handler, {
     onClose = () => {},
     navigate = () => {},
     onOpenTask = null,
+    panelOptions = {},
 } = {}) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
@@ -191,6 +271,7 @@ async function mountPanel(handler, {
         onOpenTask,
         onChanged,
         onClose,
+        ...panelOptions,
     });
     document.getElementById('test-fixture').append(panel.element);
     await settle();
@@ -198,9 +279,7 @@ async function mountPanel(handler, {
         panel,
         fetchMock,
         restore() {
-            if (panel.element.isConnected) {
-                panel.element.remove();
-            }
+            panel.cancel();
             document.querySelectorAll('.modal-backdrop').forEach((modal) => modal.remove());
             restore();
         },
@@ -719,7 +798,12 @@ export async function testPanelEditSavesCoreAndDynamicFieldValues() {
         assertEqual(values['23'], '2027-01-01');
         assertEqual(values['24'], 'feature');
         assertEqual(values['25'], '0');
-        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task updated.');
+        assertEqual(panel.element.querySelector('.project-task-save'), null,
+            'manual content saving should have no Save changes button');
+        assertTrue(panel.element.querySelector('.project-task-edit-form') === form,
+            'content-save success should not rebuild the form');
+        assertEqual(panel.element.querySelector('.form-message').hidden, true,
+            'content-save success should not show the removed Task updated feedback');
     } finally {
         restore();
     }
@@ -1382,7 +1466,8 @@ export async function testTaskSaveConflictKeepsTheDraftAndShowsTheBanner() {
             true,
             'the banner should wait for the conflict response',
         );
-        assertEqual(form.querySelector('.project-task-save').disabled, true);
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'the explicit form flush should have one request in flight');
 
         conflictResponse.resolve({status: 409});
         await settle();
@@ -1399,9 +1484,9 @@ export async function testTaskSaveConflictKeepsTheDraftAndShowsTheBanner() {
         assertEqual(form.querySelector('input[name="priority"]').value, '3');
         assertEqual(form.querySelector('[data-field-id="21"] input').value, 'draft note');
         assertEqual(
-            form.querySelector('.project-task-save').disabled,
+            panel.element.querySelector('.project-task-conflict-overwrite').disabled,
             false,
-            'the save control should be usable again after the conflict',
+            'the explicit conflict actions should be usable after the conflict',
         );
         assertEqual(
             taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length,
@@ -1537,7 +1622,8 @@ export async function testConflictOverwriteFetchesLatestRevisionAndResubmitsTheD
             'Draft title',
             'the draft should stay visible while the latest revision is fetched',
         );
-        assertEqual(form.querySelector('.project-task-save').disabled, true);
+        assertEqual(panel.element.querySelector('.project-task-conflict-overwrite').disabled, true,
+            'conflict actions should be busy while the latest revision is fetched');
 
         latestResponse.resolve({status: 200, body: latest});
         await settle();
@@ -1551,10 +1637,12 @@ export async function testConflictOverwriteFetchesLatestRevisionAndResubmitsTheD
         assertEqual(changes, 1, 'a successful overwrite should notify the board once');
 
         const rendered = panel.element.querySelector('.project-task-edit-form');
-        assertTrue(rendered !== form, 'a successful overwrite should reload the task');
+        assertTrue(rendered === form, 'a successful overwrite should not rebuild the draft form');
         assertEqual(rendered.querySelector('input[name="title"]').value, 'Draft title');
         assertEqual(panel.element.querySelector('.project-task-conflict').hidden, true);
-        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task updated.');
+        assertEqual(panel.element.querySelector('.form-message').hidden, true,
+            'overwrite success should not restore the removed content-save feedback');
+        assertEqual(taskGets, 2, 'overwrite should not follow the PATCH with another detail GET');
     } finally {
         restore();
     }
@@ -1607,7 +1695,8 @@ export async function testConflictOverwriteHandlesRepeatConflictWithoutLosingThe
         );
         assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
         assertEqual(form.querySelector('textarea[name="description"]').value, 'Draft description');
-        assertEqual(form.querySelector('.project-task-save').disabled, false);
+        assertEqual(form.querySelector('.project-task-save'), null,
+            'repeat conflicts should not reintroduce manual content saving');
         assertEqual(panel.element.querySelector('.project-task-conflict-overwrite').disabled, false);
         assertEqual(panel.element.querySelector('.form-message').hidden, true);
 
@@ -1617,7 +1706,10 @@ export async function testConflictOverwriteHandlesRepeatConflictWithoutLosingThe
         assertEqual(patches[2].revision, 5, 'a retried overwrite should refetch the revision');
         assertEqual(patches[2].title, 'Draft title');
         assertEqual(panel.element.querySelector('.project-task-conflict').hidden, true);
-        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task updated.');
+        assertTrue(panel.element.querySelector('.project-task-edit-form') === form,
+            'the successful retry should preserve the same draft form');
+        assertEqual(panel.element.querySelector('.form-message').hidden, true,
+            'the successful retry should not show content-save success feedback');
     } finally {
         restore();
     }
@@ -2027,5 +2119,1026 @@ export async function testRemovalConfirmationGuardsDoubleActivationAndShowsPanel
             await settle();
             restore();
         }
+    }
+}
+
+export async function testAutoSaveFiveSecondBoundaryAndContinuousTyping() {
+    const clock = fakeClock();
+    const eventTarget = new EventTarget();
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget,
+        },
+    });
+    try {
+        assertEqual(TASK_AUTO_SAVE_DELAY_MS, 5000);
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, 'D');
+        assertEqual(clock.pending, 1, 'the first dirty input should start one timer');
+        clock.advance(2000);
+        inputValue(title, 'Dr');
+        inputValue(form.querySelector('textarea[name="description"]'), 'Latest description');
+        inputValue(title, 'Draft');
+        clock.advance(2999);
+        assertEqual(patchCalls(fetchMock).length, 0, 'no PATCH should occur before five seconds');
+        assertEqual(clock.pending, 1, 'continuous typing should not add or restart timers');
+
+        clock.advance(1);
+        assertEqual(patchCalls(fetchMock).length, 1, 'the original five-second boundary should fire once');
+        const body = JSON.parse(patchCalls(fetchMock)[0].options.body);
+        assertEqual(body.title, 'Draft', 'the timer should capture the latest complete form');
+        assertEqual(body.description, 'Latest description');
+        assertEqual(body.revision, 1);
+        await settle();
+        assertEqual(clock.pending, 0);
+        assertTrue(panel.element.querySelector('.project-task-edit-form') === form);
+        assertEqual(taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length, 1,
+            'auto-save should not follow the PATCH with a detail GET');
+        clock.advance(10000);
+        assertEqual(patchCalls(fetchMock).length, 1, 'a clean form should not save again');
+    } finally {
+        restore();
+    }
+}
+
+export async function testAutoSaveSerializesEditsDuringFlightAndChainsRevisions() {
+    const clock = fakeClock();
+    const firstResponse = deferred();
+    const secondResponse = deferred();
+    const bodies = [];
+    const starts = [];
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler((body) => {
+        bodies.push(body);
+        starts.push(clock.nowFn());
+        if (bodies.length === 1) {
+            return firstResponse.promise;
+        }
+        if (bodies.length === 2) {
+            return secondResponse.promise;
+        }
+        return successfulPatch(body);
+    }), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'First');
+        clock.advance(5000);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertEqual(bodies[0].revision, 1);
+
+        clock.advance(1000);
+        inputValue(title, 'Second');
+        clock.advance(4000);
+        inputValue(title, 'Latest while first is pending');
+        clock.advance(500);
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'an edit during flight must not start a concurrent PATCH');
+
+        firstResponse.resolve(successfulPatch(bodies[0]));
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'the first success should preserve the remaining automatic delay');
+        clock.advance(499);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        clock.advance(1);
+        assertEqual(patchCalls(fetchMock).length, 2,
+            'the first success should release exactly one trailing snapshot at the original due time');
+        assertEqual(bodies[1].revision, 2, 'the trailing save should use the returned revision');
+        assertEqual(bodies[1].title, 'Latest while first is pending');
+
+        inputValue(title, 'Third');
+        secondResponse.resolve(successfulPatch(bodies[1]));
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 2,
+            'a newer edit should remain dirty rather than being marked clean by the old response');
+        clock.advance(4999);
+        assertEqual(patchCalls(fetchMock).length, 2);
+        clock.advance(1);
+        assertEqual(patchCalls(fetchMock).length, 3);
+        assertEqual(bodies[2].revision, 3, 'revision chaining should continue through later saves');
+        assertEqual(bodies[2].title, 'Third');
+        await settle();
+        assertDeepEqual(starts, [5000, 11000, 16000],
+            'automatic request starts should remain at least five seconds apart');
+        clock.advance(10000);
+        assertEqual(patchCalls(fetchMock).length, 3, 'the queue should become idle after the latest save');
+    } finally {
+        firstResponse.resolve(successfulPatch(bodies[0] ?? {revision: 1}));
+        secondResponse.resolve(successfulPatch(bodies[1] ?? {revision: 2}));
+        restore();
+    }
+}
+
+export async function testImmediateControlsAndSubmitCancelTheAutomaticTimer() {
+    const clock = fakeClock();
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, 'Select title');
+        clock.advance(1000);
+        changeValue(form.querySelector('[data-field-id="24"] select'), 'feature');
+        assertEqual(patchCalls(fetchMock).length, 1, 'a select change should save immediately');
+        assertEqual(clock.pending, 0, 'an immediate save should cancel the text timer');
+        await settle();
+
+        inputValue(title, 'Checkbox title');
+        changeValue(form.querySelector('[data-field-id="25"] input'), false);
+        assertEqual(patchCalls(fetchMock).length, 2, 'a checkbox change should save immediately');
+        await settle();
+
+        inputValue(title, 'Date title');
+        changeValue(form.querySelector('[data-field-id="23"] input'), '2027-02-03');
+        assertEqual(patchCalls(fetchMock).length, 3, 'a date change should save immediately');
+        await settle();
+
+        const priority = form.querySelector('input[name="priority"]');
+        inputValue(priority, '4');
+        assertEqual(patchCalls(fetchMock).length, 3,
+            'uncommitted priority editing should remain on the automatic path');
+        assertEqual(clock.pending, 1);
+        changeValue(priority, '4');
+        assertEqual(patchCalls(fetchMock).length, 4, 'committed priority should save immediately');
+        assertEqual(clock.pending, 0);
+        await settle();
+
+        const estimate = form.querySelector('[data-field-id="22"] input');
+        inputValue(estimate, '9');
+        assertEqual(patchCalls(fetchMock).length, 4,
+            'uncommitted dynamic number editing should not save yet');
+        changeValue(estimate, '9');
+        assertEqual(patchCalls(fetchMock).length, 5, 'a committed dynamic number should save immediately');
+        await settle();
+
+        inputValue(form.querySelector('textarea[name="description"]'), 'Submitted description');
+        await submitForm(form);
+        assertEqual(patchCalls(fetchMock).length, 6, 'form submit should explicitly flush immediately');
+        assertDeepEqual(patchCalls(fetchMock).map((call) => JSON.parse(call.options.body).revision),
+            [1, 2, 3, 4, 5, 6], 'each immediate save should consume the latest returned revision');
+        assertEqual(clock.pending, 0);
+    } finally {
+        restore();
+    }
+}
+
+export async function testInvalidAutoSaveSendsNothingAndFailedCloseKeepsThePanel() {
+    const clock = fakeClock();
+    const eventTarget = new EventTarget();
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget,
+        },
+    });
+    try {
+        const cleanUnload = new Event('beforeunload', {cancelable: true});
+        eventTarget.dispatchEvent(cleanUnload);
+        assertEqual(cleanUnload.defaultPrevented, false, 'a clean panel should not warn before unload');
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, '');
+        clock.advance(5000);
+        assertEqual(patchCalls(fetchMock).length, 0, 'invalid client input must not send a PATCH');
+        const error = title.closest('.field').querySelector('.field-error');
+        assertEqual(error.hidden, false);
+        assertEqual(error.textContent, 'Enter a title.');
+        clock.advance(10000);
+        assertEqual(patchCalls(fetchMock).length, 0, 'invalid input should not tightly retry');
+
+        assertEqual(await panel.close(), false, 'close should fail while the draft is invalid');
+        assertTrue(panel.element.isConnected, 'failed close must keep the panel open');
+        assertEqual(panel.element.querySelector('.project-task-close-failure').hidden, false,
+            'failed close should offer an explicit discard path');
+        eventTarget.dispatchEvent(new Event('pagehide'));
+        assertEqual(patchCalls(fetchMock).length, 0, 'pagehide should not send an invalid snapshot');
+
+        inputValue(title, 'Recovered title');
+        assertEqual(panel.element.querySelector('.project-task-close-failure').hidden, true);
+        clock.advance(4999);
+        assertEqual(patchCalls(fetchMock).length, 0);
+        clock.advance(1);
+        assertEqual(patchCalls(fetchMock).length, 1, 'a corrected edit should start a fresh automatic save');
+        await settle();
+        assertEqual(error.hidden, true, 'valid input should clear the inline error');
+        assertEqual(await panel.close(), true, 'close should succeed after the corrected draft is saved');
+        assertEqual(panel.element.isConnected, false);
+    } finally {
+        restore();
+    }
+}
+
+export async function testNetworkFailureRetainsDraftAndOnlyExplicitFlushRetries() {
+    const clock = fakeClock();
+    let attempts = 0;
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler((body) => {
+        attempts++;
+        return attempts === 1 ? {status: 500} : successfulPatch(body);
+    }), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'Network draft');
+        clock.advance(5000);
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertEqual(title.value, 'Network draft', 'a network failure must retain the draft');
+        assertEqual(panel.element.querySelector('.form-message').textContent,
+            'Something went wrong on the server. Please try again later.');
+        clock.advance(20000);
+        assertEqual(patchCalls(fetchMock).length, 1, 'a failed automatic save must not tightly retry');
+        assertEqual(clock.pending, 0);
+
+        assertEqual(await panel.flush(), true, 'an explicit flush should retry the failed save');
+        assertEqual(patchCalls(fetchMock).length, 2);
+        assertEqual(JSON.parse(patchCalls(fetchMock)[1].options.body).revision, 1,
+            'a failed request must not consume the revision');
+        assertEqual(JSON.parse(patchCalls(fetchMock)[1].options.body).title, 'Network draft');
+    } finally {
+        restore();
+    }
+}
+
+export async function testConflictSuspendsAutomaticAndUnloadSaves() {
+    const clock = fakeClock();
+    const eventTarget = new EventTarget();
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(() => ({status: 409})), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget,
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'Conflict draft');
+        clock.advance(5000);
+        await settle();
+        assertEqual(panel.element.querySelector('.project-task-conflict').hidden, false);
+        clock.advance(20000);
+        assertEqual(patchCalls(fetchMock).length, 1, 'a conflict should suspend automatic saves');
+
+        inputValue(title, 'Still my draft');
+        assertEqual(clock.pending, 0, 'editing during a conflict should not restart automatic saves');
+        clock.advance(5000);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertEqual(await panel.flush(), false, 'ordinary flushes must not overwrite a conflict');
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertEqual(title.value, 'Still my draft');
+
+        const unload = new Event('beforeunload', {cancelable: true});
+        eventTarget.dispatchEvent(unload);
+        assertEqual(unload.defaultPrevented, true, 'a conflicted draft should warn before unload');
+        eventTarget.dispatchEvent(new Event('pagehide'));
+        assertEqual(patchCalls(fetchMock).length, 1, 'pagehide must not automatically overwrite a conflict');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCloseWaitsForInflightSaveWithoutADuplicatePatch() {
+    const clock = fakeClock();
+    const response = deferred();
+    let changes = 0;
+    let closes = 0;
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(() => response.promise), {
+        onChanged: () => {
+            changes++;
+        },
+        onClose: () => {
+            closes++;
+        },
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Close after save');
+        clock.advance(5000);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        let closeSettled = false;
+        const closing = panel.close().then((result) => {
+            closeSettled = true;
+            return result;
+        });
+        await settle();
+        assertEqual(closeSettled, false, 'close should wait for the in-flight request');
+        assertTrue(panel.element.isConnected);
+
+        response.resolve(successfulPatch(JSON.parse(patchCalls(fetchMock)[0].options.body)));
+        assertEqual(await closing, true);
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'close should wait for the current request rather than duplicate its revision');
+        assertEqual(changes, 1);
+        assertEqual(closes, 1);
+        assertEqual(panel.element.isConnected, false);
+        clock.advance(10000);
+        assertEqual(patchCalls(fetchMock).length, 1, 'no content save should occur after close');
+    } finally {
+        response.resolve(successfulPatch({revision: 1}));
+        restore();
+    }
+}
+
+export async function testFailedCloseRequiresConfirmedDiscardBeforeRunningTheAction() {
+    const clock = fakeClock();
+    let closes = 0;
+    let discards = 0;
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(() => ({status: 500})), {
+        onClose: () => {
+            closes++;
+        },
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Do not silently discard');
+        assertEqual(await panel.close({discardAction: () => {
+            discards++;
+        }}), false);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertTrue(panel.element.isConnected);
+        assertEqual(closes, 0);
+        assertEqual(discards, 0);
+        const discard = panel.element.querySelector('.project-task-close-discard');
+        assertEqual(panel.element.querySelector('.project-task-close-failure').hidden, false);
+
+        let dialog = openConfirmDialog(discard);
+        await dismissOpenDialog(dialog, 'cancel');
+        assertTrue(panel.element.isConnected, 'cancelling discard should keep the panel and draft');
+        assertEqual(panel.element.querySelector('input[name="title"]').value, 'Do not silently discard');
+        assertEqual(discards, 0);
+        assertEqual(closes, 0);
+
+        dialog = openConfirmDialog(discard);
+        await confirmOpenDialog(dialog);
+        assertEqual(discards, 1, 'only confirmed discard should run the pending navigation action');
+        assertEqual(closes, 1);
+        assertEqual(panel.element.isConnected, false);
+        assertEqual(patchCalls(fetchMock).length, 1, 'discard should not retry the failed PATCH');
+    } finally {
+        document.querySelectorAll('.modal-backdrop .modal-cancel').forEach((cancel) => cancel.click());
+        restore();
+    }
+}
+
+export async function testStaleResponseAfterPanelTeardownIsIgnored() {
+    const clock = fakeClock();
+    const response = deferred();
+    let changes = 0;
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(() => response.promise), {
+        onChanged: () => {
+            changes++;
+        },
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Stale response');
+        clock.advance(5000);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        panel.cancel();
+        response.resolve(successfulPatch(JSON.parse(patchCalls(fetchMock)[0].options.body)));
+        await settle();
+        clock.advance(10000);
+        assertEqual(changes, 0, 'a stale response must not refresh the old view');
+        assertEqual(patchCalls(fetchMock).length, 1, 'a stale response must not release queued work');
+        assertEqual(taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length, 1);
+    } finally {
+        response.resolve(successfulPatch({revision: 1}));
+        restore();
+    }
+}
+
+export async function testDeleteCancelsPendingContentAutoSave() {
+    const clock = fakeClock();
+    const baseHandler = autoSaveHandler();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return {status: 204};
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Delete instead of saving');
+        assertEqual(clock.pending, 1);
+        const dialog = openConfirmDialog(panel.element.querySelector('.project-task-delete'));
+        await confirmOpenDialog(dialog);
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101', 'DELETE').length, 1);
+        assertEqual(patchCalls(fetchMock).length, 0, 'delete should invalidate the pending content save');
+        assertEqual(clock.pending, 0);
+        clock.advance(10000);
+        assertEqual(patchCalls(fetchMock).length, 0, 'no content PATCH should occur after deletion');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPageHideUsesOneLatestKeepaliveAndNeverDuplicatesRevision() {
+    const clock = fakeClock();
+    const eventTarget = new EventTarget();
+    const firstResponse = deferred();
+    const bodies = [];
+    const requestOptions = [];
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler((body, options) => {
+        bodies.push(body);
+        requestOptions.push(options);
+        return bodies.length === 1 ? firstResponse.promise : successfulPatch(body);
+    }), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget,
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'Normal request');
+        clock.advance(5000);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        inputValue(title, 'Latest unload snapshot');
+
+        const unload = new Event('beforeunload', {cancelable: true});
+        eventTarget.dispatchEvent(unload);
+        assertEqual(unload.defaultPrevented, true, 'dirty and saving panels should warn before unload');
+        eventTarget.dispatchEvent(new Event('pagehide'));
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'pagehide must not issue a keepalive while another request is in flight');
+
+        firstResponse.resolve(successfulPatch(bodies[0]));
+        await settle();
+        eventTarget.dispatchEvent(new Event('pagehide'));
+        assertEqual(patchCalls(fetchMock).length, 2,
+            'pagehide should make one best-effort request after the in-flight save finishes');
+        assertEqual(requestOptions[0].keepalive, undefined);
+        assertEqual(requestOptions[1].keepalive, true);
+        assertEqual(bodies[1].revision, 2, 'keepalive should use the latest returned revision');
+        assertEqual(bodies[1].title, 'Latest unload snapshot');
+        assertEqual(clock.pending, 0, 'pagehide should cancel the pending automatic timer');
+
+        eventTarget.dispatchEvent(new Event('pagehide'));
+        clock.advance(10000);
+        assertEqual(patchCalls(fetchMock).length, 2,
+            'repeated pagehide events must not duplicate a PATCH with the same revision');
+    } finally {
+        firstResponse.resolve(successfulPatch(bodies[0] ?? {revision: 1}));
+        restore();
+    }
+}
+
+export async function testContentSavePreservesScrollFocusSelectionAndCommentDrafts() {
+    const clock = fakeClock();
+    const previousPageX = window.scrollX;
+    const previousPageY = window.scrollY;
+    const baseHandler = autoSaveHandler();
+    let panelElement = null;
+    let columns = null;
+    let changes = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments' && (options.method ?? 'GET') === 'GET') {
+            return {
+                status: 200,
+                body: {comments: [
+                    taskComment(),
+                    taskComment({id: 202, canEdit: false, canDelete: false, decision: simpleDecision()}),
+                ]},
+            };
+        }
+        return baseHandler(url, options);
+    }, {
+        onChanged: () => {
+            changes++;
+            panelElement.scrollTop = 0;
+            columns.scrollLeft = 0;
+            panelElement.querySelector('.project-task-close').focus();
+            window.scrollTo(0, 0);
+            return Promise.resolve();
+        },
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const fixture = document.getElementById('test-fixture');
+        const tall = document.createElement('div');
+        tall.style.height = '2000px';
+        fixture.prepend(tall);
+        const layout = document.createElement('div');
+        layout.className = 'project-board-layout';
+        columns = document.createElement('div');
+        columns.className = 'project-board-columns';
+        columns.style.display = 'block';
+        columns.style.width = '100px';
+        columns.style.maxWidth = '100px';
+        columns.style.overflowX = 'auto';
+        const wide = document.createElement('div');
+        wide.style.width = '2000px';
+        wide.style.height = '1px';
+        columns.append(wide);
+        layout.append(columns, panel.element);
+        fixture.append(layout);
+        panelElement = panel.element;
+        panelElement.style.maxHeight = '160px';
+        panelElement.style.overflowY = 'auto';
+
+        const commentSection = panelElement.querySelector('.project-task-comment-section');
+        const commentInput = commentSection.querySelector('.project-task-comment-form textarea[name="body"]');
+        commentInput.value = 'Unsent comment body';
+        const decisionToggle = commentSection.querySelector('.project-task-decision-toggle');
+        decisionToggle.checked = true;
+        decisionToggle.dispatchEvent(new Event('change', {bubbles: true}));
+        const optionsType = commentSection.querySelector('#project-task-comment-decision-options');
+        optionsType.checked = true;
+        optionsType.dispatchEvent(new Event('change', {bubbles: true}));
+        const optionLabel = commentSection.querySelector('.project-task-decision-option-label');
+        const optionText = commentSection.querySelector('.project-task-decision-option-text');
+        optionLabel.value = 'Draft label';
+        optionText.value = 'Draft option text';
+
+        panelElement.querySelector('.project-task-comment[data-comment-id="201"] .project-task-comment-edit').click();
+        const editInput = panelElement.querySelector('.project-task-comment-edit-body');
+        editInput.value = 'Unsent comment edit';
+        const customReveal = panelElement.querySelector(
+            '.project-task-comment[data-comment-id="202"] .project-task-decision-custom-choose',
+        );
+        customReveal.click();
+        const customInput = panelElement.querySelector(
+            '.project-task-comment[data-comment-id="202"] .project-task-decision-custom-input',
+        );
+        customInput.value = 'Unsent custom decision';
+        clock.advance(5000);
+        assertEqual(patchCalls(fetchMock).length, 0,
+            'comment and decision composers must never trigger content auto-save');
+        assertEqual(changes, 0);
+
+        const form = panelElement.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, 'Focus and scroll draft');
+        title.focus();
+        title.setSelectionRange(1, 5);
+        panelElement.scrollTop = 90;
+        columns.scrollLeft = 140;
+        window.scrollTo(0, 120);
+        const expectedPanelScroll = panelElement.scrollTop;
+        const expectedBoardScroll = columns.scrollLeft;
+        const expectedPageY = window.scrollY;
+        assertTrue(expectedPanelScroll > 0, 'the panel should have a real vertical scroll position');
+        assertTrue(expectedBoardScroll > 0, 'the board should have a real horizontal scroll position');
+        assertTrue(expectedPageY > 0, 'the page should have a real vertical scroll position');
+        const commentGets = commentCalls(fetchMock, 'GET').length;
+
+        clock.advance(5000);
+        await settle();
+
+        assertEqual(changes, 1);
+        assertTrue(panelElement.querySelector('.project-task-edit-form') === form,
+            'content success should not rebuild the edit form');
+        assertTrue(panelElement.querySelector('.project-task-comment-section') === commentSection,
+            'content success should not rebuild the comments section');
+        assertEqual(commentCalls(fetchMock, 'GET').length, commentGets,
+            'content success should not reload comments');
+        assertEqual(commentInput.value, 'Unsent comment body');
+        assertEqual(editInput.value, 'Unsent comment edit');
+        assertEqual(decisionToggle.checked, true);
+        assertEqual(optionsType.checked, true);
+        assertEqual(optionLabel.value, 'Draft label');
+        assertEqual(optionText.value, 'Draft option text');
+        assertEqual(customInput.value, 'Unsent custom decision');
+        assertEqual(document.activeElement, title, 'content success and board refresh should restore focus');
+        assertEqual(title.selectionStart, 1);
+        assertEqual(title.selectionEnd, 5);
+        assertEqual(panelElement.scrollTop, expectedPanelScroll);
+        assertEqual(columns.scrollLeft, expectedBoardScroll);
+        assertEqual(window.scrollY, expectedPageY);
+    } finally {
+        restore();
+        window.scrollTo(previousPageX, previousPageY);
+    }
+}
+
+export async function testMembershipRefreshRestoresFocusScrollAndCommentDrafts() {
+    const clock = fakeClock();
+    const contentResponse = deferred();
+    let contentBody = null;
+    let detail = taskDetail();
+    let commentGets = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            commentGets++;
+            return {status: 200, body: {comments: [taskComment()]}};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            contentBody = JSON.parse(options.body);
+            return contentResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            detail.task.memberships.push({
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: 'BET-101',
+                stateId: 21,
+                stateName: 'TODO',
+                states: [{id: 21, name: 'TODO', kind: 'todo', position: 2}],
+            });
+            detail.task.availableFields.push({
+                id: 31,
+                projectId: 2,
+                name: 'Beta note',
+                fieldType: 'text',
+                options: [],
+                required: 0,
+                position: 5,
+            });
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        panel.element.style.maxHeight = '160px';
+        panel.element.style.overflowY = 'auto';
+        const oldForm = panel.element.querySelector('.project-task-edit-form');
+        const oldTitle = oldForm.querySelector('input[name="title"]');
+        inputValue(oldTitle, 'Action draft');
+        oldTitle.focus();
+        oldTitle.setSelectionRange(2, 6);
+        const commentInput = panel.element.querySelector('.project-task-comment-form textarea[name="body"]');
+        commentInput.value = 'Comment draft across membership refresh';
+        panel.element.scrollTop = 80;
+        const expectedScroll = panel.element.scrollTop;
+        assertTrue(expectedScroll > 0);
+
+        const projectForm = panel.element.querySelector('.project-task-project-form');
+        projectForm.querySelector('input[name="projectId"]').value = '2';
+        projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'membership mutation should flush content before its own POST');
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101/projects', 'POST').length, 0,
+            'the membership POST must wait for the deferred content PATCH');
+        detail = successfulPatch(contentBody).body;
+        contentResponse.resolve({status: 200, body: detail});
+        await settle();
+        const patchIndex = fetchMock.calls.findIndex((call) => call.options.method === 'PATCH');
+        const postIndex = fetchMock.calls.findIndex((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/projects'
+            && call.options.method === 'POST'
+        ));
+        assertTrue(postIndex > patchIndex && patchIndex >= 0,
+            'the content PATCH should complete before the membership POST');
+        const newForm = panel.element.querySelector('.project-task-edit-form');
+        const newTitle = newForm.querySelector('input[name="title"]');
+        assertTrue(newForm !== oldForm, 'the membership refresh may rebuild action-owned sections');
+        assertEqual(newTitle.value, 'Action draft');
+        assertEqual(document.activeElement, newTitle,
+            'the rebuilt form should restore focus to the equivalent control');
+        assertEqual(newTitle.selectionStart, 2);
+        assertEqual(newTitle.selectionEnd, 6);
+        assertEqual(panel.element.scrollTop, expectedScroll);
+        assertEqual(commentInput.value, 'Comment draft across membership refresh');
+        assertEqual(commentGets, 1, 'membership refresh should not reload comments');
+        assertTrue(panel.element.querySelector('[data-field-id="31"]') !== null);
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Task added to project.');
+
+        const dependencyForm = panel.element.querySelector('.project-task-dependency-form');
+        const dependencySubmit = dependencyForm.querySelector('.project-task-dependency-submit');
+        dependencySubmit.focus();
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        await submitForm(dependencyForm);
+        const restoredDependencySubmit = panel.element.querySelector('.project-task-dependency-submit');
+        assertTrue(restoredDependencySubmit !== dependencySubmit);
+        assertEqual(document.activeElement, restoredDependencySubmit,
+            'fallback detail refreshes should restore action-submit focus');
+        assertEqual(commentInput.value, 'Comment draft across membership refresh');
+        assertEqual(commentGets, 1);
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Dependency added.');
+    } finally {
+        contentResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testFocusedNonTextControlsSaveWithoutSelectionErrors() {
+    const clock = fakeClock();
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler(), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const cases = [
+            [form.querySelector('[data-field-id="24"] select'), 'feature'],
+            [form.querySelector('[data-field-id="25"] input'), false],
+            [form.querySelector('[data-field-id="23"] input'), '2027-02-03'],
+            [form.querySelector('input[name="priority"]'), '4'],
+            [form.querySelector('[data-field-id="22"] input'), '9'],
+        ];
+        for (const [index, [control, value]] of cases.entries()) {
+            control.focus();
+            changeValue(control, value);
+            await settle();
+            assertEqual(patchCalls(fetchMock).length, index + 1);
+            assertEqual(document.activeElement, control,
+                `${control.type} should retain focus after its successful PATCH`);
+            assertEqual(panel.element.querySelector('.form-message').hidden, true,
+                `${control.type} must not turn callback selection into a save error`);
+        }
+    } finally {
+        restore();
+    }
+}
+
+export async function testDelayedRefreshCannotRestoreStaleFocusCaretOrScroll() {
+    const clock = fakeClock();
+    const refresh = deferred();
+    const {panel, restore} = await mountPanel(autoSaveHandler(), {
+        onChanged: () => refresh.promise,
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        panel.element.style.maxHeight = '160px';
+        panel.element.style.overflowY = 'auto';
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, 'First saved value');
+        title.focus();
+        title.setSelectionRange(0, 5);
+        panel.element.scrollTop = 20;
+        await submitForm(form);
+
+        const description = form.querySelector('textarea[name="description"]');
+        inputValue(description, 'Newer draft while refresh is pending');
+        description.focus();
+        description.setSelectionRange(3, 8);
+        panel.element.scrollTop = 75;
+        const expectedScroll = panel.element.scrollTop;
+        refresh.resolve();
+        await settle();
+
+        assertEqual(description.value, 'Newer draft while refresh is pending');
+        assertEqual(document.activeElement, description,
+            'a late refresh must not move focus back to the old control');
+        assertEqual(description.selectionStart, 3);
+        assertEqual(description.selectionEnd, 8);
+        assertEqual(panel.element.scrollTop, expectedScroll,
+            'a late refresh must not restore an older scroll position');
+    } finally {
+        refresh.resolve();
+        restore();
+    }
+}
+
+export async function testFallbackDetailGetFlushesAndRecapturesNewerEdits() {
+    const clock = fakeClock();
+    const detailResponse = deferred();
+    let taskGets = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return successfulPatch(JSON.parse(options.body));
+        }
+        if (path === '/api/projects/tasks/101') {
+            taskGets++;
+            return taskGets === 1
+                ? {status: 200, body: taskDetail()}
+                : detailResponse.promise;
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const commentInput = panel.element.querySelector('.project-task-comment-form textarea');
+        commentInput.value = 'Comment draft during fallback GET';
+        const dependencyForm = panel.element.querySelector('.project-task-dependency-form');
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(taskGets, 2, 'the non-detail action response should fall back to a detail GET');
+
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'Newer edit during fallback GET');
+        const stale = taskDetail({revision: 1});
+        stale.task.title = 'Stale action response';
+        detailResponse.resolve({status: 200, body: stale});
+        await settle();
+
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'the fallback response should flush edits made during its GET');
+        assertEqual(JSON.parse(patchCalls(fetchMock)[0].options.body).title,
+            'Newer edit during fallback GET');
+        assertEqual(panel.element.querySelector('input[name="title"]').value,
+            'Newer edit during fallback GET',
+            'the stale GET must not replace the newer draft');
+        assertEqual(commentInput.value, 'Comment draft during fallback GET');
+
+        inputValue(title, 'Next revision');
+        await submitForm(panel.element.querySelector('.project-task-edit-form'));
+        assertEqual(JSON.parse(patchCalls(fetchMock)[1].options.body).revision, 2,
+            'the recaptured form should retain the content-save revision');
+    } finally {
+        detailResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testLoadLatestDoesNotDiscardEditsMadeDuringItsGet() {
+    const clock = fakeClock();
+    const latestResponse = deferred();
+    let taskGets = 0;
+    const latest = taskDetail({revision: 5});
+    latest.task.title = 'Remote latest title';
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/tasks/101') {
+            taskGets++;
+            if (taskGets === 1) {
+                return {status: 200, body: taskDetail()};
+            }
+            return taskGets === 2 ? latestResponse.promise : {status: 200, body: latest};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, 'Original conflict draft');
+        await submitForm(form);
+        assertEqual(panel.element.querySelector('.project-task-conflict').hidden, false);
+
+        panel.element.querySelector('.project-task-conflict-load').click();
+        panel.element.querySelector('.project-task-conflict-discard').click();
+        await settle();
+        assertEqual(taskGets, 2);
+        inputValue(title, 'Newer edit after discard confirmation');
+        latestResponse.resolve({status: 200, body: latest});
+        await settle();
+
+        assertTrue(panel.element.querySelector('.project-task-edit-form') === form,
+            'a newer edit should prevent the pending Load latest render');
+        assertEqual(title.value, 'Newer edit after discard confirmation');
+        assertEqual(panel.element.querySelector('.project-task-conflict').hidden, false,
+            'the user should be asked to confirm Load latest again');
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'loading latest must not trigger a content PATCH');
+
+        panel.element.querySelector('.project-task-conflict-load').click();
+        panel.element.querySelector('.project-task-conflict-discard').click();
+        await settle();
+        const latestForm = panel.element.querySelector('.project-task-edit-form');
+        assertTrue(latestForm !== form, 'a fresh confirmation may load the latest detail');
+        assertEqual(latestForm.querySelector('input[name="title"]').value, 'Remote latest title');
+        assertEqual(panel.element.querySelector('.project-task-conflict').hidden, true);
+    } finally {
+        latestResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testImmediateEditsAndExplicitFlushQueueExactlyOneTrailingSnapshot() {
+    const clock = fakeClock();
+    const firstResponse = deferred();
+    const secondResponse = deferred();
+    const bodies = [];
+    const {panel, fetchMock, restore} = await mountPanel(autoSaveHandler((body) => {
+        bodies.push(body);
+        if (bodies.length === 1) {
+            return firstResponse.promise;
+        }
+        if (bodies.length === 2) {
+            return secondResponse.promise;
+        }
+        return successfulPatch(body);
+    }), {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, 'First');
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 1);
+
+        inputValue(title, 'Second');
+        changeValue(form.querySelector('[data-field-id="24"] select'), 'feature');
+        const flushing = panel.flush();
+        assertEqual(patchCalls(fetchMock).length, 1,
+            'immediate edits during flight must not start a concurrent PATCH');
+        firstResponse.resolve(successfulPatch(bodies[0]));
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 2);
+        assertEqual(bodies[1].revision, 2);
+        assertEqual(bodies[1].title, 'Second');
+
+        inputValue(title, 'Third');
+        secondResponse.resolve(successfulPatch(bodies[1]));
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 3,
+            'an explicit flush should release one latest trailing snapshot');
+        assertEqual(bodies[2].revision, 3);
+        assertEqual(bodies[2].title, 'Third');
+        assertEqual(await flushing, true);
+        assertEqual(patchCalls(fetchMock).length, 3);
+        assertDeepEqual(bodies.map((body) => body.revision), [1, 2, 3]);
+        assertEqual(clock.pending, 0);
+    } finally {
+        firstResponse.resolve(successfulPatch(bodies[0] ?? {revision: 1}));
+        secondResponse.resolve(successfulPatch(bodies[1] ?? {revision: 2}));
+        restore();
     }
 }

@@ -34,23 +34,27 @@ function boardUrl(projectId, doneOffset = 0, filters = {q: ''}) {
  * @param {{
  *   session?: *,
  *   navigate?: (path: string) => void,
+ *   syncUrl?: ((path: string, options?: {replace?: boolean}) => *)|null,
  *   query?: URLSearchParams|string,
  *   autoRefreshIntervalMs?: number,
  *   setIntervalFn?: (callback: () => void, delay: number) => *,
  *   clearIntervalFn?: (timerId: *) => void,
  *   signal?: AbortSignal|null,
  *   onCleanup?: (cleanup: () => void) => void,
+ *   onBeforeNavigate?: (guard: Function) => void,
  * }} [context]
  * @returns {HTMLElement}
  */
 export function createProjectBoardView({
     navigate = () => {},
+    syncUrl = null,
     query = new URLSearchParams(window.location.search),
     autoRefreshIntervalMs = AUTO_REFRESH_INTERVAL_MS,
     setIntervalFn = (callback, delay) => window.setInterval(callback, delay),
     clearIntervalFn = (timerId) => window.clearInterval(timerId),
     signal = null,
     onCleanup = () => {},
+    onBeforeNavigate = () => {},
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const projectId = parseProjectId(params.get('project'));
@@ -63,14 +67,11 @@ export function createProjectBoardView({
     let autoRefreshTimer = null;
     let boardLoading = 0;
     let boardRequestId = 0;
+    let panelActionId = 0;
     const sidebar = createProjectsSidebar({
         activeProjectId: projectId,
         search: projectId === null ? null : {
-            onSubmit: (query) => {
-                filters = {q: query};
-                resetScrollOnLoad = true;
-                void loadBoard();
-            },
+            onSubmit: (query) => void changeBoardSearch(query),
         },
         autoRefresh: projectId === null ? null : {
             onChange: (enabled) => setAutoRefresh(enabled),
@@ -94,18 +95,61 @@ export function createProjectBoardView({
         children: layout,
     });
 
-    onCleanup(stopAutoRefreshTimer);
+    onCleanup(cleanupView);
+    onBeforeNavigate(guardNavigation);
     void loadSidebar();
     if (projectId === null) {
         board.setMessage('Choose a project to view its board.');
     } else {
         void loadBoard();
         if (initialTaskId !== null) {
-            openTask(initialTaskId, {pushHistory: false});
+            void openTask(initialTaskId, {pushHistory: false});
         }
     }
 
     return page;
+
+    function cleanupView() {
+        panelActionId++;
+        stopAutoRefreshTimer();
+        panel?.cancel();
+        panel = null;
+    }
+
+    function guardNavigation(target) {
+        const currentPanel = panel;
+        if (currentPanel === null) {
+            return true;
+        }
+        return currentPanel.flush({discardAction: () => navigate(target)});
+    }
+
+    async function changeBoardSearch(query) {
+        const focusTarget = document.activeElement;
+        const operation = ++panelActionId;
+        const currentPanel = panel;
+        if (currentPanel !== null) {
+            const closed = await currentPanel.close({
+                discardAction: () => changeBoardSearch(query),
+            });
+            if (!closed || operation !== panelActionId || signal?.aborted) {
+                return;
+            }
+        }
+        if (operation !== panelActionId || signal?.aborted) {
+            return;
+        }
+        filters = {q: query};
+        resetScrollOnLoad = true;
+        await loadBoard();
+        if (operation === panelActionId && !signal?.aborted
+            && focusTarget instanceof HTMLElement
+            && focusTarget !== document.body && focusTarget !== document.documentElement) {
+            const fallback = sidebar.element.querySelector('.projects-sidebar-search-input');
+            const target = focusTarget.isConnected ? focusTarget : fallback;
+            target?.focus({preventScroll: true});
+        }
+    }
 
     async function createEmptyTask(stateId) {
         if (projectId === null) {
@@ -127,7 +171,7 @@ export function createProjectBoardView({
             if (signal?.aborted) {
                 return;
             }
-            openTask(task?.id);
+            await openTask(task?.id);
         } catch (error) {
             if (signal?.aborted) {
                 return;
@@ -243,6 +287,12 @@ export function createProjectBoardView({
             return false;
         }
         try {
+            const currentPanel = panel;
+            if (currentPanel !== null && String(activeTaskId) === String(taskId)) {
+                if (!(await currentPanel.flushForMutation()) || signal?.aborted) {
+                    return false;
+                }
+            }
             const data = await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
                 projectId,
                 taskId,
@@ -271,19 +321,37 @@ export function createProjectBoardView({
         }
     }
 
-    function openTask(taskId, {pushHistory = true} = {}) {
+    async function openTask(taskId, {pushHistory = true} = {}) {
+        const operation = ++panelActionId;
         const parsedTaskId = parseProjectId(taskId);
         if (parsedTaskId === null) {
-            return;
+            return false;
         }
-        if (panel !== null && String(activeTaskId) === String(parsedTaskId)) {
+        if (panel !== null && panel.element.isConnected
+            && String(activeTaskId) === String(parsedTaskId)) {
             panel.element.focus({preventScroll: true});
-            return;
+            return true;
         }
-        if (panel !== null) {
-            const previousPanel = panel;
-            panel = null;
-            previousPanel.close();
+        const previousPanel = panel;
+        if (previousPanel !== null) {
+            const closed = await previousPanel.close({
+                notify: false,
+                discardAction: () => {
+                    if (panel === previousPanel) {
+                        panel = null;
+                    }
+                    return openTask(parsedTaskId, {pushHistory});
+                },
+            });
+            if (!closed || operation !== panelActionId || signal?.aborted) {
+                return false;
+            }
+            if (panel === previousPanel) {
+                panel = null;
+            }
+        }
+        if (operation !== panelActionId || signal?.aborted) {
+            return false;
         }
         const newPanel = createTaskPanel({
             taskId: parsedTaskId,
@@ -299,10 +367,7 @@ export function createProjectBoardView({
                 layout.classList.remove('project-board-layout--panel-open');
                 updateTaskUrl(projectId === null ? null : projectBoardHref(projectId), true);
             },
-            onChanged: () => {
-                void loadBoard();
-                void loadSidebar();
-            },
+            onChanged: () => Promise.all([loadBoard(), loadSidebar()]),
         });
         panel = newPanel;
         activeTaskId = parsedTaskId;
@@ -313,6 +378,7 @@ export function createProjectBoardView({
             updateTaskUrl(projectTaskHref(projectId, parsedTaskId), false);
         }
         panel.element.focus({preventScroll: true});
+        return true;
     }
 
     function openRelatedTask(taskReference) {
@@ -320,19 +386,23 @@ export function createProjectBoardView({
         const targetTaskId = parseProjectId(taskReference?.taskId);
         const href = projectTaskHref(targetProjectId, targetTaskId);
         if (href === null) {
-            return;
+            return undefined;
         }
         if (projectId !== null && String(targetProjectId) === String(projectId)) {
             if (String(activeTaskId) !== String(targetTaskId)) {
-                openTask(targetTaskId);
+                return openTask(targetTaskId);
             }
-            return;
+            return undefined;
         }
-        navigate(href);
+        return navigate(href);
     }
 
     function updateTaskUrl(href, replace) {
         if (href === null) {
+            return;
+        }
+        if (syncUrl !== null) {
+            syncUrl(href, {replace});
             return;
         }
         try {

@@ -428,7 +428,51 @@ export function createProjectBoard({
     // A rebuilt board keeps the columns' horizontal position unless the page
     // explicitly resets it for a new project or search.
     let pendingScrollLeft = null;
+    let pendingFocus = null;
+    let pendingFocusCaptured = false;
     let currentActiveTaskId = normalizeActiveTaskId(activeTaskId);
+
+    function captureBoardFocus() {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement) || !columnsElement.contains(active)) {
+            return null;
+        }
+        const card = active.closest('.project-board-card');
+        if (card !== null && active.classList.contains('project-board-card-button')) {
+            return {
+                taskId: card.getAttribute('data-task-id'),
+                stateId: null,
+                selector: '.project-board-card-button',
+            };
+        }
+        const column = active.closest('.project-board-column');
+        if (column === null) {
+            return null;
+        }
+        const selector = ['.project-board-add-task', '.project-board-show-more']
+            .find((candidate) => active.classList.contains(candidate.slice(1)));
+        return selector === undefined ? null : {
+            taskId: null,
+            stateId: column.getAttribute('data-state-id'),
+            selector,
+        };
+    }
+
+    function restoreBoardViewState(state, scrollLeft) {
+        columnsElement.scrollLeft = scrollLeft;
+        if (state.focus !== null) {
+            const collection = state.focus.taskId !== null
+                ? columnsElement.querySelectorAll('.project-board-card')
+                : columnsElement.querySelectorAll('.project-board-column');
+            const key = state.focus.taskId !== null ? 'taskId' : 'stateId';
+            const attribute = state.focus.taskId !== null ? 'data-task-id' : 'data-state-id';
+            const container = [...collection].find((entry) => (
+                entry.getAttribute(attribute) === String(state.focus[key])
+            ));
+            container?.querySelector(state.focus.selector)?.focus({preventScroll: true});
+        }
+        window.scrollTo(state.pageX, state.pageY);
+    }
 
     columnsElement.addEventListener('click', (event) => {
         if (Date.now() < suppressClickUntil) {
@@ -557,6 +601,10 @@ export function createProjectBoard({
         if (pendingScrollLeft === null) {
             pendingScrollLeft = columnsElement.scrollLeft;
         }
+        if (!pendingFocusCaptured) {
+            pendingFocus = captureBoardFocus();
+            pendingFocusCaptured = true;
+        }
         clearMessage(message);
         columnsElement.replaceChildren(el('p', {className: 'project-board-status', children: text}));
     }
@@ -589,11 +637,20 @@ export function createProjectBoard({
         currentActiveTaskId = normalizeActiveTaskId(selectedTaskId);
         const scrollLeft = pendingScrollLeft ?? columnsElement.scrollLeft;
         pendingScrollLeft = null;
+        const active = document.activeElement;
+        const focus = pendingFocusCaptured
+            && (active === null || active === document.body || active === document.documentElement)
+            ? pendingFocus
+            : captureBoardFocus();
+        const viewState = {pageX: window.scrollX, pageY: window.scrollY, focus};
+        pendingFocus = null;
+        pendingFocusCaptured = false;
         clearMessage(message);
         renderedColumns = [];
         columnsElement.replaceChildren();
         if (data.columns.length === 0) {
             columnsElement.append(el('p', {className: 'project-board-status', children: 'No board columns.'}));
+            restoreBoardViewState(viewState, scrollLeft);
             return;
         }
 
@@ -605,7 +662,7 @@ export function createProjectBoard({
                 rendered.showMore.addEventListener('click', () => void loadMore(rendered));
             }
         }
-        columnsElement.scrollLeft = scrollLeft;
+        restoreBoardViewState(viewState, scrollLeft);
     }
 
     function findRenderedColumn(stateId) {

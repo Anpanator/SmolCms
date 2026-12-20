@@ -44,12 +44,19 @@ const FILTER_KEYS = [
  * @param {{
  *   session?: *,
  *   query?: URLSearchParams|string,
+ *   navigate?: (path: string) => *,
+ *   signal?: AbortSignal|null,
+ *   onCleanup?: (cleanup: () => void) => void,
+ *   onBeforeNavigate?: (guard: Function) => void,
  * }} [context]
  */
 export function createProjectSearchView({
     session,
     query = new URLSearchParams(window.location.search),
+    navigate = () => {},
     signal = null,
+    onCleanup = () => {},
+    onBeforeNavigate = () => {},
 } = {}) {
     const isStale = () => signal?.aborted === true;
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
@@ -161,7 +168,7 @@ export function createProjectSearchView({
 
     const pagination = createPagination(initialPage, (page) => {
         if (currentFilters !== null) {
-            runSearch(page);
+            void runSearch(page);
         }
     });
     pagination.element.hidden = true;
@@ -231,23 +238,47 @@ export function createProjectSearchView({
     let requestId = 0;
     let customFieldEntries = [];
     let customFieldsRequestId = 0;
+    let panel = null;
+    let panelRow = null;
+    let panelActionId = 0;
 
     filterForm.addEventListener('submit', (event) => {
         event.preventDefault();
-        const filters = readFilters();
-        if (filters === null) {
-            return;
-        }
-        currentFilters = filters;
-        runSearch(1);
+        void submitSearch();
     });
     projectSelect.addEventListener('change', () => {
         void loadCustomFields(parseEntityId(projectSelect.value));
     });
-    resetButton.addEventListener('click', resetSearch);
+    resetButton.addEventListener('click', () => void resetSearch());
 
-    loadProjects();
+    onCleanup(cleanupView);
+    onBeforeNavigate(guardNavigation);
+    void loadProjects();
     return page;
+
+    function cleanupView() {
+        panelActionId++;
+        requestId++;
+        customFieldsRequestId++;
+        panel?.cancel();
+        panel = null;
+        panelRow = null;
+    }
+
+    function guardNavigation(target) {
+        const currentPanel = panel;
+        if (currentPanel === null) {
+            return true;
+        }
+        return currentPanel.flush({discardAction: () => navigate(target)});
+    }
+
+    async function submitSearch() {
+        const filters = readFilters();
+        if (filters !== null) {
+            await runSearch(1, filters);
+        }
+    }
 
     async function loadProjects() {
         try {
@@ -268,8 +299,7 @@ export function createProjectSearchView({
             if (hasInitialFilters()) {
                 const filters = readFilters();
                 if (filters !== null) {
-                    currentFilters = filters;
-                    runSearch(initialPage);
+                    await runSearch(initialPage, filters);
                 }
             }
         } catch (error) {
@@ -458,13 +488,21 @@ export function createProjectSearchView({
         return `${path}?${queryParams.toString()}`;
     }
 
-    async function runSearch(pageNumber) {
-        const filters = currentFilters;
+    async function runSearch(pageNumber, filters = currentFilters) {
         if (filters === null) {
             return;
         }
+        const focusTarget = document.activeElement;
+        const operation = ++panelActionId;
+        const closed = await closePanel({
+            notify: false,
+            discardAction: () => runSearch(pageNumber, filters),
+        });
+        if (!closed || operation !== panelActionId || isStale()) {
+            return;
+        }
+        currentFilters = filters;
         const request = ++requestId;
-        closePanel();
         clearMessage(searchMessage);
         tableBody.replaceChildren(createStatusRow('Loading tasks…'));
         pagination.loading(pageNumber);
@@ -524,6 +562,11 @@ export function createProjectSearchView({
         } finally {
             if (!isStale() && request === requestId) {
                 searchButton.disabled = false;
+                if (focusTarget instanceof HTMLElement
+                    && focusTarget !== document.body && focusTarget !== document.documentElement) {
+                    const target = focusTarget.isConnected ? focusTarget : searchButton;
+                    target.focus({preventScroll: true});
+                }
             }
         }
     }
@@ -547,43 +590,106 @@ export function createProjectSearchView({
                 el('td', {className: 'project-search-states-cell', children: task.states.join(', ')}),
             ],
         });
-        row.addEventListener('click', () => openTaskPanel(task, row));
+        row.addEventListener('click', () => void openTaskPanel(task, row));
         row.addEventListener('keydown', (event) => {
             if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
-                openTaskPanel(task, row);
+                void openTaskPanel(task, row);
             }
         });
         return row;
     }
 
-    function openTaskPanel(task, row) {
+    async function openTaskPanel(task, row) {
+        const operation = ++panelActionId;
         if (task.id === null) {
-            return;
+            return false;
         }
-        closePanel();
-        const panel = createTaskPanel({
+        if (panel !== null && panel.element.isConnected && panelRow === row) {
+            panel.element.focus({preventScroll: true});
+            return true;
+        }
+        const previousPanel = panel;
+        if (previousPanel !== null) {
+            const closed = await previousPanel.close({
+                notify: false,
+                discardAction: () => {
+                    if (panel === previousPanel) {
+                        panel = null;
+                        panelRow = null;
+                    }
+                    return openTaskPanel(task, row);
+                },
+            });
+            if (!closed || operation !== panelActionId || isStale()) {
+                return false;
+            }
+            if (panel === previousPanel) {
+                panel = null;
+                panelRow = null;
+            }
+        }
+        if (operation !== panelActionId || isStale()) {
+            return false;
+        }
+        const newPanel = createTaskPanel({
             taskId: task.id,
             projectId: currentFilters?.projectId ?? null,
             onClose: () => {
-                closePanel();
+                if (panel !== newPanel) {
+                    return;
+                }
+                panel = null;
+                panelRow = null;
+                clearPanelSlot();
                 if (row.isConnected) {
-                    row.focus();
+                    row.focus({preventScroll: true});
                 }
             },
         });
-        panelSlot.replaceChildren(panel.element);
+        panel = newPanel;
+        panelRow = row;
+        panelSlot.replaceChildren(newPanel.element);
         panelSlot.hidden = false;
         workspace.classList.add('projects-search-workspace--with-panel');
+        newPanel.element.focus({preventScroll: true});
+        return true;
     }
 
-    function closePanel() {
+    function clearPanelSlot() {
         panelSlot.replaceChildren();
         panelSlot.hidden = true;
         workspace.classList.remove('projects-search-workspace--with-panel');
     }
 
-    function resetSearch() {
+    async function closePanel({notify = true, discardAction = null} = {}) {
+        const currentPanel = panel;
+        if (currentPanel === null) {
+            clearPanelSlot();
+            return true;
+        }
+        const closed = await currentPanel.close({notify, discardAction});
+        if (!closed) {
+            return false;
+        }
+        if (panel === currentPanel) {
+            panel = null;
+            panelRow = null;
+            clearPanelSlot();
+        }
+        return true;
+    }
+
+    async function resetSearch() {
+        const focusTarget = document.activeElement;
+        const operation = ++panelActionId;
+        const closed = await closePanel({
+            notify: false,
+            discardAction: () => resetSearch(),
+        });
+        if (!closed || operation !== panelActionId || isStale()) {
+            return;
+        }
         projectSelect.value = '';
         customFieldsRequestId++;
         clearCustomFields();
@@ -604,7 +710,11 @@ export function createProjectSearchView({
         tableBody.replaceChildren(createStatusRow(NO_SEARCH_TEXT));
         pagination.element.hidden = true;
         searchButton.disabled = false;
-        closePanel();
+        if (focusTarget instanceof HTMLElement
+            && focusTarget !== document.body && focusTarget !== document.documentElement) {
+            const target = focusTarget.isConnected ? focusTarget : resetButton;
+            target.focus({preventScroll: true});
+        }
     }
 }
 
