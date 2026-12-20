@@ -49,12 +49,18 @@ final class CliCommandHandler
 
         $noconfirm = isset($this->flags[CliCommandFlag::NOCONFIRM->name]);
         $reset = isset($this->flags[CliCommandFlag::RESET->name]);
+        $noImportTags = isset($this->flags[CliCommandFlag::NO_IMPORT_TAGS->name]);
 
         $executed = false;
         foreach ($this->flags as $flag => $arguments) {
             if (isset($this->executors[$flag])) {
-                if ($flag === CliCommandFlag::INIT_DB->name && $reset) {
-                    $arguments[] = '--reset';
+                if ($flag === CliCommandFlag::INIT_DB->name) {
+                    if ($reset) {
+                        $arguments[] = '--reset';
+                    }
+                    if ($noImportTags) {
+                        $arguments[] = '--no-import-tags';
+                    }
                 }
                 try {
                     $this->executors[$flag]->execute($arguments, $noconfirm);

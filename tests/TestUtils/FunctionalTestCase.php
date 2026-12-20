@@ -133,11 +133,11 @@ class FunctionalTestCase extends SimpleTestCase
     /**
      * Loads the imported reference tags that the fast per-test reset skips.
      *
-     * The consolidated init script contains 6,087 imported tag inserts that
-     * `--init-db` applies. Executing them for every test method costs roughly
-     * five times the rest of the suite, so tests that need the imported tags
-     * opt in here. The seed file itself remains covered by the schema and tag
-     * import tests.
+     * `--init-db` imports private/init/import_tags.sql after the schema script.
+     * Executing those 6,086 inserts for every test method costs roughly five
+     * times the rest of the suite, so tests that need the imported tags opt in
+     * here. The seed file itself remains covered by the schema and tag import
+     * tests.
      */
     protected static function loadImportedTagSeed(): void
     {

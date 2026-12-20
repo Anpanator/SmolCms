@@ -3,9 +3,9 @@
 
 Commands run through `php src/app.php`. Non-flag values following a command are
 passed as its arguments. Run `php src/app.php` without a command to print the
-full `Available commands:` list. `--reset` modifies `--init-db`, while
-`--noconfirm` suppresses confirmation prompts; modifiers do not run commands
-by themselves.
+full `Available commands:` list. `--reset` and `--no-import-tags` modify
+`--init-db`, while `--noconfirm` suppresses confirmation prompts; modifiers do
+not run commands by themselves.
 
 |===
 | Command | Description
@@ -23,11 +23,14 @@ normal checkout reports that no migration files are present.
 
 | `--init-db`
 | Initializes an empty SQLite database from the consolidated
-`private/init/init_sqlite.sql` schema and seed data, then records any migration
-files currently present in `private/sql` with their checksum (normally none,
-leaving an empty ledger). The MySQL reference script `private/init/init.sql` is
-not applied by this command. Add `--reset` to drop and recreate its tables; this
-destructive operation prompts unless `--noconfirm` is supplied.
+`private/init/init_sqlite.sql` schema and base seed, then imports the complete
+`private/init/import_tags.sql` reference tag seed in the same transaction. It
+then records any migration files currently present in `private/sql` with their
+checksum (normally none, leaving an empty ledger). The MySQL reference script
+`private/init/init.sql` is not applied by this command. Add `--reset` to drop
+and recreate its tables; this destructive operation prompts unless
+`--noconfirm` is supplied. Add `--no-import-tags` to initialize only the schema
+and base seed; the reset option and tag import can be combined.
 
 | `--generate-js-integrity`
 | Rewrites the HTML shell's script integrity hash to match the deployed

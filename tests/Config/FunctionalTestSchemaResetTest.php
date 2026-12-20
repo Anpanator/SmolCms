@@ -11,8 +11,9 @@ use SmolCms\TestUtils\FunctionalTestCase;
 /**
  * Guards the fast per-test schema reset.
  *
- * The consolidated init script keeps the 6,087 imported reference tags for
- * `--init-db`, but rebuilding them for every functional test made the suite
+ * The consolidated schema keeps the base seeds, while the 6,086 imported
+ * reference tags live in the separate import_tags.sql that `--init-db` loads
+ * by default. Rebuilding that seed for every functional test made the suite
  * roughly five times slower. The reset must stay on the fast schema, and the
  * opt-in helper must restore the complete production seed.
  */

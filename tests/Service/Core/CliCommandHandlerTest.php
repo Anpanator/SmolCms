@@ -71,7 +71,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             ->willReturn(CliCommandFlag::INIT_DB);
         $this->resetDbExecutor
             ->method('helptext')
-            ->willReturn('Initialize an empty database; pass --reset to drop and recreate existing tables.');
+            ->willReturn('Initialize an empty database; imports private/init/import_tags.sql by default. Pass --reset to drop and recreate existing tables and --no-import-tags to skip the tag seed.');
         $this->handler = new CliCommandHandler(
             $this->contextService,
             $this->generateMigrationExecutor,
@@ -109,7 +109,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
             . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
-            . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
+            . "  --init-db  Initialize an empty database; imports private/init/import_tags.sql by default. Pass --reset to drop and recreate existing tables and --no-import-tags to skip the tag seed.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
         );
         $this->handler->runCommand();
@@ -191,7 +191,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
             . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
-            . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
+            . "  --init-db  Initialize an empty database; imports private/init/import_tags.sql by default. Pass --reset to drop and recreate existing tables and --no-import-tags to skip the tag seed.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
         );
         $this->handler->runCommand();
@@ -282,7 +282,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
             . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
-            . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
+            . "  --init-db  Initialize an empty database; imports private/init/import_tags.sql by default. Pass --reset to drop and recreate existing tables and --no-import-tags to skip the tag seed.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
         );
         $this->handler->runCommand();
@@ -386,7 +386,7 @@ class CliCommandHandlerTest extends SimpleTestCase
             . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
             . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
             . "  --migrations  Execute pending database migrations.\n"
-            . "  --init-db  Initialize an empty database; pass --reset to drop and recreate existing tables.\n"
+            . "  --init-db  Initialize an empty database; imports private/init/import_tags.sql by default. Pass --reset to drop and recreate existing tables and --no-import-tags to skip the tag seed.\n"
             . "  --noconfirm  Skip confirmation prompts.\n"
         );
         $this->handler->runCommand();
@@ -504,6 +504,77 @@ class CliCommandHandlerTest extends SimpleTestCase
             ->method('execute')
             ->seal();
 
+        $this->handler->runCommand();
+    }
+
+    public function testRunCommand_initDbWithNoImportTagsModifier_passesArgument(): void
+    {
+        $GLOBALS['argv'] = ['script.php', '--init-db', '--no-import-tags'];
+
+        $this->migrationsExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $this->resetDbExecutor
+            ->expects($this->once())
+            ->method('execute')
+            ->with(['--no-import-tags'], false)
+            ->seal();
+        $this->generateMigrationExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+
+        $this->handler->runCommand();
+    }
+
+    public function testRunCommand_resetNoImportTagsAndNoconfirm_passAllToInitDb(): void
+    {
+        $GLOBALS['argv'] = ['script.php', '--no-import-tags', '--init-db', '--reset', '--noconfirm'];
+
+        $this->migrationsExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $this->resetDbExecutor
+            ->expects($this->once())
+            ->method('execute')
+            ->with(['--reset', '--no-import-tags'], true)
+            ->seal();
+        $this->generateMigrationExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+
+        $this->handler->runCommand();
+    }
+
+    public function testRunCommand_noImportTagsModifierWithoutInitDb_doesNotRunExecutor(): void
+    {
+        $GLOBALS['argv'] = ['script.php', '--no-import-tags'];
+
+        $this->migrationsExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $this->resetDbExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+        $this->generateMigrationExecutor
+            ->expects($this->never())
+            ->method('execute')
+            ->seal();
+
+        $this->expectOutputString(
+            "Available commands:\n"
+            . "  --generate-migration  Generate a new migration file.\n"
+            . "  --generate-js-integrity  Generate SHA-384 integrity attributes for local JavaScript in the HTML shell.\n"
+            . "  --generate-openapi  Regenerate public/openapi/projects.json from the project route table and request classes.\n"
+            . "  --migrations  Execute pending database migrations.\n"
+            . "  --init-db  Initialize an empty database; imports private/init/import_tags.sql by default. Pass --reset to drop and recreate existing tables and --no-import-tags to skip the tag seed.\n"
+            . "  --noconfirm  Skip confirmation prompts.\n"
+        );
         $this->handler->runCommand();
     }
 }

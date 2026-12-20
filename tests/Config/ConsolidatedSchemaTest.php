@@ -201,6 +201,9 @@ class ConsolidatedSchemaTest extends SimpleTestCase
     public function testSeedDataContainsCategoriesTagmeAndImportedTags(): void
     {
         $pdo = $this->createDatabase();
+        $importedTags = file_get_contents(ROOT_DIR . '/private/init/import_tags.sql');
+        self::assertIsString($importedTags);
+        $pdo->exec($importedTags);
 
         self::assertSame(
             ['Artist', 'Copyright', 'General'],

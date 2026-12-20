@@ -80,17 +80,19 @@ dependent rows still verify their parents inside the write transaction; the
 tag-suggestion service checks the image and user before inserting.
 
 SQLite is the only supported runtime database. `private/init/init_sqlite.sql`
-is the authoritative consolidated schema and seed data that `--init-db` loads.
-It is also the only source for the bootstrap `user`, `session`, and `migration`
-tables, so an empty database must be initialized with `--init-db`. The seed
-data includes the tag categories, `tagme`, and the 6086 imported artist and
-general tags. `private/init/init.sql` is a MySQL 8/InnoDB `utf8mb4` reference
-script that mirrors the same schema (including indexes, foreign keys, and the
-partial mandatory-kind uniqueness translated with a generated column) and seed
-data; it is not used by the runtime or by `--init-db`. Historical SQL migration
-files were consolidated into the initialization scripts and deleted from
-`private/sql` (git history preserves them). New migrations are forward upgrades
-for existing databases: generate them in `private/sql`, apply them with
+is the authoritative consolidated schema and base seed data that `--init-db`
+loads. It is also the only source for the bootstrap `user`, `session`, and
+`migration` tables, so an empty database must be initialized with `--init-db`.
+The base seed includes the tag categories and `tagme`; the 6,086 imported artist
+and general tags are in `private/init/import_tags.sql`, which `--init-db`
+imports by default after the schema script. Pass `--no-import-tags` to leave an
+empty imported-tag set. `private/init/init.sql` is a MySQL 8/InnoDB `utf8mb4`
+reference script that mirrors the same schema (including indexes, foreign keys,
+and the partial mandatory-kind uniqueness translated with a generated column)
+and seed data; it is not used by the runtime or by `--init-db`. Historical SQL
+migration files were consolidated into the initialization scripts and deleted
+from `private/sql` (git history preserves them). New migrations are forward
+upgrades for existing databases: generate them in `private/sql`, apply them with
 `--migrations`, and never edit an applied file. Global Project Short and
 Project ID uniqueness migrations abort before changing indexes when duplicates
 (including case variants) or unsafe membership mismatches exist; operators must

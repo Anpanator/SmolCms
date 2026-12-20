@@ -37,12 +37,14 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
 
     public function helptext(): string
     {
-        return 'Initialize an empty database; pass --reset to drop and recreate existing tables.';
+        return 'Initialize an empty database; imports private/init/import_tags.sql by default. '
+            . 'Pass --reset to drop and recreate existing tables and --no-import-tags to skip the tag seed.';
     }
 
     public function execute(array $arguments, bool $noconfirm = false): void
     {
         $reset = in_array('--reset', $arguments, true);
+        $importTags = !in_array('--no-import-tags', $arguments, true);
         $driver = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
         if ($driver !== 'sqlite') {
             throw new RuntimeException("Unsupported database driver: $driver. SQLite is the supported database.");
@@ -57,6 +59,8 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
 
         $initFile = ROOT_DIR . '/private/init/init_sqlite.sql';
         $sql = $this->fileSystemAccessService->readFile($initFile);
+        $tagsFile = ROOT_DIR . '/private/init/import_tags.sql';
+        $tagsSql = $importTags ? $this->fileSystemAccessService->readFile($tagsFile) : null;
 
         if ($reset && !$noconfirm) {
             echo "This will drop all tables and reinitialize the database. Proceed? [y/N] ";
@@ -83,6 +87,9 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
             }
 
             $this->pdo->exec($sql);
+            if ($tagsSql !== null) {
+                $this->pdo->exec($tagsSql);
+            }
             $baselineCount = $this->recordPresentMigrations();
             if ($ownsTransaction) {
                 $this->pdo->commit();
@@ -97,6 +104,9 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
         }
 
         echo "Initialized database from: $initFile\n";
+        echo $importTags
+            ? "Imported tags from: $tagsFile\n"
+            : "Skipped imported tags (--no-import-tags).\n";
         if ($baselineCount > 0) {
             echo "Recorded $baselineCount baseline migration(s).\n";
         }

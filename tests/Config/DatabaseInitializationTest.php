@@ -49,6 +49,10 @@ class DatabaseInitializationTest extends FunctionalTestCase
             'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n",
             $output,
         );
+        self::assertStringContainsString(
+            'Imported tags from: ' . ROOT_DIR . "/private/init/import_tags.sql\n",
+            $output,
+        );
         self::assertStringContainsString("Initialization complete.\n", $output);
         self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
 
@@ -73,5 +77,18 @@ class DatabaseInitializationTest extends FunctionalTestCase
             self::assertIsString($migrationsOutput);
             self::assertStringContainsString('All migrations have already been executed.', $migrationsOutput);
         }
+    }
+
+    public function testNoImportTagsInitializesSchemaAndBaseSeedOnly(): void
+    {
+        ob_start();
+        $this->initializeDatabaseExecutor->execute(['--no-import-tags'], true);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringContainsString("Skipped imported tags (--no-import-tags).\n", $output);
+        self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+        self::assertSame('tagme', $this->pdo->query('SELECT name FROM tag')->fetchColumn());
+        self::assertSame(3, (int)$this->pdo->query('SELECT COUNT(*) FROM tag_category')->fetchColumn());
     }
 }

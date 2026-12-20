@@ -17,24 +17,31 @@ class TagImportMigrationTest extends FunctionalTestCase
 
     public function testSqliteSeedContainsSanitizedUniqueTagStatements(): void
     {
-        $sql = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
-        self::assertIsString($sql);
+        $seedSql = file_get_contents(ROOT_DIR . '/private/init/import_tags.sql');
+        $initSql = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
+        self::assertIsString($seedSql);
+        self::assertIsString($initSql);
 
-        $tags = $this->assertSanitizedImportedTagSeed($sql, 'INSERT OR IGNORE INTO tag');
+        $tags = $this->assertSanitizedImportedTagSeed($seedSql, 'INSERT OR IGNORE INTO tag');
         self::assertStringContainsString(
             "INSERT OR IGNORE INTO tag_category (name) VALUES ('General'), ('Artist'), ('Copyright');",
-            $sql,
+            $initSql,
         );
         self::assertStringContainsString(
             "INSERT OR IGNORE INTO tag (name, category_id)\nSELECT 'tagme', id FROM tag_category WHERE name = 'General';",
-            $sql,
+            $initSql,
+        );
+        self::assertStringNotContainsString(
+            'INSERT OR IGNORE INTO tag (name, category_id) VALUES',
+            $initSql,
+            'Imported reference tags must stay in import_tags.sql.',
         );
         self::assertCount(self::IMPORTED_TAG_COUNT, $tags);
     }
 
     public function testMysqlReferenceSeedMatchesSqliteTagSeed(): void
     {
-        $sqliteSql = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
+        $sqliteSql = file_get_contents(ROOT_DIR . '/private/init/import_tags.sql');
         $mysqlSql = file_get_contents(ROOT_DIR . '/private/init/init.sql');
         self::assertIsString($sqliteSql);
         self::assertIsString($mysqlSql);
@@ -54,7 +61,7 @@ class TagImportMigrationTest extends FunctionalTestCase
 
     public function testTagSeedIsIdempotentAgainstFreshInstallSchema(): void
     {
-        $sql = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
+        $sql = file_get_contents(ROOT_DIR . '/private/init/import_tags.sql');
         self::assertIsString($sql);
         $matchCount = preg_match_all(
             '/^INSERT OR IGNORE INTO tag \(name, category_id\) VALUES .*;$/m',

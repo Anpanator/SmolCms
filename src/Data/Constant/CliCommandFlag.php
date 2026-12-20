@@ -18,5 +18,6 @@ enum CliCommandFlag: string
     case NOCONFIRM = 'noconfirm';
     case INIT_DB = 'init-db';
     case RESET = 'reset';
+    case NO_IMPORT_TAGS = 'no-import-tags';
     case PROCESS_IMAGES = 'process-images';
 }

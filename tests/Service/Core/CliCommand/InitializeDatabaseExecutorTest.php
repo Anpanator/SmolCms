@@ -52,6 +52,13 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         self::assertSame(CliCommandFlag::INIT_DB, $this->initializeDatabaseExecutor->handles());
     }
 
+    public function testHelptextDocumentsDefaultImportAndOptOut(): void
+    {
+        $helptext = $this->initializeDatabaseExecutor->helptext();
+        self::assertStringContainsString('private/init/import_tags.sql', $helptext);
+        self::assertStringContainsString('--no-import-tags', $helptext);
+    }
+
     public function testExecute_existingDatabaseDoesNotResetByDefault(): void
     {
         $this->pdo->exec("INSERT INTO migration (filename) VALUES ('preserved.sql')");
@@ -76,7 +83,7 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         $output = ob_get_clean();
 
         self::assertSame(
-            'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n"
+            $this->expectedInitializationHeader()
             . $this->expectedMigrationRecordingLine()
             . "Initialization complete.\n",
             $output,
@@ -85,6 +92,28 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )->fetchAll(PDO::FETCH_COLUMN);
         self::assertNotEmpty($tables);
+        self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+    }
+
+    public function testExecute_noImportTagsInitializesSchemaAndBaseSeedOnly(): void
+    {
+        $this->dropTables();
+
+        ob_start();
+        $this->initializeDatabaseExecutor->execute(['--no-import-tags']);
+        $output = ob_get_clean();
+
+        self::assertSame(
+            $this->expectedInitializationHeader(false)
+            . $this->expectedMigrationRecordingLine()
+            . "Initialization complete.\n",
+            $output,
+        );
+        self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+        self::assertSame(
+            'tagme',
+            $this->pdo->query('SELECT name FROM tag')->fetchColumn(),
+        );
     }
 
     public function testExecute_resetArgumentDropsTablesAndReinitializes(): void
@@ -120,10 +149,36 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
 
         self::assertSame(
             "No tables to drop.\n"
-            . 'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n"
+            . $this->expectedInitializationHeader()
             . $this->expectedMigrationRecordingLine()
             . "Reset complete.\n",
             $output,
+        );
+    }
+
+    public function testExecute_resetImportsTagsByDefault(): void
+    {
+        ob_start();
+        $this->initializeDatabaseExecutor->execute(['--reset'], true);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringContainsString("Imported tags from: " . ROOT_DIR . "/private/init/import_tags.sql\n", $output);
+        self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+    }
+
+    public function testExecute_resetCanSkipImportedTags(): void
+    {
+        ob_start();
+        $this->initializeDatabaseExecutor->execute(['--reset', '--no-import-tags'], true);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringContainsString("Skipped imported tags (--no-import-tags).\n", $output);
+        self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+        self::assertSame(
+            'tagme',
+            $this->pdo->query('SELECT name FROM tag')->fetchColumn(),
         );
     }
 
@@ -183,6 +238,14 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('select', 'odd\"name')"
         )->fetchAll(PDO::FETCH_COLUMN);
         self::assertSame([], $tables);
+    }
+
+    private function expectedInitializationHeader(bool $importTags = true): string
+    {
+        return 'Initialized database from: ' . ROOT_DIR . "/private/init/init_sqlite.sql\n"
+            . ($importTags
+                ? 'Imported tags from: ' . ROOT_DIR . "/private/init/import_tags.sql\n"
+                : "Skipped imported tags (--no-import-tags).\n");
     }
 
     private function expectedMigrationRecordingLine(): string
