@@ -658,7 +658,11 @@ export function createProjectBoard({
 
     function render(
         payload,
-        {activeTaskId: selectedTaskId = currentActiveTaskId, contentRefresh = false} = {},
+        {
+            activeTaskId: selectedTaskId = currentActiveTaskId,
+            contentRefresh = false,
+            preserveMessage = false,
+        } = {},
     ) {
         const data = normalizeBoardData(payload);
         renderGeneration++;
@@ -675,7 +679,9 @@ export function createProjectBoard({
         const viewState = {pageX: window.scrollX, pageY: window.scrollY, focus};
         pendingFocus = null;
         pendingFocusCaptured = false;
-        clearMessage(message);
+        if (!preserveMessage) {
+            clearMessage(message);
+        }
         renderedColumns = [];
         columnsElement.replaceChildren();
         if (data.columns.length === 0) {

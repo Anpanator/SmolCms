@@ -68,6 +68,7 @@ export function createProjectBoardView({
     let boardLoading = 0;
     let boardRequestId = 0;
     let sidebarRequestId = 0;
+    let boardMessageGeneration = 0;
     let panelActionId = 0;
     const sidebar = createProjectsSidebar({
         activeProjectId: projectId,
@@ -202,6 +203,7 @@ export function createProjectBoardView({
     }
 
     function showError(error, conflictMessage = undefined) {
+        boardMessageGeneration++;
         board.setMessage(messageForStatus(error?.status ?? 0, conflictMessage));
     }
 
@@ -266,6 +268,7 @@ export function createProjectBoardView({
             return;
         }
         const currentRequest = ++boardRequestId;
+        const messageGeneration = boardMessageGeneration;
         const shouldResetScroll = resetScrollOnLoad;
         resetScrollOnLoad = false;
         boardLoading++;
@@ -285,9 +288,13 @@ export function createProjectBoardView({
                 if (signal?.aborted || currentRequest !== boardRequestId) {
                     return;
                 }
-                // Read selection and view state at application time, not when
-                // the request started or when a busy board queued the response.
-                board.render(data, {activeTaskId, contentRefresh});
+                // Read selection, view state, and error ordering at application
+                // time. Fresh content must not erase a newer operation error.
+                board.render(data, {
+                    activeTaskId,
+                    contentRefresh,
+                    preserveMessage: contentRefresh && messageGeneration !== boardMessageGeneration,
+                });
             };
             if (contentRefresh && board.isBusy()) {
                 board.whenIdle(() => {
@@ -370,12 +377,12 @@ export function createProjectBoardView({
                 return false;
             }
             const hiddenDependencyCount = board.findTask(taskId)?.hiddenDependencyCount ?? 0;
-            board.setMessage(messageForStatus(
-                error?.status ?? 0,
+            showError(
+                error,
                 hiddenDependencyCount > 0
                     ? 'This transition is blocked by dependencies you cannot see.'
                     : 'This transition is blocked by unfinished dependencies.',
-            ));
+            );
             return false;
         } finally {
             externalMutation?.settle();

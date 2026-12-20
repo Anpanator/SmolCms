@@ -4663,3 +4663,365 @@ export async function testNewerDeleteCancelsOlderPendingDragMutation() {
         restore();
     }
 }
+
+export async function testDeferredContentDoesNotClearNewerPageError() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const contentBoardResponse = deferred();
+    const pageResponse = deferred();
+    const sidebarResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const parsed = new URL(url, 'http://localhost');
+            const path = parsed.pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                if (parsed.searchParams.get('doneOffset') === '10') {
+                    return pageResponse.promise;
+                }
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : contentBoardResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        inputValue(panel.querySelector('input[name="title"]'), 'Saved during page failure');
+        clock.advance(5000);
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        view.querySelector('.project-board-column[data-state-id="15"] .project-board-show-more').click();
+        await settle();
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Fresh content after page failure';
+        contentBoardResponse.resolve({status: 200, body: refreshed});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+        pageResponse.resolve({status: 500});
+        await settle();
+        await settle();
+        const message = view.querySelector('.project-board-content > .form-message');
+        assertEqual(message.hidden, false, 'the newer Load more error must remain visible');
+        assertEqual(message.textContent, 'Something went wrong on the server. Please try again later.');
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Fresh content after page failure',
+            'preserving the newer error must not drop the authoritative content render',
+        );
+    } finally {
+        patchResponse.resolve({status: 500});
+        contentBoardResponse.resolve({status: 500});
+        pageResponse.resolve({status: 500});
+        sidebarResponse.resolve({status: 500});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testDeferredContentDoesNotClearNewerMoveError() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const contentBoardResponse = deferred();
+    const sidebarResponse = deferred();
+    const moveResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : contentBoardResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            if (path === '/api/projects/1/tasks/102/state' && options.method === 'POST') {
+                return moveResponse.promise;
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        inputValue(panel.querySelector('input[name="title"]'), 'Saved during move failure');
+        clock.advance(5000);
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        const card = view.querySelector('.project-board-card[data-task-id="102"]');
+        const done = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, done);
+        await settle();
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Fresh content after move failure';
+        contentBoardResponse.resolve({status: 200, body: refreshed});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+        moveResponse.resolve({status: 409});
+        await settle();
+        await settle();
+        const message = view.querySelector('.project-board-content > .form-message');
+        assertEqual(message.hidden, false, 'the newer blocked-move error must remain visible');
+        assertEqual(message.textContent, 'This transition is blocked by unfinished dependencies.');
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Fresh content after move failure',
+            'preserving the move error must not drop the authoritative content render',
+        );
+    } finally {
+        patchResponse.resolve({status: 500});
+        contentBoardResponse.resolve({status: 500});
+        sidebarResponse.resolve({status: 500});
+        moveResponse.resolve({status: 500});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testPageErrorSurvivesContentResponseOrdering() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const contentBoardResponse = deferred();
+    const pageResponse = deferred();
+    const sidebarResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const parsed = new URL(url, 'http://localhost');
+            const path = parsed.pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                if (parsed.searchParams.get('doneOffset') === '10') {
+                    return pageResponse.promise;
+                }
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : contentBoardResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        inputValue(panel.querySelector('input[name="title"]'), 'Save while page is pending');
+        clock.advance(5000);
+        view.querySelector('.project-board-column[data-state-id="15"] .project-board-show-more').click();
+        await settle();
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Fresh content after ordered page failure';
+        contentBoardResponse.resolve({status: 200, body: refreshed});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+        pageResponse.resolve({status: 500});
+        await settle();
+        await settle();
+        const message = view.querySelector('.project-board-content > .form-message');
+        assertEqual(message.hidden, false, 'the page error must survive the content response ordering');
+        assertEqual(message.textContent, 'Something went wrong on the server. Please try again later.');
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Fresh content after ordered page failure',
+        );
+    } finally {
+        patchResponse.resolve({status: 500});
+        contentBoardResponse.resolve({status: 500});
+        pageResponse.resolve({status: 500});
+        sidebarResponse.resolve({status: 500});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testMoveErrorSurvivesContentResponseOrdering() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const contentBoardResponse = deferred();
+    const sidebarResponse = deferred();
+    const moveResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : contentBoardResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            if (path === '/api/projects/1/tasks/102/state' && options.method === 'POST') {
+                return moveResponse.promise;
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        inputValue(panel.querySelector('input[name="title"]'), 'Save while move is pending');
+        clock.advance(5000);
+        const card = view.querySelector('.project-board-card[data-task-id="102"]');
+        const done = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, done);
+        await settle();
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Fresh content after ordered move failure';
+        contentBoardResponse.resolve({status: 200, body: refreshed});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+        moveResponse.resolve({status: 409});
+        await settle();
+        await settle();
+        const message = view.querySelector('.project-board-content > .form-message');
+        assertEqual(message.hidden, false,
+            'the operation-specific move error must survive the content response ordering');
+        assertEqual(message.textContent, 'This transition is blocked by unfinished dependencies.');
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Fresh content after ordered move failure',
+        );
+    } finally {
+        patchResponse.resolve({status: 500});
+        contentBoardResponse.resolve({status: 500});
+        sidebarResponse.resolve({status: 500});
+        moveResponse.resolve({status: 500});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testSuccessfulContentRetryClearsOlderBoardError() {
+    const firstBoardResponse = deferred();
+    const secondBoardResponse = deferred();
+    let boardGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                if (boardGets === 2) {
+                    return firstBoardResponse.promise;
+                }
+                if (boardGets === 3) {
+                    return secondBoardResponse.promise;
+                }
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return successfulBoardPatch(101, JSON.parse(options.body));
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = contentQuery(form, 'input[name="title"]');
+        inputValue(title, 'First save with failed refresh');
+        await submitForm(form);
+        firstBoardResponse.resolve({status: 500});
+        await settle();
+        const message = view.querySelector('.project-board-content > .form-message');
+        assertEqual(message.hidden, false);
+        assertEqual(message.textContent, 'Something went wrong on the server. Please try again later.');
+
+        inputValue(title, 'Successful retry with fresh board');
+        await submitForm(form);
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Fresh board after retry';
+        secondBoardResponse.resolve({status: 200, body: refreshed});
+        await settle();
+        assertEqual(message.hidden, true,
+            'a later successful content request should clear an error older than that request');
+        assertEqual(message.textContent, '');
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Fresh board after retry',
+        );
+    } finally {
+        firstBoardResponse.resolve({status: 500});
+        secondBoardResponse.resolve({status: 500});
+        await settle();
+        mounted?.restore();
+    }
+}
