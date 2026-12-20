@@ -25,6 +25,10 @@
     --color-danger: #b3261e;
     --color-success: #1e6b3a;
     --color-warning: #8a5a00;
+    --color-warning-indicator: #e68a00;
+    --color-image-backdrop: #20201d;
+    --color-modal-backdrop: rgb(0 0 0 / 55%);
+    --color-danger-hover: color-mix(in srgb, var(--color-danger) 80%, black);
 
     --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --font-serif: Georgia, serif;
@@ -44,6 +48,30 @@
     --max-width: 75rem;
     --gallery-max-width: 100rem;
     --site-header-height: calc(3.5rem + 1px);
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+
+    --color-bg: #121417;
+    --color-surface: #1e2126;
+    --color-surface-alt: #2a2e35;
+    --color-border: #697386;
+    --color-text: #f0f1f5;
+    --color-muted: #b7bcc7;
+    --color-accent: #9dbcf9;
+    --color-accent-strong: #c4d7ff;
+    --color-accent-contrast: #121417;
+    --color-danger: #ff9b93;
+    --color-success: #8fd6a4;
+    --color-warning: #f2c66d;
+    --color-warning-indicator: #f2c66d;
+    --color-image-backdrop: #0d0f12;
+    --color-modal-backdrop: rgb(0 0 0 / 70%);
+    --color-danger-hover: color-mix(in srgb, var(--color-danger) 80%, black);
+
+    --shadow: 0 1px 3px rgb(0 0 0 / 45%);
+    --shadow-strong: 0 4px 12px rgb(0 0 0 / 60%);
 }
 
 /* ------------------------------------------------------------------ */
@@ -517,7 +545,7 @@ h3 {
 }
 
 .tile-unapproved {
-    border: 2px solid #e68a00;
+    border: 2px solid var(--color-warning-indicator);
 }
 
 .tile:hover {
@@ -1023,7 +1051,7 @@ h3 {
 .image-pending-warning {
     margin: var(--space-3) 0;
     padding: var(--space-2) var(--space-3);
-    background: color-mix(in srgb, var(--color-danger) 10%, white);
+    background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
     border: 1px solid var(--color-danger);
     border-radius: var(--radius);
     color: var(--color-danger);
@@ -1142,7 +1170,7 @@ h3 {
 
 .tag-remove-button:hover,
 .tag-remove-button:focus-visible {
-    background: color-mix(in srgb, var(--color-danger) 12%, white);
+    background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
     outline: 2px solid var(--color-danger);
     outline-offset: 1px;
 }
@@ -1175,7 +1203,7 @@ h3 {
 }
 
 .form-message--info {
-    background: color-mix(in srgb, var(--color-accent) 10%, white);
+    background: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface));
     border: 1px solid var(--color-accent);
     color: var(--color-accent-strong);
 }
@@ -1225,7 +1253,7 @@ h3 {
     padding: var(--space-3);
     place-items: center;
     overflow: hidden;
-    background: #20201d;
+    background: var(--color-image-backdrop);
     border: 1px solid var(--color-border);
     border-radius: var(--radius);
 }
@@ -1732,13 +1760,13 @@ h3 {
 }
 
 .notice--success {
-    background: color-mix(in srgb, var(--color-success) 12%, white);
+    background: color-mix(in srgb, var(--color-success) 12%, var(--color-surface));
     color: var(--color-success);
     border: 1px solid var(--color-success);
 }
 
 .notice--warning {
-    background: color-mix(in srgb, var(--color-warning) 12%, white);
+    background: color-mix(in srgb, var(--color-warning) 12%, var(--color-surface));
     color: var(--color-warning);
     border: 1px solid var(--color-warning);
 }
@@ -1895,7 +1923,7 @@ h3 {
 
 .button--danger:hover,
 .button--danger:focus-visible {
-    background: color-mix(in srgb, var(--color-danger) 80%, black);
+    background: var(--color-danger-hover);
     color: var(--color-accent-contrast);
     text-decoration: none;
 }
@@ -1929,7 +1957,7 @@ h3 {
     place-items: center;
     padding: var(--space-4);
     overflow-y: auto;
-    background: rgb(0 0 0 / 55%);
+    background: var(--color-modal-backdrop);
 }
 
 .modal-panel {
@@ -1983,13 +2011,13 @@ h3 {
 }
 
 .form-message--error {
-    background: color-mix(in srgb, var(--color-danger) 10%, white);
+    background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
     border: 1px solid var(--color-danger);
     color: var(--color-danger);
 }
 
 .form-message--success {
-    background: color-mix(in srgb, var(--color-success) 10%, white);
+    background: color-mix(in srgb, var(--color-success) 10%, var(--color-surface));
     border: 1px solid var(--color-success);
     color: var(--color-success);
 }

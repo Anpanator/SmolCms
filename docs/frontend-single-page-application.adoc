@@ -6,6 +6,15 @@ modules and CSS with no framework, Node.js, or build step. The backend serves
 the shell in `private/assets/index.html`, which loads the stylesheet and the
 entry module into `#app`.
 
+=== Theme color contract
+
+The semantic palette in `public/css/main.css` defaults to the existing light
+colors on `:root`. The dark palette, native `color-scheme`, and shadows apply
+only under `:root[data-theme="dark"]`; no attribute or `data-theme="light"`
+preserves the light rendering. The CSS does not select or persist a theme.
+Components use semantic color variables, including surface-based status mixes,
+rather than hard-coded light colors.
+
 Client path constants live in `public/js/routes.js` and mirror the backend's
 `RouteEnum`. `main.js` maps those paths to views and titles, while `nav.js`
 builds the navigation. The router updates `document.title` from that per-route

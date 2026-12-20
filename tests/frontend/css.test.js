@@ -3,8 +3,45 @@
  * plus computed styles of a mounted fixture. The runner page links
  * ../../public/css/main.css.
  */
-import {assertEqual, assertMatches, assertTrue} from './assert.js';
+import {assertDeepEqual, assertEqual, assertMatches, assertNotEqual, assertTrue} from './assert.js';
 import {createQuickTagsView} from '../../public/js/quickTags.js';
+
+const SEMANTIC_COLOR_VARIABLES = [
+    '--color-bg',
+    '--color-surface',
+    '--color-surface-alt',
+    '--color-border',
+    '--color-text',
+    '--color-muted',
+    '--color-accent',
+    '--color-accent-strong',
+    '--color-accent-contrast',
+    '--color-danger',
+    '--color-success',
+    '--color-warning',
+];
+
+const COMPONENT_COLOR_VARIABLES = [
+    '--color-warning-indicator',
+    '--color-image-backdrop',
+    '--color-modal-backdrop',
+    '--color-danger-hover',
+];
+
+const LIGHT_COLOR_VALUES = {
+    '--color-bg': '#f4f1ea',
+    '--color-surface': '#ffffff',
+    '--color-surface-alt': '#efe9dd',
+    '--color-border': '#d8d2c4',
+    '--color-text': '#2b2b26',
+    '--color-muted': '#6f6a5e',
+    '--color-accent': '#4a6da7',
+    '--color-accent-strong': '#35578c',
+    '--color-accent-contrast': '#ffffff',
+    '--color-danger': '#b3261e',
+    '--color-success': '#1e6b3a',
+    '--color-warning': '#8a5a00',
+};
 
 function findMainStylesheet() {
     for (const sheet of document.styleSheets) {
@@ -39,6 +76,34 @@ function collectRules(sheet) {
 
 function findRule(rules, selectorPart, textPart = '') {
     return rules.find((rule) => rule.selector.includes(selectorPart) && rule.text.includes(textPart));
+}
+
+function readVariable(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function readSemanticColors() {
+    return Object.fromEntries(SEMANTIC_COLOR_VARIABLES.map((name) => [name, readVariable(name)]));
+}
+
+function withRootTheme(theme, callback) {
+    const root = document.documentElement;
+    const previousTheme = root.getAttribute('data-theme');
+    if (theme === null) {
+        root.removeAttribute('data-theme');
+    } else {
+        root.setAttribute('data-theme', theme);
+    }
+
+    try {
+        return callback();
+    } finally {
+        if (previousTheme === null) {
+            root.removeAttribute('data-theme');
+        } else {
+            root.setAttribute('data-theme', previousTheme);
+        }
+    }
 }
 
 export function testStylesheetIsLinkedAndParsed() {
@@ -625,6 +690,365 @@ export function testSiteFooterStylesAreRemoved() {
     const rules = collectRules(findMainStylesheet());
     assertTrue(findRule(rules, '.site-footer') === undefined, 'the site footer should be removed');
     assertTrue(findRule(rules, '.bottom-nav') === undefined, 'the footer navigation should be removed');
+}
+
+export function testDarkThemeOverridesTheCompleteSemanticPalette() {
+    const rules = collectRules(findMainStylesheet());
+    const darkRule = rules.find((rule) => rule.selector === ':root[data-theme="dark"]');
+    assertTrue(darkRule !== undefined, 'the dark palette should use the explicit root data-theme contract');
+
+    for (const variable of [...SEMANTIC_COLOR_VARIABLES, ...COMPONENT_COLOR_VARIABLES]) {
+        assertTrue(darkRule.text.includes(`${variable}:`), `${variable} should have a dark override`);
+    }
+    assertTrue(darkRule.text.includes('color-scheme:dark'), 'dark mode should set the native color scheme');
+    assertTrue(darkRule.text.includes('--shadow:'), 'dark mode should override the regular shadow');
+    assertTrue(darkRule.text.includes('--shadow-strong:'), 'dark mode should override the strong shadow');
+
+    const defaultColors = withRootTheme(null, readSemanticColors);
+    for (const [variable, expected] of Object.entries(LIGHT_COLOR_VALUES)) {
+        assertEqual(defaultColors[variable], expected, `${variable} should keep its original light value`);
+    }
+    const lightColors = withRootTheme('light', readSemanticColors);
+    assertDeepEqual(lightColors, defaultColors, 'explicit light mode should match the default palette');
+
+    const defaultShadows = withRootTheme(null, () => [readVariable('--shadow'), readVariable('--shadow-strong')]);
+    const lightShadows = withRootTheme('light', () => [readVariable('--shadow'), readVariable('--shadow-strong')]);
+    assertDeepEqual(lightShadows, defaultShadows, 'explicit light mode should keep the default shadows');
+
+    withRootTheme('dark', () => {
+        assertEqual(getComputedStyle(document.documentElement).colorScheme, 'dark');
+        const darkColors = readSemanticColors();
+        for (const variable of SEMANTIC_COLOR_VARIABLES) {
+            assertNotEqual(darkColors[variable], defaultColors[variable], `${variable} should change in dark mode`);
+        }
+        assertNotEqual(readVariable('--shadow'), defaultShadows[0], 'the regular shadow should change in dark mode');
+        assertNotEqual(readVariable('--shadow-strong'), defaultShadows[1], 'the strong shadow should change in dark mode');
+    });
+}
+
+export function testThemeComponentsUseSemanticColorsAndPreserveLight(fixture) {
+    const form = document.createElement('form');
+    form.className = 'form';
+    const input = document.createElement('input');
+    input.className = 'field-input';
+    form.append(input);
+
+    const primary = document.createElement('button');
+    primary.className = 'button button--primary';
+    const danger = document.createElement('button');
+    danger.className = 'button button--danger';
+    const submenu = document.createElement('ul');
+    submenu.className = 'submenu';
+    const boardCard = document.createElement('article');
+    boardCard.className = 'project-board-card';
+    const taskPanel = document.createElement('aside');
+    taskPanel.className = 'project-task-panel';
+    const adminSection = document.createElement('section');
+    adminSection.className = 'project-edit-section';
+    const tile = document.createElement('div');
+    tile.className = 'tile-unapproved';
+    const review = document.createElement('div');
+    review.className = 'review-image-panel';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    const modal = document.createElement('section');
+    modal.className = 'modal-panel';
+    backdrop.append(modal);
+
+    const elements = {form, input, primary, danger, submenu, boardCard, taskPanel, adminSection, tile, review, backdrop, modal};
+    for (const element of Object.values(elements)) {
+        element.style.transition = 'none';
+    }
+    fixture.append(form, primary, danger, submenu, boardCard, taskPanel, adminSection, tile, review, backdrop);
+
+    function snapshot() {
+        return Object.fromEntries(Object.entries(elements).map(([name, element]) => {
+            const style = getComputedStyle(element);
+            return [name, {
+                background: style.backgroundColor,
+                color: style.color,
+                border: style.borderTopColor,
+                shadow: style.boxShadow,
+            }];
+        }));
+    }
+
+    try {
+        const defaultSnapshot = withRootTheme(null, snapshot);
+        const lightSnapshot = withRootTheme('light', snapshot);
+        assertDeepEqual(lightSnapshot, defaultSnapshot, 'explicit light mode should preserve all representative component styles');
+        assertEqual(defaultSnapshot.tile.border, hexToRgbString('#e68a00'), 'the original light unapproved border should be preserved');
+        assertEqual(defaultSnapshot.review.background, hexToRgbString('#20201d'), 'the original light review backdrop should be preserved');
+        assertDeepEqual(
+            parseColor(defaultSnapshot.backdrop.background),
+            parseColor('rgba(0, 0, 0, 0.55)'),
+            'the original light modal overlay should be preserved',
+        );
+
+        withRootTheme('dark', () => {
+            const darkSnapshot = snapshot();
+            for (const name of Object.keys(elements)) {
+                assertNotEqual(
+                    JSON.stringify(darkSnapshot[name]),
+                    JSON.stringify(defaultSnapshot[name]),
+                    `${name} should respond to the dark palette`,
+                );
+            }
+
+            function expectColor(element, property, variable) {
+                assertEqual(
+                    getComputedStyle(element)[property],
+                    hexToRgbString(readVariable(variable)),
+                    `${element.className} should use ${variable} for ${property}`,
+                );
+            }
+
+            expectColor(form, 'backgroundColor', '--color-surface');
+            expectColor(input, 'backgroundColor', '--color-bg');
+            expectColor(input, 'color', '--color-text');
+            expectColor(input, 'borderTopColor', '--color-border');
+            expectColor(primary, 'backgroundColor', '--color-accent');
+            expectColor(primary, 'color', '--color-accent-contrast');
+            expectColor(danger, 'backgroundColor', '--color-danger');
+            expectColor(danger, 'color', '--color-accent-contrast');
+            expectColor(submenu, 'backgroundColor', '--color-surface');
+            expectColor(submenu, 'borderTopColor', '--color-border');
+            expectColor(boardCard, 'backgroundColor', '--color-bg');
+            expectColor(taskPanel, 'backgroundColor', '--color-surface');
+            expectColor(adminSection, 'backgroundColor', '--color-surface');
+            expectColor(tile, 'borderTopColor', '--color-warning-indicator');
+            expectColor(review, 'backgroundColor', '--color-image-backdrop');
+            expectColor(modal, 'backgroundColor', '--color-surface');
+        });
+    } finally {
+        fixture.replaceChildren();
+    }
+}
+
+export function testThemeNoticesAndConflictBannerKeepContrast(fixture) {
+    const definitions = [
+        ['pending', 'image-pending-warning', 'color-mix(in srgb, var(--color-danger) 10%, white)'],
+        ['info', 'form-message--info', 'color-mix(in srgb, var(--color-accent) 10%, white)'],
+        ['error', 'form-message--error', 'color-mix(in srgb, var(--color-danger) 10%, white)'],
+        ['formSuccess', 'form-message--success', 'color-mix(in srgb, var(--color-success) 10%, white)'],
+        ['noticeSuccess', 'notice notice--success', 'color-mix(in srgb, var(--color-success) 12%, white)'],
+        ['noticeWarning', 'notice notice--warning', 'color-mix(in srgb, var(--color-warning) 12%, white)'],
+        ['conflict', 'project-task-conflict', 'color-mix(in srgb, var(--color-warning) 8%, white)'],
+    ];
+    const elements = definitions.map(([name, className, originalBackground]) => {
+        const element = document.createElement('div');
+        element.className = className;
+        element.textContent = name;
+        fixture.append(element);
+        return {name, element, originalBackground};
+    });
+
+    function snapshot() {
+        return Object.fromEntries(elements.map(({name, element}) => {
+            const style = getComputedStyle(element);
+            return [name, {color: style.color, background: style.backgroundColor}];
+        }));
+    }
+
+    function checkContrast(theme) {
+        for (const {name, element} of elements) {
+            const style = getComputedStyle(element);
+            assertContrast(style.color, style.backgroundColor, 4.5, `${theme} ${name} text`);
+        }
+    }
+
+    function checkOriginalLightBackgrounds() {
+        for (const {name, element, originalBackground} of elements) {
+            const reference = document.createElement('div');
+            reference.style.background = originalBackground;
+            fixture.append(reference);
+            assertEqual(
+                getComputedStyle(element).backgroundColor,
+                getComputedStyle(reference).backgroundColor,
+                `${name} should preserve its original light background`,
+            );
+            reference.remove();
+        }
+    }
+
+    try {
+        const rules = collectRules(findMainStylesheet());
+        for (const selector of [
+            '.image-pending-warning',
+            '.tag-remove-button:hover',
+            '.form-message--info',
+            '.notice--success',
+            '.notice--warning',
+            '.form-message--error',
+            '.form-message--success',
+            '.project-task-conflict',
+        ]) {
+            const rule = findRule(rules, selector, 'background:color-mix');
+            assertTrue(rule !== undefined, `${selector} should retain its semantic color mix`);
+            assertTrue(rule.text.includes('var(--color-surface)'), `${selector} should mix with the semantic surface`);
+            assertTrue(!rule.text.includes(',white)'), `${selector} should not mix with hard-coded white`);
+        }
+        assertTrue(
+            findRule(rules, '.button--danger:hover', 'background:var(--color-danger-hover)') !== undefined,
+            'the danger hover should use its semantic color',
+        );
+
+        const defaultSnapshot = withRootTheme(null, () => {
+            checkOriginalLightBackgrounds();
+            checkContrast('default');
+            return snapshot();
+        });
+        const lightSnapshot = withRootTheme('light', () => {
+            checkOriginalLightBackgrounds();
+            checkContrast('light');
+            return snapshot();
+        });
+        assertDeepEqual(lightSnapshot, defaultSnapshot, 'explicit light mode should preserve notice and conflict colors');
+
+        withRootTheme('dark', () => {
+            checkContrast('dark');
+            const darkSnapshot = snapshot();
+            for (const {name} of elements) {
+                assertNotEqual(darkSnapshot[name].background, defaultSnapshot[name].background,
+                    `${name} should have a dark surface mix`);
+            }
+        });
+    } finally {
+        fixture.replaceChildren();
+    }
+}
+
+export function testThemeTextAndFocusContrast(fixture) {
+    const form = document.createElement('form');
+    form.className = 'form';
+    const input = document.createElement('input');
+    input.className = 'field-input';
+    form.append(input);
+
+    const sidebar = document.createElement('aside');
+    sidebar.className = 'sidebar';
+    const muted = document.createElement('p');
+    muted.className = 'projects-sidebar-title';
+    muted.textContent = 'Muted text';
+    sidebar.append(muted);
+
+    const link = document.createElement('a');
+    link.href = '#theme-contrast';
+    link.textContent = 'Accent link';
+    const primary = document.createElement('button');
+    primary.className = 'button button--primary';
+    primary.textContent = 'Primary';
+    const danger = document.createElement('button');
+    danger.className = 'button button--danger';
+    danger.textContent = 'Danger';
+    primary.style.transition = 'none';
+    danger.style.transition = 'none';
+    const primaryHover = document.createElement('div');
+    primaryHover.style.background = 'var(--color-accent-strong)';
+    primaryHover.style.color = 'var(--color-accent-contrast)';
+    const dangerHover = document.createElement('div');
+    dangerHover.style.background = 'var(--color-danger-hover)';
+    dangerHover.style.color = 'var(--color-accent-contrast)';
+    const originalDangerHover = document.createElement('div');
+    originalDangerHover.style.background = 'color-mix(in srgb, var(--color-danger) 80%, black)';
+
+    fixture.append(form, sidebar, link, primary, danger, primaryHover, dangerHover, originalDangerHover);
+
+    try {
+        for (const theme of [null, 'light', 'dark']) {
+            withRootTheme(theme, () => {
+                const label = theme ?? 'default';
+                const bodyStyle = getComputedStyle(document.body);
+                assertContrast(bodyStyle.color, bodyStyle.backgroundColor, 4.5, `${label} body text`);
+
+                const inputStyle = getComputedStyle(input);
+                assertContrast(inputStyle.color, inputStyle.backgroundColor, 4.5, `${label} input text`);
+                assertContrast(getComputedStyle(muted).color, getComputedStyle(sidebar).backgroundColor,
+                    4.5, `${label} muted text`);
+                assertContrast(getComputedStyle(link).color, bodyStyle.backgroundColor, 4.5, `${label} link text`);
+
+                for (const [name, element] of [['primary', primary], ['danger', danger],
+                    ['primary hover', primaryHover], ['danger hover', dangerHover]]) {
+                    const style = getComputedStyle(element);
+                    assertContrast(style.color, style.backgroundColor, 4.5, `${label} ${name} button text`);
+                }
+                assertColorEqual(getComputedStyle(dangerHover).backgroundColor,
+                    getComputedStyle(originalDangerHover).backgroundColor,
+                    `${label} danger hover should retain its intended color mix`);
+
+                input.focus();
+                const focusedStyle = getComputedStyle(input);
+                assertEqual(focusedStyle.outlineStyle, 'solid', `${label} input should have a focus indicator`);
+                assertEqual(focusedStyle.outlineColor, hexToRgbString(readVariable('--color-accent')),
+                    `${label} focus should use the accent color`);
+                assertContrast(focusedStyle.outlineColor, getComputedStyle(form).backgroundColor,
+                    3, `${label} focus against the surrounding surface`);
+                assertContrast(focusedStyle.outlineColor, inputStyle.backgroundColor,
+                    3, `${label} focus against the input surface`);
+            });
+        }
+    } finally {
+        input.blur();
+        fixture.replaceChildren();
+    }
+}
+
+function parseColor(value) {
+    const rgbMatch = value.match(/^rgba?\((.*)\)$/);
+    if (rgbMatch !== null) {
+        const parts = rgbMatch[1].replace('/', ' ').split(/[\s,]+/).filter(Boolean);
+        const channels = parts.slice(0, 3).map((part) => part.endsWith('%')
+            ? parseFloat(part) * 255 / 100
+            : parseFloat(part));
+        const alpha = parts.length > 3
+            ? (parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]))
+            : 1;
+        return {channels, alpha};
+    }
+
+    const srgbMatch = value.match(/^color\(srgb\s+(.*)\)$/);
+    if (srgbMatch !== null) {
+        const parts = srgbMatch[1].replace('/', ' ').split(/[\s,]+/).filter(Boolean);
+        const channels = parts.slice(0, 3).map((part) => parseFloat(part) * 255);
+        const alpha = parts.length > 3 ? parseFloat(parts[3]) : 1;
+        return {channels, alpha};
+    }
+
+    throw new Error(`Unsupported computed color: ${value}`);
+}
+
+function relativeLuminance(color) {
+    const [red, green, blue] = color.channels.map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+function assertColorEqual(actual, expected, message) {
+    const actualColor = parseColor(actual);
+    const expectedColor = parseColor(expected);
+    assertTrue(
+        actualColor.alpha === expectedColor.alpha && actualColor.channels.every((channel, index) =>
+            Math.abs(channel - expectedColor.channels[index]) < 0.02),
+        `${message} (expected ${expected}, got ${actual})`,
+    );
+}
+
+function assertContrast(foreground, background, minimum, message) {
+    const foregroundColor = parseColor(foreground);
+    const backgroundColor = parseColor(background);
+    assertTrue(backgroundColor.alpha === 1, `${message} should have an opaque background`);
+    const composited = {
+        channels: foregroundColor.channels.map((channel, index) => channel * foregroundColor.alpha
+            + backgroundColor.channels[index] * (1 - foregroundColor.alpha)),
+        alpha: 1,
+    };
+    const lighter = Math.max(relativeLuminance(composited), relativeLuminance(backgroundColor));
+    const darker = Math.min(relativeLuminance(composited), relativeLuminance(backgroundColor));
+    const ratio = (lighter + 0.05) / (darker + 0.05);
+    assertTrue(ratio >= minimum,
+        `${message} should have at least ${minimum}:1 contrast (got ${ratio.toFixed(2)}:1)`);
 }
 
 function assertNotEqualString(actual, expected, message) {
