@@ -1338,14 +1338,17 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
         'the superseded Dependencies Project ID wrapping rule must be removed',
     );
 
-    const panelRule = findRule(rules, '.project-task-panel', 'overflow:');
-    assertTrue(panelRule !== undefined, 'the panel must have an explicit overflow rule');
+    const panelRule = findRule(rules, '.project-task-panel', 'overflow-y:auto');
+    assertTrue(panelRule !== undefined, 'the panel must preserve vertical scrolling');
     assertTrue(
-        panelRule.text.includes('overflow:hidden auto')
-            || panelRule.text.includes('overflow:hiddenauto')
-            || (panelRule.text.includes('overflow-x:hidden') && panelRule.text.includes('overflow-y:auto')),
-        'the panel must suppress horizontal scrolling while preserving vertical scrolling',
+        !panelRule.text.includes('overflow-x:hidden')
+            && !panelRule.text.includes('overflow-x:clip')
+            && !panelRule.text.includes('overflow:hidden auto')
+            && !panelRule.text.includes('overflow:hiddenauto'),
+        'the panel must not clip horizontal content',
     );
+    const minimumPanel = findRule(rules, '.project-task-panel', 'min-width:430px');
+    assertTrue(minimumPanel !== undefined, 'sub-430 viewports need a 430px task-view minimum');
     assertTrue(
         findRule(rules, '.project-task-dependency-section', 'overflow-x:auto') === undefined
             && findRule(rules, '.project-task-dependency-section', 'overflow-x:scroll') === undefined,
@@ -1355,10 +1358,57 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     const compactLink = findRule(
         rules,
         '.project-task-dependencies-table .project-task-dependency-link',
-        'font-size:clamp(0.5rem,2.5cqw,1rem)',
+        'font-size:0.75rem',
     );
-    assertTrue(compactLink !== undefined,
-        'only the narrow Dependencies link may use container-scaled compacting');
+    assertTrue(compactLink !== undefined, 'the narrow Dependencies ID must prefer 0.75rem');
+    const smallestLink = findRule(
+        rules,
+        '.project-task-dependencies-table:has(.project-task-dependency-draft) .project-task-dependency-link',
+        'font-size:0.65rem',
+    );
+    assertTrue(smallestLink !== undefined, 'only smallest-panel drafts may use the 0.65rem ID floor');
+    const smallestTitle = findRule(rules, '.project-task-dependencies-table td:nth-child(3)', 'min-width:2.5rem');
+    assertTrue(smallestTitle !== undefined, 'the smallest grid panels must retain a 40px title floor');
+    const smallestSection = findRule(
+        rules,
+        '.project-task-dependency-section',
+        'margin-inline:calc(-1*var(--space-4))',
+    );
+    assertTrue(smallestSection !== undefined, 'the smallest grid panels may use the panel inline padding');
+    const smallestSubmit = findRule(
+        rules,
+        '.project-task-dependencies-table .project-task-dependency-submit',
+        'padding-right:0.5rem',
+    );
+    assertTrue(smallestSubmit !== undefined && smallestSubmit.text.includes('padding-left:0.5rem'),
+        'the smallest grid panels may reduce only Add horizontal padding');
+    const submitType = findRule(
+        rules,
+        '.project-task-dependencies-table .project-task-dependency-submit',
+        'font-size:1rem',
+    );
+    assertTrue(submitType !== undefined, 'Add must retain readable 1rem text');
+    const compactRelation = findRule(
+        rules,
+        '.project-task-dependencies-table .field-input.project-task-dependency-relation-select',
+        'font-size:0.65rem',
+    );
+    assertTrue(compactRelation !== undefined, 'the relation select may use the readable 0.65rem floor');
+    assertTrue(compactRelation.text.includes('padding:0.15rem'),
+        'relation-select compaction must be limited to a slight padding reduction');
+    const actionSizing = findRule(rules, '.project-task-dependencies-table td:nth-child(5)', 'min-width:2.75rem');
+    assertTrue(actionSizing !== undefined, 'narrow action cells must remain at least 2.75rem');
+    const draftAction = findRule(
+        rules,
+        '.project-task-dependencies-table .project-task-dependency-draft .project-task-dependency-actions',
+        'min-width:2.75rem',
+    );
+    assertTrue(draftAction !== undefined, 'an empty draft action cell must retain its 2.75rem column');
+    const cancelRule = findRule(rules, '.project-task-dependency-cancel', 'white-space:nowrap');
+    assertTrue(cancelRule !== undefined, 'title-cell draft cancel needs an explicit no-break rule');
+    for (const declaration of ['overflow-wrap:normal', 'word-break:normal']) {
+        assertTrue(cancelRule.text.includes(declaration), `draft cancel must retain ${declaration}`);
+    }
     assertTrue(
         findRule(rules, '.project-task-project-id', 'white-space:nowrap') === undefined,
         'the separate Projects Project ID must not inherit the Dependencies no-break rule',

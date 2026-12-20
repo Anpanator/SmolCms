@@ -159,12 +159,22 @@ memberships are never disclosed or fetched, and fully hidden related tasks
 retain their existing count and explanation.
 Relation, Project ID, state, and action are content-sized and stay on one
 unbroken line at every width; only the title wraps and receives the remaining
-space. Dependencies-only compacting inside the narrow container query preserves
-that rule without horizontal scroll containers or page/panel/table overflow.
-Desktop dependency-link typography and all post-Dependencies sizes are unchanged.
-The draft Add button may wrap internally at medium widths but stays inside the
-title cell; cancel remains in the fifth action cell. The separate Projects table
-retains its existing Project-ID wrapping. Current dependencies
+space. Below a 430px viewport, the task panel keeps a 430px minimum width and
+the page may scroll horizontally. Panel and table content is not clipped and
+has no internal horizontal scrollbar. At 430px and above, root, panel, and table
+horizontal overflow and scrollbars are absent.
+Narrow Dependencies Project-ID links and selected-draft ID text share a
+preferred 0.75rem size. The relation select may use a readable 0.65rem floor
+and slight padding compaction where scrollbar-reduced panels require it. In
+the smallest 22rem panel containers, a blank or selected draft makes existing
+and draft IDs share the 0.65rem floor; existing-only panels retain 0.75rem.
+State text remains 0.75rem and narrow action cells remain at
+least 2.75rem. Existing-row titles retain at least 40px and draft titles at
+least 24px. Wide-panel desktop typography and all post-Dependencies sizes are
+unchanged. Draft autocomplete, Add, and cancel stay inside the title cell. Add
+keeps 1rem text and may wrap internally; only the smallest panels reduce its
+horizontal padding. The fifth action column retains its minimum width. The
+separate Projects table retains its existing Project-ID wrapping. Current dependencies
 precede blocked tasks in API order, with ⏳/Depends On and ⛔/Blocks relation
 text for assistive technology. The green
 plus opens at most one unsaved draft row with a relation selector, autocomplete,

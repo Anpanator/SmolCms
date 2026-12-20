@@ -393,7 +393,6 @@
     min-width: 0;
     max-height: calc(100dvh - var(--site-header-height) - 2 * var(--space-4));
     padding: var(--space-4);
-    overflow-x: hidden;
     overflow-y: auto;
     background: var(--color-surface);
     border: 1px solid var(--color-border);
@@ -821,10 +820,15 @@
 .project-task-dependencies-table .project-task-dependency-relation-icon,
 .project-task-dependencies-table .project-task-dependency-relation-select,
 .project-task-dependencies-table .project-task-dependency-state,
+.project-task-dependencies-table .project-task-dependency-cancel,
 .project-task-dependencies-table .project-task-dependency-actions .button {
     white-space: nowrap;
     overflow-wrap: normal;
     word-break: normal;
+}
+
+.project-task-dependencies-table .project-task-dependency-draft .project-task-dependency-actions {
+    min-width: 2.75rem;
 }
 
 .project-task-dependency-title {
@@ -1145,43 +1149,71 @@
 
 @container task-panel (max-width: 30rem) {
     .project-task-dependencies-table td {
-        padding: 0.2rem 0.1rem;
-    }
-
-    .project-task-dependencies-table .project-task-dependency-link,
-    .project-task-dependencies-table .project-task-dependency-draft-project,
-    .project-task-dependencies-table .project-task-dependency-relation-icon,
-    .project-task-dependencies-table .project-task-dependency-actions .button {
-        font-size: clamp(0.5rem, 2.5cqw, 1rem);
+        padding: 0.3rem 0.2rem;
     }
 
     .project-task-dependencies-table .project-task-dependency-relation-icon {
-        margin-right: 0.1rem;
+        margin-right: var(--space-1);
+        font-size: 1rem;
     }
 
-    .project-task-dependencies-table .field-input.project-task-dependency-relation-select,
-    .project-task-dependencies-table .project-task-dependency-state,
-    .project-task-dependencies-table .project-task-dependency-submit {
-        font-size: clamp(0.5rem, 2.5cqw, 0.75rem);
+    .project-task-dependencies-table .field-input.project-task-dependency-relation-select {
+        padding: 0.2rem;
+        font-size: 0.75rem;
     }
 
-    .project-task-dependencies-table .project-task-dependency-relation-select,
-    .project-task-dependencies-table .project-task-dependency-state,
-    .project-task-dependencies-table .project-task-dependency-submit,
+    .project-task-dependencies-table .project-task-dependency-state {
+        padding: 0.1rem 0.35rem;
+        font-size: 0.75rem;
+    }
+
     .project-task-dependencies-table .project-task-dependency-actions .button {
-        padding: 0.1rem 0.15rem;
+        min-width: 1.75rem;
+        padding: 0.15rem 0.35rem;
+        font-size: 1rem;
+    }
+
+    .project-task-dependencies-table td:nth-child(5) {
+        min-width: 2.75rem;
+    }
+
+    .project-task-dependencies-table .project-task-dependency-submit {
+        padding: 0.5rem 1rem;
+        font-size: 1rem;
+    }
+
+    .project-task-dependencies-table .project-task-dependency-form {
+        gap: var(--space-1);
     }
 
     .project-task-dependencies-table .project-task-dependency-form .field-input {
         padding: 0.2rem;
+        font-size: 0.75rem;
     }
 
-    .project-task-dependencies-table .project-task-dependency-actions .button {
-        min-width: 0;
+    .project-task-dependencies-table .project-task-dependency-link,
+    .project-task-dependencies-table .project-task-dependency-draft-project {
+        font-size: 0.75rem;
     }
+}
 
-    .project-task-dependencies-table .project-task-dependency-form {
-        gap: 0.1rem;
+@container task-panel (max-width: 26rem) {
+    .project-task-dependencies-table .field-input.project-task-dependency-relation-select {
+        padding: 0.15rem;
+        font-size: 0.65rem;
+    }
+}
+
+@container task-panel (max-width: 24rem) {
+    .project-task-dependencies-table td {
+        padding-right: 0.1rem;
+        padding-left: 0.1rem;
+    }
+}
+
+@media (max-width: 429px) {
+    .project-task-panel {
+        min-width: 430px;
     }
 }
 
@@ -1216,5 +1248,35 @@
 
     .project-board-column {
         max-height: none;
+    }
+}
+
+@container task-panel (max-width: 22rem) {
+    .project-task-dependency-section {
+        margin-inline: calc(-1 * var(--space-4));
+    }
+
+    .project-task-dependencies-table td {
+        padding-right: 0;
+        padding-left: 0;
+    }
+
+    .project-task-dependencies-table td:nth-child(3) {
+        min-width: 2.5rem;
+    }
+
+    .project-task-dependencies-table .project-task-dependency-submit {
+        padding-right: 0.5rem;
+        padding-left: 0.5rem;
+    }
+
+    .project-task-dependencies-table:has(.project-task-dependency-draft) .project-task-dependency-link,
+    .project-task-dependencies-table:has(.project-task-dependency-draft) .project-task-dependency-draft-project {
+        font-size: 0.65rem;
+    }
+
+    .project-task-dependencies-table .project-task-dependency-state {
+        padding-right: 0.15rem;
+        padding-left: 0.15rem;
     }
 }

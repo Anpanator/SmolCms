@@ -933,6 +933,14 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         const draftRow = dependencyForm.closest('tr');
         const draftProject = draftRow.querySelector('.project-task-dependency-draft-project span');
         const draftRelation = draftRow.querySelector('.project-task-dependency-relation-select');
+        const draftCancel = draftRow.querySelector('.project-task-dependency-cancel');
+        assertTrue(draftRow.children[2].contains(draftCancel),
+            'draft cancel must be inside the title cell');
+        assertEqual(draftRow.children[4].querySelector('.project-task-dependency-cancel'), null,
+            'draft cancel must not remain in the action cell');
+        assertNoBreak(draftCancel, 'board-refreshed draft cancel');
+        assertEqual(textLineCount(draftCancel), 1,
+            'draft cancel must stay on one line');
         assertNoBreak(draftStateBadge, 'board-refreshed draft placeholder');
         assertNoBreak(draftProject, 'board-refreshed draft Project ID');
         assertNoBreak(draftRelation, 'board-refreshed draft relation');
@@ -1110,6 +1118,10 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         assertNoBreak(draftStateBadge, 'authoritatively refreshed draft placeholder');
         assertEqual(textLineCount(draftStateBadge), 1,
             'authoritative refreshes must preserve the one-line draft placeholder');
+        assertTrue(dependencyForm.querySelector('.project-task-dependency-cancel') === draftCancel,
+            'authoritative refreshes must preserve draft cancel identity and title placement');
+        assertTrue(dependencyForm.contains(draftCancel),
+            'authoritative refreshes must keep draft cancel inside the title form');
         assertEqual(dependencyInput.value, '103');
         assertEqual(relation.value, 'blocks');
         assertEqual(projectInput.value, 'Unsaved project query');

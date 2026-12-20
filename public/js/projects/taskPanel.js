@@ -3083,6 +3083,7 @@ export function createTaskPanel({
                 attributes: {type: 'button', 'aria-label': 'Cancel unsaved dependency'},
                 children: '−',
             });
+            dependencyForm.append(cancelButton);
             const row = el('tr', {
                 className: 'project-task-dependency project-task-dependency-draft',
                 attributes: {
@@ -3113,7 +3114,6 @@ export function createTaskPanel({
                     }),
                     el('td', {
                         className: 'project-task-dependency-actions project-task-remove-column',
-                        children: cancelButton,
                     }),
                 ],
             });
