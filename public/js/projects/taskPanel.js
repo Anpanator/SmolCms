@@ -19,11 +19,11 @@ import {createConfirmDialog} from '../modal.js';
 import {projectApiPath, projectTaskHref, RoutePath} from '../routes.js';
 import {VALIDATION_CONTRACT} from '../validationContract.js';
 
-const MAX_COMMENT_BODY_LENGTH = 10000;
+const MAX_COMMENT_BODY_LENGTH = VALIDATION_CONTRACT.limits.taskCommentBodyMax;
 export const TASK_AUTO_SAVE_DELAY_MS = 5000;
-const TASK_TITLE_MAX_LENGTH = 255;
-const TASK_DESCRIPTION_MAX_LENGTH = 10000;
-const TASK_TEXT_FIELD_MAX_LENGTH = 1000;
+const TASK_TITLE_MAX_LENGTH = VALIDATION_CONTRACT.limits.taskTitleMax;
+const TASK_DESCRIPTION_MAX_LENGTH = VALIDATION_CONTRACT.limits.taskDescriptionMax;
+const TASK_TEXT_FIELD_MAX_LENGTH = VALIDATION_CONTRACT.limits.taskTextFieldMax;
 const DECISION_OPTION_MAX = VALIDATION_CONTRACT.limits.decisionOptionMax;
 const DECISION_LABEL_MAX = VALIDATION_CONTRACT.limits.decisionLabelMax;
 const DECISION_TEXT_MAX = VALIDATION_CONTRACT.limits.decisionTextMax;

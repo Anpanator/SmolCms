@@ -6,6 +6,7 @@ import {
     normalizeTaskDetail,
     TASK_AUTO_SAVE_DELAY_MS,
 } from '../../public/js/projects/taskPanel.js';
+import {VALIDATION_CONTRACT} from '../../public/js/validationContract.js';
 import {
     POST_DEPENDENCIES_FONT_SIZES_DB7,
     snapshotPostDependenciesFontSizes,
@@ -1877,6 +1878,61 @@ export async function testPanelEditSavesCoreAndDynamicFieldValues() {
             'content-save success should not rebuild the form');
         assertEqual(panel.element.querySelector('.form-message').hidden, true,
             'content-save success should not show the removed Task updated feedback');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskPanelLimitsComeFromTheValidationContract() {
+    const clock = fakeClock();
+    const {panel, fetchMock, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: [taskComment()]}};
+        }
+        return {status: 200, body: taskDetail()};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        const description = panel.element.querySelector('textarea[name="description"]');
+        const textField = panel.element.querySelector('[data-field-id="21"] input');
+        const commentInput = panel.element.querySelector('.project-task-comment-input');
+        assertEqual(title.getAttribute('maxlength'), String(VALIDATION_CONTRACT.limits.taskTitleMax));
+        assertEqual(description.getAttribute('maxlength'), String(VALIDATION_CONTRACT.limits.taskDescriptionMax));
+        assertEqual(textField.getAttribute('maxlength'), String(VALIDATION_CONTRACT.limits.taskTextFieldMax));
+        assertEqual(commentInput.getAttribute('maxlength'), String(VALIDATION_CONTRACT.limits.taskCommentBodyMax));
+
+        panel.element.querySelector('.project-task-comment-edit').click();
+        await settle();
+        assertEqual(
+            panel.element.querySelector('.project-task-comment-edit-body').getAttribute('maxlength'),
+            String(VALIDATION_CONTRACT.limits.taskCommentBodyMax),
+        );
+
+        inputValue(title, 'x'.repeat(VALIDATION_CONTRACT.limits.taskTitleMax + 1));
+        inputValue(description, 'x'.repeat(VALIDATION_CONTRACT.limits.taskDescriptionMax + 1));
+        inputValue(textField, 'x'.repeat(VALIDATION_CONTRACT.limits.taskTextFieldMax + 1));
+        clock.advance(TASK_AUTO_SAVE_DELAY_MS);
+        assertEqual(patchCalls(fetchMock).length, 0, 'over-limit values must not be sent');
+        assertEqual(
+            title.closest('.field').querySelector('.field-error').textContent,
+            `Title must be at most ${VALIDATION_CONTRACT.limits.taskTitleMax} characters.`,
+        );
+        assertEqual(
+            description.closest('.field').querySelector('.field-error').textContent,
+            `Description must be at most ${VALIDATION_CONTRACT.limits.taskDescriptionMax} characters.`,
+        );
+        assertEqual(
+            panel.element.querySelector('[data-field-id="21"] .field-error').textContent,
+            `Text must be at most ${VALIDATION_CONTRACT.limits.taskTextFieldMax} characters.`,
+        );
     } finally {
         restore();
     }

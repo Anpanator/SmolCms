@@ -95,6 +95,10 @@ export function testLimitsComeFromTheGeneratedContract() {
         'passwordMaxBytes',
         'passwordMin',
         'tagNameMax',
+        'taskCommentBodyMax',
+        'taskDescriptionMax',
+        'taskTextFieldMax',
+        'taskTitleMax',
     ]);
     for (const [name, limit] of Object.entries(LIMITS)) {
         assertTrue(Number.isSafeInteger(limit) && limit > 0, `${name} must be a positive integer`);

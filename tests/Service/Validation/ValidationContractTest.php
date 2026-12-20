@@ -9,8 +9,13 @@ use ReflectionProperty;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Request\LoginRequest;
+use SmolCms\Data\Request\Project\TaskCommentRequest;
+use SmolCms\Data\Request\Project\TaskCommentUpdateRequest;
+use SmolCms\Data\Request\Project\TaskCreateRequest;
+use SmolCms\Data\Request\Project\TaskUpdateRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\ValidatedRequest;
+use SmolCms\Service\Project\ProjectFieldValueRules;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 use SmolCms\Service\Validation\Attribute\ValidateStringSizeBytes;
 use SmolCms\Service\Validation\ValidationContract;
@@ -51,6 +56,10 @@ final class ValidationContractTest extends SimpleTestCase
             (new ReflectionProperty(LoginRequest::class, 'password'))->getAttributes(ValidateStringSizeBytes::class)[0]->newInstance()->max(),
             $limits['passwordMaxBytes'],
         );
+        self::assertSame(self::stringSize(TaskCreateRequest::class, 'title')->maxLength(), $limits['taskTitleMax']);
+        self::assertSame(self::stringSize(TaskCreateRequest::class, 'description')->maxLength(), $limits['taskDescriptionMax']);
+        self::assertSame(ProjectFieldValueRules::TEXT_MAX_LENGTH, $limits['taskTextFieldMax']);
+        self::assertSame(self::stringSize(TaskCommentRequest::class, 'body')->maxLength(), $limits['taskCommentBodyMax']);
         self::assertSame(TaskCommentDecisionLimits::MAX_OPTIONS, $limits['decisionOptionMax']);
         self::assertSame(TaskCommentDecisionLimits::MAX_LABEL_LENGTH, $limits['decisionLabelMax']);
         self::assertSame(TaskCommentDecisionLimits::MAX_TEXT_LENGTH, $limits['decisionTextMax']);
@@ -63,6 +72,10 @@ final class ValidationContractTest extends SimpleTestCase
                 'passwordMin',
                 'passwordMax',
                 'passwordMaxBytes',
+                'taskTitleMax',
+                'taskDescriptionMax',
+                'taskTextFieldMax',
+                'taskCommentBodyMax',
                 'decisionOptionMax',
                 'decisionLabelMax',
                 'decisionTextMax',
@@ -70,6 +83,22 @@ final class ValidationContractTest extends SimpleTestCase
             ],
             array_keys($limits),
             'The key names are part of the client contract; validation.js reads them.',
+        );
+    }
+
+    public function testTaskRequestClassesAgreeOnSharedFieldLimits(): void
+    {
+        self::assertSame(
+            self::stringSize(TaskCreateRequest::class, 'title')->maxLength(),
+            self::stringSize(TaskUpdateRequest::class, 'title')->maxLength(),
+        );
+        self::assertSame(
+            self::stringSize(TaskCreateRequest::class, 'description')->maxLength(),
+            self::stringSize(TaskUpdateRequest::class, 'description')->maxLength(),
+        );
+        self::assertSame(
+            self::stringSize(TaskCommentRequest::class, 'body')->maxLength(),
+            self::stringSize(TaskCommentUpdateRequest::class, 'body')->maxLength(),
         );
     }
 

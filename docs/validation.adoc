@@ -56,11 +56,12 @@ that a rule needs no service.
 
 === Browser contract
 
-The browser repeats the field rules in `public/js/validation.js` for faster
-feedback; server validation remains authoritative. The limits it enforces come
-from `public/js/validationContract.js`, which is generated from the request
-attributes, so the two sides cannot drift. After changing a request attribute,
-regenerate the module and commit it:
+The browser repeats the field rules in `public/js/validation.js` and the task
+panel for faster feedback; server validation remains authoritative. The limits
+they enforce come from `public/js/validationContract.js`, which is generated from
+the request attributes (and shared backend constants where a rule is not attached
+to a request field), so the two sides cannot drift. After changing a request
+attribute or an exported backend limit, regenerate the module and commit it:
 
 [source,shell]
 ----
