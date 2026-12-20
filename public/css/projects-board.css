@@ -759,10 +759,14 @@
     text-align: center;
 }
 
-.project-task-dependencies-table td:nth-child(1),
-.project-task-dependencies-table td:nth-child(2) {
+.project-task-dependencies-table td:nth-child(1) {
     width: 1%;
     white-space: nowrap;
+}
+
+.project-task-dependencies-table td:nth-child(2) {
+    width: 1%;
+    white-space: normal;
 }
 
 .project-task-dependencies-table td:nth-child(3) {
@@ -846,6 +850,7 @@
 
 .project-task-dependencies-table .project-task-dependency-link {
     overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 .project-task-content-form {

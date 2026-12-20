@@ -6227,12 +6227,21 @@ export async function testDependencyLongTitlesReceiveSpaceAfterContentSizedColum
 
 export async function testDependencyDraftAndLongTitlesFitNarrowViewport() {
     const longTitle = 'A draft beside an exceptionally long dependency title that must wrap safely '.repeat(5);
+    const longState = 'A long dependency state that must wrap inside its compact own column '.repeat(3);
+    const wideProjectId = 'WWWWWWWWWW-1220';
     const detail = taskDetail({
         dependencies: [{
             taskId: 102,
             title: longTitle,
-            projectIdValue: 'ALP-102',
-            projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'ALP-102'}],
+            projectIdValue: wideProjectId,
+            projects: [{
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: wideProjectId,
+                stateId: 21,
+                stateName: longState,
+                stateKind: 'custom',
+            }],
         }],
         dependents: [],
     });
@@ -6267,6 +6276,16 @@ export async function testDependencyDraftAndLongTitlesFitNarrowViewport() {
                 - wideLayout.stateWidth - wideLayout.actionWidth,
             'the draft autocomplete should receive all space left by the compact columns',
         );
+        const wideDraftRect = draft.querySelector('.project-task-dependency-title').getBoundingClientRect();
+        for (const control of draft.querySelectorAll(
+            '.project-task-dependency-form .field-input, .project-task-dependency-submit',
+        )) {
+            const rect = control.getBoundingClientRect();
+            assertTrue(rect.left >= wideDraftRect.left - 1 && rect.right <= wideDraftRect.right + 1,
+                'desktop wide-ID draft controls must stay inside the title cell');
+        }
+        assertTrue(panel.element.scrollWidth <= panel.element.clientWidth + 1,
+            'desktop wide IDs and long state names must not overflow the panel');
 
         assertTrue(window.innerWidth > 768, 'the compact-panel fixture should use a wide viewport');
         panel.element.style.width = '360px';
