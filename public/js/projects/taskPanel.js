@@ -685,11 +685,14 @@ export function createTaskPanel({
         }
         const generation = ++closeGeneration;
         const saved = await flush();
+        if (closed) {
+            // Successful deletion can finalize the panel while this flush is
+            // waiting. Teardown already completed; view operation IDs still
+            // prevent an older caller from continuing after a newer action.
+            return true;
+        }
         if (generation !== closeGeneration) {
             return false;
-        }
-        if (closed) {
-            return true;
         }
         if (!saved) {
             offerDiscard(discardAction, notify);

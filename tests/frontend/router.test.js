@@ -1312,3 +1312,59 @@ export async function testMixedCancellationWithSameUrlUsesHistoryIndex() {
         }
     });
 }
+
+export async function testApprovedNavigationClearsSupersededCorrectiveTraversal() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guards = [deferred(), deferred()];
+        let guardCalls = 0;
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                '/second': (context) => {
+                    context.onBeforeNavigate(() => guards[guardCalls++].promise);
+                    return textView('section', 'second')(context);
+                },
+                '/third': (context) => {
+                    syncUrl = context.syncUrl;
+                    return textView('section', 'third')(context);
+                },
+                [location.pathname]: textView('section', 'start'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.navigate('/second', {force: true});
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 0},
+            }));
+            guards[0].resolve(false);
+            await settle();
+            assertEqual(history.forward, 1,
+                'cancelling Back should start a corrective forward traversal');
+
+            // The history stub deliberately delivers no corrective popstate:
+            // pushState below supersedes and cancels that pending traversal.
+            const navigation = router.navigate('/third');
+            assertEqual(guardCalls, 2);
+            guards[1].resolve(true);
+            assertEqual(await navigation, '/third');
+
+            const replacements = history.replace.length;
+            assertEqual(syncUrl('/third?step=new&task=1', {replace: true}), '/third',
+                'the new view must not wait for a corrective event that will never arrive');
+            assertEqual(history.replace.length, replacements + 1);
+            assertEqual(history.replace.at(-1).url, '/third?step=new&task=1');
+            assertEqual(history.replace.at(-1).data.__smolcmsRouterIndex, 1);
+            await settle();
+            assertEqual(history.replace.length, replacements + 1,
+                'the committed sync must not remain deferred');
+        } finally {
+            guards[0].resolve(false);
+            guards[1].resolve(false);
+            router.stop();
+        }
+    });
+}

@@ -125,6 +125,9 @@ export function createRouter({
     function render(path) {
         navigationId++;
         pendingNavigationId = null;
+        // A render supersedes corrective traversal. In particular, pushState
+        // can cancel it without delivering the popstate that would clear it.
+        correctiveHistoryIndex = null;
         const targetUrl = normalizeUrl(path);
         const pathname = normalizePath(targetUrl);
         const factory = resolve(pathname);

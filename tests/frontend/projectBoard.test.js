@@ -2504,3 +2504,71 @@ export async function testSameTaskSelectionCancelsPendingClose() {
         }
     });
 }
+
+export async function testSuccessfulDeleteAllowsNewerTaskSelectionToFinish() {
+    await withHistoryStub(async (history) => {
+        const deleteResponse = deferred();
+        const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+                return deleteResponse.promise;
+            }
+            const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
+            if (match !== null) {
+                const taskId = Number(match[1]);
+                return {
+                    status: 200,
+                    body: taskDetail({
+                        id: taskId,
+                        title: taskId === 101 ? 'Refine the board' : 'Write the tests',
+                    }),
+                };
+            }
+            return {status: 204};
+        });
+        try {
+            const firstPanel = await openBoardPanel(view, 101);
+            firstPanel.querySelector('.project-task-delete').click();
+            const dialog = document.querySelector('.confirm-dialog');
+            assertTrue(dialog !== null, 'deleting should ask for confirmation');
+            dialog.querySelector('.button--primary').click();
+            await settle();
+            const deletes = fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+                && call.options.method === 'DELETE'
+            ));
+            assertEqual(deletes.length, 1);
+
+            view.querySelector('.project-board-card[data-task-id="102"] .project-board-card-button').click();
+            await settle();
+            assertEqual(boardTaskGets(fetchMock, 102).length, 0,
+                'the newer selection should wait for the pending DELETE');
+            assertTrue(firstPanel.isConnected);
+
+            deleteResponse.resolve({status: 204});
+            await settle();
+            await settle();
+
+            const secondPanel = view.querySelector('.project-task-panel');
+            assertTrue(secondPanel !== null && secondPanel !== firstPanel,
+                'successful deletion must not cancel the newer task selection');
+            assertEqual(secondPanel.querySelector('input[name="title"]').value, 'Write the tests');
+            assertEqual(boardTaskGets(fetchMock, 102).length, 1);
+            assertTrue(view.querySelector('.project-board-layout').classList
+                .contains('project-board-layout--panel-open'));
+            assertTrue(view.querySelector(
+                '.project-board-card[data-task-id="102"].project-board-card--active',
+            ) !== null);
+            assertEqual(history.push.at(-1).url, '/projects/board?project=1&task=102');
+        } finally {
+            deleteResponse.resolve({status: 500});
+            restore();
+        }
+    });
+}
