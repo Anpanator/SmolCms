@@ -10,6 +10,11 @@ const ASSIGNED = [
     {id: 3, name: 'Gamma'},
 ];
 
+function contentQuery(form, selector) {
+    const panel = form.closest?.('.project-task-panel');
+    return (panel ?? form).querySelector(selector);
+}
+
 function card(id, title, projectIdValue) {
     return {id, title, projectIdValue, priority: 5, created: '2026-12-01T10:00:00Z'};
 }
@@ -637,7 +642,7 @@ export async function testManualBoardReloadPreservesScroll() {
         view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
         await settle();
 
-        const titleInput = view.querySelector('.project-task-edit-form input[name="title"]');
+        const titleInput = view.querySelector('.project-task-panel input[name="title"]');
         titleInput.value = 'Updated without scrolling away';
         await submitForm(view.querySelector('.project-task-edit-form'));
         await settle();
@@ -796,7 +801,7 @@ export async function testOpeningTaskShowsTheLatestApiDetailNotTheBoardCard() {
         await settle();
 
         assertEqual(
-            view.querySelector('.project-task-edit-form input[name="title"]').value,
+            view.querySelector('.project-task-panel input[name="title"]').value,
             'Latest task title',
             'opening a task should render its fresh API detail rather than stale board data',
         );
@@ -1143,7 +1148,7 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
             ['input[name="priority"]', '3'],
             ['[data-field-id="21"] input', 'Draft note'],
         ]) {
-            const control = form.querySelector(selector);
+            const control = contentQuery(form, selector);
             control.value = value;
             control.dispatchEvent(new Event('input', {bubbles: true}));
         }
@@ -1168,8 +1173,8 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
         ));
         assertTrue(fetchMock.calls.indexOf(patches[0]) < stateIndex,
             'the content PATCH should precede the drag state POST');
-        assertEqual(form.querySelector('input[name="title"]').value, 'Draft title');
-        assertEqual(form.querySelector('textarea[name="description"]').value, 'Draft description');
+        assertEqual(contentQuery(form, 'input[name="title"]').value, 'Draft title');
+        assertEqual(contentQuery(form, 'textarea[name="description"]').value, 'Draft description');
         assertEqual(form.querySelector('input[name="priority"]').value, '3');
         assertEqual(form.querySelector('[data-field-id="21"] input').value, 'Draft note');
         const membership = panel.querySelector('.project-task-membership[data-project-id="1"]');
@@ -1205,7 +1210,7 @@ export async function testDraggingOpenTaskPreservesAConflictBanner() {
         await settle();
         const panel = view.querySelector('.project-task-panel');
         const form = panel.querySelector('.project-task-edit-form');
-        form.querySelector('input[name="title"]').value = 'Draft after conflict';
+        contentQuery(form, 'input[name="title"]').value = 'Draft after conflict';
         await submitForm(form);
         const banner = panel.querySelector('.project-task-conflict');
         assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
@@ -1219,7 +1224,7 @@ export async function testDraggingOpenTaskPreservesAConflictBanner() {
         assertEqual(view.querySelector('.project-task-panel'), panel, 'the conflict panel should not be replaced');
         assertEqual(banner.hidden, false, 'dragging the open task must keep the conflict banner visible');
         assertEqual(
-            form.querySelector('input[name="title"]').value,
+            contentQuery(form, 'input[name="title"]').value,
             'Draft after conflict',
             'the draft should remain after dragging the open task',
         );
@@ -1512,7 +1517,7 @@ export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheB
         try {
             assertEqual(boardCalls(fetchMock).length, 1);
 
-            view.querySelector('.project-task-dependent[data-task-id="103"] .project-task-dependent-link').click();
+            view.querySelector('.project-task-dependent[data-task-id="103"] .project-task-dependency-link').click();
             await settle();
 
             assertEqual(
@@ -1529,7 +1534,7 @@ export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheB
             const dependencyLink = view.querySelector(
                 '.project-task-dependency[data-task-id="102"] .project-task-dependency-link',
             );
-            assertEqual(dependencyLink.textContent, 'ALP-102', 'the Project ID should be the dependency link');
+            assertEqual(dependencyLink.textContent, '🏷️ ALP-102', 'the Project ID should be the dependency link');
             assertEqual(
                 view.querySelector('.project-task-dependency[data-task-id="102"] .project-task-dependency-title')
                     .querySelector('a'),
@@ -1587,7 +1592,7 @@ export async function testCrossProjectTaskLinksNavigateToTheProjectBoard() {
             const dependencyLink = view.querySelector(
                 '.project-task-dependency[data-task-id="104"] .project-task-dependency-link',
             );
-            assertEqual(dependencyLink.textContent, 'BET-104', 'the linked project ID should be shown');
+            assertEqual(dependencyLink.textContent, '🏷️ BET-104', 'the linked project ID should be shown');
             dependencyLink.click();
             await settle();
 
@@ -1669,7 +1674,7 @@ export async function testPanelMutationsRefreshTheBoardAndSidebar() {
         view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
         await settle();
 
-        const titleInput = view.querySelector('.project-task-edit-form input[name="title"]');
+        const titleInput = view.querySelector('.project-task-panel input[name="title"]');
         titleInput.value = 'Updated board task';
         const listCallsBefore = projectListCalls(fetchMock).length;
         await submitForm(view.querySelector('.project-task-edit-form'));
@@ -2309,7 +2314,7 @@ export async function testContentRefreshPreservesFocusedSidebarProjectLink() {
     try {
         const panel = await openBoardPanel(view, 101);
         const form = panel.querySelector('.project-task-edit-form');
-        const title = form.querySelector('input[name="title"]');
+        const title = contentQuery(form, 'input[name="title"]');
         title.value = 'Refresh sidebar';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         await submitForm(form);
@@ -2364,7 +2369,7 @@ export async function testDirectCloseIsNewerThanPendingTaskSelection() {
         try {
             const panel = await openBoardPanel(view, 101);
             const form = panel.querySelector('.project-task-edit-form');
-            const title = form.querySelector('input[name="title"]');
+            const title = contentQuery(form, 'input[name="title"]');
             title.value = 'Close wins';
             title.dispatchEvent(new Event('input', {bubbles: true}));
             await submitForm(form);
@@ -2416,7 +2421,7 @@ export async function testSearchAfterPendingTaskSwitchClearsAllPanelState() {
         try {
             const panel = await openBoardPanel(view, 101);
             const form = panel.querySelector('.project-task-edit-form');
-            const title = form.querySelector('input[name="title"]');
+            const title = contentQuery(form, 'input[name="title"]');
             title.value = 'Search wins';
             title.dispatchEvent(new Event('input', {bubbles: true}));
             await submitForm(form);
@@ -2473,7 +2478,7 @@ export async function testSameTaskSelectionCancelsPendingClose() {
         try {
             const panel = await openBoardPanel(view, 101);
             const form = panel.querySelector('.project-task-edit-form');
-            const title = form.querySelector('input[name="title"]');
+            const title = contentQuery(form, 'input[name="title"]');
             title.value = 'Keep this task open';
             title.dispatchEvent(new Event('input', {bubbles: true}));
             await submitForm(form);
@@ -2609,7 +2614,7 @@ export async function testNewerDeleteInvalidatesOlderPendingTaskSelection() {
         try {
             const firstPanel = await openBoardPanel(view, 101);
             const form = firstPanel.querySelector('.project-task-edit-form');
-            const title = form.querySelector('input[name="title"]');
+            const title = contentQuery(form, 'input[name="title"]');
             title.value = 'Delete wins over the older selection';
             title.dispatchEvent(new Event('input', {bubbles: true}));
             await submitForm(form);
@@ -2726,7 +2731,7 @@ export async function testBoardOlderNavigationStaysCancelledByNewerDelete() {
     try {
         const panel = await openBoardPanel(view, 101);
         const form = panel.querySelector('.project-task-edit-form');
-        const title = form.querySelector('input[name="title"]');
+        const title = contentQuery(form, 'input[name="title"]');
         title.value = 'Older navigation must not beat DELETE';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         await submitForm(form);
@@ -2785,7 +2790,7 @@ export async function testNewerDeleteCancelsOlderPendingDragMutation() {
     try {
         const panel = await openBoardPanel(view, 101);
         const form = panel.querySelector('.project-task-edit-form');
-        const title = form.querySelector('input[name="title"]');
+        const title = contentQuery(form, 'input[name="title"]');
         title.value = 'DELETE wins over the older drag';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         await submitForm(form);

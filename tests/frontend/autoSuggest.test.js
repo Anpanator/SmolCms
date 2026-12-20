@@ -447,3 +447,26 @@ export async function testLoadAndSubmitErrorsAreContainedAndKeepRawCorrectionPat
         cleanup();
     }
 }
+
+export async function testRestoreSelectionRetainsNumericSubmissionAfterRefresh(fixture) {
+    const submissions = [];
+    const mounted = mount(fixture, {
+        onSubmit: async (id, source) => {
+            submissions.push({id, source});
+            return true;
+        },
+    });
+    const {input, component, cleanup} = mounted;
+    try {
+        const suggestion = {id: 42, label: 'ALP-42 / Restored task', projectIdValue: 'ALP-42'};
+        component.restoreSelection(suggestion, suggestion.label);
+        assertEqual(input.value, suggestion.label);
+        assertEqual(component.selectedId, 42);
+        assertTrue(component.listbox.hidden);
+        assertEqual(await component.submit(), true);
+        assertDeepEqual(submissions, [{id: 42, source: suggestion}]);
+        assertEqual(input.value, '', 'a successful restored submission clears through the normal path');
+    } finally {
+        cleanup();
+    }
+}

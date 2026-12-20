@@ -617,6 +617,121 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame(0, $this->decode($memberAfter)['hiddenDependencyCount']);
     }
 
+    public function testInverseBlocksAddRemoveAuthorizationUsesTheSelectedTaskEndpoint(): void
+    {
+        $ownerLogin = 'inverse-blocks-owner-' . bin2hex(random_bytes(4));
+        $memberLogin = 'inverse-blocks-member-' . bin2hex(random_bytes(4));
+        $this->loginUser($ownerLogin, 'Inverse Blocks Owner');
+        $owner = $this->sessionService->getUserData();
+        self::assertNotNull($owner);
+        $ownerId = IdTestUtils::requireId($owner->id);
+        $visible = $this->createProjectFixture($ownerId, 'IVB', name: 'Visible inverse project');
+        $hidden = $this->createProjectFixture($ownerId, 'IVH', name: 'Hidden inverse project');
+        $visibleProjectId = IdTestUtils::requireId($visible['project']->getId());
+        $hiddenProjectId = IdTestUtils::requireId($hidden['project']->getId());
+
+        $this->loginUser($memberLogin, 'Inverse Blocks Member');
+        $member = $this->sessionService->getUserData();
+        self::assertNotNull($member);
+        $memberId = IdTestUtils::requireId($member->id);
+        $this->addProjectMemberFixture($visibleProjectId, $memberId);
+
+        $this->loginUser($ownerLogin, 'Inverse Blocks Owner');
+        $current = $this->createTaskViaApi('Current visible task', [$visibleProjectId]);
+        $selected = $this->createTaskViaApi('Selected hidden task', [$hiddenProjectId]);
+        $currentId = IdTestUtils::requireId($current['id']);
+        $selectedId = IdTestUtils::requireId($selected['id']);
+        $selectedPath = '/api/projects/tasks/' . $selectedId . '/dependencies';
+
+        // Blocks is the inverse use of the existing endpoint: the selected
+        // task is the path task and the panel's current task is dependsOnTaskId.
+        $added = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $selectedPath,
+            ['dependsOnTaskId' => $currentId],
+        );
+        self::assertSame(HttpStatus::OK, $added->getStatus());
+        $addedBody = $this->decode($added);
+        self::assertSame($selectedId, $addedBody['id']);
+        self::assertSame([$currentId], array_column($addedBody['dependencies'], 'id'));
+        self::assertNotNull($this->taskDependencyEntityService->findOne($selectedId, $currentId));
+
+        $this->loginUser($memberLogin, 'Inverse Blocks Member');
+        self::assertSame(
+            HttpStatus::OK,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $currentId)->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/tasks/' . $selectedId)->getStatus(),
+        );
+        foreach ([$selectedPath, $selectedPath . '/remove'] as $path) {
+            $denied = $this->simulateApiRequest(
+                HttpMethod::POST,
+                $path,
+                ['dependsOnTaskId' => $currentId],
+            );
+            self::assertSame(HttpStatus::NOT_FOUND, $denied->getStatus(), $path);
+            self::assertNull($denied->getContent(), $path);
+            self::assertNotNull(
+                $this->taskDependencyEntityService->findOne($selectedId, $currentId),
+                'An invisible selected task must not be mutated through the inverse direction.',
+            );
+        }
+
+        $this->loginUser($ownerLogin, 'Inverse Blocks Owner');
+        $removed = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $selectedPath . '/remove',
+            ['dependsOnTaskId' => $currentId],
+        );
+        self::assertSame(HttpStatus::OK, $removed->getStatus());
+        self::assertSame([], $this->decode($removed)['dependencies']);
+        self::assertNull($this->taskDependencyEntityService->findOne($selectedId, $currentId));
+    }
+
+    public function testInverseBlocksAddRemoveAllowsAMemberWhoCanSeeBothTasks(): void
+    {
+        $ownerLogin = 'inverse-allowed-owner-' . bin2hex(random_bytes(4));
+        $memberLogin = 'inverse-allowed-member-' . bin2hex(random_bytes(4));
+        $this->loginUser($ownerLogin, 'Inverse Allowed Owner');
+        $owner = $this->sessionService->getUserData();
+        self::assertNotNull($owner);
+        $ownerId = IdTestUtils::requireId($owner->id);
+        $fixture = $this->createProjectFixture($ownerId, 'IVA');
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+        $this->loginUser($memberLogin, 'Inverse Allowed Member');
+        $member = $this->sessionService->getUserData();
+        self::assertNotNull($member);
+        $memberId = IdTestUtils::requireId($member->id);
+        $this->addProjectMemberFixture($projectId, $memberId);
+
+        $this->loginUser($ownerLogin, 'Inverse Allowed Owner');
+        $current = $this->createTaskViaApi('Current shared task', [$projectId]);
+        $selected = $this->createTaskViaApi('Selected shared task', [$projectId]);
+        $currentId = IdTestUtils::requireId($current['id']);
+        $selectedId = IdTestUtils::requireId($selected['id']);
+
+        $this->loginUser($memberLogin, 'Inverse Allowed Member');
+        $path = '/api/projects/tasks/' . $selectedId . '/dependencies';
+        $added = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $path,
+            ['dependsOnTaskId' => $currentId],
+        );
+        self::assertSame(HttpStatus::OK, $added->getStatus());
+        self::assertSame([$currentId], array_column($this->decode($added)['dependencies'], 'id'));
+
+        $removed = $this->simulateApiRequest(
+            HttpMethod::POST,
+            $path . '/remove',
+            ['dependsOnTaskId' => $currentId],
+        );
+        self::assertSame(HttpStatus::OK, $removed->getStatus());
+        self::assertSame([], $this->decode($removed)['dependencies']);
+        self::assertNull($this->taskDependencyEntityService->findOne($selectedId, $currentId));
+    }
+
     public function testDynamicFieldsAreInheritedValidatedAndRetainedAfterProjectRemoval(): void
     {
         $ownerId = $this->loginTaskUser('fields');

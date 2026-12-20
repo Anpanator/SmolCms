@@ -285,6 +285,25 @@ export function attachAutoSuggest({
         return submitRaw();
     }
 
+    /** Restore a suggestion retained across an action-owned panel refresh. */
+    function restoreSelection(suggestion, value = suggestion?.label ?? '') {
+        if (destroyed || suggestion === null || suggestion === undefined) {
+            return;
+        }
+        const id = Number(suggestion.id);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            return;
+        }
+        close();
+        selected = {
+            id,
+            label: String(suggestion.label ?? value),
+            source: suggestion.source ?? suggestion,
+        };
+        selectedInputValue = String(value);
+        input.value = selectedInputValue;
+    }
+
     function activateRow(index) {
         if (destroyed || pending || rows[index] === undefined) {
             return Promise.resolve(false);
@@ -453,6 +472,7 @@ export function attachAutoSuggest({
         close,
         clear,
         submit: submitStoredOrRaw,
+        restoreSelection,
         destroy,
         get pending() {
             return pending;

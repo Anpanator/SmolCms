@@ -17,6 +17,11 @@ import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 import {RoutePath} from '../../public/js/routes.js';
 import {deferred, mockFetch, sessionResponse, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 
+function contentQuery(form, selector) {
+    const panel = form.closest?.('.project-task-panel');
+    return (panel ?? form).querySelector(selector);
+}
+
 export function testMainRouteRegistryCoversEveryClientPage() {
     const routes = createRouteMap({session: {}});
     const expected = [
@@ -513,7 +518,7 @@ export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModa
             await settle();
             const form = appRoot.querySelector('.project-task-edit-form');
             assertTrue(form !== null, 'the task edit form should render');
-            const title = form.querySelector('input[name="title"]');
+            const title = contentQuery(form, 'input[name="title"]');
             title.value = 'Unauthorized draft';
             title.dispatchEvent(new Event('input', {bubbles: true}));
             form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));

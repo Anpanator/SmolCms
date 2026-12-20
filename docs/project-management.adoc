@@ -26,10 +26,12 @@ error.
 Project administration uses the shared confirmation dialog before removing a
 member, a custom state (whose tasks move to the chosen replacement), or a
 dynamic field (whose stored task values are deleted). The task panel also
-confirms removal of a project membership or an existing dependency. Cancel,
-Escape, and backdrop dismissal send no request. Ordinary edits, additions, and
-state transitions do not gain confirmation steps; the existing ownership
-transfer, task, comment, and conflict-draft confirmations are unchanged.
+confirms removal of a project membership or an existing dependency, including
+the inverse removal of a blocked task. Cancelling an unsaved dependency draft
+is local and needs no dialog. Cancel, Escape, and backdrop dismissal send no
+request. Ordinary edits, additions, and state transitions do not gain
+confirmation steps; the existing ownership transfer, task, comment, and
+conflict-draft confirmations are unchanged.
 
 === Tasks and Project IDs
 
@@ -97,10 +99,37 @@ only trimmed decimal digits forming a positive safe integer are accepted, with
 leading zeros normalized; displayed names and Project IDs are not mutation IDs.
 Current and already-linked targets are omitted from suggestions. Success clears
 the control and refreshes the task; failure keeps the query/selection for
-correction or retry and shows the existing panel error. Server authorization,
-duplicate/self-link/cycle checks, the last-membership rule, and the panel's
-auto-save, draft, conflict, focus, and navigation behavior remain authoritative
-and unchanged.
+correction or retry and shows the existing panel error. The dependency draft
+also supports a Depends On/Blocks relation: Blocks uses the selected task as
+the endpoint task and the current task as `dependsOnTaskId`, then re-reads the
+current task rather than applying the selected task's response. Server
+authorization, duplicate/self-link/cycle checks, the last-membership rule, and
+the panel's auto-save, draft, conflict, focus, and navigation behavior remain
+authoritative and unchanged.
+
+=== Task panel layout and relationship editing
+
+The task panel's DOM and visual reading order is the core fields table,
+Projects, Dependencies, Title, Description, Comments, and finally the danger
+zone. Content controls use separate valid forms; project and dependency
+controls cannot submit the core edit form accidentally. Projects is a table
+with the per-project state selector and an accessible red minus only when more
+than one visible membership exists. State changes save on change, and Add to
+project remains directly below the table.
+
+Dependencies and blocked tasks share one four-column, heading-free table:
+relation, 🏷️-prefixed Project-ID link, title, and an accessible red minus.
+Current dependencies precede blocked tasks in API order, with ⏳/Depends On and
+⛔/Blocks relation text for assistive technology. Hidden related tasks remain
+undisclosed and retain their explanation. The green plus opens at most one
+unsaved draft row with a relation selector, autocomplete, selected Project ID
+or placeholder, and a local cancel minus. Suggestion or valid raw-ID submission
+is immediate, disables that row while pending, and flushes pending content
+first. Success refreshes the current detail while preserving content drafts,
+conflicts, comments, focus, and scroll; errors retain the draft for retry.
+Content auto-save itself never rerenders these action tables or comments.
+
+=== Dynamic project fields
 
 Dynamic project fields support text, number, date, select, and checkbox values.
 A task inherits the fields of all projects it belongs to. Field value keys are
@@ -254,11 +283,10 @@ project or the board search starts from the left edge and never carries over a
 highlight from the previous board state.
 A dependency or blocked-task link stays on the current board when its project
 matches and only loads the board page again when the project changes. The panel
-shows dependencies as a table with a linkable Project ID, the task title, and
-the dependency's state in the active project (or in the linked project when the
-dependency is not part of the active project). The Blocked tasks list links
-each blocked task's title. The panel's field table shows the active project's
-Project ID in its own row below the numeric task ID.
+shows current dependencies and blocked tasks together in its relationship
+table, with relation icons, linkable Project IDs, titles, and direction-aware
+removal controls. The panel's field table shows the active project's Project ID
+in its own row below the numeric task ID.
 
 Task search filters by exact Project ID, partial title (`q`), state, priority
 range, and creation date; results are newest first, and priority only filters

@@ -5,6 +5,11 @@ import {createProjectSearchView} from '../../public/js/views/projectSearch.js';
 
 const flush = () => settle(4);
 
+function contentQuery(form, selector) {
+    const panel = form.closest?.('.project-task-panel');
+    return (panel ?? form).querySelector(selector);
+}
+
 async function submit(form) {
     form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
     await flush();
@@ -742,7 +747,7 @@ export async function testDirectCloseIsNewerThanPendingSearchTaskSelection() {
         await submit(view.querySelector('.project-search-filters'));
         const {panel, row} = await openSearchPanel(view, 42);
         const form = panel.querySelector('.project-task-edit-form');
-        const title = form.querySelector('input[name="title"]');
+        const title = contentQuery(form, 'input[name="title"]');
         title.value = 'Close wins in search';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
@@ -782,7 +787,7 @@ export async function testSameRowSelectionCancelsPendingSearchPanelClose() {
         await submit(view.querySelector('.project-search-filters'));
         const {panel} = await openSearchPanel(view, 42);
         const form = panel.querySelector('.project-task-edit-form');
-        const title = form.querySelector('input[name="title"]');
+        const title = contentQuery(form, 'input[name="title"]');
         title.value = 'Keep this row open';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
@@ -826,7 +831,7 @@ export async function testNewerDeleteInvalidatesOlderPendingSearchRowSelection()
         await submit(view.querySelector('.project-search-filters'));
         const {panel} = await openSearchPanel(view, 42);
         const form = panel.querySelector('.project-task-edit-form');
-        const title = form.querySelector('input[name="title"]');
+        const title = contentQuery(form, 'input[name="title"]');
         title.value = 'Delete wins over the older row selection';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
@@ -961,7 +966,7 @@ export async function testSearchOlderNavigationStaysCancelledByNewerDelete() {
         await submit(view.querySelector('.project-search-filters'));
         const {panel} = await openSearchPanel(view, 42);
         const form = panel.querySelector('.project-task-edit-form');
-        const title = form.querySelector('input[name="title"]');
+        const title = contentQuery(form, 'input[name="title"]');
         title.value = 'Older search navigation must not beat DELETE';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));

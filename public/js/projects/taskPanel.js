@@ -91,7 +91,7 @@ async function loadProjectSuggestions(query, {signal}, excludedProjectIds) {
     return suggestions.slice(0, 5);
 }
 
-function taskSuggestionLabel(task, activeProjectId) {
+function taskSuggestionDetails(task, activeProjectId) {
     const source = asObject(task);
     const id = suggestionId(source.id);
     const projects = asArray(source.projects)
@@ -113,9 +113,20 @@ function taskSuggestionLabel(task, activeProjectId) {
         ? null
         : String(activeProjectId);
     const membership = projects.find((project) => String(project.projectId) === activeProject)
-        ?? projects[0];
-    const reference = membership?.projectIdValue || `Task #${id ?? '?'}`;
-    return `${reference} / ${asText(source.title, '')}`;
+        ?? projects[0]
+        ?? null;
+    return {
+        id,
+        title: asText(source.title, ''),
+        projectId: membership?.projectId ?? null,
+        projectIdValue: membership?.projectIdValue ?? '',
+    };
+}
+
+function taskSuggestionLabel(task, activeProjectId) {
+    const details = taskSuggestionDetails(task, activeProjectId);
+    const reference = details.projectIdValue || `Task #${details.id ?? '?'}`;
+    return `${reference} / ${details.title}`;
 }
 
 async function loadTaskSuggestions(query, {signal}, activeProjectId, excludedTaskIds) {
@@ -126,10 +137,13 @@ async function loadTaskSuggestions(query, {signal}, activeProjectId, excludedTas
     return asArray(data.tasks)
         .map((task) => {
             const source = asObject(task);
-            const id = suggestionId(source.id);
-            return id === null || excludedTaskIds.has(String(id))
+            const details = taskSuggestionDetails(source, activeProjectId);
+            return details.id === null || excludedTaskIds.has(String(details.id))
                 ? null
-                : {id, label: taskSuggestionLabel(source, activeProjectId)};
+                : {
+                    ...details,
+                    label: taskSuggestionLabel(source, activeProjectId),
+                };
         })
         .filter((suggestion) => suggestion !== null)
         .slice(0, 5);
@@ -706,6 +720,11 @@ export function createTaskPanel({
     element.style.overflowAnchor = 'none';
     let currentTask = null;
     let currentEditForm = null;
+    let dependencyDraft = null;
+    let renderDeferred = false;
+    let deferredRenderState = null;
+    let deferredContentAdvance = false;
+    let deferredContentGeneration = 0;
     const autoSuggestInstances = new Set();
     let comments = [];
     let commentsElements = null;
@@ -837,6 +856,11 @@ export function createTaskPanel({
         idleWaiters.splice(0).forEach((resolve) => resolve());
         eventTarget.removeEventListener('beforeunload', handleBeforeUnload);
         eventTarget.removeEventListener('pagehide', handlePageHide);
+        dependencyDraft = null;
+        renderDeferred = false;
+        deferredRenderState = null;
+        deferredContentAdvance = false;
+        deferredContentGeneration = 0;
         destroyAutoSuggests();
         element.remove();
         try {
@@ -978,30 +1002,47 @@ export function createTaskPanel({
         return {
             draft: currentEditForm?.captureDraft() ?? null,
             conflictVisible: !conflictBanner.hidden,
+            dependencyDraft: captureDependencyDraft(),
         };
     }
 
-    async function applyActionTaskResponse(data) {
+    function captureDependencyDraft() {
+        if (dependencyDraft === null) {
+            return null;
+        }
+        return {
+            relation: dependencyDraft.relation,
+            value: dependencyDraft.input?.value ?? dependencyDraft.value ?? '',
+            selected: dependencyDraft.selected ?? null,
+        };
+    }
+
+    async function applyActionTaskResponse(data, {discardDependencyDraft = null} = {}) {
         // A content edit may have started while the action was in flight. Drain
         // it before replacing any action-owned sections, then preserve the
         // newest draft rather than the draft from the action's start.
         if (!(await flushForMutation()) || closed) {
-            return;
+            return false;
         }
         const preserved = captureEditState();
+        if (discardDependencyDraft !== null && dependencyDraft === discardDependencyDraft) {
+            preserved.dependencyDraft = null;
+            preserved.discardDependencyDraft = true;
+        }
         if (isTaskDetailResponse(data)) {
             applyTask(data, preserved);
-            return;
+            return true;
         }
-        await loadTask(preserved);
+        return await loadTask(preserved);
     }
 
     async function loadTask(preserved = null) {
         if (closed) {
-            return;
+            return false;
         }
         const currentRequest = ++requestId;
         const keepState = preserved !== null && typeof preserved === 'object';
+        const discardDependencyDraft = keepState && preserved.discardDependencyDraft === true;
         if (!keepState) {
             hideConflict();
             showStatus('Loading task…');
@@ -1009,25 +1050,32 @@ export function createTaskPanel({
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
             if (closed || currentRequest !== requestId || !element.isConnected) {
-                return;
+                return false;
             }
             if (keepState) {
                 // The action fallback started with an older snapshot. Drain and
                 // recapture edits made while its GET was pending before rendering.
                 if (!(await flushForMutation())
                     || closed || currentRequest !== requestId || !element.isConnected) {
-                    return;
+                    return false;
                 }
                 preserved = captureEditState();
+                if (discardDependencyDraft) {
+                    // A submitted dependency row is intentionally omitted from
+                    // the refresh; unrelated unsaved rows are otherwise kept.
+                    preserved.dependencyDraft = null;
+                }
             }
             applyTask(data, keepState ? preserved : null);
+            return true;
         } catch (error) {
             if (closed || currentRequest !== requestId || !element.isConnected) {
-                return;
+                return false;
             }
             if (handleError(error) && !keepState) {
                 showStatus('Could not load this task.');
             }
+            return false;
         }
     }
 
@@ -1045,6 +1093,13 @@ export function createTaskPanel({
                 // core values instead of pairing an old draft with a new token.
                 currentRevision = normalized.revision;
                 preserved = {...preserved, draft: null};
+                if (dependencyDraft?.pending === true) {
+                    // The old controls remain visible until the pending row is
+                    // finished. Any edit to those stale controls must conflict
+                    // rather than write them under the advanced revision.
+                    deferredContentAdvance = true;
+                    deferredContentGeneration = editGeneration;
+                }
             } else {
                 conflictWithNewerRevision = true;
             }
@@ -1074,6 +1129,8 @@ export function createTaskPanel({
     }
 
     function resetContentState(revision) {
+        deferredContentAdvance = false;
+        deferredContentGeneration = 0;
         lifecycleId++;
         saveRequestId++;
         clearSaveTimer();
@@ -1091,14 +1148,36 @@ export function createTaskPanel({
     }
 
     function renderTask(preserved = null) {
-        destroyAutoSuggests();
         const task = currentTask;
         if (task === null) {
+            return;
+        }
+        if (dependencyDraft?.pending === true) {
+            // Do not replace a disabled draft out from under its own mutation.
+            // The submission callback renders the newest captured state once
+            // the request/refresh has finished.
+            renderDeferred = true;
+            deferredRenderState = {
+                preserved,
+                generation: editGeneration,
+                revision: currentRevision,
+                dirty,
+                conflictBlocked,
+            };
             return;
         }
         const keepState = preserved !== null && typeof preserved === 'object';
         const viewState = keepState ? captureViewState() : null;
         const draft = keepState ? preserved.draft : null;
+        const restoredDependencyDraft = keepState
+            ? (Object.prototype.hasOwnProperty.call(preserved, 'dependencyDraft')
+                ? preserved.dependencyDraft
+                : captureDependencyDraft())
+            : null;
+        // The old row and its combobox are replaced together. The serialized
+        // draft data is restored by createDependenciesSection when appropriate.
+        dependencyDraft = null;
+        destroyAutoSuggests();
         const editForm = createEditForm(task, draft);
         currentEditForm = editForm;
         if (!keepState || !preserved.conflictVisible) {
@@ -1113,11 +1192,13 @@ export function createTaskPanel({
         body.replaceChildren(
             editForm.element,
             createMembershipsSection(task),
-            createDependenciesSection(task),
-            createDependentsSection(task),
+            createDependenciesSection(task, restoredDependencyDraft),
+            editForm.titleElement,
+            editForm.descriptionElement,
             commentsSection,
             el('section', {
                 className: 'project-task-danger-zone',
+                attributes: {'data-task-section': 'danger'},
                 children: createDeleteButton(task),
             }),
         );
@@ -1142,6 +1223,8 @@ export function createTaskPanel({
                 direction: active.selectionDirection,
             }
             : null;
+        const restoreDraftAdd = dependencyDraft?.focusAddAfterRefresh === true
+            && (active === null || (dependencyDraft.row?.contains(active) ?? false));
         return {
             panelScroll: element.scrollTop,
             pageX: window.scrollX,
@@ -1149,7 +1232,9 @@ export function createTaskPanel({
             boardScroll: element.closest('.project-board-layout')
                 ?.querySelector('.project-board-columns')?.scrollLeft ?? null,
             active,
-            activeSelector: active === null ? null : focusSelector(active),
+            activeSelector: restoreDraftAdd
+                ? '.project-task-dependency-add'
+                : (active === null ? null : focusSelector(active)),
             selection,
         };
     }
@@ -1307,14 +1392,35 @@ export function createTaskPanel({
             dynamicEntries,
             membershipForProject(task, projectId),
         );
+        // Content controls are split into sibling forms so the action sections
+        // can sit between the core table and Title/Description without ever
+        // nesting the project, dependency, or comment forms.
         const form = el('form', {
-            className: 'form project-task-edit-form',
+            className: 'form project-task-edit-form project-task-core-form',
+            attributes: {novalidate: 'novalidate', 'data-task-section': 'core'},
+            children: [fieldsTable],
+        });
+        titleField.wrapper.classList.add('project-task-title-field');
+        descriptionField.wrapper.classList.add('project-task-description-field');
+        const titleForm = el('form', {
+            className: 'project-task-content-form project-task-title-form',
             attributes: {novalidate: 'novalidate'},
-            children: [
-                fieldsTable,
-                titleField.wrapper,
-                descriptionField.wrapper,
-            ],
+            children: [titleField.wrapper],
+        });
+        const descriptionForm = el('form', {
+            className: 'project-task-content-form project-task-description-form',
+            attributes: {novalidate: 'novalidate'},
+            children: [descriptionField.wrapper],
+        });
+        const titleElement = el('section', {
+            className: 'project-task-section project-task-title-section',
+            attributes: {'data-task-section': 'title', 'aria-label': 'Title'},
+            children: [titleForm],
+        });
+        const descriptionElement = el('section', {
+            className: 'project-task-section project-task-description-section',
+            attributes: {'data-task-section': 'description', 'aria-label': 'Description'},
+            children: [descriptionForm],
         });
         const fields = {
             title: titleField,
@@ -1388,13 +1494,18 @@ export function createTaskPanel({
             };
         }
 
-        form.addEventListener('submit', (event) => {
+        const submitContent = (event) => {
             event.preventDefault();
             markEdited(true);
-        });
+        };
+        for (const contentForm of [form, titleForm, descriptionForm]) {
+            contentForm.addEventListener('submit', submitContent);
+        }
 
         return {
             element: form,
+            titleElement,
+            descriptionElement,
             descriptionControl,
             readDraft,
             captureDraft,
@@ -1475,6 +1586,10 @@ export function createTaskPanel({
         saveFailure = false;
         closeFailureBanner.hidden = true;
         pendingDiscardAction = null;
+        if (deferredContentAdvance && deferredContentGeneration !== editGeneration) {
+            deferredContentAdvance = false;
+            showConflict();
+        }
         if (conflictBlocked) {
             return;
         }
@@ -1941,11 +2056,22 @@ export function createTaskPanel({
     }
 
     function createMembershipsSection(task) {
-        const list = el('ul', {
-            className: 'project-task-memberships',
-            children: task.memberships.length === 0
-                ? el('li', {className: 'project-task-empty', children: 'No project memberships.'})
-                : task.memberships.map((membership) => createMembership(task, membership)),
+        const showRemove = task.memberships.length > 1;
+        const rows = task.memberships.map((membership) => createMembership(task, membership, showRemove));
+        if (rows.length === 0) {
+            rows.push(el('tr', {
+                className: 'project-task-empty-row',
+                children: el('td', {
+                    attributes: {colspan: showRemove ? '3' : '2'},
+                    className: 'project-task-empty',
+                    children: 'No project memberships.',
+                }),
+            }));
+        }
+        const table = el('table', {
+            className: 'project-task-memberships project-task-projects-table',
+            attributes: {'aria-label': 'Projects'},
+            children: el('tbody', {children: rows}),
         });
         const projectInput = el('input', {
             className: 'field-input',
@@ -1994,7 +2120,7 @@ export function createTaskPanel({
             ),
             onInvalid: () => showMessage(message, 'Enter a valid project ID.'),
             onSubmit: (targetProjectId) => changeProject(
-                projectApiPath(RoutePath.API_PROJECT_TASK_ADD_PROJECT, {taskId}),
+                projectApiPath(RoutePath.API_PROJECT_TASK_ADD_PROJECT, {taskId: task.id ?? taskId}),
                 {projectId: targetProjectId},
                 'Task added to project.',
                 'The task is already in that project.',
@@ -2007,18 +2133,20 @@ export function createTaskPanel({
         });
         return el('section', {
             className: 'project-task-section project-task-projects',
+            attributes: {'data-task-section': 'projects'},
             children: [
-                el('h3', {className: 'project-task-section-title', children: 'Project memberships'}),
-                list,
+                el('h3', {className: 'project-task-section-title', children: 'Projects'}),
+                table,
                 addProjectForm,
             ],
         });
     }
 
-    function createMembership(task, membership) {
+    function createMembership(task, membership, showRemove) {
+        const projectName = membership.projectName || `Project #${membership.projectId}`;
         const stateSelect = el('select', {
             className: 'field-input project-task-state-select',
-            attributes: {'aria-label': `State in ${membership.projectName || `project ${membership.projectId}`}`},
+            attributes: {'aria-label': `State in ${projectName}`},
             children: membership.states.map((state) => el('option', {
                 attributes: {value: state.id ?? ''},
                 children: state.name || `State ${state.id}`,
@@ -2027,55 +2155,60 @@ export function createTaskPanel({
         if (membership.stateId !== undefined) {
             stateSelect.value = String(membership.stateId);
         }
-        const updateState = el('button', {
-            className: 'button project-task-state-button',
-            attributes: {type: 'button'},
-            children: 'Update state',
-        });
-        updateState.addEventListener('click', () => {
+        stateSelect.addEventListener('change', () => {
             const stateId = positiveInteger(stateSelect.value);
             if (stateId === null) {
                 showMessage(message, 'Choose a state.');
                 return;
             }
-            void changeState(membership, stateId, updateState);
+            void changeState(membership, stateId, stateSelect);
         });
-        const removeProject = el('button', {
-            className: 'button button--link project-task-project-remove',
-            attributes: {type: 'button', 'data-project-id': membership.projectId ?? ''},
-            children: 'Remove from project',
+        const stateName = el('span', {
+            className: 'project-task-state-name',
+            children: membership.stateName,
         });
-        removeProject.addEventListener('click', () => {
-            void removeMembership(task, membership, removeProject);
-        });
-
-        return el('li', {
+        const cells = [
+            el('th', {
+                className: 'project-task-membership-header',
+                attributes: {scope: 'row'},
+                children: [
+                    el('span', {
+                        className: 'project-task-project-name',
+                        children: projectName,
+                    }),
+                    el('span', {
+                        className: 'project-task-project-id',
+                        children: membership.projectIdValue,
+                    }),
+                ],
+            }),
+            el('td', {
+                className: 'project-task-state-controls',
+                children: [stateSelect, stateName],
+            }),
+        ];
+        if (showRemove) {
+            const removeProject = el('button', {
+                className: 'button button--link project-task-project-remove project-task-remove-icon',
+                attributes: {
+                    type: 'button',
+                    'data-project-id': membership.projectId ?? '',
+                    'aria-label': `Remove from project ${projectName}`,
+                },
+                children: '−',
+            });
+            removeProject.addEventListener('click', () => {
+                void removeMembership(task, membership, removeProject);
+            });
+            cells.push(el('td', {
+                className: 'project-task-membership-actions project-task-remove-column',
+                children: removeProject,
+            }));
+        }
+        return el('tr', {
             className: 'project-task-membership',
             attributes: {'data-project-id': membership.projectId ?? ''},
-            children: [
-                el('div', {
-                    className: 'project-task-membership-header',
-                    children: [
-                        el('span', {
-                            className: 'project-task-project-name',
-                            children: membership.projectName || `Project #${membership.projectId}`,
-                        }),
-                        el('span', {
-                            className: 'project-task-project-id',
-                            children: membership.projectIdValue,
-                        }),
-                        el('span', {
-                            className: 'project-task-state-name',
-                            children: membership.stateName,
-                        }),
-                    ],
-                }),
-                el('div', {
-                    className: 'project-task-state-controls',
-                    children: [stateSelect, updateState],
-                }),
-                removeProject,
-            ],
+            children: cells,
         });
     }
 
@@ -2098,7 +2231,7 @@ export function createTaskPanel({
             }
             clearMessage(message);
             await changeProject(
-                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_PROJECT, {taskId}),
+                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_PROJECT, {taskId: task.id ?? taskId}),
                 {projectId: membership.projectId},
                 'Task removed from project.',
                 'A task must belong to at least one project.',
@@ -2123,13 +2256,17 @@ export function createTaskPanel({
             if (!(await flushForMutation()) || closed) {
                 return;
             }
+            const currentId = currentTask?.id ?? taskId;
             const data = await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
                 projectId: membership.projectId,
-                taskId,
+                taskId: currentId,
             }), {stateId});
+            if (closed) {
+                return;
+            }
             showMessage(message, 'Task state updated.', 'success');
             notifyChanged();
-            syncState(taskId, membership.projectId, stateId, data);
+            syncState(currentId, membership.projectId, stateId, data);
         } catch (error) {
             handleError(
                 error,
@@ -2150,103 +2287,46 @@ export function createTaskPanel({
                 return false;
             }
             const data = await postJson(url, body);
+            if (closed) {
+                return false;
+            }
             showMessage(message, successMessage, 'success');
             notifyChanged();
-            await applyActionTaskResponse(data);
-            return true;
+            return await applyActionTaskResponse(data) !== false;
         } catch (error) {
             handleError(error, conflictMessage);
             return false;
         }
     }
 
-    function createDependenciesSection(task) {
-        const content = task.dependencies.length === 0
-            ? el('p', {
-                className: 'project-task-empty',
-                children: task.hiddenDependencyCount > 0
-                    ? 'No dependencies are visible to you.'
-                    : 'No dependencies.',
-            })
-            : el('table', {
-                className: 'project-task-dependencies-table',
-                attributes: {'aria-label': 'Dependencies'},
-                children: [
-                    el('thead', {
-                        children: el('tr', {
-                            children: [
-                                el('th', {attributes: {scope: 'col'}, children: 'Project ID'}),
-                                el('th', {attributes: {scope: 'col'}, children: 'Title'}),
-                                el('th', {attributes: {scope: 'col'}, children: 'State'}),
-                                el('th', {attributes: {scope: 'col'}, children: 'Actions'}),
-                            ],
-                        }),
-                    }),
-                    el('tbody', {
-                        children: task.dependencies.map((dependency) => createDependency(task, dependency)),
-                    }),
-                ],
-            });
-        const dependencyInput = el('input', {
-            className: 'field-input',
+    function createDependenciesSection(task, restoredDraft = null) {
+        const tbody = el('tbody');
+        const table = el('table', {
+            className: 'project-task-dependencies-table',
+            attributes: {'aria-label': 'Dependencies'},
+            children: [tbody],
+        });
+        const empty = el('p', {
+            className: 'project-task-empty',
+            children: task.hiddenDependencyCount > 0
+                ? 'No dependencies are visible to you.'
+                : 'No dependencies.',
+        });
+        const addButton = el('button', {
+            className: 'button button--link project-task-dependency-add project-task-add-icon',
             attributes: {
-                type: 'text',
-                name: 'taskId',
-                placeholder: 'Search tasks or enter numeric ID',
+                type: 'button',
+                'aria-label': 'Add dependency',
+                'aria-expanded': 'false',
             },
+            children: '+',
         });
-        const dependencySubmit = el('button', {
-            className: 'button project-task-dependency-submit',
-            attributes: {type: 'submit'},
-            children: 'Add dependency',
-        });
-        const dependencySuggestContainer = el('div', {
-            className: 'auto-suggest project-task-dependency-suggest',
-            children: dependencyInput,
-        });
-        const addDependencyForm = el('form', {
-            className: 'project-task-inline-form project-task-dependency-form',
-            attributes: {novalidate: 'novalidate'},
+        const header = el('div', {
+            className: 'project-task-section-header',
             children: [
-                el('label', {
-                    className: 'field-label',
-                    attributes: {for: 'project-task-add-dependency'},
-                    children: 'Add dependency',
-                }),
-                dependencySuggestContainer,
-                dependencySubmit,
+                el('h3', {className: 'project-task-section-title', children: 'Dependencies'}),
+                addButton,
             ],
-        });
-        dependencyInput.id = 'project-task-add-dependency';
-        const excludedTaskIds = new Set([
-            String(task.id ?? taskId),
-            ...task.dependencies.map((dependency) => String(dependency.taskId)),
-            ...task.dependents.map((dependency) => String(dependency.taskId)),
-        ]);
-        const dependencySuggest = registerAutoSuggest(attachAutoSuggest({
-            input: dependencyInput,
-            container: dependencySuggestContainer,
-            submitButton: dependencySubmit,
-            setTimeoutFn,
-            clearTimeoutFn,
-            loadSuggestions: (query, options) => loadTaskSuggestions(
-                query,
-                options,
-                projectId,
-                excludedTaskIds,
-            ),
-            onInvalid: () => showMessage(message, 'Enter a valid task ID.'),
-            onSubmit: (dependencyTaskId) => changeDependency(
-                projectApiPath(RoutePath.API_PROJECT_TASK_ADD_DEPENDENCY, {taskId}),
-                dependencyTaskId,
-                'Dependency added.',
-                'That dependency already exists.',
-            ),
-            onSubmitError: (error) => handleError(error, 'The dependency could not be added.'),
-        }));
-        addDependencyForm.addEventListener('submit', (event) => {
-            event.preventDefault();
-            void dependencySuggest.submit();
         });
         const hiddenDependencies = task.hiddenDependencyCount === 0
             ? null
@@ -2256,89 +2336,371 @@ export function createTaskPanel({
                     ? '1 dependency is not visible to you and blocks transitions into WIP or later states.'
                     : `${task.hiddenDependencyCount} dependencies are not visible to you and block transitions into WIP or later states.`,
             });
-        return el('section', {
+        const section = el('section', {
             className: 'project-task-section project-task-dependency-section',
-            children: [
-                el('h3', {className: 'project-task-section-title', children: 'Dependencies'}),
-                content,
-                ...(hiddenDependencies === null ? [] : [hiddenDependencies]),
-                addDependencyForm,
-            ],
+            attributes: {'data-task-section': 'dependencies'},
+            children: [header, table, empty, hiddenDependencies],
         });
+        const excludedTaskIds = new Set([
+            String(task.id ?? taskId),
+            ...task.dependencies.map((dependency) => String(dependency.taskId)),
+            ...task.dependents.map((dependency) => String(dependency.taskId)),
+        ]);
+
+        function updateEmptyState() {
+            empty.hidden = tbody.children.length > 0;
+        }
+
+        function updateAddState() {
+            const open = dependencyDraft !== null;
+            addButton.disabled = open;
+            addButton.setAttribute('aria-expanded', String(open));
+        }
+
+        function updateDraftProject(draft) {
+            const reference = draft.selected?.projectIdValue ?? '';
+            draft.projectCell.replaceChildren(el('span', {
+                className: 'project-task-dependency-draft-project',
+                children: reference === '' ? '—' : `🏷️ ${reference}`,
+            }));
+            draft.projectCell.setAttribute(
+                'aria-label',
+                reference === '' ? 'Selected Project ID: none' : `Selected Project ID: ${reference}`,
+            );
+        }
+
+        function setDraftPending(draft, pending) {
+            draft.pending = pending;
+            draft.row?.setAttribute('aria-busy', String(pending));
+            for (const control of [draft.relationSelect, draft.input, draft.cancelButton, draft.submitButton]) {
+                if (control !== null && control !== undefined) {
+                    control.disabled = pending;
+                }
+            }
+            updateAddState();
+        }
+
+        function removeDraftRow(draft, {focusAdd = true} = {}) {
+            if (draft.autoSuggest !== null && draft.autoSuggest !== undefined) {
+                draft.autoSuggest.destroy();
+                autoSuggestInstances.delete(draft.autoSuggest);
+            }
+            draft.row?.remove();
+            if (dependencyDraft === draft) {
+                dependencyDraft = null;
+            }
+            updateAddState();
+            updateEmptyState();
+            if (focusAdd && !closed && addButton.isConnected) {
+                addButton.focus({preventScroll: true});
+            }
+        }
+
+        function createDraftRow(draft) {
+            const relationSelect = el('select', {
+                className: 'field-input project-task-dependency-relation-select',
+                attributes: {'aria-label': 'Dependency relation'},
+                children: [
+                    el('option', {attributes: {value: 'dependsOn'}, children: 'Depends On'}),
+                    el('option', {attributes: {value: 'blocks'}, children: 'Blocks'}),
+                ],
+            });
+            relationSelect.value = draft.relation;
+            const dependencyInput = el('input', {
+                className: 'field-input',
+                attributes: {
+                    type: 'text',
+                    name: 'taskId',
+                    placeholder: 'Search tasks or enter numeric ID',
+                    'aria-label': draft.relation === 'blocks' ? 'Task to block' : 'Task to depend on',
+                },
+            });
+            dependencyInput.id = 'project-task-add-dependency';
+            dependencyInput.value = draft.value ?? draft.selected?.label ?? '';
+            const dependencySuggestContainer = el('div', {
+                className: 'auto-suggest project-task-dependency-suggest',
+                children: dependencyInput,
+            });
+            const dependencySubmit = el('button', {
+                className: 'button project-task-dependency-submit',
+                attributes: {type: 'submit', 'aria-label': 'Add dependency'},
+                children: 'Add dependency',
+            });
+            const dependencyForm = el('form', {
+                className: 'project-task-dependency-form',
+                attributes: {novalidate: 'novalidate'},
+                children: [dependencySuggestContainer, dependencySubmit],
+            });
+            const projectCell = el('td', {
+                className: 'project-task-dependency-project project-task-dependency-draft-project',
+                attributes: {'aria-label': 'Selected Project ID: none'},
+            });
+            const cancelButton = el('button', {
+                className: 'button button--link project-task-dependency-cancel project-task-remove-icon',
+                attributes: {type: 'button', 'aria-label': 'Cancel unsaved dependency'},
+                children: '−',
+            });
+            const row = el('tr', {
+                className: 'project-task-dependency project-task-dependency-draft',
+                attributes: {
+                    'data-draft-row': 'true',
+                    'data-relation': draft.relation,
+                    'aria-busy': 'false',
+                },
+                children: [
+                    el('td', {
+                        className: 'project-task-dependency-relation',
+                        children: relationSelect,
+                    }),
+                    projectCell,
+                    el('td', {
+                        className: 'project-task-dependency-title',
+                        children: [
+                            el('label', {
+                                className: 'project-task-sr-only',
+                                attributes: {for: dependencyInput.id},
+                                children: 'Dependency task',
+                            }),
+                            dependencyForm,
+                        ],
+                    }),
+                    el('td', {
+                        className: 'project-task-dependency-actions project-task-remove-column',
+                        children: cancelButton,
+                    }),
+                ],
+            });
+            Object.assign(draft, {
+                row,
+                relationSelect,
+                input: dependencyInput,
+                form: dependencyForm,
+                projectCell,
+                cancelButton,
+                submitButton: dependencySubmit,
+                autoSuggest: null,
+                value: dependencyInput.value,
+            });
+            relationSelect.addEventListener('change', () => {
+                if (draft.pending) {
+                    return;
+                }
+                draft.relation = relationSelect.value === 'blocks' ? 'blocks' : 'dependsOn';
+                row.setAttribute('data-relation', draft.relation);
+                dependencyInput.setAttribute(
+                    'aria-label',
+                    draft.relation === 'blocks' ? 'Task to block' : 'Task to depend on',
+                );
+            });
+            cancelButton.addEventListener('click', () => {
+                if (!draft.pending) {
+                    removeDraftRow(draft);
+                }
+            });
+            const autoSuggest = registerAutoSuggest(attachAutoSuggest({
+                input: dependencyInput,
+                container: dependencySuggestContainer,
+                submitButton: dependencySubmit,
+                setTimeoutFn,
+                clearTimeoutFn,
+                loadSuggestions: (query, options) => loadTaskSuggestions(
+                    query,
+                    options,
+                    projectId,
+                    excludedTaskIds,
+                ),
+                onInvalid: () => showMessage(message, 'Enter a valid task ID.'),
+                onSubmit: async (selectedId, rawSuggestion) => {
+                    if (dependencyDraft !== draft || draft.pending) {
+                        return false;
+                    }
+                    draft.selected = rawSuggestion ?? null;
+                    draft.value = dependencyInput.value;
+                    updateDraftProject(draft);
+                    draft.focusControl = draft.row.contains(document.activeElement)
+                        ? document.activeElement
+                        : null;
+                    draft.focusSelection = draft.focusControl !== null && supportsTextSelection(draft.focusControl)
+                        ? {
+                            start: draft.focusControl.selectionStart,
+                            end: draft.focusControl.selectionEnd,
+                            direction: draft.focusControl.selectionDirection,
+                        }
+                        : null;
+                    setDraftPending(draft, true);
+                    const currentId = task.id ?? taskId;
+                    const endpointId = draft.relation === 'blocks' ? selectedId : currentId;
+                    const dependsOnId = draft.relation === 'blocks' ? currentId : selectedId;
+                    const succeeded = await changeDependency(
+                        projectApiPath(RoutePath.API_PROJECT_TASK_ADD_DEPENDENCY, {taskId: endpointId}),
+                        dependsOnId,
+                        'Dependency added.',
+                        'That dependency already exists.',
+                        {refreshCurrent: true, draft},
+                    );
+                    if (!succeeded && dependencyDraft === draft && draft.row?.isConnected) {
+                        draft.focusAddAfterRefresh = false;
+                        setDraftPending(draft, false);
+                        if (draft.focusControl?.isConnected) {
+                            draft.focusControl.focus({preventScroll: true});
+                            if (draft.focusSelection !== null && supportsTextSelection(draft.focusControl)) {
+                                draft.focusControl.setSelectionRange(
+                                    draft.focusSelection.start,
+                                    draft.focusSelection.end,
+                                    draft.focusSelection.direction,
+                                );
+                            }
+                        }
+                    }
+                    if (renderDeferred && !closed) {
+                        renderDeferred = false;
+                        const deferred = deferredRenderState;
+                        deferredRenderState = null;
+                        if (dependencyDraft === draft) {
+                            setDraftPending(draft, false);
+                        }
+                        const hadDeferredContentAdvance = deferredContentAdvance;
+                        const contentAdvancedWithoutEdits = hadDeferredContentAdvance
+                            && deferredContentGeneration === editGeneration;
+                        deferredContentAdvance = false;
+                        if (hadDeferredContentAdvance && !contentAdvancedWithoutEdits && !conflictBlocked) {
+                            showConflict();
+                        }
+                        const useDeferred = deferred !== null
+                            && deferred.preserved !== null
+                            && typeof deferred.preserved === 'object'
+                            && deferred.generation === editGeneration
+                            && deferred.conflictBlocked === conflictBlocked
+                            && (deferred.preserved.draft === null
+                                || (deferred.revision === currentRevision && deferred.dirty === dirty));
+                        const preserved = useDeferred
+                            ? deferred.preserved
+                            : captureEditState();
+                        if (succeeded && dependencyDraft === draft) {
+                            preserved.dependencyDraft = null;
+                        }
+                        renderTask(preserved);
+                    }
+                    return succeeded;
+                },
+                onSubmitError: (error) => handleError(error, 'The dependency could not be added.'),
+            }));
+            draft.autoSuggest = autoSuggest;
+            dependencyInput.addEventListener('input', () => {
+                if (draft.pending) {
+                    return;
+                }
+                // Editing a retained suggestion clears both the combobox's
+                // internal ID and the draft's visible Project-ID metadata.
+                draft.selected = null;
+                draft.value = dependencyInput.value;
+                updateDraftProject(draft);
+            });
+            dependencyForm.addEventListener('submit', (event) => {
+                event.preventDefault();
+                void autoSuggest.submit();
+            });
+            if (draft.selected !== null && draft.selected !== undefined) {
+                autoSuggest.restoreSelection?.(draft.selected, draft.value);
+            }
+            tbody.append(row);
+            dependencyDraft = draft;
+            updateDraftProject(draft);
+            updateAddState();
+            updateEmptyState();
+            return row;
+        }
+
+        addButton.addEventListener('click', () => {
+            if (closed) {
+                return;
+            }
+            if (dependencyDraft !== null) {
+                dependencyDraft.input?.focus({preventScroll: true});
+                return;
+            }
+            createDraftRow({relation: 'dependsOn', value: '', selected: null, pending: false});
+            dependencyDraft.input.focus({preventScroll: true});
+        });
+
+        for (const dependency of task.dependencies) {
+            tbody.append(createDependency(task, dependency, 'dependsOn'));
+        }
+        for (const dependent of task.dependents) {
+            tbody.append(createDependency(task, dependent, 'blocks'));
+        }
+        updateEmptyState();
+        if (restoredDraft !== null && typeof restoredDraft === 'object') {
+            createDraftRow({
+                relation: restoredDraft.relation === 'blocks' ? 'blocks' : 'dependsOn',
+                value: restoredDraft.value ?? '',
+                selected: restoredDraft.selected ?? null,
+                pending: false,
+            });
+        }
+        return section;
     }
 
-    function createDependency(task, dependency) {
+    function createDependency(task, dependency, direction = 'dependsOn') {
+        const blocked = direction === 'blocks';
         const reference = dependency.projectIdValue === ''
             ? `Task #${dependency.taskId}`
             : dependency.projectIdValue;
+        const relationLabel = blocked
+            ? 'Blocks — row task is blocked by the current task'
+            : 'Depends On — current task depends on this task';
         const remove = el('button', {
-            className: 'button button--link project-task-dependency-remove',
+            className: `button button--link project-task-dependency-remove project-task-remove-icon${blocked ? ' project-task-dependent-remove' : ''}`,
             attributes: {
                 type: 'button',
                 'data-task-id': dependency.taskId ?? '',
-                'aria-label': `Remove dependency ${reference}`,
+                'data-relation': direction,
+                'aria-label': `${blocked ? 'Remove blocked task' : 'Remove dependency'} ${reference}`,
             },
-            children: 'Remove',
+            children: '−',
         });
         remove.addEventListener('click', () => {
-            void removeDependency(task, dependency, remove);
+            void removeDependency(task, dependency, remove, direction);
         });
         const projectIdLink = dependency.projectIdValue === ''
             ? null
-            : relatedTaskLink(dependency, dependency.projectIdValue, 'project-task-dependency-link');
+            : relatedTaskLink(dependency, `🏷️ ${dependency.projectIdValue}`, 'project-task-dependency-link');
+        const titleContent = dependencyTitle(dependency);
         return el('tr', {
-            className: 'project-task-dependency',
-            attributes: {'data-task-id': dependency.taskId ?? ''},
+            className: `project-task-dependency${blocked ? ' project-task-dependent' : ''}`,
+            attributes: {
+                'data-task-id': dependency.taskId ?? '',
+                'data-relation': direction,
+            },
             children: [
-                el('th', {
-                    attributes: {scope: 'row'},
-                    children: projectIdLink ?? (dependency.projectIdValue === '' ? '—' : dependency.projectIdValue),
+                el('td', {
+                    className: 'project-task-dependency-relation',
+                    children: [
+                        el('span', {
+                            className: 'project-task-dependency-relation-icon',
+                            attributes: {'aria-hidden': 'true'},
+                            children: blocked ? '⛔' : '⏳',
+                        }),
+                        el('span', {
+                            className: 'project-task-sr-only project-task-dependency-relation-text',
+                            children: relationLabel,
+                        }),
+                    ],
+                }),
+                el('td', {
+                    className: 'project-task-dependency-project',
+                    children: projectIdLink ?? (dependency.projectIdValue === '' ? '—' : `🏷️ ${reference}`),
                 }),
                 el('td', {
                     className: 'project-task-dependency-title',
-                    children: dependencyTitle(dependency),
+                    children: titleContent,
                 }),
                 el('td', {
-                    className: 'project-task-dependency-state',
-                    children: dependency.stateName === '' ? '—' : dependency.stateName,
-                }),
-                el('td', {
-                    className: 'project-task-dependency-actions',
+                    className: 'project-task-dependency-actions project-task-remove-column',
                     children: remove,
                 }),
             ],
         });
-    }
-
-    function createDependentsSection(task) {
-        return el('section', {
-            className: 'project-task-section project-task-dependent-section',
-            children: [
-                el('h3', {className: 'project-task-section-title', children: 'Blocked tasks'}),
-                el('ul', {
-                    className: 'project-task-dependents',
-                    children: task.dependents.length === 0
-                        ? el('li', {className: 'project-task-empty', children: 'No blocked tasks.'})
-                        : task.dependents.map((dependent) => el('li', {
-                            className: 'project-task-dependent',
-                            attributes: {'data-task-id': dependent.taskId ?? ''},
-                            children: el('span', {
-                                className: 'project-task-dependent-label',
-                                children: relatedTaskTitle(dependent, 'project-task-dependent-link'),
-                            }),
-                        })),
-                }),
-            ],
-        });
-    }
-
-    function relatedTaskTitle(taskReference, linkClassName) {
-        const title = dependencyTitle(taskReference);
-        const link = relatedTaskLink(taskReference, title, linkClassName) ?? title;
-        return [
-            taskReference.projectIdValue === '' ? null : `${taskReference.projectIdValue} `,
-            link,
-        ];
     }
 
     function relatedTaskLink(taskReference, label, linkClassName) {
@@ -2364,11 +2726,12 @@ export function createTaskPanel({
         return link;
     }
 
-    async function removeDependency(task, dependency, button) {
+    async function removeDependency(task, dependency, button, direction = 'dependsOn') {
         if (closed || button.disabled) {
             return;
         }
         button.disabled = true;
+        const blocked = direction === 'blocks';
         const reference = dependency.projectIdValue === ''
             ? `Task #${dependency.taskId}`
             : dependency.projectIdValue;
@@ -2378,20 +2741,27 @@ export function createTaskPanel({
         const taskName = task.title || `Task #${task.id ?? taskId}`;
         try {
             const dialog = createConfirmDialog({
-                message: `Remove dependency "${dependencyName}" from task "${taskName}"? `
-                    + 'This deletes the dependency and removes its block on this task\'s state transitions.',
-                confirmLabel: 'Remove dependency',
-                cancelLabel: 'Keep dependency',
+                message: blocked
+                    ? `Remove blocked task "${dependencyName}" from task "${taskName}"? `
+                        + 'This deletes the dependency and removes its block on the blocked task\'s state transitions.'
+                    : `Remove dependency "${dependencyName}" from task "${taskName}"? `
+                        + 'This deletes the dependency and removes its block on this task\'s state transitions.',
+                confirmLabel: blocked ? 'Remove blocked task' : 'Remove dependency',
+                cancelLabel: blocked ? 'Keep blocked task' : 'Keep dependency',
             });
             if (!(await dialog.result) || closed) {
                 return;
             }
             clearMessage(message);
+            const currentId = task.id ?? taskId;
+            const endpointId = blocked ? dependency.taskId : currentId;
+            const dependsOnId = blocked ? currentId : dependency.taskId;
             await changeDependency(
-                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_DEPENDENCY, {taskId}),
-                dependency.taskId,
+                projectApiPath(RoutePath.API_PROJECT_TASK_REMOVE_DEPENDENCY, {taskId: endpointId}),
+                dependsOnId,
                 'Dependency removed.',
                 'The dependency could not be removed.',
+                {refreshCurrent: true},
             );
         } catch (error) {
             if (!closed) {
@@ -2404,16 +2774,49 @@ export function createTaskPanel({
         }
     }
 
-    async function changeDependency(url, dependencyTaskId, successMessage, conflictMessage) {
+    async function changeDependency(
+        url,
+        dependencyTaskId,
+        successMessage,
+        conflictMessage,
+        {refreshCurrent = false, draft = null} = {},
+    ) {
         try {
             if (!(await flushForMutation()) || closed) {
                 return false;
             }
             const data = await postJson(url, {dependsOnTaskId: dependencyTaskId});
+            if (closed) {
+                return false;
+            }
             showMessage(message, successMessage, 'success');
             notifyChanged();
-            await applyActionTaskResponse(data);
-            return true;
+            if (refreshCurrent) {
+                if (draft !== null && dependencyDraft === draft) {
+                    draft.focusAddAfterRefresh = draft.focusControl !== null;
+                }
+                const response = asObject(data);
+                const responseTask = asObject(firstValue(response.task, response));
+                const responseId = firstValue(responseTask.id, responseTask.taskId, response.taskId);
+                const currentId = currentTask?.id ?? taskId;
+                if (isTaskDetailResponse(data)
+                    && responseId !== undefined && responseId !== null
+                    && String(responseId) === String(currentId)) {
+                    // Depends On (and its removal) returns the current detail,
+                    // so the established no-extra-GET refresh remains valid.
+                    return await applyActionTaskResponse(data, {discardDependencyDraft: draft}) !== false;
+                }
+                // A Blocks mutation returns the selected task, not the task in
+                // this panel. Re-read the current task instead of applying that
+                // response to the wrong detail view.
+                const preserved = captureEditState();
+                if (draft !== null && dependencyDraft === draft) {
+                    preserved.dependencyDraft = null;
+                    preserved.discardDependencyDraft = true;
+                }
+                return await loadTask(preserved) !== false;
+            }
+            return await applyActionTaskResponse(data) !== false;
         } catch (error) {
             handleError(error, conflictMessage);
             return false;
@@ -2653,6 +3056,7 @@ export function createTaskPanel({
 
         return el('section', {
             className: 'project-task-section project-task-comment-section',
+            attributes: {'data-task-section': 'comments'},
             children: [
                 el('h3', {className: 'project-task-section-title', children: 'Comments'}),
                 status,
