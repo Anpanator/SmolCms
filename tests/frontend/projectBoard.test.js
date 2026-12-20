@@ -2755,3 +2755,71 @@ export async function testBoardOlderNavigationStaysCancelledByNewerDelete() {
         restore();
     }
 }
+
+export async function testNewerDeleteCancelsOlderPendingDragMutation() {
+    const patchResponse = deferred();
+    const deleteResponse = deferred();
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {syncUrl: () => {}});
+    const statePosts = () => fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === '/api/projects/1/tasks/101/state'
+        && call.options.method === 'POST'
+    ));
+    try {
+        const panel = await openBoardPanel(view, 101);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        title.value = 'DELETE wins over the older drag';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        await submitForm(form);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, doneColumn);
+        await settle();
+        assertEqual(statePosts().length, 0,
+            'the older drag should wait for its content flush');
+
+        panel.querySelector('.project-task-delete').click();
+        const dialog = document.querySelector('.confirm-dialog');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+        deleteResponse.resolve({status: 204});
+        await settle();
+        await settle();
+
+        assertEqual(statePosts().length, 0,
+            'successful DELETE must not release an older drag into a state POST');
+        assertEqual(panel.isConnected, false);
+
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(statePosts().length, 0,
+            'the late content response must not revive the cancelled drag');
+    } finally {
+        patchResponse.resolve({status: 500});
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}

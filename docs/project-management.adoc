@@ -126,7 +126,8 @@ changes, form submit, and explicit flushes save immediately and cancel the
 timer. One request is in flight per panel; newer edits remain dirty and release
 exactly one trailing snapshot of the latest valid form. Explicit flushes may
 bypass the delay, never serialization. State, membership, and dependency
-mutations wait for pending content saves first.
+mutations wait for pending content saves first and do not resume after their
+panel closes or a newer panel action starts.
 
 Invalid input sends no request and keeps its inline errors. Network and other
 non-409 failures keep the whole draft and wait for another edit or an explicit
@@ -138,10 +139,11 @@ cannot be marked clean or discarded by an older response.
 Close, task switches, search/reset, and SPA navigation await a successful
 flush. Failure keeps the panel open and offers a separately confirmed discard;
 cancelling a popstate also restores its previous URL. Delete and teardown
-invalidate older timers, queued content work, panel selections, and pending SPA
-navigations. Selections and navigations started after DELETE begins still
-proceed once successful deletion removes the panel; a failed content flush
-without that teardown still cancels navigation. Flushes wait for a pending
+invalidate older timers, queued content work, panel selections, pending SPA
+navigations, and mutations. Selections and navigations started after DELETE
+begins still proceed once successful deletion removes the panel; older mutations
+stay cancelled, and a failed content flush without that teardown still cancels
+navigation. Flushes wait for a pending
 DELETE, and edits made during it stay dirty and are flushed if deletion fails.
 An in-flight PATCH still reconciles its returned revision so a failed DELETE
 cannot retry a consumed revision. `beforeunload` warns while

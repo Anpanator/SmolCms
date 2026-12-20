@@ -1699,11 +1699,18 @@ export function createTaskPanel({
 
     async function flushForMutation() {
         // SMC-95 permits state/membership/dependency actions while an existing
-        // conflict draft is suspended. New content work is still drained first.
+        // conflict draft is suspended. New content work is still drained first,
+        // but successful DELETE teardown must not release an older mutation.
+        if (closed) {
+            return false;
+        }
         if (!deleteInProgress && conflictBlocked && inFlightSave === null && pendingSave === null) {
             return true;
         }
         const saved = await flush();
+        if (closed) {
+            return false;
+        }
         return saved || conflictBlocked;
     }
 

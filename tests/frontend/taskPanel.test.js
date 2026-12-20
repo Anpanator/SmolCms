@@ -3523,3 +3523,33 @@ export async function testFlushSucceedsWhenSuccessfulDeleteTearsDownPanel() {
         restore();
     }
 }
+
+export async function testSuccessfulDeleteDoesNotApprovePendingMutationFlush() {
+    const deleteResponse = deferred();
+    const baseHandler = autoSaveHandler();
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {eventTarget: new EventTarget()},
+    });
+    try {
+        const dialog = openConfirmDialog(panel.element.querySelector('.project-task-delete'));
+        await confirmOpenDialog(dialog);
+        const navigationFlush = panel.flush();
+        const mutationFlush = panel.flushForMutation();
+        await settle();
+
+        deleteResponse.resolve({status: 204});
+        assertEqual(await navigationFlush, true,
+            'the ordinary flush remains available to a newer navigation');
+        assertEqual(await mutationFlush, false,
+            'successful DELETE teardown must not approve an older content mutation');
+    } finally {
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}

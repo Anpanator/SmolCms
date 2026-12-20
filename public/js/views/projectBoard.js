@@ -309,7 +309,10 @@ export function createProjectBoardView({
         try {
             const currentPanel = panel;
             if (currentPanel !== null && String(activeTaskId) === String(taskId)) {
-                if (!(await currentPanel.flushForMutation()) || signal?.aborted) {
+                const operation = panelActionId;
+                const flushed = await currentPanel.flushForMutation();
+                if (!flushed || signal?.aborted || panel !== currentPanel
+                    || operation !== panelActionId) {
                     return false;
                 }
             }
