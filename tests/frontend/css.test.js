@@ -81,17 +81,18 @@ function findMainStylesheet() {
 function collectRules(sheet) {
     const rules = [];
 
-    function collectFrom(cssRules) {
+    function collectFrom(cssRules, condition = '') {
         for (const rule of cssRules) {
             if (rule instanceof CSSStyleRule) {
                 rules.push({
                     selector: rule.selectorText.replace(/\s+/g, ' '),
                     text: rule.cssText.replace(/\s+/g, '').toLowerCase(),
+                    condition,
                 });
             } else if (rule.styleSheet !== undefined && rule.styleSheet !== null) {
                 collectFrom(rule.styleSheet.cssRules);
             } else if (rule.cssRules !== undefined) {
-                collectFrom(rule.cssRules);
+                collectFrom(rule.cssRules, rule.conditionText ?? condition);
             }
         }
     }
@@ -552,8 +553,8 @@ export function testProjectBoardOpenPanelUsesConfirmedGridTrackSizing() {
     assertTrue(panelRule !== undefined, 'the open task panel should have its own grid track rule');
     assertMatches(
         panelRule?.text ?? '',
-        /grid-template-columns:var\(--sidebar-width\)minmax\(0(?:px)?,2fr\)minmax\(23rem,1fr\);/,
-        'the open panel should keep the sidebar and 2fr/1fr tracks while using a 23rem (368px at the default root size) minimum',
+        /grid-template-columns:var\(--sidebar-width\)minmax\(0(?:px)?,2fr\)minmax\(430px,1fr\);/,
+        'the open panel should keep the sidebar and 2fr/1fr tracks with a global 430px minimum',
     );
 }
 
@@ -844,14 +845,21 @@ export function testProjectDisclosureWrapsWithoutNarrowOverflow(fixture) {
     try {
         for (const width of [240, 170]) {
             panel.style.width = `${width}px`;
+            form.style.width = `${width}px`;
             const formStyle = getComputedStyle(form);
             assertEqual(formStyle.flexWrap, 'wrap');
             assertEqual(formStyle.minWidth, '0px');
+            assertEqual(getComputedStyle(panel).minWidth, '430px',
+                'the disclosure fixture must not override the global task-view minimum');
+            assertTrue(panel.getBoundingClientRect().width >= 430,
+                'the panel must remain 430px even when its assigned width is smaller');
             const formRect = form.getBoundingClientRect();
+            assertTrue(Math.abs(formRect.width - width) <= 1,
+                `${width}px: the form itself must exercise the narrow wrapping case`);
             const suggestRect = suggest.getBoundingClientRect();
             const submitRect = submit.getBoundingClientRect();
             assertTrue(submitRect.top >= suggestRect.bottom - 1,
-                `${width}px: the submit control should wrap below the flexible combobox`);
+                `${width}px form: the submit control should wrap below the flexible combobox`);
             for (const control of [suggest, submit, cancel]) {
                 const rect = control.getBoundingClientRect();
                 assertTrue(rect.left >= formRect.left - 1 && rect.right <= formRect.right + 1,
@@ -1348,7 +1356,13 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
         'the panel must not clip horizontal content',
     );
     const minimumPanel = findRule(rules, '.project-task-panel', 'min-width:430px');
-    assertTrue(minimumPanel !== undefined, 'sub-430 viewports need a 430px task-view minimum');
+    assertTrue(minimumPanel !== undefined && minimumPanel.condition === '',
+        'the 430px task-view minimum must apply globally, not inside a narrow media exception');
+    assertTrue(
+        !rules.some((rule) => rule.condition.includes('429')
+            && rule.selector.includes('.project-task-panel') && rule.text.includes('min-width:430px')),
+        'the superseded 429px-only panel minimum must be removed',
+    );
     assertTrue(
         findRule(rules, '.project-task-dependency-section', 'overflow-x:auto') === undefined
             && findRule(rules, '.project-task-dependency-section', 'overflow-x:scroll') === undefined,
@@ -1361,12 +1375,10 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
         'font-size:0.75rem',
     );
     assertTrue(compactLink !== undefined, 'the narrow Dependencies ID must prefer 0.75rem');
-    const smallestLink = findRule(
-        rules,
-        '.project-task-dependencies-table:has(.project-task-dependency-draft) .project-task-dependency-link',
-        'font-size:0.65rem',
-    );
-    assertTrue(smallestLink !== undefined, 'only smallest-panel drafts may use the 0.65rem ID floor');
+    const reducedLink = findRule(rules, '.project-task-dependency-link', 'font-size:0.65rem');
+    const reducedDraftLink = findRule(rules, '.project-task-dependency-draft-project', 'font-size:0.65rem');
+    assertTrue(reducedLink === undefined && reducedDraftLink === undefined,
+        'the global 430px panel keeps existing and draft IDs at the preferred 0.75rem compact size');
     const smallestTitle = findRule(rules, '.project-task-dependencies-table td:nth-child(3)', 'min-width:2.5rem');
     assertTrue(smallestTitle !== undefined, 'the smallest grid panels must retain a 40px title floor');
     const smallestSection = findRule(

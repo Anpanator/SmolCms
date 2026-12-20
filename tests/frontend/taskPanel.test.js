@@ -6795,7 +6795,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
                 assertTrue(projectsRect.left >= panelRect.left - 1 && projectsRect.right <= panelRect.right + 1,
                     `${label}: wide Project IDs must not widen the Projects table beyond the panel`);
                 assertTrue(panelRect.width >= 430,
-                    `${label}: the sub-430 task view must remain at least 430px wide`);
+                    `${label}: the task view must remain at least 430px wide at every viewport`);
                 assertEqual(styleFor(root).minWidth, '430px',
                     `${label}: computed task-view minimum width`);
                 assertTrue(root.scrollWidth <= root.clientWidth + 1,
@@ -7125,9 +7125,9 @@ export async function testDependencyDraftAndLongTitlesFitMinimumWidthViewport() 
         assertTrue(narrowPanel.scrollWidth <= narrowPanel.clientWidth + 1,
             `the narrow panel should not gain horizontal overflow: ${narrowPanel.scrollWidth}/${narrowPanel.clientWidth}`);
         assertTrue(panelRect.width >= 430,
-            'the sub-430 task view must remain at least 430px wide');
+            'the task view must remain at least 430px wide at every viewport');
         assertEqual(styleFor(narrowPanel).minWidth, '430px',
-            'the sub-430 computed panel min-width must be 430px');
+            'the computed panel min-width must be 430px at every viewport');
         assertTrue(doc.documentElement.scrollWidth > view.innerWidth,
             'the sub-430 page must be allowed to scroll horizontally');
         assertTrue(doc.documentElement.scrollWidth > doc.documentElement.clientWidth + 1,
@@ -7252,12 +7252,12 @@ export async function testDependencyWideProjectIdsFitMinimumWidthBoardLayout() {
                         assertEqual(draftProject.textContent, stage === 'blank-draft' ? '—' : '🏷️ ALP-102');
                     }
                     const panelStyle = styleFor(boardPanel);
-                    const containerWidth = boardPanel.clientWidth
+                    const queryWidth = boardPanel.getBoundingClientRect().width
+                        - Number.parseFloat(panelStyle.borderLeftWidth) - Number.parseFloat(panelStyle.borderRightWidth)
                         - Number.parseFloat(panelStyle.paddingLeft) - Number.parseFloat(panelStyle.paddingRight);
-                    const expectedProjectSize = containerWidth <= 352 && stage !== 'existing' ? '10.4px'
-                        : (containerWidth <= 480 ? '12px' : '16px');
-                    const expectedDraftRelationSize = containerWidth <= 416 ? 10.4 : 12;
-                    const minimumActionWidth = containerWidth <= 480 ? 44 : 42;
+                    const expectedProjectSize = queryWidth <= 480 ? '12px' : '16px';
+                    const expectedDraftRelationSize = queryWidth <= 416 ? 10.4 : 12;
+                    const minimumActionWidth = queryWidth <= 480 ? 44 : 42;
                     const sub430 = viewportWidth < 430;
                     const rootFontSize = Number.parseFloat(view.getComputedStyle(doc.documentElement).fontSize);
                     const expectedSize = (rem) => `${Number((rootFontSize * rem).toFixed(4))}px`;
@@ -7272,7 +7272,7 @@ export async function testDependencyWideProjectIdsFitMinimumWidthBoardLayout() {
                                 draftProject.textContent = stage === 'blank-draft' ? '—' : `🏷️ ${projectId}`;
                             }
                             const label = `${stage}/${theme}/${viewportWidth}/${projectId}`;
-                            assertDependencyPanelLayout(table, label, 24, sub430, sub430 ? 430 : 0);
+                            assertDependencyPanelLayout(table, label, 24, sub430, 430);
                             for (const row of table.querySelectorAll('tr.project-task-dependency')) {
                                 const draft = row.classList.contains('project-task-dependency-draft');
                                 assertTrue(widthOf(row.children[2]) >= (draft ? 24 : 40),
@@ -7416,13 +7416,18 @@ export async function testDependencyNoBreakColumnsFitMinimumWidthContract() {
             assertTrue(doc !== null && view !== null);
             assertEqual(view.innerWidth, viewportWidth, `${id}/${stage}: iframe viewport`);
             const clone = doc.importNode(panel.element, true);
-            clone.style.position = 'static';
+            clone.style.position = 'sticky';
             clone.style.width = '100%';
             clone.style.maxWidth = '100%';
-            clone.style.maxHeight = 'none';
+            clone.style.maxHeight = '160px';
             clone.style.margin = '0';
             doc.body.append(clone);
             const table = clone.querySelector('.project-task-dependencies-table');
+            const panelStyle = styleFor(clone);
+            const queryWidth = clone.getBoundingClientRect().width
+                - Number.parseFloat(panelStyle.borderLeftWidth) - Number.parseFloat(panelStyle.borderRightWidth)
+                - Number.parseFloat(panelStyle.paddingLeft) - Number.parseFloat(panelStyle.paddingRight);
+            const narrow = queryWidth <= 480;
             let lightSignature = null;
             for (const theme of ['light', 'dark']) {
                 doc.documentElement.dataset.theme = theme;
@@ -7434,9 +7439,8 @@ export async function testDependencyNoBreakColumnsFitMinimumWidthContract() {
                     label,
                     24,
                     sub430,
-                    sub430 ? 430 : 0,
+                    430,
                 );
-                const narrow = viewportWidth <= 480;
                 const projectFonts = new Set();
                 for (const row of table.querySelectorAll('tr.project-task-dependency')) {
                     const draft = row.classList.contains('project-task-dependency-draft');
@@ -7451,7 +7455,7 @@ export async function testDependencyNoBreakColumnsFitMinimumWidthContract() {
                     const relation = row.querySelector(
                         '.project-task-dependency-relation-select, .project-task-dependency-relation-icon',
                     );
-                    const expectedRelationSize = draft ? (viewportWidth < 480 ? 10.4 : 12) : 16;
+                    const expectedRelationSize = draft ? (queryWidth <= 416 ? 10.4 : 12) : 16;
                     assertTrue(Math.abs(Number.parseFloat(styleFor(relation).fontSize) - expectedRelationSize) < 0.01,
                         `${label}: relation size must remain readable`);
                     const project = row.querySelector(
@@ -7461,7 +7465,7 @@ export async function testDependencyNoBreakColumnsFitMinimumWidthContract() {
                     assertEqual(styleFor(project).fontSize, expectedProjectSize,
                         `${label}: Dependencies Project ID sizing`);
                     projectFonts.add(styleFor(project).fontSize);
-                    if (draft && viewportWidth <= 640) {
+                    if (draft && queryWidth <= 640) {
                         const submitStyle = styleFor(row.querySelector('.project-task-dependency-submit'));
                         assertEqual(submitStyle.whiteSpace, 'normal',
                             `${label}: Add may wrap internally`);
