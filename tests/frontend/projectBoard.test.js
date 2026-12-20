@@ -67,6 +67,13 @@ function assertNoBreak(element, label) {
     assertEqual(style.wordBreak, 'normal', `${label}: word-break`);
 }
 
+function assertStateWrap(element, label) {
+    const style = element.ownerDocument.defaultView.getComputedStyle(element);
+    assertEqual(style.whiteSpace, 'normal', `${label}: white-space`);
+    assertEqual(style.overflowWrap, 'anywhere', `${label}: overflow-wrap`);
+    assertEqual(style.wordBreak, 'normal', `${label}: word-break`);
+}
+
 function assertSoleStateDisplay(row, stateId, stateName) {
     assertTrue(row !== null, 'the membership row should exist');
     const select = row.querySelector('.project-task-state-select');
@@ -888,7 +895,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
             'the dependency Project ID must stay on one line during board refreshes');
         assertNoBreak(dependencyLink, 'board-refreshed dependency link');
         assertNoBreak(dependencyLink.closest('td'), 'board-refreshed Project ID cell');
-        assertNoBreak(dependencyBadge, 'board-refreshed state badge');
+        assertStateWrap(dependencyBadge, 'board-refreshed state badge');
         assertEqual(textLineCount(dependencyBadge), 1,
             'the board-refreshed state badge must stay on one line');
         const dependencyAction = dependencyRow.querySelector('.project-task-dependency-actions .button');
@@ -941,7 +948,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         assertNoBreak(draftCancel, 'board-refreshed draft cancel');
         assertEqual(textLineCount(draftCancel), 1,
             'draft cancel must stay on one line');
-        assertNoBreak(draftStateBadge, 'board-refreshed draft placeholder');
+        assertStateWrap(draftStateBadge, 'board-refreshed draft placeholder');
         assertNoBreak(draftProject, 'board-refreshed draft Project ID');
         assertNoBreak(draftRelation, 'board-refreshed draft relation');
         assertEqual(textLineCount(draftStateBadge), 1,
@@ -1111,11 +1118,11 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         assertEqual(textLineCount(dependencyLink), 1,
             'authoritative refreshes must preserve the one-line Project ID');
         assertNoBreak(dependencyLink, 'authoritatively refreshed dependency link');
-        assertNoBreak(dependencyBadge, 'authoritatively refreshed state badge');
+        assertStateWrap(dependencyBadge, 'authoritatively refreshed state badge');
         assertTrue(dependencyForm.closest('tr').querySelector('.project-task-dependency-state') === draftStateBadge,
             'board/sidebar refreshes must not rerender the draft placeholder');
         assertEqual(draftStateBadge.textContent, '—');
-        assertNoBreak(draftStateBadge, 'authoritatively refreshed draft placeholder');
+        assertStateWrap(draftStateBadge, 'authoritatively refreshed draft placeholder');
         assertEqual(textLineCount(draftStateBadge), 1,
             'authoritative refreshes must preserve the one-line draft placeholder');
         assertTrue(dependencyForm.querySelector('.project-task-dependency-cancel') === draftCancel,

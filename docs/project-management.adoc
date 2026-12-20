@@ -157,28 +157,35 @@ explanation; the draft autocomplete remains in the title cell and retains its
 placeholder until a successful full-detail refresh. Hidden
 memberships are never disclosed or fetched, and fully hidden related tasks
 retain their existing count and explanation.
-Relation, Project ID, state, and action are content-sized and stay on one
-unbroken line at every width; only the title wraps and receives the remaining
-space. The task panel and its open-board grid track have a global 430px minimum
-at every viewport. At 430px and above, root, panel, and table horizontal
-overflow and scrollbars are absent. The small-screen open board gives board
-content and the panel bounded vertical scrollports, so a root scrollbar does
-not widen the exact-430 layout; board columns retain their existing horizontal
-scroll. Below 430px, the panel remains 430px and the page may scroll
-horizontally. Panel and table content is never clipped or internally scrolled
-horizontally.
+Relation, Project ID, and action are content-sized and stay on one unbroken
+line at every width; the title is the main wrapping column and receives the
+remaining space. The state badge is the explicit wrapping exception. It wraps
+at word boundaries, with an anywhere fallback for unbroken tokens, inside a
+measured maximum width. Wide panels use a 93px (5.8125rem) state-cell cap and
+containers up to 30rem use 73px (4.5625rem). These are the smallest whole-pixel
+caps above the measured one-line `Refinement` cells: 92.953125px wide and
+72.171875px compact, including badge/cell padding and borders. `Refinement`
+stays on exactly one line in both themes; longer valid states wrap with their
+full visible text and never grow beyond the cap.
+The task panel and its open-board grid track have a global 430px minimum at
+every viewport. At 430px and above, root, panel, and table horizontal overflow
+and scrollbars are absent. The small-screen open board gives board content and
+the panel bounded vertical scrollports, so a root scrollbar does not widen the
+exact-430 layout; board columns retain their existing horizontal scroll. Below
+430px, the panel remains 430px and the page may scroll horizontally. Panel and
+table content is never clipped or internally scrolled horizontally. Collapsed
+Dependencies borders keep table `scrollWidth` equal to `clientWidth`.
 Compact Dependencies Project-ID links and selected-draft ID text share the
 preferred 0.75rem size; the global minimum removes the former 0.65rem ID
 exception. The relation select may use a readable 0.65rem floor and slight
 padding compaction. At container widths up to 26rem, Dependencies-only section
-and cell spacing compacts while state text remains 0.75rem and narrow action
-cells remain at least 2.75rem. Existing-row titles retain at least 40px and
-draft titles at least 24px. Wide-panel desktop typography and all
+and cell spacing compacts while state text remains 0.75rem and action cells
+remain at least 2.75rem at every width. Existing-row titles retain at least
+40px and draft titles at least 24px. Wide-panel desktop typography and all
 post-Dependencies sizes are unchanged. Draft autocomplete, Add, and cancel stay
-inside the title cell. Add keeps 1rem text and may wrap internally; only the
-smallest panels reduce its horizontal padding. The fifth action column retains
-its minimum width. The separate Projects table retains its existing Project-ID
-wrapping. Current dependencies
+inside the title cell. Add keeps 1rem text and may wrap internally; compact
+horizontal padding keeps its height within 114px in the covered long-state
+layouts. The separate Projects table retains its existing Project-ID wrapping. Current dependencies
 precede blocked tasks in API order, with ⏳/Depends On and ⛔/Blocks relation
 text for assistive technology. The green
 plus opens at most one unsaved draft row with a relation selector, autocomplete,

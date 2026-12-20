@@ -714,6 +714,7 @@
 
 .project-task-dependencies-table {
     table-layout: auto;
+    border-collapse: collapse;
 }
 
 .project-task-memberships th,
@@ -780,7 +781,6 @@
 
 .project-task-dependencies-table td:nth-child(1),
 .project-task-dependencies-table td:nth-child(2),
-.project-task-dependencies-table td:nth-child(4),
 .project-task-dependencies-table td:nth-child(5) {
     width: 1%;
     white-space: nowrap;
@@ -797,8 +797,16 @@
 }
 
 .project-task-dependencies-table td:nth-child(4) {
+    width: 1%;
     min-width: 0;
-    max-width: none;
+    max-width: 5.8125rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+.project-task-dependencies-table td:nth-child(5) {
+    min-width: 2.75rem;
 }
 
 .project-task-dependency-relation {
@@ -819,7 +827,6 @@
 
 .project-task-dependencies-table .project-task-dependency-relation-icon,
 .project-task-dependencies-table .project-task-dependency-relation-select,
-.project-task-dependencies-table .project-task-dependency-state,
 .project-task-dependencies-table .project-task-dependency-cancel,
 .project-task-dependencies-table .project-task-dependency-actions .button {
     white-space: nowrap;
@@ -839,9 +846,12 @@
     display: inline-block;
     box-sizing: border-box;
     width: max-content;
-    max-width: none;
+    max-width: 100%;
     margin: 0;
     padding: 0.1rem 0.35rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: normal;
     border: 1px solid var(--color-border);
     border-radius: var(--radius);
     background: var(--color-surface-alt);
@@ -1152,6 +1162,12 @@
         padding: 0.3rem 0.2rem;
     }
 
+    .project-task-dependencies-table td:nth-child(4) {
+        max-width: 4.5625rem;
+        padding-right: 0;
+        padding-left: 0;
+    }
+
     .project-task-dependencies-table .project-task-dependency-relation-icon {
         margin-right: var(--space-1);
         font-size: 1rem;
@@ -1163,7 +1179,7 @@
     }
 
     .project-task-dependencies-table .project-task-dependency-state {
-        padding: 0.1rem 0.35rem;
+        padding: 0.1rem 0.15rem;
         font-size: 0.75rem;
     }
 
@@ -1178,7 +1194,7 @@
     }
 
     .project-task-dependencies-table .project-task-dependency-submit {
-        padding: 0.5rem 1rem;
+        padding: 0.5rem 0.15rem;
         font-size: 1rem;
     }
 
@@ -1281,8 +1297,8 @@
     }
 
     .project-task-dependencies-table .project-task-dependency-submit {
-        padding-right: 0.5rem;
-        padding-left: 0.5rem;
+        padding-right: 0.15rem;
+        padding-left: 0.15rem;
     }
 
     .project-task-dependencies-table .project-task-dependency-state {

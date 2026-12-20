@@ -1273,18 +1273,18 @@ export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixtu
             'var(--color-border)',
             'border-radius:var(--radius)',
             'width:max-content',
-            'max-width:none',
+            'max-width:100%',
         ]) {
             assertTrue(rule.text.includes(declaration), `the dependency state badge should retain ${declaration}`);
         }
-        const noBreakRule = findRule(
+        const wrapRule = findRule(
             rules,
-            '.project-task-dependencies-table .project-task-dependency-state',
-            'white-space:nowrap',
+            '.project-task-dependency-state',
+            'white-space:normal',
         );
-        assertTrue(noBreakRule !== undefined, 'the state badge needs a separate explicit no-break rule');
-        for (const declaration of ['overflow-wrap:normal', 'word-break:normal']) {
-            assertTrue(noBreakRule.text.includes(declaration), `the state no-break rule needs ${declaration}`);
+        assertTrue(wrapRule !== undefined, 'the state badge needs an explicit capped wrapping rule');
+        for (const declaration of ['overflow-wrap:anywhere', 'word-break:normal']) {
+            assertTrue(wrapRule.text.includes(declaration), `the state wrapping rule needs ${declaration}`);
         }
         for (const kindColor of ['--color-danger', '--color-success', '--color-warning', '--color-accent']) {
             assertTrue(!rule.text.includes(kindColor),
@@ -1304,9 +1304,11 @@ export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixtu
                 assertContrast(style.color, style.backgroundColor, 4.5, `${label} dependency state badge`);
                 assertEqual(style.display, 'inline-block',
                     `${label}: the badge should stay compact inside its dedicated state cell`);
-                assertEqual(style.whiteSpace, 'nowrap', `${label}: state names must not wrap`);
-                assertEqual(style.overflowWrap, 'normal', `${label}: state overflow-wrap must be normal`);
+                assertEqual(style.whiteSpace, 'normal', `${label}: state names must wrap inside the cap`);
+                assertEqual(style.overflowWrap, 'anywhere',
+                    `${label}: unbroken state tokens need a wrapping fallback`);
                 assertEqual(style.wordBreak, 'normal', `${label}: state word-break must be normal`);
+                assertEqual(style.maxWidth, '100%', `${label}: the badge must fit its capped cell`);
             });
         }
     } finally {
@@ -1319,7 +1321,6 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     for (const selector of [
         '.project-task-dependencies-table td:nth-child(1)',
         '.project-task-dependencies-table td:nth-child(2)',
-        '.project-task-dependencies-table td:nth-child(4)',
         '.project-task-dependencies-table td:nth-child(5)',
         '.project-task-dependencies-table .project-task-dependency-link',
     ]) {
@@ -1333,13 +1334,26 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     const titleRule = findRule(rules, '.project-task-dependencies-table td:nth-child(3)', 'width:100%');
     assertTrue(titleRule !== undefined, 'the title must retain width:100%');
     for (const declaration of ['min-width:0', 'white-space:normal', 'overflow-wrap:anywhere', 'word-break:normal']) {
-        assertTrue(titleRule.text.includes(declaration), `the title-only wrapping rule needs ${declaration}`);
+        assertTrue(titleRule.text.includes(declaration), `the title wrapping rule needs ${declaration}`);
     }
 
-    const stateSizing = findRule(rules, '.project-task-dependencies-table td:nth-child(4)', 'min-width:0');
-    assertTrue(stateSizing !== undefined, 'the state cell must not have a fixed minimum width');
-    assertTrue(stateSizing.text.includes('max-width:none'), 'the state cell must not be capped at 5rem');
-    assertTrue(!stateSizing.text.includes('5rem'), 'the old 5rem state cap must be removed');
+    const stateSizing = findRule(rules, '.project-task-dependencies-table td:nth-child(4)', 'max-width:5.8125rem');
+    assertTrue(stateSizing !== undefined, 'wide state cells must use the measured 93px cap');
+    for (const declaration of ['min-width:0', 'white-space:normal', 'overflow-wrap:anywhere', 'word-break:normal']) {
+        assertTrue(stateSizing.text.includes(declaration), `the capped state cell needs ${declaration}`);
+    }
+    const compactStateSizing = findRule(
+        rules,
+        '.project-task-dependencies-table td:nth-child(4)',
+        'max-width:4.5625rem',
+    );
+    assertTrue(compactStateSizing !== undefined, 'compact state cells must use the measured 73px cap');
+    assertTrue(compactStateSizing.text.includes('padding-right:0')
+        && compactStateSizing.text.includes('padding-left:0'),
+    'compact state-cell inline padding must be removed');
+    const collapsedTable = findRule(rules, '.project-task-dependencies-table', 'border-collapse:collapse');
+    assertTrue(collapsedTable !== undefined,
+        'collapsed Dependencies borders must keep scrollWidth equal to clientWidth');
     assertTrue(
         findRule(rules, '.project-task-dependencies-table .project-task-dependency-link', 'overflow-wrap:anywhere')
             === undefined,
@@ -1390,10 +1404,10 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     const smallestSubmit = findRule(
         rules,
         '.project-task-dependencies-table .project-task-dependency-submit',
-        'padding-right:0.5rem',
+        'padding-right:0.15rem',
     );
-    assertTrue(smallestSubmit !== undefined && smallestSubmit.text.includes('padding-left:0.5rem'),
-        'the smallest grid panels may reduce only Add horizontal padding');
+    assertTrue(smallestSubmit !== undefined && smallestSubmit.text.includes('padding-left:0.15rem'),
+        'compact panels may reduce only Add horizontal padding to keep its height bounded');
     const submitType = findRule(
         rules,
         '.project-task-dependencies-table .project-task-dependency-submit',
@@ -1409,7 +1423,7 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     assertTrue(compactRelation.text.includes('padding:0.15rem'),
         'relation-select compaction must be limited to a slight padding reduction');
     const actionSizing = findRule(rules, '.project-task-dependencies-table td:nth-child(5)', 'min-width:2.75rem');
-    assertTrue(actionSizing !== undefined, 'narrow action cells must remain at least 2.75rem');
+    assertTrue(actionSizing !== undefined, 'action cells must remain at least 2.75rem at every width');
     const draftAction = findRule(
         rules,
         '.project-task-dependencies-table .project-task-dependency-draft .project-task-dependency-actions',

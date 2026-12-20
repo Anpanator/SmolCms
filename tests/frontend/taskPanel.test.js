@@ -306,6 +306,14 @@ function assertNoBreakStyle(element, label) {
     assertEqual(style.wordBreak, 'normal', `${label}: word-break must remain normal`);
 }
 
+function assertStateWrapStyle(element, label) {
+    assertTrue(element !== null, `${label}: expected a state badge`);
+    const style = styleFor(element);
+    assertEqual(style.whiteSpace, 'normal', `${label}: state text must wrap at word boundaries`);
+    assertEqual(style.overflowWrap, 'anywhere', `${label}: unbroken state tokens need a wrapping fallback`);
+    assertEqual(style.wordBreak, 'normal', `${label}: state word-break must remain normal`);
+}
+
 function assertSingleLine(element, label) {
     assertEqual(textLineCount(element), 1, `${label}: expected exactly one line`);
 }
@@ -332,7 +340,9 @@ function assertDependencyContentColumns(table) {
         const cell = row.children[3];
         const badge = cell.querySelector('.project-task-dependency-state');
         assertTrue(badge !== null, 'each layout fixture row should have a state badge');
-        return intrinsicWidth(badge, 'max-content') + cellPaddingWidth(cell);
+        const naturalWidth = intrinsicWidth(badge, 'max-content') + cellPaddingWidth(cell);
+        const cap = Number.parseFloat(styleFor(cell).maxWidth) || Number.POSITIVE_INFINITY;
+        return Math.min(naturalWidth, cap);
     }));
     const actionWidth = Math.max(...rows.map((row) => {
         const cell = row.children[4];
@@ -344,11 +354,11 @@ function assertDependencyContentColumns(table) {
     const tableWidth = widthOf(rows[0]);
     for (const row of rows) {
         assertDependencyColumnOrder(row);
-        for (const index of [0, 1, 3, 4]) {
+        for (const index of [0, 1, 4]) {
             assertNoBreakStyle(row.children[index], `dependency cell ${index + 1}`);
         }
         const titleStyle = styleFor(row.children[2]);
-        assertEqual(titleStyle.whiteSpace, 'normal', 'only the title cell may wrap');
+        assertEqual(titleStyle.whiteSpace, 'normal', 'the title cell must wrap long content');
         assertEqual(titleStyle.overflowWrap, 'anywhere', 'the title cell must wrap long content');
         assertEqual(titleStyle.wordBreak, 'normal', 'the title cell must retain normal word-break');
         const titleMinimum = Number.parseFloat(titleStyle.minWidth) || 0;
@@ -364,13 +374,15 @@ function assertDependencyContentColumns(table) {
         );
         assertNoBreakStyle(project, 'dependency Project ID content');
         const badge = row.children[3].querySelector('.project-task-dependency-state');
-        assertNoBreakStyle(badge, 'dependency state badge');
-        assertSingleLine(badge, 'dependency state badge');
+        assertStateWrapStyle(badge, 'dependency state badge');
+        assertStateWrapStyle(row.children[3], 'dependency state cell');
+        assertEqual(styleFor(badge).maxWidth, '100%', 'the badge must fit inside its capped state cell');
         assertTrue(!badge.textContent.startsWith('State:'),
             'dependency state text must remain prefix-free');
         const stateStyle = styleFor(row.children[3]);
         assertEqual(stateStyle.minWidth, '0px', 'the state cell must not have a fixed minimum');
-        assertEqual(stateStyle.maxWidth, 'none', 'the state cell must not be capped at 5rem');
+        assertTrue(Number.parseFloat(stateStyle.maxWidth) > 0,
+            'the state cell must have a measured maximum width');
         const action = row.children[4].querySelector('.project-task-dependency-actions .button');
         if (action !== null) {
             assertNoBreakStyle(action, 'dependency action button');
@@ -386,7 +398,7 @@ function assertDependencyContentColumns(table) {
         assertWidthClose(rowProjectWidth, projectWidth,
             'the Project ID column should be content-sized');
         assertWidthClose(rowStateWidth, stateWidth,
-            'the state column should size to its unbroken content');
+            'the state column should size to its content up to the measured cap');
         assertWidthClose(rowActionWidth, actionWidth,
             'the action column should size to its unbroken content');
         assertWidthClose(
@@ -432,9 +444,9 @@ function assertNoHorizontalScrollAncestors(table, label, pageScrollExpected = fa
         assertTrue(root.scrollWidth > view.innerWidth,
             `${label}: the sub-430 page must scroll beyond the viewport`);
     } else {
-        assertTrue(root.scrollWidth <= view.innerWidth + 1,
+        assertTrue(root.scrollWidth <= view.innerWidth,
             `${label}: root delta must not be positive at 430+`);
-        assertTrue(root.scrollWidth <= root.clientWidth + 1,
+        assertTrue(root.scrollWidth <= root.clientWidth,
             `${label}: the 430+ page must not have a horizontal scrollbar`);
     }
 }
@@ -472,10 +484,14 @@ function assertDependencyPanelLayout(
     const doc = panel.ownerDocument;
     const view = doc.defaultView;
     assertTrue(view !== null, `${label}: a window is required for layout measurements`);
+    const section = table.closest('.project-task-dependency-section');
+    assertEqual(panel.scrollWidth, panel.clientWidth, `${label}: panel scrollWidth must equal clientWidth`);
+    assertEqual(section.scrollWidth, section.clientWidth,
+        `${label}: section scrollWidth must equal clientWidth`);
+    assertEqual(table.scrollWidth, table.clientWidth, `${label}: table scrollWidth must equal clientWidth`);
     const layout = assertDependencyContentColumns(table);
     const panelRect = panel.getBoundingClientRect();
     const tableRect = table.getBoundingClientRect();
-    const section = table.closest('.project-task-dependency-section');
     const sectionRect = section.getBoundingClientRect();
     assertTrue(panelRect.width >= minimumPanelWidth,
         `${label}: panel width ${panelRect.width} must be at least ${minimumPanelWidth}px`);
@@ -514,12 +530,6 @@ function assertDependencyPanelLayout(
     };
     assertTrue(tableRect.left >= panelRect.left - 1 && tableRect.right <= panelRect.right + 1,
         `${label}: the table must stay inside the panel: ${JSON.stringify(containment)}`);
-    assertTrue(panel.scrollWidth <= panel.clientWidth + 1,
-        `${label}: panel overflow ${panel.scrollWidth}/${panel.clientWidth}`);
-    assertTrue(table.scrollWidth <= table.clientWidth + 1,
-        `${label}: table overflow ${table.scrollWidth}/${table.clientWidth}`);
-    assertTrue(section.scrollWidth <= section.clientWidth + 1,
-        `${label}: section overflow ${section.scrollWidth}/${section.clientWidth}`);
     assertNoHorizontalScrollAncestors(table, label, pageScrollExpected);
 
     const rowMetrics = [];
@@ -538,6 +548,10 @@ function assertDependencyPanelLayout(
         }
         const badge = row.children[3].querySelector('.project-task-dependency-state');
         const action = row.children[4].querySelector('.project-task-dependency-actions .button');
+        const actionCellRect = row.children[4].getBoundingClientRect();
+        assertEqual(panel.scrollLeft, 0, `${label}: action visibility requires scrollLeft 0`);
+        assertTrue(actionCellRect.left >= panelRect.left - 1 && actionCellRect.right <= panelRect.right + 1,
+            `${label}: the action cell must be visible without horizontal scrolling`);
         rowMetrics.push({
             relation: row.getAttribute('data-relation'),
             widths: [...row.children].map((cell) => widthOf(cell)),
@@ -6776,8 +6790,8 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
                     `${label}: state badges must stay inside their own state cell`);
                 assertTrue(badge.scrollWidth <= badge.clientWidth + 1,
                     `${label}: state names must not overflow their badge`);
-                assertNoBreakStyle(badge, `${label}: state badge`);
-                assertSingleLine(badge, `${label}: state badge`);
+                assertStateWrapStyle(badge, `${label}: state badge`);
+                assertSingleLine(badge, `${label}: short state badge`);
             }
             const existingTitle = dependencyTable.querySelector(
                 '.project-task-dependency:not(.project-task-dependency-draft) .project-task-dependency-title-text',
@@ -7337,53 +7351,197 @@ export async function testDependencyWideProjectIdsFitMinimumWidthBoardLayout() {
     }
 }
 
-export async function testDependencyLongStateContentSizesWithoutWrapping() {
+export async function testDependencyLongStateWrapsWithinMeasuredCapsInRealGrid() {
     const longState = 'Pending dependency review with extended context';
-    const detail = taskDetail({
-        dependencies: [{
-            taskId: 102,
-            title: 'Blocker',
-            projectIdValue: 'ALP-102',
+    const longTitle = 'Long related-task title that must retain usable space beside a wrapped state '.repeat(4);
+    for (const id of ['ALP-102', 'WWWWWWWWWW-1220']) {
+        const related = (taskId) => ({
+            taskId,
+            title: longTitle,
+            projectIdValue: id,
             projects: [{
                 projectId: 1,
                 projectName: 'Alpha',
-                projectIdValue: 'ALP-102',
+                projectIdValue: id,
                 stateId: 21,
                 stateName: longState,
                 stateKind: 'custom',
             }],
-        }],
-        dependents: [],
-    });
-    const {panel, restore} = await mountPanel((url) => {
-        const path = new URL(url, 'http://localhost').pathname;
-        if (path === '/api/projects/tasks/101/comments') {
-            return {status: 200, body: {comments: []}};
+        });
+        const detail = taskDetail({dependencies: [related(102)], dependents: [related(103)]});
+        const mutation = deferred();
+        const {panel, restore} = await mountPanel((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            if (path === '/api/projects/tasks/suggest') {
+                return {status: 200, body: {tasks: [{
+                    id: 999,
+                    title: 'Draft target',
+                    projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: id}],
+                }]}};
+            }
+            if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+                return mutation.promise;
+            }
+            return {status: 200, body: detail};
+        });
+        try {
+            openProjectForm(panel);
+            const layout = document.createElement('div');
+            layout.className = 'layout project-board-layout project-board-layout--panel-open';
+            const sidebar = document.createElement('aside');
+            sidebar.className = 'projects-sidebar';
+            sidebar.textContent = 'Sidebar';
+            const content = document.createElement('main');
+            content.className = 'project-board-content';
+            content.textContent = 'Board';
+            layout.append(sidebar, content, panel.element);
+            document.getElementById('test-fixture').append(layout);
+
+            const measureStage = async (stage) => {
+                for (const viewportWidth of [1024, 640, 480, 431, 430, 320]) {
+                    const frame = document.createElement('iframe');
+                    frame.style.width = `${viewportWidth}px`;
+                    frame.style.height = '800px';
+                    frame.style.border = '0';
+                    frame.srcdoc = `<!DOCTYPE html>
+                        <html><head><link rel="stylesheet" href="../../public/css/main.css">
+                        <style>html, body { margin: 0; padding: 0; }</style></head><body></body></html>`;
+                    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+                    document.getElementById('test-fixture').append(frame);
+                    await loaded;
+                    try {
+                        const doc = frame.contentDocument;
+                        const view = frame.contentWindow;
+                        assertTrue(doc !== null && view !== null);
+                        assertEqual(view.innerWidth, viewportWidth);
+                        const board = doc.importNode(layout, true);
+                        doc.body.append(board);
+                        const boardPanel = board.querySelector('.project-task-panel');
+                        const table = boardPanel.querySelector('.project-task-dependencies-table');
+                        const panelStyle = styleFor(boardPanel);
+                        const queryWidth = boardPanel.getBoundingClientRect().width
+                            - Number.parseFloat(panelStyle.borderLeftWidth)
+                            - Number.parseFloat(panelStyle.borderRightWidth)
+                            - Number.parseFloat(panelStyle.paddingLeft) - Number.parseFloat(panelStyle.paddingRight);
+                        const stateCap = queryWidth <= 480 ? 73 : 93;
+                        const sub430 = viewportWidth < 430;
+                        let lightSignature = null;
+                        let lightRefinementSignature = null;
+                        for (const theme of ['light', 'dark']) {
+                            doc.documentElement.dataset.theme = theme;
+                            const existingRows = [...table.querySelectorAll(
+                                'tr.project-task-dependency:not(.project-task-dependency-draft)',
+                            )];
+                            assertDeepEqual(existingRows.map((row) => row.getAttribute('data-relation')),
+                                ['dependsOn', 'blocks'], `${id}/${stage}: both directions must be present`);
+                            for (const row of existingRows) {
+                                const badge = row.querySelector('.project-task-dependency-state');
+                                const direction = row.getAttribute('data-relation') === 'blocks'
+                                    ? 'Blocked task'
+                                    : 'Dependency';
+                                badge.textContent = longState;
+                                badge.setAttribute('aria-label', `${direction} state for ${id}: ${longState}`);
+                            }
+                            const label = `${id}/${stage}/${theme}/${viewportWidth}`;
+                            const signature = assertDependencyPanelLayout(table, label, 24, sub430, 430);
+                            assertTrue(boardPanel.querySelector('.project-task-project-form').hidden === false,
+                                `${label}: SMC-137 disclosure must remain open`);
+                            for (const row of table.querySelectorAll('tr.project-task-dependency')) {
+                                const draft = row.classList.contains('project-task-dependency-draft');
+                                const badge = row.querySelector('.project-task-dependency-state');
+                                assertTrue(widthOf(row.children[2]) >= (draft ? 24 : 40),
+                                    `${label}: title must remain usable`);
+                                assertTrue(Math.abs(widthOf(row.children[4]) - 44) < 0.01,
+                                    `${label}: action cell must remain 44px`);
+                                assertEqual(styleFor(badge).fontSize, '12px', `${label}: state font must remain 12px`);
+                                assertTrue(widthOf(row.children[3]) <= stateCap + 0.001,
+                                    `${label}: state cell must not exceed ${stateCap}px`);
+                                assertEqual(styleFor(row.children[3]).maxWidth, `${stateCap}px`);
+                                const project = row.querySelector(
+                                    '.project-task-dependency-link, .project-task-dependency-draft-project',
+                                );
+                                assertEqual(styleFor(project).fontSize, queryWidth <= 480 ? '12px' : '16px');
+                                assertSingleLine(project, `${label}: Project ID`);
+                                if (draft) {
+                                    assertDraftStatePlaceholder(row);
+                                    assertSingleLine(badge, `${label}: draft placeholder`);
+                                    const submit = row.querySelector('.project-task-dependency-submit');
+                                    assertTrue(submit.getBoundingClientRect().height <= 114,
+                                        `${label}: Add height must remain bounded`);
+                                    assertEqual(styleFor(submit).fontSize, '16px');
+                                    assertDraftControlsContained(row, label);
+                                } else {
+                                    const direction = row.getAttribute('data-relation') === 'blocks'
+                                        ? 'Blocked task'
+                                        : 'Dependency';
+                                    assertDependencyStateBadge(row, longState,
+                                        `${direction} state for ${id}: ${longState}`);
+                                    assertTrue(textLineCount(badge) > 1,
+                                        `${label}: the 47-character state must wrap`);
+                                    assertEqual(badge.textContent, longState,
+                                        `${label}: wrapping must preserve the full visible state`);
+                                }
+                            }
+                            if (theme === 'light') {
+                                lightSignature = signature;
+                            } else {
+                                assertDeepEqual(signature, lightSignature, `${label}: light/dark geometry must match`);
+                            }
+
+                            for (const row of existingRows) {
+                                const badge = row.querySelector('.project-task-dependency-state');
+                                const direction = row.getAttribute('data-relation') === 'blocks'
+                                    ? 'Blocked task'
+                                    : 'Dependency';
+                                badge.textContent = 'Refinement';
+                                badge.setAttribute('aria-label', `${direction} state for ${id}: Refinement`);
+                            }
+                            const refinementLabel = `${label}/Refinement`;
+                            const refinementSignature = assertDependencyPanelLayout(
+                                table, refinementLabel, 24, sub430, 430,
+                            );
+                            for (const row of existingRows) {
+                                const badge = row.querySelector('.project-task-dependency-state');
+                                assertEqual(badge.textContent, 'Refinement');
+                                assertSingleLine(badge, `${refinementLabel}: Refinement must fit on one line`);
+                                assertTrue(widthOf(row.children[3]) <= stateCap + 0.001,
+                                    `${refinementLabel}: Refinement exceeds the measured cap`);
+                            }
+                            if (theme === 'light') {
+                                lightRefinementSignature = refinementSignature;
+                            } else {
+                                assertDeepEqual(refinementSignature, lightRefinementSignature,
+                                    `${refinementLabel}: light/dark geometry must match`);
+                            }
+                        }
+                    } finally {
+                        frame.remove();
+                    }
+                }
+            };
+
+            await measureStage('existing');
+            const form = openDependencyDraft(panel);
+            inputValue(form.querySelector('input[name="taskId"]'), 'draft');
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            await settle(12);
+            const option = panel.element.querySelector('[data-suggestion-id="999"]');
+            assertTrue(option !== null, `${id}: the selected-draft suggestion must be available`);
+            option.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}));
+            await settle(12);
+            const selectedDraft = panel.element.querySelector('.project-task-dependency-draft');
+            assertTrue(selectedDraft !== null, `${id}: suggestion selection must retain the draft`);
+            assertEqual(selectedDraft.children[1].textContent, `🏷️ ${id}`);
+            assertDraftStatePlaceholder(selectedDraft);
+            await measureStage('selected-draft');
+        } finally {
+            mutation.resolve({status: 500});
+            await settle(12);
+            restore();
         }
-        return {status: 200, body: detail};
-    });
-    try {
-        assertTrue(window.innerWidth > 768, 'the long-state fixture needs a desktop viewport');
-        panel.element.style.position = 'static';
-        panel.element.style.width = '640px';
-        panel.element.style.maxWidth = '100%';
-        panel.element.style.maxHeight = 'none';
-        const table = panel.element.querySelector('.project-task-dependencies-table');
-        const layout = assertDependencyPanelLayout(table, 'long state desktop');
-        const row = table.querySelector('.project-task-dependency[data-task-id="102"]');
-        const badge = assertDependencyStateBadge(
-            row,
-            longState,
-            `Dependency state for ALP-102: ${longState}`,
-        );
-        assertNoBreakStyle(badge, 'long dependency state');
-        assertSingleLine(badge, 'long dependency state');
-        assertTrue(layout.stateWidth > 80,
-            `the state column must grow beyond the old 5rem cap: ${layout.stateWidth}px`);
-        assertTrue(widthOf(row.children[2]) > 0,
-            'the content-sized state must leave positive title space at desktop width');
-    } finally {
-        restore();
     }
 }
 
