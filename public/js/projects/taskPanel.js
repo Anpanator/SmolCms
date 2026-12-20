@@ -941,6 +941,17 @@ export function createTaskPanel({
         body.replaceChildren(el('p', {className: 'project-task-status', children: text}));
     }
 
+    function handleDetailReadError(error) {
+        const handled = handleError(error);
+        // Reconciliation can take over after loadTask() displayed a loading
+        // read. Terminal rendering belongs to that visible read state, not to
+        // whichever function happened to start the request.
+        if (handled && body.querySelector('.project-task-status') !== null) {
+            showStatus('Could not load this task.');
+        }
+        return handled;
+    }
+
     function setConflictBusy(busy) {
         for (const button of [loadLatestButton, overwriteButton, discardButton, keepEditingButton]) {
             button.disabled = busy;
@@ -1155,7 +1166,7 @@ export function createTaskPanel({
                     || pendingMutations.size > 0) {
                     continue;
                 }
-                handleError(error);
+                handleDetailReadError(error);
                 return false;
             }
             if (closed) {
@@ -1276,9 +1287,7 @@ export function createTaskPanel({
             if (currentRequest !== requestId) {
                 return await finishSupersededRead(true);
             }
-            if (handleError(error) && !keepState) {
-                showStatus('Could not load this task.');
-            }
+            handleDetailReadError(error);
             return false;
         }
     }
