@@ -31,6 +31,7 @@ class QuickTagsControllerTest extends FunctionalTestCase
 
     public function testQuickTagsRequiresLoginAndReturnsSeededGlobalWithEmptyUserListsForANewUser(): void
     {
+        self::loadImportedTagSeed();
         $anonymous = $this->simulateQuickTagsGet();
         self::assertSame(HttpStatus::UNAUTHORIZED, $anonymous->getStatus());
         self::assertNull($anonymous->getContent());

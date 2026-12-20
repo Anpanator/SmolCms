@@ -23,6 +23,15 @@ user at the default `NOVICE` access level; use the role-specific helper when a
 test needs a higher gate. The in-memory schema is rebuilt for every test method,
 so rows and sessions cannot leak across tests regardless of execution order.
 
+The consolidated init script also contains the 6,087 imported reference tag
+inserts. `--init-db` loads all of them, but rebuilding that seed for every test
+method made the suite roughly five times slower (SMC-139). The per-test reset
+therefore loads the fast schema block only; a test that needs the imported tags
+calls `loadImportedTagSeed()` explicitly. Keep the
+`-- BEGIN/END imported tag seed` markers around that block, and keep the full
+seed covered by the schema and tag-import tests instead of relying on every
+functional test to rebuild it.
+
 PHPUnit's `executionOrder` is `defects`; tests must not depend on execution
 order or `@depends`. The suite treats warnings, notices, output, risky tests,
 and other PHPUnit issues as failures.

@@ -67,8 +67,9 @@ class TagImportMigrationTest extends FunctionalTestCase
             . "SELECT 'tagme', id FROM tag_category WHERE name = 'General';\n"
             . implode("\n", $matches[0]);
 
-        self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
+        self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
         $this->pdo->exec($seedSql);
+        self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());
         $this->pdo->exec($seedSql);
 
         self::assertSame(6087, (int)$this->pdo->query('SELECT COUNT(*) FROM tag')->fetchColumn());

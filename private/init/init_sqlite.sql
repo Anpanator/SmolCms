@@ -131,7 +131,10 @@ CREATE INDEX IF NOT EXISTS idx_user_tag_usage_user_recent
 INSERT OR IGNORE INTO tag (name, category_id)
 SELECT 'tagme', id FROM tag_category WHERE name = 'General';
 
--- Seeded artist and general tags.
+-- BEGIN imported tag seed
+-- Seeded artist and general tags imported from the 2026-10-19 migration.
+-- FunctionalTestCase loads the schema without this block; tests that need
+-- the imported reference tags call loadImportedTagSeed() explicitly.
 INSERT OR IGNORE INTO tag (name, category_id) VALUES ('.l.l', (SELECT id FROM tag_category WHERE name = 'Artist'));
 INSERT OR IGNORE INTO tag (name, category_id) VALUES ('00047', (SELECT id FROM tag_category WHERE name = 'Artist'));
 INSERT OR IGNORE INTO tag (name, category_id) VALUES ('02', (SELECT id FROM tag_category WHERE name = 'Artist'));
@@ -6219,6 +6222,7 @@ INSERT OR IGNORE INTO tag (name, category_id) VALUES ('zuikaku (kancolle)', (SEL
 INSERT OR IGNORE INTO tag (name, category_id) VALUES ('zwei (game)', (SELECT id FROM tag_category WHERE name = 'General'));
 INSERT OR IGNORE INTO tag (name, category_id) VALUES ('zwei ii', (SELECT id FROM tag_category WHERE name = 'General'));
 
+-- END imported tag seed
 CREATE TABLE tag_suggestion
 (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,

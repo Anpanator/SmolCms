@@ -99,7 +99,8 @@ class FunctionalTestCase extends SimpleTestCase
         $this->destroySessions();
         // Rebuild the schema for every test method. The in-memory database is
         // cheap to recreate, and executionOrder="defects" means rows must not
-        // leak across methods in a class.
+        // leak across methods in a class. The reset uses the fast schema
+        // without the bulk imported tag seed; tests opt in when needed.
         self::resetDatabaseSchema();
         $this->initAutowires();
     }
@@ -121,12 +122,27 @@ class FunctionalTestCase extends SimpleTestCase
                 $quoted = '"' . str_replace('"', '""', $tableName) . '"';
                 $pdo->exec("DROP TABLE IF EXISTS $quoted");
             }
-            $pdo->exec(file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
+            $pdo->exec(TestSchema::schemaSql());
         } finally {
             if ($foreignKeysEnabled) {
                 $pdo->exec('PRAGMA foreign_keys = ON');
             }
         }
+    }
+
+    /**
+     * Loads the imported reference tags that the fast per-test reset skips.
+     *
+     * The consolidated init script contains 6,087 imported tag inserts that
+     * `--init-db` applies. Executing them for every test method costs roughly
+     * five times the rest of the suite, so tests that need the imported tags
+     * opt in here. The seed file itself remains covered by the schema and tag
+     * import tests.
+     */
+    protected static function loadImportedTagSeed(): void
+    {
+        $pdo = self::$serviceBuilder->getService(PDO::class);
+        $pdo->exec(TestSchema::importedTagSeedSql());
     }
 
     protected function initAutowires(): void
@@ -304,6 +320,6 @@ class FunctionalTestCase extends SimpleTestCase
         self::$applicationCore->init();
         $pdo = self::$serviceBuilder->getService(PDO::class);
         SqlHelper::registerSqliteFunctions($pdo);
-        $pdo->exec(file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql'));
+        $pdo->exec(TestSchema::schemaSql());
     }
 }
