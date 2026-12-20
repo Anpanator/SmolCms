@@ -10,6 +10,16 @@ function contentQuery(form, selector) {
     return (panel ?? form).querySelector(selector);
 }
 
+function openTaskActions(panel) {
+    const trigger = panel.querySelector('.project-task-actions-trigger');
+    assertTrue(trigger !== null, 'the task panel should have a Task actions trigger');
+    if (trigger.getAttribute('aria-expanded') !== 'true') {
+        trigger.click();
+    }
+    assertTrue(!panel.querySelector('.project-task-actions-menu').hidden,
+        'the delete driver should open Task actions first');
+}
+
 async function submit(form) {
     form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
     await flush();
@@ -842,6 +852,7 @@ export async function testNewerDeleteInvalidatesOlderPendingSearchRowSelection()
         await settle();
         assertEqual(taskGets(fetchMock, 43).length, 0);
 
+        openTaskActions(panel);
         panel.querySelector('.project-task-delete').click();
         const dialog = document.querySelector('.confirm-dialog');
         assertTrue(dialog !== null);
@@ -882,6 +893,7 @@ export async function testNewerSearchRowSelectionSurvivesOlderSuccessfulDelete()
     try {
         await submit(view.querySelector('.project-search-filters'));
         const {panel: firstPanel} = await openSearchPanel(view, 42);
+        openTaskActions(firstPanel);
         firstPanel.querySelector('.project-task-delete').click();
         const dialog = document.querySelector('.confirm-dialog');
         assertTrue(dialog !== null);
@@ -921,6 +933,7 @@ export async function testSearchNavigationStartedDuringDeleteSucceedsAfterTeardo
     try {
         await submit(view.querySelector('.project-search-filters'));
         const {panel} = await openSearchPanel(view, 42);
+        openTaskActions(panel);
         panel.querySelector('.project-task-delete').click();
         const dialog = document.querySelector('.confirm-dialog');
         assertTrue(dialog !== null);
@@ -975,6 +988,7 @@ export async function testSearchOlderNavigationStaysCancelledByNewerDelete() {
 
         const navigation = navigationGuards[0]('/projects', {source: 'programmatic'});
         await settle();
+        openTaskActions(panel);
         panel.querySelector('.project-task-delete').click();
         const dialog = document.querySelector('.confirm-dialog');
         assertTrue(dialog !== null);

@@ -525,6 +525,7 @@ export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModa
             await settle();
             const deleteButton = appRoot.querySelector('.project-task-delete');
             assertTrue(deleteButton !== null, 'the delete control should render');
+            appRoot.querySelector('.project-task-actions-trigger').click();
             deleteButton.click();
             await settle();
             assertTrue(document.querySelector('.modal-backdrop') !== null,

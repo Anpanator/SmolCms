@@ -109,14 +109,20 @@ authoritative and unchanged.
 
 === Task panel layout and relationship editing
 
-The task panel's DOM and visual reading order is the core fields table,
-Projects, Dependencies, Title, Description, Comments, and finally the danger
-zone. Content controls use separate valid forms; project and dependency
-controls cannot submit the core edit form accidentally. Projects is a table
-with the per-project state selector and an accessible red minus only when more
-than one visible membership exists. State changes save on change, and Add to
-project remains directly below the table. A failed transition restores the
-last applied option so the same choice can be retried.
+The task panel body's DOM and visual reading order is the core fields table,
+Projects, Dependencies, Title, Description, and finally Comments. The header
+reads title, Close, Task actions. Task deletion is available only from the
+accessible header Task actions menu, not from a bottom danger section. Its
+shared confirmation, `DELETE /api/projects/tasks/{taskId}` endpoint, error
+feedback, and auto-save/flush/delete lifecycle are unchanged. Opening,
+dismissing, or cancelling the menu is a local interaction: it does not flush
+or render the form, and confirmed deletion retains the lifecycle below.
+Content controls use separate valid forms; project and dependency controls
+cannot submit the core edit form accidentally. Projects is a table with the
+per-project state selector and an accessible red minus only when more than one
+visible membership exists. State changes save on change, and Add to project
+remains directly below the table. A failed transition restores the last
+applied option so the same choice can be retried.
 
 Dependencies and blocked tasks share one four-column, heading-free table:
 relation, 🏷️-prefixed Project-ID link, title, and an accessible red minus.
@@ -230,9 +236,10 @@ the last-good board visible while data is pending and after a refresh error,
 which retains the existing error feedback. The authoritative response is then
 applied without an intervening loading/blank state. Panel, board, and page
 scroll plus focus and text selection are preserved at application time; newer
-edits and every action/comment draft remain untouched. Comments remain
-explicit: content saves do not reload comments or reset an unsent comment,
-comment edit, or decision composer.
+edits and every action/comment draft remain untouched. The header Task actions
+menu is not closed or rebuilt by these refreshes, and its focus is preserved.
+Comments remain explicit: content saves do not reload comments or reset an
+unsent comment, comment edit, or decision composer.
 
 === Comments
 

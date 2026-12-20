@@ -29,6 +29,8 @@ const DECISION_LABEL_MAX = VALIDATION_CONTRACT.limits.decisionLabelMax;
 const DECISION_TEXT_MAX = VALIDATION_CONTRACT.limits.decisionTextMax;
 const DECISION_CUSTOM_TEXT_MAX = VALIDATION_CONTRACT.limits.decisionCustomTextMax;
 
+let nextTaskPanelActionsId = 1;
+
 function asArray(value) {
     return Array.isArray(value) ? value : [];
 }
@@ -631,6 +633,40 @@ export function createTaskPanel({
         children: 'Close',
     });
     const title = el('h2', {className: 'project-task-panel-title', children: 'Task'});
+    const actionsId = nextTaskPanelActionsId++;
+    const actionsTriggerId = `project-task-actions-trigger-${actionsId}`;
+    const actionsMenuId = `project-task-actions-menu-${actionsId}`;
+    const actionsTrigger = el('button', {
+        className: 'button project-task-actions-trigger',
+        attributes: {
+            type: 'button',
+            id: actionsTriggerId,
+            'aria-label': 'Task actions',
+            'aria-haspopup': 'menu',
+            'aria-expanded': 'false',
+            'aria-controls': actionsMenuId,
+        },
+        children: el('span', {attributes: {'aria-hidden': 'true'}, children: '☰'}),
+    });
+    const deleteButton = el('button', {
+        className: 'button button--danger project-task-delete',
+        attributes: {type: 'button', role: 'menuitem', tabindex: '-1'},
+        children: 'Delete task',
+    });
+    const actionsMenu = el('div', {
+        className: 'project-task-actions-menu',
+        attributes: {
+            id: actionsMenuId,
+            role: 'menu',
+            'aria-labelledby': actionsTriggerId,
+            hidden: 'hidden',
+        },
+        children: deleteButton,
+    });
+    const panelActions = el('div', {
+        className: 'project-task-panel-actions',
+        children: [closeButton, actionsTrigger, actionsMenu],
+    });
     const message = createMessageBox();
     const conflictMessage = el('p', {className: 'project-task-conflict-message'});
     const loadLatestButton = el('button', {
@@ -707,7 +743,7 @@ export function createTaskPanel({
         children: [
             el('div', {
                 className: 'project-task-panel-header',
-                children: [title, closeButton],
+                children: [title, panelActions],
             }),
             message,
             conflictBanner,
@@ -721,6 +757,9 @@ export function createTaskPanel({
     let currentTask = null;
     let currentEditForm = null;
     let dependencyDraft = null;
+    let actionsMenuOpen = false;
+    let deleteActivationPending = false;
+    let deleteRequestStarted = false;
     let renderDeferred = false;
     let deferredRenderState = null;
     let deferredContentAdvance = false;
@@ -765,6 +804,18 @@ export function createTaskPanel({
     let closeDiscardBusy = false;
     let closeGeneration = 0;
 
+    actionsTrigger.addEventListener('click', () => {
+        if (closed || deleteActivationPending || deleteRequestStarted) {
+            return;
+        }
+        if (actionsMenuOpen) {
+            closeActionsMenu();
+        } else {
+            openActionsMenu();
+        }
+    });
+    actionsTrigger.addEventListener('keydown', handleActionsTriggerKeydown);
+    deleteButton.addEventListener('click', () => void deleteTask(currentTask, deleteButton));
     closeButton.addEventListener('click', () => void close());
     loadLatestButton.addEventListener('click', () => {
         if (conflictBusy) {
@@ -809,6 +860,7 @@ export function createTaskPanel({
         if (closed) {
             return true;
         }
+        closeActionsMenu();
         const generation = ++closeGeneration;
         const saved = await flush();
         if (closed) {
@@ -832,6 +884,7 @@ export function createTaskPanel({
         if (closed) {
             return false;
         }
+        closeActionsMenu();
         // A newer selection of the same task/row cancels only teardown. The
         // shared flush may finish and clean the form, but must not close it.
         closeGeneration++;
@@ -862,6 +915,7 @@ export function createTaskPanel({
         }
         closeGeneration++;
         closed = true;
+        closeActionsMenu();
         notifyDeleteFinished();
         lifecycleId++;
         saveRequestId++;
@@ -1418,11 +1472,6 @@ export function createTaskPanel({
             editForm.titleElement,
             editForm.descriptionElement,
             commentsSection,
-            el('section', {
-                className: 'project-task-danger-zone',
-                attributes: {'data-task-section': 'danger'},
-                children: createDeleteButton(task),
-            }),
         );
         resizeDescription(editForm.descriptionControl);
         if (!commentsWereRendered) {
@@ -3758,30 +3807,180 @@ export function createTaskPanel({
         }
     }
 
-    function createDeleteButton(task) {
-        const button = el('button', {
-            className: 'button button--danger project-task-delete',
-            attributes: {type: 'button'},
-            children: 'Delete task',
-        });
-        button.addEventListener('click', () => void deleteTask(task, button));
-        return button;
+    function isActionsActivationKey(key) {
+        return key === 'Enter' || key === ' ' || key === 'Space' || key === 'Spacebar';
+    }
+
+    function actionsMenuItems() {
+        return [...actionsMenu.querySelectorAll('[role="menuitem"]')]
+            .filter((item) => !item.disabled);
+    }
+
+    function focusActionsMenuItem(index) {
+        const items = actionsMenuItems();
+        if (items.length === 0) {
+            return;
+        }
+        items[(index + items.length) % items.length].focus({preventScroll: true});
+    }
+
+    function openActionsMenu({focusItem = false} = {}) {
+        if (closed || deleteActivationPending || deleteRequestStarted) {
+            return;
+        }
+        if (!actionsMenuOpen) {
+            actionsMenuOpen = true;
+            actionsMenu.hidden = false;
+            actionsTrigger.setAttribute('aria-expanded', 'true');
+            const ownerDocument = element.ownerDocument;
+            ownerDocument.addEventListener('pointerdown', handleOutsideActionsActivation, true);
+            ownerDocument.addEventListener('click', handleOutsideActionsActivation);
+            ownerDocument.addEventListener('keydown', handleOpenActionsKeydown);
+        }
+        if (focusItem) {
+            focusActionsMenuItem(0);
+        }
+    }
+
+    function closeActionsMenu({restoreFocus = false} = {}) {
+        const wasOpen = actionsMenuOpen;
+        actionsMenuOpen = false;
+        actionsMenu.hidden = true;
+        actionsTrigger.setAttribute('aria-expanded', 'false');
+        const ownerDocument = element.ownerDocument;
+        ownerDocument.removeEventListener('pointerdown', handleOutsideActionsActivation, true);
+        ownerDocument.removeEventListener('click', handleOutsideActionsActivation);
+        ownerDocument.removeEventListener('keydown', handleOpenActionsKeydown);
+        if (restoreFocus && wasOpen && !closed && actionsTrigger.isConnected) {
+            actionsTrigger.focus({preventScroll: true});
+        }
+    }
+
+    function handleActionsTriggerKeydown(event) {
+        if (event.defaultPrevented || event.isComposing || actionsMenuOpen) {
+            return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            openActionsMenu({focusItem: true});
+            return;
+        }
+        if (isActionsActivationKey(event.key)) {
+            // Prevent the native click as well: the keyboard path toggles once,
+            // while pointer activation continues to use the native click below.
+            event.preventDefault();
+            if (!event.repeat) {
+                openActionsMenu();
+            }
+        }
+    }
+
+    function handleOpenActionsKeydown(event) {
+        if (!actionsMenuOpen || event.defaultPrevented || event.isComposing) {
+            return;
+        }
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            closeActionsMenu({restoreFocus: true});
+            return;
+        }
+        if (event.key === 'Tab') {
+            // Do not cancel Tab: the browser continues through the panel's
+            // ordinary sequential focus order after the popup is hidden.
+            closeActionsMenu();
+            return;
+        }
+        const target = event.target;
+        if (!(target instanceof Node)
+            || (target !== actionsTrigger && !actionsMenu.contains(target))) {
+            return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            const items = actionsMenuItems();
+            if (items.length === 0) {
+                return;
+            }
+            const currentIndex = items.indexOf(element.ownerDocument.activeElement);
+            const direction = event.key === 'ArrowDown' ? 1 : -1;
+            const nextIndex = currentIndex < 0
+                ? (direction > 0 ? 0 : items.length - 1)
+                : (currentIndex + direction + items.length) % items.length;
+            items[nextIndex].focus({preventScroll: true});
+            return;
+        }
+        if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            focusActionsMenuItem(event.key === 'Home' ? 0 : -1);
+            return;
+        }
+        if (!isActionsActivationKey(event.key)) {
+            return;
+        }
+        const item = target === actionsTrigger || !(target instanceof Element)
+            ? null
+            : target.closest('[role="menuitem"]');
+        if (target !== actionsTrigger && item === null) {
+            return;
+        }
+        event.preventDefault();
+        if (event.repeat) {
+            return;
+        }
+        if (target === actionsTrigger) {
+            closeActionsMenu();
+            return;
+        }
+        if (item !== null && actionsMenu.contains(item) && !item.disabled) {
+            // Activate the native button once; preventDefault suppresses its
+            // additional native keyboard click.
+            item.click();
+        }
+    }
+
+    function handleOutsideActionsActivation(event) {
+        if (!actionsMenuOpen) {
+            return;
+        }
+        const target = event.target;
+        if (target instanceof Node && panelActions.contains(target)) {
+            return;
+        }
+        // Outside dismissal is deliberately focus-neutral. In particular, do
+        // not focus the trigger before the outside target receives its event.
+        closeActionsMenu();
     }
 
     async function deleteTask(task, button) {
-        if (button.disabled) {
+        if (closed || task === null || task === undefined || button.disabled
+            || deleteActivationPending || deleteRequestStarted || deleteInProgress) {
             return;
         }
+        deleteActivationPending = true;
         button.disabled = true;
         try {
+            closeActionsMenu();
+            // The modal remembers this connected trigger, so every dismissal
+            // path can restore focus without focusing removed content.
+            if (actionsTrigger.isConnected) {
+                actionsTrigger.focus({preventScroll: true});
+            }
             const dialog = createConfirmDialog({
                 message: `Delete the task "${task.title || `#${task.id}`}"? This cannot be undone.`,
                 confirmLabel: 'Delete task',
                 cancelLabel: 'Keep task',
             });
-            if (!(await dialog.result) || closed) {
+            const confirmed = await dialog.result;
+            if (!confirmed || closed) {
+                if (!closed && actionsTrigger.isConnected) {
+                    actionsTrigger.focus({preventScroll: true});
+                }
                 return;
             }
+            if (deleteRequestStarted || deleteInProgress) {
+                return;
+            }
+            deleteRequestStarted = true;
             onDeleteStart();
             clearMessage(message);
             deleteInProgress = true;
@@ -3798,6 +3997,8 @@ export function createTaskPanel({
             }
         } finally {
             notifyDeleteFinished();
+            deleteActivationPending = false;
+            deleteRequestStarted = false;
             if (button.isConnected) {
                 button.disabled = false;
             }

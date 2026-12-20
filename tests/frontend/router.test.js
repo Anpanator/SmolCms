@@ -1464,6 +1464,7 @@ export async function testNavigationDuringDeleteRendersDestinationAndDiscardsClo
             const panel = container.querySelector('.project-task-panel');
             assertTrue(panel !== null, 'the task panel should open');
 
+            panel.querySelector('.project-task-actions-trigger').click();
             panel.querySelector('.project-task-delete').click();
             const dialog = document.querySelector('.confirm-dialog');
             assertTrue(dialog !== null, 'deleting should ask for confirmation');

@@ -726,6 +726,116 @@ export function testImageNavigationAndModActionStylesExist() {
     assertTrue(findRule(rules, '.button--danger') !== undefined, 'the delete action should reuse the danger button style');
 }
 
+export function testTaskActionsMenuStylesAndObsoleteDangerZoneRemoved() {
+    const rules = collectRules(findMainStylesheet());
+    const actions = findRule(rules, '.project-task-panel-actions', 'display:flex');
+    assertTrue(actions !== undefined, 'Close and Task actions should share a header action row');
+    assertTrue(actions.text.includes('justify-content:flex-end'), 'the header actions should be right-aligned');
+    const menu = findRule(rules, '.project-task-actions-menu', 'position:absolute');
+    assertTrue(menu !== undefined, 'the popup should be positioned below the header');
+    assertTrue(menu.text.includes('right:0'), 'the popup should be right-aligned');
+    assertTrue(menu.text.includes('max-width:100%'), 'the popup should not overflow a narrow header');
+    assertTrue(menu.text.includes('background:var(--color-surface)'), 'the popup should use the semantic surface');
+    assertTrue(menu.text.includes('border:1pxsolidvar(--color-border)'), 'the popup should use the semantic border');
+    assertTrue(menu.text.includes('box-shadow:var(--shadow-strong)'), 'the popup should use the semantic shadow');
+    assertTrue(findRule(rules, '.project-task-actions-menu[hidden]', 'display:none') !== undefined,
+        'the hidden popup must not be displayed by its flex rule');
+    const item = findRule(rules, '.project-task-actions-menu .project-task-delete', 'width:100%');
+    assertTrue(item !== undefined, 'the Delete item should fill the popup width');
+    assertTrue(item.text.includes('color:var(--color-danger)'), 'the Delete item should use the semantic danger color');
+    assertTrue(findRule(rules, '.project-task-actions-menu .project-task-delete:hover',
+        'background:var(--color-surface-alt)') !== undefined, 'the Delete item needs a semantic hover style');
+    const focus = findRule(rules, '.project-task-actions-menu .project-task-delete:focus-visible', 'outline:2px');
+    assertTrue(focus !== undefined && focus.text.includes('var(--color-accent)'),
+        'the Delete item needs a visible semantic focus style');
+    assertTrue(findRule(rules, '.project-task-panel-actions', 'flex-wrap:wrap') !== undefined,
+        'the header actions should wrap at narrow widths');
+    assertTrue(findRule(rules, '.project-task-actions-menu', 'left:auto') !== undefined,
+        'the narrow popup should remain right-aligned');
+    assertTrue(findRule(rules, '.project-task-danger-zone') === undefined,
+        'the obsolete bottom danger-zone rule should be removed');
+    assertTrue(findRule(rules, '.project-task-comment-actions') !== undefined,
+        'comment action styles should remain intact');
+    assertTrue(findRule(rules, '.project-task-conflict') !== undefined,
+        'conflict danger styles should remain intact');
+    assertTrue(findRule(rules, '.project-task-remove-icon', 'color:var(--color-danger)') !== undefined,
+        'other danger controls should retain their semantic color');
+}
+
+export function testTaskActionsMenuThemesAndNarrowGeometry(fixture) {
+    const panel = document.createElement('aside');
+    panel.className = 'project-task-panel';
+    panel.style.position = 'relative';
+    panel.style.width = '220px';
+    panel.style.maxHeight = 'none';
+    panel.style.overflow = 'visible';
+    const header = document.createElement('div');
+    header.className = 'project-task-panel-header';
+    const title = document.createElement('h2');
+    title.className = 'project-task-panel-title';
+    title.textContent = 'Task ALP-101';
+    const actions = document.createElement('div');
+    actions.className = 'project-task-panel-actions';
+    const close = document.createElement('button');
+    close.className = 'button project-task-close';
+    close.textContent = 'Close';
+    const trigger = document.createElement('button');
+    trigger.className = 'button project-task-actions-trigger';
+    trigger.textContent = '☰';
+    const menu = document.createElement('div');
+    menu.className = 'project-task-actions-menu';
+    const item = document.createElement('button');
+    item.className = 'button button--danger project-task-delete';
+    item.textContent = 'Delete task';
+    menu.append(item);
+    actions.append(close, trigger, menu);
+    header.append(title, actions);
+    panel.append(header);
+    fixture.append(panel);
+    menu.hidden = false;
+
+    try {
+        const light = withRootTheme('light', () => ({
+            background: getComputedStyle(menu).backgroundColor,
+            border: getComputedStyle(menu).borderTopColor,
+            shadow: getComputedStyle(menu).boxShadow,
+            danger: getComputedStyle(item).color,
+            surface: readVariable('--color-surface'),
+            borderVariable: readVariable('--color-border'),
+            dangerVariable: readVariable('--color-danger'),
+        }));
+        assertEqual(light.background, hexToRgbString(light.surface));
+        assertEqual(light.border, hexToRgbString(light.borderVariable));
+        assertEqual(light.danger, hexToRgbString(light.dangerVariable));
+        const dark = withRootTheme('dark', () => ({
+            background: getComputedStyle(menu).backgroundColor,
+            border: getComputedStyle(menu).borderTopColor,
+            shadow: getComputedStyle(menu).boxShadow,
+            danger: getComputedStyle(item).color,
+            surface: readVariable('--color-surface'),
+            borderVariable: readVariable('--color-border'),
+            dangerVariable: readVariable('--color-danger'),
+        }));
+        assertEqual(dark.background, hexToRgbString(dark.surface));
+        assertEqual(dark.border, hexToRgbString(dark.borderVariable));
+        assertEqual(dark.danger, hexToRgbString(dark.dangerVariable));
+        assertNotEqual(dark.background, light.background, 'the popup should respond to the dark surface');
+        assertNotEqual(dark.shadow, light.shadow, 'the popup should respond to the dark shadow');
+        assertNotEqual(dark.danger, light.danger, 'the Delete item should respond to the dark danger color');
+
+        panel.style.width = '170px';
+        const headerRect = header.getBoundingClientRect();
+        const menuRect = menu.getBoundingClientRect();
+        assertTrue(menuRect.width > 0, 'the narrow popup should remain visible');
+        assertTrue(menuRect.left >= headerRect.left - 1 && menuRect.right <= headerRect.right + 1,
+            `the popup should stay inside a narrow header: ${JSON.stringify({headerRect, menuRect})}`);
+        assertTrue(menuRect.width <= headerRect.width + 1,
+            'the popup should not create horizontal page overflow');
+    } finally {
+        fixture.replaceChildren();
+    }
+}
+
 export function testSiteFooterStylesAreRemoved() {
     const rules = collectRules(findMainStylesheet());
     assertTrue(findRule(rules, '.site-footer') === undefined, 'the site footer should be removed');

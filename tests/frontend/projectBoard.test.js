@@ -15,6 +15,16 @@ function contentQuery(form, selector) {
     return (panel ?? form).querySelector(selector);
 }
 
+function openTaskActions(panel) {
+    const trigger = panel.querySelector('.project-task-actions-trigger');
+    assertTrue(trigger !== null, 'the task panel should have a Task actions trigger');
+    if (trigger.getAttribute('aria-expanded') !== 'true') {
+        trigger.click();
+    }
+    assertTrue(!panel.querySelector('.project-task-actions-menu').hidden,
+        'the delete driver should open Task actions first');
+}
+
 function inputValue(control, value) {
     control.value = value;
     control.dispatchEvent(new Event('input', {bubbles: true}));
@@ -188,7 +198,7 @@ function dragCardToColumn(card, column) {
     return dataTransfer;
 }
 
-async function mountBoard(handler, query = {project: '1'}, options = {}) {
+async function mountBoard(handler, query = {project: '1'}, options = {}, settleTurns = 12) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
     const navigateCalls = [];
@@ -209,7 +219,7 @@ async function mountBoard(handler, query = {project: '1'}, options = {}) {
         },
     });
     document.getElementById('test-fixture').append(view);
-    await settle();
+    await settle(settleTurns);
     return {
         view,
         fetchMock,
@@ -223,6 +233,10 @@ async function mountBoard(handler, query = {project: '1'}, options = {}) {
             restore();
         },
     };
+}
+
+function mountMenuBoard(handler) {
+    return mountBoard(handler, {project: '1'}, {}, 2);
 }
 
 function manualIntervals() {
@@ -831,7 +845,6 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
             '.project-task-title-section',
             '.project-task-description-section',
             '.project-task-comment-section',
-            '.project-task-danger-zone',
         ];
         const sectionIdentities = sectionSelectors.map((selector) => panel.querySelector(selector));
         const commentInput = panel.querySelector('.project-task-comment-form textarea[name="body"]');
@@ -1006,6 +1019,112 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
     }
 }
 
+export async function testContentRefreshKeepsTaskActionsMenuOpenAndFocused() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const boardRefresh = deferred();
+    const sidebarRefresh = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountMenuBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1 ? {status: 200, body: boardResponse()} : boardRefresh.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101, 2);
+        const header = panel.querySelector('.project-task-panel-header');
+        const trigger = panel.querySelector('.project-task-actions-trigger');
+        const menu = panel.querySelector('.project-task-actions-menu');
+        const item = panel.querySelector('.project-task-delete');
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = contentQuery(form, 'input[name="title"]');
+        const commentInput = panel.querySelector('.project-task-comment-input');
+        const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+        commentInput.value = 'Unsent comment with menu open';
+        inputValue(title, 'Saved with menu open');
+        trigger.focus({preventScroll: true});
+        keyDown(trigger, 'ArrowDown');
+        assertEqual(document.activeElement, item);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 0,
+            'opening the menu must not flush content');
+
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle(2);
+        assertEqual(boardGets, 2);
+        assertEqual(projectGets, 2);
+        assertTrue(originalCard.isConnected,
+            'SMC-133 last-good board content must remain mounted during the delayed refresh');
+        assertTrue(!menu.hidden, 'PATCH success must not close the header menu');
+        assertEqual(document.activeElement, item, 'PATCH success must not move menu focus');
+        assertTrue(panel.querySelector('.project-task-panel-header') === header);
+        assertTrue(panel.querySelector('.project-task-actions-trigger') === trigger);
+        assertTrue(panel.querySelector('.project-task-actions-menu') === menu);
+        assertTrue(panel.querySelector('.project-task-delete') === item);
+        assertTrue(panel.querySelector('.project-task-edit-form') === form);
+
+        inputValue(title, 'Newer draft during delayed board refresh');
+        item.focus({preventScroll: true});
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Authoritative title with menu open';
+        boardRefresh.resolve({status: 200, body: refreshed});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle(2);
+
+        assertEqual(view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Authoritative title with menu open',
+            'the delayed authoritative board response must still be applied');
+        assertTrue(!menu.hidden, 'the authoritative board/sidebar refresh must not close the menu');
+        assertEqual(trigger.getAttribute('aria-expanded'), 'true');
+        assertEqual(document.activeElement, item, 'the authoritative refresh must not move menu focus');
+        assertTrue(panel.querySelector('.project-task-panel-header') === header,
+            'the refresh must not rebuild the header');
+        assertTrue(panel.querySelector('.project-task-actions-menu') === menu,
+            'the refresh must not rebuild the popup');
+        assertTrue(panel.querySelector('.project-task-edit-form') === form,
+            'the refresh must not rerender the content form');
+        assertEqual(title.value, 'Newer draft during delayed board refresh');
+        assertEqual(commentInput.value, 'Unsent comment with menu open');
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1,
+            'the newer draft must remain queued without a menu-induced flush');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1,
+            'the refresh must not reload task detail');
+        assertEqual(fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/comments'
+            && (call.options.method ?? 'GET') === 'GET'
+        )).length, 1, 'the refresh must not reload comments');
+    } finally {
+        patchResponse.resolve({status: 500});
+        boardRefresh.resolve({status: 200, body: boardResponse()});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle(2);
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
 export async function testContentRefreshPreservesNewestScrollFocusAndEveryComposerDraft() {
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
@@ -1079,7 +1198,6 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
             '.project-task-title-section',
             '.project-task-description-section',
             '.project-task-comment-section',
-            '.project-task-danger-zone',
         ];
         const sectionIdentities = sectionSelectors.map((selector) => panel.querySelector(selector));
         const commentSection = panel.querySelector('.project-task-comment-section');
@@ -3764,11 +3882,11 @@ function boardTaskGets(fetchMock, taskId) {
     ));
 }
 
-async function openBoardPanel(view, taskId) {
+async function openBoardPanel(view, taskId, settleTurns = 12) {
     const button = view.querySelector(`.project-board-card[data-task-id="${taskId}"] .project-board-card-button`);
     assertTrue(button !== null, `board card ${taskId} should be rendered`);
     button.click();
-    await settle();
+    await settle(settleTurns);
     const panel = view.querySelector('.project-task-panel');
     assertTrue(panel !== null, 'the board task panel should open');
     return panel;
@@ -4376,6 +4494,7 @@ export async function testSuccessfulDeleteAllowsNewerTaskSelectionToFinish() {
         });
         try {
             const firstPanel = await openBoardPanel(view, 101);
+            openTaskActions(firstPanel);
             firstPanel.querySelector('.project-task-delete').click();
             const dialog = document.querySelector('.confirm-dialog');
             assertTrue(dialog !== null, 'deleting should ask for confirmation');
@@ -4459,6 +4578,7 @@ export async function testNewerDeleteInvalidatesOlderPendingTaskSelection() {
             await settle();
             assertEqual(boardTaskGets(fetchMock, 102).length, 0);
 
+            openTaskActions(firstPanel);
             firstPanel.querySelector('.project-task-delete').click();
             const dialog = document.querySelector('.confirm-dialog');
             assertTrue(dialog !== null);
@@ -4514,6 +4634,7 @@ export async function testBoardNavigationStartedDuringDeleteSucceedsAfterTeardow
     }, {project: '1'}, {syncUrl: () => {}});
     try {
         const panel = await openBoardPanel(view, 101);
+        openTaskActions(panel);
         panel.querySelector('.project-task-delete').click();
         const dialog = document.querySelector('.confirm-dialog');
         assertTrue(dialog !== null);
@@ -4574,6 +4695,7 @@ export async function testBoardOlderNavigationStaysCancelledByNewerDelete() {
 
         const navigation = navigationGuards[0]('/projects', {source: 'programmatic'});
         await settle();
+        openTaskActions(panel);
         panel.querySelector('.project-task-delete').click();
         const dialog = document.querySelector('.confirm-dialog');
         assertTrue(dialog !== null);
@@ -4638,6 +4760,7 @@ export async function testNewerDeleteCancelsOlderPendingDragMutation() {
         assertEqual(statePosts().length, 0,
             'the older drag should wait for its content flush');
 
+        openTaskActions(panel);
         panel.querySelector('.project-task-delete').click();
         const dialog = document.querySelector('.confirm-dialog');
         assertTrue(dialog !== null);

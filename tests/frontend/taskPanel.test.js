@@ -166,6 +166,17 @@ function keyDown(control, key) {
     control.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
 }
 
+function keyEvent(control, key, options = {}) {
+    const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...options,
+    });
+    control.dispatchEvent(event);
+    return event;
+}
+
 function changeValue(control, value) {
     if (control.type === 'checkbox') {
         control.checked = value;
@@ -301,6 +312,7 @@ async function mountPanel(handler, {
     navigate = () => {},
     onOpenTask = null,
     panelOptions = {},
+    settleTurns = 12,
 } = {}) {
     const fetchMock = mockFetch(handler);
     const restore = useFetch(fetchMock);
@@ -314,7 +326,7 @@ async function mountPanel(handler, {
         ...panelOptions,
     });
     document.getElementById('test-fixture').append(panel.element);
-    await settle();
+    await settle(settleTurns);
     return {
         panel,
         fetchMock,
@@ -326,7 +338,26 @@ async function mountPanel(handler, {
     };
 }
 
+function mountMenuPanel(handler, options = {}) {
+    return mountPanel(handler, {...options, settleTurns: 2});
+}
+
+function openTaskActions(root) {
+    const panel = root.element ?? root;
+    const trigger = panel.querySelector('.project-task-actions-trigger');
+    assertTrue(trigger !== null, 'the task panel should have a Task actions trigger');
+    if (trigger.getAttribute('aria-expanded') !== 'true') {
+        trigger.click();
+    }
+    const menu = panel.querySelector('.project-task-actions-menu');
+    assertTrue(menu !== null && !menu.hidden, 'Task actions should open its popup');
+    return menu;
+}
+
 function openConfirmDialog(button) {
+    if (button.classList.contains('project-task-delete')) {
+        openTaskActions(button.closest('.project-task-panel'));
+    }
     button.click();
     const dialog = document.querySelector('.modal-backdrop');
     assertTrue(dialog !== null, 'the destructive action should open a confirmation dialog');
@@ -347,7 +378,7 @@ async function confirmOpenDialog(dialog) {
     await settle();
 }
 
-async function dismissOpenDialog(dialog, method) {
+async function dismissOpenDialog(dialog, method, turns = 12) {
     if (method === 'cancel') {
         dialog.querySelector('.modal-cancel').click();
     } else if (method === 'escape') {
@@ -359,7 +390,7 @@ async function dismissOpenDialog(dialog, method) {
     } else {
         dialog.click();
     }
-    await settle();
+    await settle(turns);
     assertEqual(document.querySelector('.modal-backdrop'), null, `${method} should close the dialog`);
 }
 
@@ -370,7 +401,7 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         const body = panel.element.querySelector('.project-task-panel-body');
         assertDeepEqual(
             [...body.children].map((section) => section.getAttribute('data-task-section')),
-            ['core', 'projects', 'dependencies', 'title', 'description', 'comments', 'danger'],
+            ['core', 'projects', 'dependencies', 'title', 'description', 'comments'],
             'the visual and DOM section order should match the task-panel contract',
         );
         const coreForm = panel.element.querySelector('.project-task-edit-form');
@@ -445,6 +476,387 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         assertEqual(remove.getAttribute('aria-label'), 'Remove dependency ALP-2');
         assertEqual(taskCalls(fetchMock).length, 1, 'the panel should fetch the task detail exactly once');
     } finally {
+        restore();
+    }
+}
+
+export async function testTaskActionsHeaderAriaAndUniqueIds() {
+    const first = await mountMenuPanel(() => ({status: 200, body: taskDetail()}));
+    let second = null;
+    try {
+        second = await mountMenuPanel(() => ({status: 200, body: taskDetail()}));
+        const panels = [first.panel.element, second.panel.element];
+        const triggers = panels.map((panel) => panel.querySelector('.project-task-actions-trigger'));
+        const menus = panels.map((panel) => panel.querySelector('.project-task-actions-menu'));
+        assertTrue(triggers[0].id !== triggers[1].id, 'each panel needs a unique trigger ID');
+        assertTrue(menus[0].id !== menus[1].id, 'each panel needs a unique popup ID');
+
+        panels.forEach((panel, index) => {
+            const header = panel.querySelector('.project-task-panel-header');
+            const actions = panel.querySelector('.project-task-panel-actions');
+            const trigger = triggers[index];
+            const menu = menus[index];
+            const item = panel.querySelector('.project-task-delete');
+            assertTrue(header.children[0] === panel.querySelector('.project-task-panel-title'));
+            assertTrue(header.children[1] === actions, 'the title should precede the header actions');
+            assertTrue(actions.children[0] === panel.querySelector('.project-task-close'));
+            assertTrue(actions.children[1] === trigger, 'Close should precede Task actions');
+            assertTrue(actions.children[2] === menu, 'the popup should belong to the header actions');
+            assertEqual(trigger.type, 'button');
+            assertEqual(trigger.getAttribute('aria-label'), 'Task actions');
+            assertEqual(trigger.getAttribute('aria-haspopup'), 'menu');
+            assertEqual(trigger.getAttribute('aria-expanded'), 'false');
+            assertEqual(trigger.getAttribute('aria-controls'), menu.id);
+            assertEqual(trigger.querySelector('span').textContent, '☰');
+            assertEqual(trigger.querySelector('span').getAttribute('aria-hidden'), 'true');
+            assertEqual(menu.getAttribute('role'), 'menu');
+            assertEqual(menu.getAttribute('aria-labelledby'), trigger.id);
+            assertTrue(menu.hidden, 'the popup should start hidden');
+            assertEqual(item.type, 'button');
+            assertEqual(item.getAttribute('role'), 'menuitem');
+            assertEqual(item.getAttribute('tabindex'), '-1');
+            assertEqual(item.textContent, 'Delete task');
+            assertEqual(panel.querySelectorAll('.project-task-delete').length, 1,
+                'there should be exactly one task-delete control');
+            assertEqual(panel.querySelector('.project-task-danger-zone'), null,
+                'the obsolete bottom danger section should be removed');
+            assertDeepEqual(
+                [...panel.querySelector('.project-task-panel-body').children]
+                    .map((section) => section.getAttribute('data-task-section')),
+                ['core', 'projects', 'dependencies', 'title', 'description', 'comments'],
+            );
+
+            trigger.click();
+            assertEqual(trigger.getAttribute('aria-expanded'), 'true');
+            assertTrue(!menu.hidden, 'clicking the trigger should open the popup');
+            trigger.click();
+            assertEqual(trigger.getAttribute('aria-expanded'), 'false');
+            assertTrue(menu.hidden, 'clicking the trigger again should close the popup');
+        });
+    } finally {
+        second?.restore();
+        first.restore();
+    }
+}
+
+export async function testTaskActionsKeyboardNavigationAndEscapeFocus() {
+    const {panel, restore} = await mountMenuPanel(() => ({status: 200, body: taskDetail()}));
+    try {
+        const trigger = panel.element.querySelector('.project-task-actions-trigger');
+        const menu = panel.element.querySelector('.project-task-actions-menu');
+        const item = panel.element.querySelector('.project-task-delete');
+        trigger.focus();
+        let event = keyEvent(trigger, 'ArrowDown');
+        assertTrue(event.defaultPrevented);
+        assertTrue(!menu.hidden);
+        assertEqual(document.activeElement, item, 'ArrowDown should focus the menu item');
+
+        for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+            event = keyEvent(item, key);
+            assertTrue(event.defaultPrevented, `${key} should be handled while the menu is open`);
+            assertEqual(document.activeElement, item, `${key} should keep the single item focused`);
+        }
+
+        const originalFocus = trigger.focus;
+        let focusOptions = null;
+        trigger.focus = function (options) {
+            focusOptions = options;
+            return originalFocus.call(this, options);
+        };
+        try {
+            event = keyEvent(item, 'Escape');
+            assertTrue(event.defaultPrevented);
+            assertTrue(menu.hidden);
+            assertEqual(trigger.getAttribute('aria-expanded'), 'false');
+            assertEqual(document.activeElement, trigger, 'Escape should restore trigger focus');
+            assertDeepEqual(focusOptions, {preventScroll: true}, 'Escape focus should prevent scrolling');
+        } finally {
+            trigger.focus = originalFocus;
+        }
+
+        keyEvent(trigger, 'ArrowUp');
+        assertTrue(!menu.hidden, 'ArrowUp should open a closed menu');
+        assertEqual(document.activeElement, item);
+        event = keyEvent(trigger, 'Enter');
+        assertTrue(event.defaultPrevented);
+        assertTrue(menu.hidden, 'Enter on the open trigger should toggle it closed');
+        event = keyEvent(trigger, ' ');
+        assertTrue(event.defaultPrevented);
+        assertTrue(!menu.hidden, 'Space on the closed trigger should open it');
+        trigger.click();
+        assertTrue(menu.hidden, 'pointer activation should toggle the menu closed');
+
+        keyEvent(trigger, 'ArrowDown');
+        event = keyEvent(item, 'Tab');
+        assertTrue(!event.defaultPrevented, 'Tab should retain its native sequential-focus behavior');
+        assertTrue(menu.hidden, 'Tab should close the menu without trapping focus');
+        keyEvent(trigger, 'ArrowDown');
+        event = keyEvent(item, 'Tab', {shiftKey: true});
+        assertTrue(!event.defaultPrevented, 'Shift+Tab should retain its native behavior');
+        assertTrue(menu.hidden, 'Shift+Tab should close the menu');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskActionsOutsideDismissalAndListenerCleanup() {
+    const {panel, fetchMock, restore} = await mountMenuPanel(() => ({status: 200, body: taskDetail()}));
+    const activeListeners = new Set();
+    const originalAdd = document.addEventListener;
+    const originalRemove = document.removeEventListener;
+    const trackedNames = new Set(['handleOutsideActionsActivation', 'handleOpenActionsKeydown']);
+    const keyFor = (type, listener) => `${type}:${listener.name}`;
+    document.addEventListener = function (type, listener, options) {
+        if (trackedNames.has(listener.name)) {
+            activeListeners.add(keyFor(type, listener));
+        }
+        return originalAdd.call(this, type, listener, options);
+    };
+    document.removeEventListener = function (type, listener, options) {
+        if (trackedNames.has(listener.name)) {
+            activeListeners.delete(keyFor(type, listener));
+        }
+        return originalRemove.call(this, type, listener, options);
+    };
+    try {
+        const outside = document.createElement('button');
+        outside.type = 'button';
+        outside.textContent = 'Outside';
+        document.getElementById('test-fixture').append(outside);
+        const trigger = panel.element.querySelector('.project-task-actions-trigger');
+        const menu = panel.element.querySelector('.project-task-actions-menu');
+
+        openTaskActions(panel.element);
+        assertEqual(activeListeners.size, 3, 'opening should install pointer, click, and keyboard listeners');
+        outside.focus();
+        outside.dispatchEvent(new Event('pointerdown', {bubbles: true}));
+        assertTrue(menu.hidden, 'outside pointerdown should close the menu');
+        assertEqual(document.activeElement, outside, 'outside dismissal must not steal focus');
+        assertEqual(activeListeners.size, 0, 'outside dismissal should remove document listeners');
+
+        openTaskActions(panel.element);
+        outside.dispatchEvent(new MouseEvent('click', {bubbles: true}));
+        assertTrue(menu.hidden, 'outside click should also dismiss the menu');
+        assertEqual(activeListeners.size, 0);
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101', 'DELETE').length, 0,
+            'outside dismissal must not activate Delete');
+
+        openTaskActions(panel.element);
+        panel.keepOpen();
+        assertTrue(menu.hidden, 'a task selection should close the menu');
+        assertEqual(activeListeners.size, 0, 'task selection should remove document listeners');
+        assertTrue(panel.element.isConnected, 'keepOpen should not tear down the panel');
+
+        openTaskActions(panel.element);
+        await panel.close();
+        assertTrue(menu.hidden, 'Close should close the menu');
+        assertEqual(activeListeners.size, 0, 'Close and teardown should remove document listeners');
+        assertTrue(!panel.element.isConnected);
+        assertEqual(trigger.getAttribute('aria-expanded'), 'false');
+    } finally {
+        restore();
+        document.addEventListener = originalAdd;
+        document.removeEventListener = originalRemove;
+    }
+}
+
+export async function testTaskActionsCancelPreservesCurrentDraftConflictAndComposers() {
+    const clock = fakeClock();
+    const detail = taskDetail();
+    detail.task.title = 'Latest server title';
+    const baseHandler = autoSaveHandler(() => ({status: 409}));
+    const {panel, fetchMock, restore} = await mountMenuPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: detail};
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const header = panel.element.querySelector('.project-task-panel-header');
+        await panel.reload();
+        assertTrue(panel.element.querySelector('.project-task-panel-header') === header,
+            'a detail refresh should not rebuild the header menu');
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = contentQuery(form, 'input[name="title"]');
+        inputValue(title, 'Unsaved draft');
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle(2);
+        assertEqual(patchCalls(fetchMock).length, 1);
+        const conflict = panel.element.querySelector('.project-task-conflict');
+        assertTrue(!conflict.hidden, 'the fixture should have a real conflict draft');
+        const commentInput = panel.element.querySelector('.project-task-comment-input');
+        commentInput.value = 'Unsent comment';
+        const commentSection = panel.element.querySelector('.project-task-comment-section');
+        const trigger = panel.element.querySelector('.project-task-actions-trigger');
+        const menu = panel.element.querySelector('.project-task-actions-menu');
+        const requestCount = fetchMock.calls.length;
+
+        for (const method of ['cancel', 'escape', 'backdrop']) {
+            openTaskActions(panel.element);
+            const item = panel.element.querySelector('.project-task-delete');
+            item.click();
+            const dialog = document.querySelector('.modal-backdrop');
+            assertTrue(dialog !== null);
+            assertConfirmDialog(dialog, ['Latest server title', 'This cannot be undone.'], 'Delete task', 'Keep task');
+            assertTrue(menu.hidden, 'Delete activation should close the popup before confirmation');
+            assertEqual(fetchMock.calls.length, requestCount,
+                'opening confirmation must not flush or send a request');
+            await dismissOpenDialog(dialog, method, 2);
+            assertEqual(fetchMock.calls.length, requestCount, `${method} should send no DELETE or PATCH`);
+            assertEqual(document.activeElement, trigger, `${method} should restore trigger focus`);
+            assertEqual(title.value, 'Unsaved draft', `${method} should preserve the content draft`);
+            assertTrue(!conflict.hidden, `${method} should preserve conflict state`);
+            assertEqual(commentInput.value, 'Unsent comment', `${method} should preserve the comment composer`);
+            assertTrue(panel.element.querySelector('.project-task-edit-form') === form,
+                `${method} should not render the form`);
+            assertTrue(panel.element.querySelector('.project-task-comment-section') === commentSection,
+                `${method} should not render comments`);
+            assertTrue(menu.hidden);
+        }
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskActionsDeleteGuardsDoubleActivationAndRetriesFailure() {
+    const clock = fakeClock();
+    let deleteCount = 0;
+    const baseHandler = autoSaveHandler();
+    const {panel, fetchMock, restore} = await mountMenuPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            deleteCount++;
+            return deleteCount === 1 ? {status: 500} : {status: 204};
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'Draft survives retry');
+        const trigger = panel.element.querySelector('.project-task-actions-trigger');
+        const menu = panel.element.querySelector('.project-task-actions-menu');
+        openTaskActions(panel.element);
+        const item = panel.element.querySelector('.project-task-delete');
+        keyEvent(item, 'Enter');
+        item.click();
+        assertEqual(document.querySelectorAll('.modal-backdrop').length, 1,
+            'double Delete activation should open only one confirmation');
+        const confirm = document.querySelector('.confirm-dialog .button--primary');
+        confirm.click();
+        confirm.click();
+        await settle(2);
+
+        assertEqual(deleteCount, 1, 'double confirmation should send exactly one DELETE');
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101', 'DELETE').length, 1);
+        assertTrue(panel.element.isConnected, 'a failed DELETE should leave the panel open');
+        assertEqual(title.value, 'Draft survives retry', 'a failed DELETE should retain the draft');
+        assertTrue(!panel.element.querySelector('.form-message').hidden,
+            'a failed DELETE should show the existing panel alert');
+        assertEqual(panel.element.querySelector('.form-message').getAttribute('role'), 'alert');
+        assertTrue(menu.hidden, 'failure should leave the popup closed for an explicit retry');
+        assertTrue(!item.disabled, 'failure should re-enable the menu action');
+        assertEqual(patchCalls(fetchMock).length, 0, 'DELETE must not invent a content flush');
+
+        openTaskActions(panel.element);
+        keyEvent(item, ' ');
+        const retry = document.querySelector('.confirm-dialog .button--primary');
+        assertTrue(retry !== null, 'the retry should open a fresh confirmation');
+        retry.click();
+        await settle(2);
+        assertEqual(deleteCount, 2, 'the re-enabled action should retry the same endpoint');
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101', 'DELETE').length, 2);
+        assertTrue(!panel.element.isConnected, 'successful retry should follow normal teardown');
+        assertEqual(patchCalls(fetchMock).length, 0, 'no content PATCH should follow successful deletion');
+        assertEqual(trigger.getAttribute('aria-expanded'), 'false');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskActionsContentSavePreservesOpenMenuFocusAndDrafts() {
+    const clock = fakeClock();
+    const patchResponse = deferred();
+    const refreshResponse = deferred();
+    const baseHandler = autoSaveHandler(() => patchResponse.promise);
+    let changes = 0;
+    const {panel, fetchMock, restore} = await mountMenuPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return baseHandler(url, options);
+    }, {
+        onChanged: () => {
+            changes++;
+            return refreshResponse.promise;
+        },
+        panelOptions: {
+            autoSaveDelayMs: 1,
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const header = panel.element.querySelector('.project-task-panel-header');
+        const trigger = panel.element.querySelector('.project-task-actions-trigger');
+        const menu = panel.element.querySelector('.project-task-actions-menu');
+        const item = panel.element.querySelector('.project-task-delete');
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = contentQuery(form, 'input[name="title"]');
+        const commentInput = panel.element.querySelector('.project-task-comment-input');
+        commentInput.value = 'Keep this unsent comment';
+        inputValue(title, 'Automatic draft');
+        trigger.focus();
+        keyEvent(trigger, 'ArrowDown');
+        assertEqual(document.activeElement, item);
+        assertEqual(patchCalls(fetchMock).length, 0, 'opening the menu must not flush the draft');
+
+        clock.advance(1);
+        assertEqual(patchCalls(fetchMock).length, 1, 'ordinary independent auto-save should still run');
+        patchResponse.resolve(successfulPatch(JSON.parse(patchCalls(fetchMock)[0].options.body)));
+        await settle(2);
+        assertEqual(changes, 1);
+        assertTrue(!menu.hidden, 'content save should not close the menu');
+        assertEqual(document.activeElement, item, 'content save should not move menu focus');
+        assertTrue(panel.element.querySelector('.project-task-panel-header') === header);
+        assertTrue(panel.element.querySelector('.project-task-actions-trigger') === trigger);
+        assertTrue(panel.element.querySelector('.project-task-actions-menu') === menu);
+        assertTrue(panel.element.querySelector('.project-task-delete') === item);
+        assertTrue(panel.element.querySelector('.project-task-edit-form') === form);
+        assertEqual(title.value, 'Automatic draft');
+        assertEqual(commentInput.value, 'Keep this unsent comment');
+        assertEqual(taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length, 1,
+            'content save should not issue a detail GET');
+        assertEqual(commentCalls(fetchMock, 'GET').length, 1,
+            'content save should not reload comments');
+
+        refreshResponse.resolve({status: 204});
+        await settle(2);
+        assertTrue(!menu.hidden, 'a delayed board refresh should not close the menu');
+        assertEqual(document.activeElement, item, 'a delayed board refresh should not move menu focus');
+        assertTrue(panel.element.querySelector('.project-task-panel-header') === header);
+        assertEqual(title.value, 'Automatic draft');
+        assertEqual(commentInput.value, 'Keep this unsent comment');
+    } finally {
+        patchResponse.resolve(successfulPatch({revision: 1}));
+        refreshResponse.resolve({status: 500});
         restore();
     }
 }
@@ -1155,6 +1567,7 @@ export async function testPanelDeletesAfterConfirmationAndCloses() {
         },
     });
     try {
+        openTaskActions(panel.element);
         panel.element.querySelector('.project-task-delete').click();
         assertTrue(document.querySelector('.confirm-dialog') !== null, 'deleting should ask for confirmation');
         document.querySelector('.confirm-dialog .button--primary').click();
