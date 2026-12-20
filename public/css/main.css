@@ -54,20 +54,20 @@
 :root[data-theme="dark"] {
     color-scheme: dark;
 
-    --color-bg: #121417;
-    --color-surface: #1e2126;
-    --color-surface-alt: #2a2e35;
-    --color-border: #697386;
-    --color-text: #f0f1f5;
-    --color-muted: #b7bcc7;
+    --color-bg: #1b1e23;
+    --color-surface: #272b31;
+    --color-surface-alt: #343941;
+    --color-border: #7b8496;
+    --color-text: #d8dce3;
+    --color-muted: #adb4c0;
     --color-accent: #9dbcf9;
-    --color-accent-strong: #c4d7ff;
-    --color-accent-contrast: #121417;
+    --color-accent-strong: #b9c9e8;
+    --color-accent-contrast: #1b1e23;
     --color-danger: #ff9b93;
     --color-success: #8fd6a4;
     --color-warning: #f2c66d;
     --color-warning-indicator: #f2c66d;
-    --color-image-backdrop: #0d0f12;
+    --color-image-backdrop: #16191d;
     --color-modal-backdrop: rgb(0 0 0 / 70%);
     --color-danger-hover: color-mix(in srgb, var(--color-danger) 80%, black);
     --color-surface-hover: #3d4454;

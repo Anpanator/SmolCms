@@ -13,6 +13,9 @@ colors on `:root`. The dark palette, native `color-scheme`, and shadows apply
 only under `:root[data-theme="dark"]`; no attribute or `data-theme="light"`
 preserves the light rendering. Components use semantic color variables,
 including surface-based status mixes, rather than hard-coded light colors.
+The dark palette lifts neutral surfaces and softens near-white foregrounds to
+reduce glare while retaining accessible text and focus contrast; the light
+palette and semantic token structure remain unchanged.
 
 The account menu exposes **Theme → Light / Dark** as keyboard-accessible
 buttons with pressed-state and pending/error feedback. Pending choices use
