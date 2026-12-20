@@ -822,7 +822,6 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const boardRefreshResponse = deferred();
-    const sidebarRefreshResponse = deferred();
     const previousPageX = window.scrollX;
     const previousPageY = window.scrollY;
     const urlCalls = [];
@@ -835,7 +834,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarRefreshResponse.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -971,7 +970,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         assertEqual(boardContentPatches(fetchMock, 101).length, 1,
             'the controlled five-second boundary should start one real automatic PATCH');
         assertEqual(boardGets, 2, 'the board refresh must wait for the deferred PATCH');
-        assertEqual(projectGets, 1, 'the sidebar refresh must wait for the deferred PATCH');
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
 
         const mutations = [];
         const describeNode = (node) => {
@@ -1006,8 +1005,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         const requestOrder = refreshCalls.map((call) => `${call.options.method ?? 'GET'} ${call.url}`);
         assertEqual(JSON.stringify(requestOrder), JSON.stringify([
             'GET /api/projects/1/board?doneLimit=10&doneOffset=0&q=ALP',
-            'GET /api/projects',
-        ]), 'content success should start exactly the full filtered board and sidebar refreshes in final-path order');
+        ]), 'content success should start exactly the full filtered board refresh in final-path order');
         assertFalse(refreshCalls.some((call) => {
             const path = new URL(call.url, 'http://localhost').pathname;
             return path === '/api/projects/tasks/101' || path === '/api/projects/tasks/101/comments';
@@ -1053,10 +1051,6 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         ];
         refreshed.columns[1].total = 2;
         boardRefreshResponse.resolve({status: 200, body: refreshed});
-        sidebarRefreshResponse.resolve({
-            status: 200,
-            body: {owned: [{id: 1, name: 'Alpha'}, {id: 2, name: 'Beta refreshed'}], assigned: ASSIGNED},
-        });
         await settle();
 
         const refinement = view.querySelector('.project-board-column[data-state-id="11"]');
@@ -1085,11 +1079,14 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         assertTrue(rejected.querySelector('.project-board-empty') !== null);
         assertTrue(rejected.querySelector('.project-board-show-more') !== null,
             'Rejected pagination metadata must be refreshed independently');
-        assertTrue([...view.querySelectorAll('.projects-sidebar-link')]
-            .some((link) => link.textContent === 'Beta refreshed'), 'the sidebar response must still be applied');
+        assertEqual(
+            [...view.querySelectorAll('.projects-sidebar-link')].map((link) => link.textContent).join(','),
+            'Alpha,Beta,Gamma',
+            'content refreshes must leave the sidebar project list untouched',
+        );
 
         assertEqual(boardGets, 3, 'exactly one content board refresh should occur');
-        assertEqual(projectGets, 2, 'exactly one content sidebar refresh should occur');
+        assertEqual(projectGets, 1, 'content refreshes must not reload the sidebar projects');
         assertEqual(boardContentPatches(fetchMock, 101).length, 1,
             'the newer draft must remain queued rather than becoming another request during this test');
         assertEqual(boardTaskGets(fetchMock, 101).length, 1,
@@ -1103,21 +1100,21 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
                 `${selector} must retain its identity throughout content refresh`);
         });
         assertEqual(title.value, 'Newer draft while authoritative refresh is pending');
-        assertEqual(document.activeElement, title, 'late board/sidebar renders must not restore stale panel focus');
+        assertEqual(document.activeElement, title, 'late board renders must not restore stale panel focus');
         assertEqual(title.selectionStart, 3);
         assertEqual(title.selectionEnd, 8);
         assertEqual(commentInput.value, 'Unsent comment during board refresh');
         assertTrue(panel.querySelector('.project-task-dependency-form') === dependencyForm);
         assertTrue(panel.querySelector(
             '.project-task-dependency[data-task-id="102"] .project-task-dependency-state',
-        ) === dependencyBadge, 'board/sidebar refreshes must not rerender the existing state badge');
+        ) === dependencyBadge, 'board refreshes must not rerender the existing state badge');
         assertEqual(dependencyBadge.textContent, 'WIP');
         assertEqual(textLineCount(dependencyLink), 1,
             'authoritative refreshes must preserve the one-line Project ID');
         assertNoBreak(dependencyLink, 'authoritatively refreshed dependency link');
         assertStateWrap(dependencyBadge, 'authoritatively refreshed state badge');
         assertTrue(dependencyForm.closest('tr').querySelector('.project-task-dependency-state') === draftStateBadge,
-            'board/sidebar refreshes must not rerender the draft placeholder');
+            'board refreshes must not rerender the draft placeholder');
         assertEqual(draftStateBadge.textContent, '—');
         assertStateWrap(draftStateBadge, 'authoritatively refreshed draft placeholder');
         assertEqual(textLineCount(draftStateBadge), 1,
@@ -1135,7 +1132,6 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         observer?.disconnect();
         patchResponse.resolve({status: 500});
         boardRefreshResponse.resolve({status: 200, body: boardResponse()});
-        sidebarRefreshResponse.resolve(projectListResponse());
         await settle();
         mounted?.restore();
         clock.restore();
@@ -1147,7 +1143,6 @@ export async function testContentRefreshKeepsTaskActionsMenuOpenAndFocused() {
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const boardRefresh = deferred();
-    const sidebarRefresh = deferred();
     let boardGets = 0;
     let projectGets = 0;
     let mounted = null;
@@ -1156,7 +1151,7 @@ export async function testContentRefreshKeepsTaskActionsMenuOpenAndFocused() {
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -1198,7 +1193,7 @@ export async function testContentRefreshKeepsTaskActionsMenuOpenAndFocused() {
         )));
         await settle(2);
         assertEqual(boardGets, 2);
-        assertEqual(projectGets, 2);
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
         assertTrue(originalCard.isConnected,
             'SMC-133 last-good board content must remain mounted during the delayed refresh');
         assertTrue(!menu.hidden, 'PATCH success must not close the header menu');
@@ -1214,13 +1209,12 @@ export async function testContentRefreshKeepsTaskActionsMenuOpenAndFocused() {
         const refreshed = boardResponse();
         refreshed.columns[0].tasks[0].title = 'Authoritative title with menu open';
         boardRefresh.resolve({status: 200, body: refreshed});
-        sidebarRefresh.resolve(projectListResponse());
         await settle(2);
 
         assertEqual(view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
             'Authoritative title with menu open',
             'the delayed authoritative board response must still be applied');
-        assertTrue(!menu.hidden, 'the authoritative board/sidebar refresh must not close the menu');
+        assertTrue(!menu.hidden, 'the authoritative board refresh must not close the menu');
         assertEqual(trigger.getAttribute('aria-expanded'), 'true');
         assertEqual(document.activeElement, item, 'the authoritative refresh must not move menu focus');
         assertTrue(panel.querySelector('.project-task-panel-header') === header,
@@ -1242,7 +1236,6 @@ export async function testContentRefreshKeepsTaskActionsMenuOpenAndFocused() {
     } finally {
         patchResponse.resolve({status: 500});
         boardRefresh.resolve({status: 200, body: boardResponse()});
-        sidebarRefresh.resolve(projectListResponse());
         await settle(2);
         mounted?.restore();
         clock.restore();
@@ -1253,7 +1246,6 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const boardRefresh = deferred();
-    const sidebarRefresh = deferred();
     const previousPageX = window.scrollX;
     const previousPageY = window.scrollY;
     const urlCalls = [];
@@ -1270,7 +1262,7 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
             }
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -1384,7 +1376,7 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
         )));
         await settle();
         assertEqual(boardGets, 2);
-        assertEqual(projectGets, 2);
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
         assertTrue(originalCard.isConnected,
             'the last-good board must remain mounted while the authoritative response is pending');
         assertEqual(document.activeElement, title, 'PATCH success must preserve core focus');
@@ -1404,7 +1396,6 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
         const refreshed = boardResponse();
         refreshed.columns[0].tasks[0].title = 'Authoritative board title';
         boardRefresh.resolve({status: 200, body: refreshed});
-        sidebarRefresh.resolve(projectListResponse());
         await settle();
 
         assertEqual(
@@ -1427,7 +1418,7 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
         assertEqual(description.value, 'Newer description while the board is pending');
         sectionSelectors.forEach((selector, index) => {
             assertTrue(panel.querySelector(selector) === sectionIdentities[index],
-                `${selector} must not be rerendered by board/sidebar activity`);
+                `${selector} must not be rerendered by board refresh activity`);
         });
         assertTrue(panel.querySelector('.project-task-comment-section') === commentSection);
         assertEqual(commentInput.value, 'Unsent comment body');
@@ -1455,7 +1446,6 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
     } finally {
         patchResponse.resolve({status: 500});
         boardRefresh.resolve({status: 200, body: boardResponse()});
-        sidebarRefresh.resolve(projectListResponse());
         await settle();
         mounted?.restore();
         tall?.remove();
@@ -1543,7 +1533,6 @@ export async function testContentRefreshPreservesPendingProjectSuggestionId() {
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const boardRefresh = deferred();
-    const sidebarRefresh = deferred();
     const mutationResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
@@ -1563,7 +1552,7 @@ export async function testContentRefreshPreservesPendingProjectSuggestionId() {
             }
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -1612,7 +1601,7 @@ export async function testContentRefreshPreservesPendingProjectSuggestionId() {
         await settle();
         assertEqual(mutationPosts, 1);
         assertEqual(boardGets, 2);
-        assertEqual(projectGets, 2);
+        assertEqual(projectGets, 1, 'content and action refreshes must not reload the sidebar projects');
         assertTrue(originalCard.isConnected,
             'the board must stay mounted while the selected project mutation and board GET are pending');
         const patchIndex = fetchMock.calls.indexOf(boardContentPatches(fetchMock, 101)[0]);
@@ -1623,7 +1612,6 @@ export async function testContentRefreshPreservesPendingProjectSuggestionId() {
         assertTrue(patchIndex < postIndex, 'the content PATCH must precede the structural project POST');
 
         boardRefresh.resolve({status: 200, body: boardResponse()});
-        sidebarRefresh.resolve(projectListResponse());
         await settle();
         assertTrue(panel.querySelector('.project-task-projects') === projectsSection,
             'the board response must not rerender the action-owned Projects section');
@@ -1647,7 +1635,6 @@ export async function testContentRefreshPreservesPendingProjectSuggestionId() {
     } finally {
         patchResponse.resolve({status: 500});
         boardRefresh.resolve({status: 200, body: boardResponse()});
-        sidebarRefresh.resolve(projectListResponse());
         mutationResponse.resolve({status: 500});
         await settle();
         mounted?.restore();
@@ -1659,7 +1646,6 @@ export async function testContentRefreshPreservesPendingDependencySuggestionAndR
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const boardRefresh = deferred();
-    const sidebarRefresh = deferred();
     const mutationResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
@@ -1671,7 +1657,7 @@ export async function testContentRefreshPreservesPendingDependencySuggestionAndR
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -1736,7 +1722,7 @@ export async function testContentRefreshPreservesPendingDependencySuggestionAndR
         await settle();
         assertEqual(mutationPosts, 1);
         assertEqual(boardGets, 2);
-        assertEqual(projectGets, 2);
+        assertEqual(projectGets, 1, 'content and action refreshes must not reload the sidebar projects');
         assertTrue(originalCard.isConnected,
             'the board must stay mounted while the selected dependency mutation and board GET are pending');
         const firstPost = fetchMock.calls.find((call) => (
@@ -1747,7 +1733,6 @@ export async function testContentRefreshPreservesPendingDependencySuggestionAndR
             'the Blocks relation must retain its inverted payload');
 
         boardRefresh.resolve({status: 200, body: boardResponse()});
-        sidebarRefresh.resolve(projectListResponse());
         await settle();
         assertTrue(panel.querySelector('.project-task-dependency-section') === dependenciesSection,
             'the board response must not rerender the action-owned Dependencies section');
@@ -1773,7 +1758,6 @@ export async function testContentRefreshPreservesPendingDependencySuggestionAndR
     } finally {
         patchResponse.resolve({status: 500});
         boardRefresh.resolve({status: 200, body: boardResponse()});
-        sidebarRefresh.resolve(projectListResponse());
         mutationResponse.resolve({status: 500});
         await settle();
         mounted?.restore();
@@ -1791,7 +1775,6 @@ export async function testContentRefreshRestoresEquivalentSurvivingFocusTargets(
     for (const [label, selector] of scenarios) {
         const patchResponse = deferred();
         const boardRefresh = deferred();
-        const sidebarRefresh = deferred();
         let boardGets = 0;
         let projectGets = 0;
         let mounted = null;
@@ -1800,7 +1783,7 @@ export async function testContentRefreshRestoresEquivalentSurvivingFocusTargets(
                 const path = new URL(url, 'http://localhost').pathname;
                 if (path === '/api/projects') {
                     projectGets++;
-                    return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+                    return projectListResponse();
                 }
                 if (path === '/api/projects/1/board') {
                     boardGets++;
@@ -1836,17 +1819,22 @@ export async function testContentRefreshRestoresEquivalentSurvivingFocusTargets(
             oldTarget.focus({preventScroll: true});
 
             boardRefresh.resolve({status: 200, body: boardResponse()});
-            sidebarRefresh.resolve(projectListResponse());
             await settle();
             const newTarget = view.querySelector(selector);
-            assertTrue(newTarget !== null && newTarget !== oldTarget,
-                `${label}: the authoritative render should replace the old target`);
+            assertTrue(newTarget !== null, `${label}: the surviving focus target should exist`);
+            if (label === 'sidebar') {
+                assertTrue(newTarget === oldTarget,
+                    'sidebar: the board refresh must not replace the sidebar project link');
+            } else {
+                assertTrue(newTarget !== oldTarget,
+                    `${label}: the authoritative render should replace the old target`);
+            }
             assertEqual(document.activeElement, newTarget,
                 `${label}: focus should move only to the equivalent surviving target`);
+            assertEqual(projectGets, 1, `${label}: board refresh must not reload the sidebar projects`);
         } finally {
             patchResponse.resolve({status: 500});
             boardRefresh.resolve({status: 200, body: boardResponse()});
-            sidebarRefresh.resolve(projectListResponse());
             await settle();
             mounted?.restore();
         }
@@ -1857,7 +1845,6 @@ export async function testRejectedContentRefreshKeepsLastGoodBoardAndShowsError(
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const boardResponseDeferred = deferred();
-    const sidebarResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
     let mounted = null;
@@ -1866,7 +1853,7 @@ export async function testRejectedContentRefreshKeepsLastGoodBoardAndShowsError(
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -1898,10 +1885,9 @@ export async function testRejectedContentRefreshKeepsLastGoodBoardAndShowsError(
         patchResponse.resolve(successfulBoardPatch(101, JSON.parse(patchCall.options.body)));
         await settle();
         assertEqual(boardGets, 2);
-        assertEqual(projectGets, 2);
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
 
         boardResponseDeferred.resolve({status: 500});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
 
         assertTrue(originalCard.isConnected,
@@ -1923,18 +1909,16 @@ export async function testRejectedContentRefreshKeepsLastGoodBoardAndShowsError(
     } finally {
         patchResponse.resolve({status: 500});
         boardResponseDeferred.resolve({status: 500});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
         mounted?.restore();
         clock.restore();
     }
 }
 
-export async function testOutOfOrderContentRefreshesKeepNewestBoardAndSidebar() {
+export async function testOutOfOrderContentRefreshesKeepNewestBoard() {
     const clock = controllableAutoSaveClock();
     const patchResponses = [deferred(), deferred()];
     const boardResponses = [deferred(), deferred()];
-    const sidebarResponses = [deferred(), deferred()];
     let patchGets = 0;
     let boardGets = 0;
     let projectGets = 0;
@@ -1944,9 +1928,7 @@ export async function testOutOfOrderContentRefreshesKeepNewestBoardAndSidebar() 
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1
-                    ? projectListResponse()
-                    : sidebarResponses[projectGets - 2]?.promise ?? projectListResponse();
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -1978,7 +1960,7 @@ export async function testOutOfOrderContentRefreshesKeepNewestBoardAndSidebar() 
         )));
         await settle();
         assertEqual(boardGets, 2, 'the first content success must start its board refresh');
-        assertEqual(projectGets, 2, 'the first content success must start its sidebar refresh');
+        assertEqual(projectGets, 1, 'the first content success must not reload the sidebar projects');
 
         inputValue(title, 'Second saved value');
         clock.advance(5000);
@@ -1990,43 +1972,34 @@ export async function testOutOfOrderContentRefreshesKeepNewestBoardAndSidebar() 
         )));
         await settle();
         assertEqual(boardGets, 3, 'the second content success must not be dropped');
-        assertEqual(projectGets, 3, 'the second sidebar refresh must not be dropped');
+        assertEqual(projectGets, 1, 'the second content success must not reload the sidebar projects');
 
         const newestBoard = boardResponse();
         newestBoard.columns[0].tasks[0].title = 'Newest authoritative board';
         const olderBoard = boardResponse();
         olderBoard.columns[0].tasks[0].title = 'Older authoritative board';
         boardResponses[1].resolve({status: 200, body: newestBoard});
-        sidebarResponses[1].resolve({
-            status: 200,
-            body: {owned: [{id: 1, name: 'Newest sidebar'}, {id: 2, name: 'Beta'}], assigned: ASSIGNED},
-        });
         await settle();
         assertEqual(
             view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
             'Newest authoritative board',
         );
-        assertTrue([...view.querySelectorAll('.projects-sidebar-link')]
-            .some((link) => link.textContent === 'Newest sidebar'));
 
         boardResponses[0].resolve({status: 200, body: olderBoard});
-        sidebarResponses[0].resolve({
-            status: 200,
-            body: {owned: [{id: 1, name: 'Older sidebar'}, {id: 2, name: 'Beta'}], assigned: ASSIGNED},
-        });
         await settle();
         assertEqual(
             view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
             'Newest authoritative board',
             'an older full board response must remain stale');
-        assertTrue([...view.querySelectorAll('.projects-sidebar-link')]
-            .some((link) => link.textContent === 'Newest sidebar'),
-        'an older sidebar response must not overwrite the newest content refresh');
-        assertFalse([...view.querySelectorAll('.projects-sidebar-link')]
-            .some((link) => link.textContent === 'Older sidebar'));
+        assertEqual(
+            [...view.querySelectorAll('.projects-sidebar-link')].map((link) => link.textContent).join(','),
+            'Alpha,Beta,Gamma',
+            'content refreshes must leave the sidebar project list untouched',
+        );
+        assertEqual(projectGets, 1, 'content refreshes must not reload the sidebar projects');
         assertEqual(boardTaskGets(fetchMock, 101).length, 1);
     } finally {
-        for (const response of [...patchResponses, ...boardResponses, ...sidebarResponses]) {
+        for (const response of [...patchResponses, ...boardResponses]) {
             response.resolve({status: 500});
         }
         await settle();
@@ -2039,7 +2012,6 @@ export async function testContentRefreshWaitsForDragWithoutDroppingAuthoritative
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const boardRefresh = deferred();
-    const sidebarRefresh = deferred();
     let boardGets = 0;
     let projectGets = 0;
     let mounted = null;
@@ -2048,7 +2020,7 @@ export async function testContentRefreshWaitsForDragWithoutDroppingAuthoritative
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -2076,6 +2048,7 @@ export async function testContentRefreshWaitsForDragWithoutDroppingAuthoritative
         )));
         await settle();
         assertEqual(boardGets, 2);
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
 
         const draggedCard = view.querySelector('.project-board-card[data-task-id="102"]');
         const dataTransfer = new DataTransfer();
@@ -2090,7 +2063,6 @@ export async function testContentRefreshWaitsForDragWithoutDroppingAuthoritative
         const refreshed = boardResponse();
         refreshed.columns[1].tasks[0].title = 'Fresh data after drag';
         boardRefresh.resolve({status: 200, body: refreshed});
-        sidebarRefresh.resolve(projectListResponse());
         await settle();
         assertTrue(draggedCard.isConnected,
             'a content response must not disconnect a card during an active drag');
@@ -2110,10 +2082,10 @@ export async function testContentRefreshWaitsForDragWithoutDroppingAuthoritative
             'the deferred authoritative response must be applied when the drag ends');
         assertEqual(view.querySelectorAll('.project-board-card--dragging').length, 0);
         assertEqual(boardGets, 2, 'exactly one content board request should be needed');
+        assertEqual(projectGets, 1, 'content refreshes must not reload the sidebar projects');
     } finally {
         patchResponse.resolve({status: 500});
         boardRefresh.resolve({status: 200, body: boardResponse()});
-        sidebarRefresh.resolve(projectListResponse());
         await settle();
         mounted?.restore();
         clock.restore();
@@ -2125,7 +2097,6 @@ export async function testContentRefreshWaitsForLoadMoreAndRejectsStalePageData(
     const patchResponse = deferred();
     const contentBoardResponse = deferred();
     const pageResponse = deferred();
-    const sidebarResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
     let mounted = null;
@@ -2135,7 +2106,7 @@ export async function testContentRefreshWaitsForLoadMoreAndRejectsStalePageData(
             const path = parsed.pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -2165,6 +2136,7 @@ export async function testContentRefreshWaitsForLoadMoreAndRejectsStalePageData(
             boardContentPatches(fetchMock, 101)[0].options.body,
         )));
         await settle();
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
 
         const done = view.querySelector('.project-board-column[data-state-id="15"]');
         const loadMore = done.querySelector('.project-board-show-more');
@@ -2177,7 +2149,6 @@ export async function testContentRefreshWaitsForLoadMoreAndRejectsStalePageData(
         const refreshed = boardResponse();
         refreshed.columns[0].tasks[0].title = 'Fresh full board after Load more';
         contentBoardResponse.resolve({status: 200, body: refreshed});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
         assertTrue(originalCard.isConnected,
             'a full content response must not replace the board while a column page is pending');
@@ -2200,7 +2171,6 @@ export async function testContentRefreshWaitsForLoadMoreAndRejectsStalePageData(
         patchResponse.resolve({status: 500});
         contentBoardResponse.resolve({status: 200, body: boardResponse()});
         pageResponse.resolve({status: 200, body: boardResponse()});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
         mounted?.restore();
         clock.restore();
@@ -2728,6 +2698,8 @@ export async function testDraggingCardToAnotherColumnUpdatesStateAndDoesNotOpenP
         assertEqual(stateCalls[0].options.method, 'POST');
         assertEqual(JSON.parse(stateCalls[0].options.body).stateId, 16);
         assertTrue(boardCalls(fetchMock).length >= 2, 'the board should reload after the move');
+        assertEqual(projectListCalls(fetchMock).length, 1,
+            'moving a task must not reload the sidebar project list');
         assertFalse(
             fetchMock.calls.some((call) => (
                 new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
@@ -3875,7 +3847,7 @@ export async function testTaskQueryOpensTheTaskPanelDirectly() {
     }
 }
 
-export async function testPanelMutationsRefreshTheBoardAndSidebar() {
+export async function testPanelMutationsRefreshTheBoardWithoutReloadingSidebar() {
     let boardLoads = 0;
     const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
         const parsed = new URL(url, 'http://localhost');
@@ -3895,6 +3867,14 @@ export async function testPanelMutationsRefreshTheBoardAndSidebar() {
         return {status: 204};
     });
     try {
+        const initialProjectCalls = projectListCalls(fetchMock).length;
+        const initialSidebarLinks = [...view.querySelectorAll('.projects-sidebar-link')];
+        assertEqual(initialProjectCalls, 1, 'the board should load the sidebar project list once initially');
+        assertEqual(
+            initialSidebarLinks.map((link) => link.textContent).join(','),
+            'Alpha,Beta,Gamma',
+            'the sidebar should render owned and assigned projects',
+        );
         view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
         await settle();
 
@@ -3908,10 +3888,20 @@ export async function testPanelMutationsRefreshTheBoardAndSidebar() {
             'saving the edit form should PATCH the task',
         );
         assertTrue(boardLoads >= 2, 'a task mutation should refresh the board');
-        assertTrue(
-            projectListCalls(fetchMock).length > listCallsBefore,
-            'a task mutation should refresh the sidebar project list',
+        assertEqual(
+            projectListCalls(fetchMock).length,
+            listCallsBefore,
+            'a task mutation must not reload the sidebar project list',
         );
+        assertEqual(projectListCalls(fetchMock).length, 1,
+            'the sidebar project request count must stay at its initial load');
+        assertTrue(
+            [...view.querySelectorAll('.projects-sidebar-link')]
+                .every((link, index) => link === initialSidebarLinks[index]),
+            'a task mutation must not rebuild the sidebar project links',
+        );
+        assertTrue(view.querySelector('.projects-sidebar-search') !== null,
+            'the sidebar search and filter controls must stay available');
         assertTrue(view.querySelector('.project-task-panel') !== null, 'refreshing the board should keep the panel open');
     } finally {
         restore();
@@ -4027,6 +4017,8 @@ export async function testColumnAddButtonCreatesEmptyTaskInStateAndOpensPanel() 
         assertEqual(body.projectIds.join(','), '1');
         assertEqual(JSON.stringify(body.initialStates), JSON.stringify({'1': 12}));
         assertTrue(boardCalls(fetchMock).length >= 2, 'the board should reload after creating the task');
+        assertEqual(projectListCalls(fetchMock).length, 1,
+            'creating a task must not reload the sidebar project list');
         const panel = view.querySelector('.project-task-panel');
         assertTrue(panel !== null, 'the new task should open in the panel');
         assertEqual(panel.querySelector('input[name="title"]').value, '');
@@ -4515,13 +4507,12 @@ export async function testBoardTaskUrlsUseRouterSyncWhenProvided() {
 
 export async function testContentRefreshPreservesFocusedSidebarProjectLink() {
     const patchResponse = deferred();
-    const sidebarResponse = deferred();
     let projectGets = 0;
     const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects') {
             projectGets++;
-            return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+            return projectListResponse();
         }
         if (path === '/api/projects/1/board') {
             return {status: 200, body: boardResponse()};
@@ -4538,7 +4529,7 @@ export async function testContentRefreshPreservesFocusedSidebarProjectLink() {
         const panel = await openBoardPanel(view, 101);
         const form = panel.querySelector('.project-task-edit-form');
         const title = contentQuery(form, 'input[name="title"]');
-        title.value = 'Refresh sidebar';
+        title.value = 'Refresh board';
         title.dispatchEvent(new Event('input', {bubbles: true}));
         await submitForm(form);
         assertEqual(boardContentPatches(fetchMock, 101).length, 1);
@@ -4551,19 +4542,16 @@ export async function testContentRefreshPreservesFocusedSidebarProjectLink() {
             boardContentPatches(fetchMock, 101)[0].options.body,
         )));
         await settle();
-        assertEqual(projectGets, 2, 'content success should refresh the sidebar');
-        sidebarResponse.resolve(projectListResponse());
-        await settle();
+        assertEqual(projectGets, 1, 'content success must not reload the sidebar projects');
 
         const newLink = [...view.querySelectorAll('.projects-sidebar-link')]
             .find((link) => link.textContent === 'Beta');
-        assertTrue(newLink !== undefined && newLink !== oldLink,
-            'the sidebar refresh should replace the project link');
+        assertTrue(newLink === oldLink && newLink.isConnected,
+            'the board refresh must leave the existing sidebar project link in place');
         assertEqual(document.activeElement, newLink,
-            'content-save refresh should restore focus to the equivalent project link');
+            'content-save refresh should keep focus on the untouched project link');
     } finally {
         patchResponse.resolve({status: 500});
-        sidebarResponse.resolve(projectListResponse());
         restore();
     }
 }
@@ -5062,7 +5050,6 @@ export async function testDeferredContentDoesNotClearNewerPageError() {
     const patchResponse = deferred();
     const contentBoardResponse = deferred();
     const pageResponse = deferred();
-    const sidebarResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
     let mounted = null;
@@ -5072,7 +5059,7 @@ export async function testDeferredContentDoesNotClearNewerPageError() {
             const path = parsed.pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 if (parsed.searchParams.get('doneOffset') === '10') {
@@ -5102,12 +5089,12 @@ export async function testDeferredContentDoesNotClearNewerPageError() {
             boardContentPatches(fetchMock, 101)[0].options.body,
         )));
         await settle();
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
         view.querySelector('.project-board-column[data-state-id="15"] .project-board-show-more').click();
         await settle();
         const refreshed = boardResponse();
         refreshed.columns[0].tasks[0].title = 'Fresh content after page failure';
         contentBoardResponse.resolve({status: 200, body: refreshed});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
         pageResponse.resolve({status: 500});
         await settle();
@@ -5124,7 +5111,6 @@ export async function testDeferredContentDoesNotClearNewerPageError() {
         patchResponse.resolve({status: 500});
         contentBoardResponse.resolve({status: 500});
         pageResponse.resolve({status: 500});
-        sidebarResponse.resolve({status: 500});
         await settle();
         mounted?.restore();
         clock.restore();
@@ -5135,7 +5121,6 @@ export async function testDeferredContentDoesNotClearNewerMoveError() {
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const contentBoardResponse = deferred();
-    const sidebarResponse = deferred();
     const moveResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
@@ -5145,7 +5130,7 @@ export async function testDeferredContentDoesNotClearNewerMoveError() {
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -5175,6 +5160,7 @@ export async function testDeferredContentDoesNotClearNewerMoveError() {
             boardContentPatches(fetchMock, 101)[0].options.body,
         )));
         await settle();
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
         const card = view.querySelector('.project-board-card[data-task-id="102"]');
         const done = view.querySelector('.project-board-column[data-state-id="15"]');
         dragCardToColumn(card, done);
@@ -5182,7 +5168,6 @@ export async function testDeferredContentDoesNotClearNewerMoveError() {
         const refreshed = boardResponse();
         refreshed.columns[0].tasks[0].title = 'Fresh content after move failure';
         contentBoardResponse.resolve({status: 200, body: refreshed});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
         moveResponse.resolve({status: 409});
         await settle();
@@ -5198,7 +5183,6 @@ export async function testDeferredContentDoesNotClearNewerMoveError() {
     } finally {
         patchResponse.resolve({status: 500});
         contentBoardResponse.resolve({status: 500});
-        sidebarResponse.resolve({status: 500});
         moveResponse.resolve({status: 500});
         await settle();
         mounted?.restore();
@@ -5211,7 +5195,6 @@ export async function testPageErrorSurvivesContentResponseOrdering() {
     const patchResponse = deferred();
     const contentBoardResponse = deferred();
     const pageResponse = deferred();
-    const sidebarResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
     let mounted = null;
@@ -5221,7 +5204,7 @@ export async function testPageErrorSurvivesContentResponseOrdering() {
             const path = parsed.pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 if (parsed.searchParams.get('doneOffset') === '10') {
@@ -5253,10 +5236,10 @@ export async function testPageErrorSurvivesContentResponseOrdering() {
             boardContentPatches(fetchMock, 101)[0].options.body,
         )));
         await settle();
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
         const refreshed = boardResponse();
         refreshed.columns[0].tasks[0].title = 'Fresh content after ordered page failure';
         contentBoardResponse.resolve({status: 200, body: refreshed});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
         pageResponse.resolve({status: 500});
         await settle();
@@ -5272,7 +5255,6 @@ export async function testPageErrorSurvivesContentResponseOrdering() {
         patchResponse.resolve({status: 500});
         contentBoardResponse.resolve({status: 500});
         pageResponse.resolve({status: 500});
-        sidebarResponse.resolve({status: 500});
         await settle();
         mounted?.restore();
         clock.restore();
@@ -5283,7 +5265,6 @@ export async function testMoveErrorSurvivesContentResponseOrdering() {
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const contentBoardResponse = deferred();
-    const sidebarResponse = deferred();
     const moveResponse = deferred();
     let boardGets = 0;
     let projectGets = 0;
@@ -5293,7 +5274,7 @@ export async function testMoveErrorSurvivesContentResponseOrdering() {
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+                return projectListResponse();
             }
             if (path === '/api/projects/1/board') {
                 boardGets++;
@@ -5327,10 +5308,10 @@ export async function testMoveErrorSurvivesContentResponseOrdering() {
             boardContentPatches(fetchMock, 101)[0].options.body,
         )));
         await settle();
+        assertEqual(projectGets, 1, 'a content save must not reload the sidebar projects');
         const refreshed = boardResponse();
         refreshed.columns[0].tasks[0].title = 'Fresh content after ordered move failure';
         contentBoardResponse.resolve({status: 200, body: refreshed});
-        sidebarResponse.resolve(projectListResponse());
         await settle();
         moveResponse.resolve({status: 409});
         await settle();
@@ -5346,7 +5327,6 @@ export async function testMoveErrorSurvivesContentResponseOrdering() {
     } finally {
         patchResponse.resolve({status: 500});
         contentBoardResponse.resolve({status: 500});
-        sidebarResponse.resolve({status: 500});
         moveResponse.resolve({status: 500});
         await settle();
         mounted?.restore();
@@ -5419,7 +5399,7 @@ export async function testSuccessfulContentRetryClearsOlderBoardError() {
     }
 }
 
-export async function testSidebarErrorSurvivesDeferredContentRender() {
+export async function testInitialSidebarErrorSurvivesDeferredContentRender() {
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
     const contentBoardResponse = deferred();
@@ -5434,7 +5414,7 @@ export async function testSidebarErrorSurvivesDeferredContentRender() {
             const path = parsed.pathname;
             if (path === '/api/projects') {
                 projectGets++;
-                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+                return sidebarResponse.promise;
             }
             if (path === '/api/projects/1/board') {
                 if (parsed.searchParams.get('doneOffset') === '10') {
@@ -5477,6 +5457,7 @@ export async function testSidebarErrorSurvivesDeferredContentRender() {
         });
         await settle();
         await settle();
+        assertEqual(projectGets, 1, 'task mutations must not issue another sidebar request');
         assertEqual(
             view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
             'Fresh render with sidebar error',

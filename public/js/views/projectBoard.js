@@ -189,7 +189,6 @@ export function createProjectBoardView({
                 return;
             }
             await loadBoard();
-            await loadSidebar();
             if (signal?.aborted) {
                 return;
             }
@@ -353,7 +352,7 @@ export function createProjectBoardView({
                 projectId,
                 taskId,
             }), {stateId: Number(stateId)}).finally(() => {
-                // Board/sidebar refreshes are response processing, not a sent
+                // Board refreshes are response processing, not a sent
                 // mutation, and must not hold the reconciliation barrier.
                 externalMutation?.settle();
             });
@@ -361,7 +360,6 @@ export function createProjectBoardView({
                 return false;
             }
             await loadBoard();
-            await loadSidebar();
             if (panel !== null && String(activeTaskId) === String(taskId)) {
                 panel.syncState(
                     taskId,
@@ -447,10 +445,7 @@ export function createProjectBoardView({
             },
             onChanged: (details = {}) => {
                 const contentSave = details.contentSave === true;
-                return Promise.all([
-                    loadBoard({silent: contentSave, contentRefresh: contentSave}),
-                    loadSidebar(),
-                ]);
+                return loadBoard({silent: contentSave, contentRefresh: contentSave});
             },
         });
         panel = newPanel;

@@ -269,7 +269,7 @@ bypass the delay, never serialization. State, membership, and dependency
 mutations wait for pending content saves first and do not resume after their
 panel closes or a newer panel action starts. Unsaved project suggestion text is
 a local relationship draft, never part of the core auto-save/revision queue.
-Content auto-save and board/sidebar refreshes leave that draft, its focus and
+Content auto-save and board refreshes leave that draft, its focus and
 caret, and scroll untouched. Action-owned detail refreshes and reconciliation
 restore the open query/selection and rebuild exclusions from current
 memberships; overlapping mutations defer rendering rather than replacing a
@@ -302,7 +302,7 @@ duplicates a PATCH with the same revision. Browser termination cannot be
 guaranteed, so unload saving is not a reliability promise.
 
 Content-save success uses the returned detail without another GET or a form
-render. Its required full filtered board and Projects-sidebar refreshes keep
+render. Its required full filtered board refresh keeps
 the last-good board visible while data is pending and after a refresh error,
 which retains the existing error feedback. The authoritative response is then
 applied without an intervening loading/blank state. Panel, board, and page
@@ -368,7 +368,9 @@ clears on the next board render after the decision is resolved.
 The board's task search lives in the Projects sidebar. It applies to every
 column, column counts, and Done/Rejected pagination; the search box (`q`) matches part of
 a task title or Project ID using Unicode case-insensitive matching, so `ärger`
-matches `Ärger` and `STRASSE` matches `Straße`. The sidebar's Auto-refresh board toggle reloads the
+matches `Ärger` and `STRASSE` matches `Straße`. The sidebar loads its project
+list once when the board opens; task-panel, drag, and empty-task mutations do
+not reload it because they cannot change project summaries. The sidebar's Auto-refresh board toggle reloads the
 board every 10 seconds while enabled, so status and content changes from other
 users appear without a manual reload. A refresh keeps the columns' horizontal
 scroll position and reapplies the open task's card highlight from the current
@@ -380,7 +382,7 @@ membership, state moves, priority order, metadata, active highlight, counts,
 empty states, and Done/Rejected pagination; property-only card updates are not
 a substitute for that structural refresh. A response received during a drag,
 move, or page load is held until idle and rechecked against the latest request,
-so required refreshes are not dropped and stale board, sidebar, or page data
+so required refreshes are not dropped and stale board or page data
 cannot win. Page errors use the same render-generation check as page appends,
 so a failure from a replaced page cannot resurface as newer feedback. Error
 ordering is checked at the same boundary: fresh content does not erase a page,
