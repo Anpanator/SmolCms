@@ -1,6 +1,7 @@
-import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {deferred, mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
+import {normalizeBoardData, normalizeColumnPage} from '../../public/js/projects/board.js';
 import {
     taskBoardColumn,
     taskBoardResponse,
@@ -5566,4 +5567,143 @@ export async function testStalePageErrorDoesNotSurviveNewerRender() {
         mounted?.restore();
         clock.restore();
     }
+}
+
+export async function testNormalizeBoardDataUsesCanonicalResponseContract() {
+    const payload = taskBoardResponse({
+        project: {id: 7, name: 'Gamma', slug: 'gamma', taskShort: 'GAM', ownerId: 2, isOwner: false, fields: []},
+        columns: [
+            {
+                state: {id: 11, name: 'TODO', kind: 'todo', position: 2},
+                tasks: [
+                    taskBoardTask({
+                        id: 101,
+                        title: 'Canonical task',
+                        priority: 3,
+                        projectIdValue: 'GAM-101',
+                        stateId: 11,
+                        created: '2026-12-01 10:00:00',
+                        hiddenDependencyCount: 2,
+                        hasUnresolvedDecision: true,
+                    }),
+                ],
+            },
+            {
+                state: {id: 15, name: 'Done', kind: 'done', position: 5},
+                tasks: [],
+                total: 12,
+                hasMore: true,
+            },
+        ],
+    });
+
+    assertDeepEqual(normalizeBoardData(payload), {
+        project: {id: 7, name: 'Gamma'},
+        columns: [
+            {
+                state: {id: 11, name: 'TODO', kind: 'todo', position: 2},
+                tasks: [{
+                    id: 101,
+                    title: 'Canonical task',
+                    priority: 3,
+                    projectIdValue: 'GAM-101',
+                    stateId: 11,
+                    created: '2026-12-01 10:00:00',
+                    hiddenDependencyCount: 2,
+                    hasUnresolvedDecision: true,
+                }],
+                hasMore: false,
+            },
+            {
+                state: {id: 15, name: 'Done', kind: 'done', position: 5},
+                tasks: [],
+                hasMore: true,
+            },
+        ],
+    }, 'the canonical board response should normalize into ordered columns');
+
+    const invalid = normalizeBoardData({
+        project: {id: 7, name: 'Gamma'},
+        columns: [
+            {
+                state: {id: 11, name: 'TODO', kind: 'todo', position: 2},
+                tasks: [{
+                    id: 101,
+                    title: 'Legacy task',
+                    project_id_value: 'OLD-101',
+                    state_id: 15,
+                    hidden_dependency_count: 4,
+                    has_unresolved_decision: true,
+                }],
+                has_more: true,
+            },
+            {state: {id: 12, name: 'WIP', kind: 'wip', position: 3}, tasks: {items: [taskBoardTask()]}},
+        ],
+    });
+    assertEqual(invalid.columns[0].tasks[0].projectIdValue, '',
+        'snake_case task aliases must not populate canonical fields');
+    assertEqual(invalid.columns[0].tasks[0].stateId, undefined,
+        'the column state id must not fill a missing task stateId');
+    assertEqual(invalid.columns[0].tasks[0].hiddenDependencyCount, 0);
+    assertFalse(invalid.columns[0].tasks[0].hasUnresolvedDecision);
+    assertFalse(invalid.columns[0].hasMore, 'snake_case has_more must not populate hasMore');
+    assertEqual(invalid.columns[1].tasks.length, 0, 'an items task wrapper must not be accepted');
+
+    const wrapped = normalizeBoardData({
+        board: {
+            project: {id: 1, name: 'Wrapped'},
+            columns: [{state: {id: 11, name: 'TODO', kind: 'todo', position: 2}, tasks: []}],
+        },
+        states: [{id: 11, name: 'TODO', kind: 'todo', position: 2}],
+        tasks: {11: [taskBoardTask()]},
+    });
+    assertEqual(wrapped.project.name, '', 'a response.board wrapper must not be accepted');
+    assertEqual(wrapped.columns.length, 0, 'legacy states/tasks fallback payloads must not be accepted');
+}
+
+export async function testNormalizeColumnPageExtractsCanonicalStateColumn() {
+    const pageTasks = doneTasks(211, 2);
+    const rejectedTasksPage = rejectedTasks(311, 1);
+    const payload = taskBoardResponse({
+        columns: [
+            {
+                state: BOARD_STATES[0],
+                tasks: [card(101, 'Refine the board', 'ALP-101', 11)],
+            },
+            {
+                state: BOARD_STATES[2],
+                tasks: pageTasks,
+                total: 22,
+                hasMore: true,
+            },
+            {
+                state: BOARD_STATES[3],
+                tasks: rejectedTasksPage,
+                total: 21,
+                hasMore: false,
+            },
+        ],
+    });
+
+    assertDeepEqual(normalizeColumnPage(payload, 15), {
+        tasks: pageTasks.map((task) => ({
+            id: task.id,
+            title: task.title,
+            priority: task.priority,
+            projectIdValue: task.projectIdValue,
+            stateId: task.stateId,
+            created: task.created,
+            hiddenDependencyCount: 0,
+            hasUnresolvedDecision: false,
+        })),
+        hasMore: true,
+    }, 'the next page should come from the matching canonical column state id');
+    assertEqual(normalizeColumnPage(payload, 16).tasks.length, 1);
+    assertFalse(normalizeColumnPage(payload, 16).hasMore);
+    assertDeepEqual(normalizeColumnPage(payload, 99), {tasks: [], hasMore: false},
+        'an unknown state id should yield an empty page');
+    assertDeepEqual(normalizeColumnPage({tasks: pageTasks, hasMore: true}, 15), {tasks: [], hasMore: false},
+        'a bare legacy page payload must not be accepted');
+    assertDeepEqual(normalizeColumnPage(payload), {tasks: [], hasMore: false},
+        'a missing state id must not fall back to the Done column');
 }

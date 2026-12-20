@@ -1,6 +1,11 @@
-import {assertDeepEqual, assertEqual, assertRejects, assertThrows, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertFalse, assertRejects, assertThrows, assertTrue, settle} from './assert.js';
 import {assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
-import {createTaskPanel, TASK_AUTO_SAVE_DELAY_MS} from '../../public/js/projects/taskPanel.js';
+import {
+    createTaskPanel,
+    normalizeComments,
+    normalizeTaskDetail,
+    TASK_AUTO_SAVE_DELAY_MS,
+} from '../../public/js/projects/taskPanel.js';
 import {
     POST_DEPENDENCIES_FONT_SIZES_DB7,
     snapshotPostDependenciesFontSizes,
@@ -8233,4 +8238,398 @@ export async function testDependencyNoBreakColumnsFitMinimumWidthContract() {
     } finally {
         frame?.close();
     }
+}
+
+export async function testNormalizeTaskDetailUsesCanonicalResponseContract() {
+    const detail = taskDetail({
+        id: 101,
+        title: 'Ship the board',
+        description: 'Build the board and panel.',
+        priority: 7,
+        revision: 4,
+        created: '2026-12-01 10:00:00',
+        projects: [
+            taskProject({
+                projectId: 1,
+                projectName: 'Alpha',
+                slug: 'alpha',
+                projectIdValue: 'ALP-101',
+                stateId: 12,
+                stateName: 'WIP',
+                stateKind: 'wip',
+                position: 3,
+                states: STATES,
+            }),
+            taskProject({
+                projectId: 2,
+                projectName: 'Beta',
+                slug: 'beta',
+                projectIdValue: 'BET-202',
+                stateId: 11,
+                stateName: 'TODO',
+                stateKind: 'todo',
+                position: 2,
+                states: STATES,
+            }),
+        ],
+        availableFields: [
+            {
+                id: 22,
+                projectId: 1,
+                name: 'Estimate',
+                fieldType: 'number',
+                options: [],
+                required: true,
+                position: 2,
+            },
+            {
+                id: 21,
+                projectId: 1,
+                name: 'Kind',
+                fieldType: 'select',
+                options: ['bug', 'feature'],
+                required: false,
+                position: 0,
+            },
+        ],
+        fieldValues: {21: 'bug', 22: '5'},
+        dependencies: [
+            taskRelatedTask({
+                id: 102,
+                title: 'Blocker',
+                projects: [
+                    taskProject({
+                        projectId: 2,
+                        projectName: 'Beta',
+                        slug: 'beta',
+                        projectIdValue: 'BET-102',
+                        stateId: 21,
+                        stateName: 'QA',
+                        stateKind: 'custom',
+                        position: 4,
+                    }),
+                    taskProject({
+                        projectId: 1,
+                        projectName: 'Alpha',
+                        slug: 'alpha',
+                        projectIdValue: 'ALP-102',
+                        stateId: 15,
+                        stateName: 'Done',
+                        stateKind: 'done',
+                        position: 5,
+                    }),
+                ],
+            }),
+        ],
+        dependents: [
+            taskRelatedTask({
+                id: 103,
+                title: 'Blocked task',
+                projects: [taskProject({
+                    projectId: 2,
+                    projectName: 'Beta',
+                    slug: 'beta',
+                    projectIdValue: 'BET-103',
+                    stateId: 12,
+                    stateName: 'WIP',
+                    stateKind: 'wip',
+                    position: 3,
+                })],
+            }),
+        ],
+        hiddenDependencyCount: 3,
+    });
+
+    const normalized = normalizeTaskDetail(detail, 1);
+    assertDeepEqual(normalized, {
+        id: 101,
+        title: 'Ship the board',
+        description: 'Build the board and panel.',
+        priority: 7,
+        revision: 4,
+        created: '2026-12-01 10:00:00',
+        memberships: [
+            {
+                projectId: 1,
+                projectName: 'Alpha',
+                projectIdValue: 'ALP-101',
+                stateId: 12,
+                stateName: 'WIP',
+                states: STATES.map((state) => ({...state})),
+            },
+            {
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: 'BET-202',
+                stateId: 11,
+                stateName: 'TODO',
+                states: STATES.map((state) => ({...state})),
+            },
+        ],
+        fields: [
+            {
+                id: 21,
+                projectId: 1,
+                name: 'Kind',
+                type: 'select',
+                options: ['bug', 'feature'],
+                required: false,
+                position: 0,
+            },
+            {
+                id: 22,
+                projectId: 1,
+                name: 'Estimate',
+                type: 'number',
+                options: [],
+                required: true,
+                position: 2,
+            },
+        ],
+        fieldValues: new Map([['21', 'bug'], ['22', '5']]),
+        dependencies: [{
+            taskId: 102,
+            title: 'Blocker',
+            projectId: 1,
+            projectIdValue: 'ALP-102',
+            stateId: 15,
+            stateName: 'Done',
+            stateKind: 'done',
+        }],
+        dependents: [{
+            taskId: 103,
+            title: 'Blocked task',
+            projectId: 2,
+            projectIdValue: 'BET-103',
+            stateId: 12,
+            stateName: 'WIP',
+            stateKind: 'wip',
+        }],
+        hiddenDependencyCount: 3,
+    }, 'canonical task detail fields, memberships, field values, and related tasks should normalize');
+
+    assertTrue(normalized.fieldValues instanceof Map);
+    assertEqual(normalized.fieldValues.get('21'), 'bug');
+    assertEqual(normalized.fieldValues.get('22'), '5');
+    assertEqual(normalizeTaskDetail(detail, 99).dependencies[0].projectIdValue, 'BET-102',
+        'related tasks should fall back to the first project when the active project is not a member');
+}
+
+export async function testNormalizeTaskDetailRejectsLegacyWrappersAndAliases() {
+    const wrapped = normalizeTaskDetail({
+        task: taskDetail(),
+        revision: 9,
+        available_fields: [{
+            id: 21,
+            project_id: 1,
+            field_name: 'Legacy field',
+            field_type: 'text',
+            option_values: 'a,b',
+            required: true,
+            position: 0,
+        }],
+        field_values: [{fieldId: 21, value: 'legacy value'}],
+        states: STATES,
+    }, 1);
+    assertEqual(wrapped.id, undefined, 'a response.task wrapper must not be accepted');
+    assertEqual(wrapped.title, '');
+    assertEqual(wrapped.memberships.length, 0);
+    assertEqual(wrapped.fields.length, 0);
+    assertEqual(wrapped.fieldValues.size, 0);
+    assertEqual(wrapped.dependencies.length, 0);
+    assertEqual(wrapped.dependents.length, 0);
+
+    const aliased = normalizeTaskDetail({
+        id: 101,
+        title: 'Legacy detail',
+        revision: 2,
+        created_at: '2026-12-01 10:00:00',
+        available_fields: [{
+            id: 21,
+            project_id: 1,
+            field_name: 'Legacy field',
+            field_type: 'text',
+            option_values: 'a,b',
+            required: '1',
+            position: 0,
+        }],
+        field_values: [{fieldId: 21, value: 'legacy value'}],
+        memberships: [{
+            project_id: 1,
+            project_name: 'Alpha',
+            project_id_value: 'ALP-101',
+            state_id: 11,
+            state_name: 'TODO',
+            available_states: STATES,
+        }],
+        dependsOn: [{task_id: 102, title: 'Legacy dependency'}],
+        dependent_tasks: [{task_id: 103, title: 'Legacy dependent'}],
+        hidden_dependency_count: 4,
+        values: {21: 'legacy value'},
+    }, 1);
+    assertEqual(aliased.id, 101);
+    assertEqual(aliased.title, 'Legacy detail');
+    assertEqual(aliased.created, '', 'created_at must not populate created');
+    assertEqual(aliased.revision, 2);
+    assertEqual(aliased.memberships.length, 0, 'memberships must not replace projects');
+    assertEqual(aliased.fields.length, 0, 'available_fields must not replace availableFields');
+    assertEqual(aliased.fieldValues.size, 0, 'array field_values must not populate the field value map');
+    assertEqual(aliased.dependencies.length, 0, 'dependsOn must not replace dependencies');
+    assertEqual(aliased.dependents.length, 0, 'dependent_tasks must not replace dependents');
+    assertEqual(aliased.hiddenDependencyCount, 0, 'hidden_dependency_count must not populate the count');
+}
+
+export async function testNormalizeCommentsUsesCanonicalCommentAndDecisionShapes() {
+    const undecided = optionsDecision({
+        options: [
+            {id: 302, label: 'Reject', text: 'Second plan', position: 1},
+            {id: 301, label: 'Approve', text: 'First plan', position: 0},
+        ],
+    });
+    const resolved = simpleDecision({
+        status: 'decided',
+        canDecide: false,
+        chosenOptionId: 302,
+        decidedById: 9,
+        decidedByDisplayName: 'Bob',
+        decidedAt: '2026-12-06 12:00:00',
+    });
+    const normalized = normalizeComments({
+        comments: [
+            taskComment({
+                id: 201,
+                authorId: 7,
+                authorDisplayName: 'Alice',
+                body: 'Decision comment',
+                created: '2026-12-06 10:00:00',
+                updated: '2026-12-06 11:00:00',
+                edited: true,
+                canEdit: false,
+                canDelete: true,
+                decision: undecided,
+            }),
+            taskComment({
+                id: 202,
+                authorId: 8,
+                authorDisplayName: 'Bob',
+                body: 'Resolved comment',
+                decision: resolved,
+            }),
+            taskComment({
+                id: 203,
+                authorId: 8,
+                authorDisplayName: 'Bob',
+                body: 'Plain comment',
+                canEdit: false,
+                canDelete: false,
+                decision: null,
+            }),
+        ],
+    });
+
+    assertDeepEqual(normalized, [
+        {
+            id: 201,
+            authorId: 7,
+            authorDisplayName: 'Alice',
+            body: 'Decision comment',
+            created: '2026-12-06 10:00:00',
+            updated: '2026-12-06 11:00:00',
+            edited: true,
+            canEdit: false,
+            canDelete: true,
+            decision: {
+                type: 'options',
+                status: 'undecided',
+                canDecide: true,
+                options: [
+                    {id: 301, label: 'Approve', text: 'First plan', position: 0},
+                    {id: 302, label: 'Reject', text: 'Second plan', position: 1},
+                ],
+                chosenOptionId: null,
+                decidedById: null,
+                decidedByDisplayName: '',
+                decidedAt: '',
+            },
+        },
+        {
+            id: 202,
+            authorId: 8,
+            authorDisplayName: 'Bob',
+            body: 'Resolved comment',
+            created: '2026-12-06 10:00:00',
+            updated: '2026-12-06 10:00:00',
+            edited: false,
+            canEdit: true,
+            canDelete: true,
+            decision: {
+                type: 'simple',
+                status: 'decided',
+                canDecide: false,
+                options: [
+                    {id: 301, label: 'Approve', text: null, position: 0},
+                    {id: 302, label: 'Reject', text: null, position: 1},
+                ],
+                chosenOptionId: 302,
+                decidedById: 9,
+                decidedByDisplayName: 'Bob',
+                decidedAt: '2026-12-06 12:00:00',
+            },
+        },
+        {
+            id: 203,
+            authorId: 8,
+            authorDisplayName: 'Bob',
+            body: 'Plain comment',
+            created: '2026-12-06 10:00:00',
+            updated: '2026-12-06 10:00:00',
+            edited: false,
+            canEdit: false,
+            canDelete: false,
+            decision: null,
+        },
+    ], 'canonical comments, options, and decisions should normalize');
+
+    assertDeepEqual(normalizeComments([taskComment()]), [],
+        'a bare comment array must not be accepted without the comments response wrapper');
+    const legacy = normalizeComments({
+        comments: [{
+            id: 301,
+            comment_id: 999,
+            author: {id: 7, displayName: 'Nested author'},
+            author_id: 7,
+            author_display_name: 'Alice',
+            text: 'Legacy body',
+            created_at: '2026-12-01 00:00:00',
+            updated_at: '2026-12-01 00:00:00',
+            decision: {
+                type: 'options',
+                status: 'undecided',
+                can_decide: true,
+                options: [{optionId: 401, name: 'Legacy', option_text: 'Legacy text'}],
+                chosen_option_id: 401,
+                decided_by_id: 9,
+                decided_by_display_name: 'Bob',
+                decided_at: '2026-12-01 00:00:00',
+            },
+        }],
+    });
+    assertEqual(legacy.length, 1);
+    assertEqual(legacy[0].id, 301);
+    assertEqual(legacy[0].authorId, undefined, 'author_id and nested author must not populate authorId');
+    assertEqual(legacy[0].authorDisplayName, 'Unknown',
+        'nested author names must not populate authorDisplayName');
+    assertEqual(legacy[0].body, '', 'comment.text must not populate body');
+    assertEqual(legacy[0].created, '');
+    assertEqual(legacy[0].updated, '');
+    assertFalse(legacy[0].decision.canDecide);
+    assertDeepEqual(legacy[0].decision.options.map((option) => [
+        option.id,
+        option.label,
+        option.text,
+    ]), [[undefined, '', null]]);
+    assertEqual(legacy[0].decision.chosenOptionId, null);
+    assertEqual(legacy[0].decision.decidedById, null);
+    assertEqual(legacy[0].decision.decidedByDisplayName, '');
+    assertEqual(legacy[0].decision.decidedAt, '');
 }

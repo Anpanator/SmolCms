@@ -39,12 +39,8 @@ function asObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-function firstValue(...values) {
-    return values.find((value) => value !== undefined && value !== null);
-}
-
 function asText(value, fallback = '') {
-    return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
+    return typeof value === 'string' ? value : fallback;
 }
 
 function positiveInteger(value) {
@@ -159,12 +155,10 @@ function nonNegativeInteger(value) {
 function normalizeState(source, index) {
     const state = asObject(source);
     return {
-        id: firstValue(state.id, state.stateId, state.state_id),
-        name: asText(firstValue(state.name, state.stateName, state.state_name), ''),
-        kind: asText(firstValue(state.kind, state.stateKind, state.state_kind), '').toLowerCase(),
-        position: Number.isFinite(Number(firstValue(state.position, state.statePosition, state.state_position)))
-            ? Number(firstValue(state.position, state.statePosition, state.state_position))
-            : index,
+        id: state.id,
+        name: asText(state.name),
+        kind: asText(state.kind).toLowerCase(),
+        position: Number.isFinite(state.position) ? state.position : index,
     };
 }
 
@@ -174,180 +168,60 @@ function normalizeStates(value) {
         .filter((state) => state.id !== undefined || state.name !== '');
 }
 
-function statesByProject(task, response) {
-    const map = new Map();
-    for (const collection of [
-        task.statesByProject,
-        task.projectStates,
-        response.statesByProject,
-        response.projectStates,
-    ]) {
-        if (Array.isArray(collection)) {
-            for (const entry of collection) {
-                const projectId = firstValue(entry?.projectId, entry?.project_id);
-                if (projectId !== undefined) {
-                    map.set(String(projectId), normalizeStates(firstValue(entry.states, entry.availableStates, [])));
-                }
-            }
-            continue;
-        }
-        if (collection !== null && typeof collection === 'object') {
-            for (const [projectId, states] of Object.entries(collection)) {
-                map.set(String(projectId), normalizeStates(firstValue(states?.states, states, [])));
-            }
-        }
-    }
-    return map;
-}
-
-function normalizeMemberships(task, response, activeProjectId) {
-    const projectStates = statesByProject(task, response);
-    const globalStates = normalizeStates(firstValue(task.states, response.states, task.availableStates));
-    const entries = asArray(firstValue(
-        task.memberships,
-        task.projects,
-        response.memberships,
-        response.projects,
-    ));
-    return entries.map((entry) => {
+function normalizeMemberships(task) {
+    return asArray(task.projects).map((entry) => {
         const source = asObject(entry);
-        const project = asObject(source.project);
-        const membership = asObject(firstValue(source.membership, source.projectTask, source.project_task));
-        const state = asObject(firstValue(source.state, membership.state, project.state));
-        const projectId = firstValue(
-            source.projectId,
-            source.project_id,
-            membership.projectId,
-            membership.project_id,
-            project.id,
-            source.id,
-        );
-        let states = normalizeStates(firstValue(
-            source.states,
-            source.availableStates,
-            source.available_states,
-            membership.states,
-            membership.availableStates,
-            membership.available_states,
-            project.states,
-            project.availableStates,
-            project.available_states,
-            projectStates.get(String(projectId)),
-        ));
-        if (states.length === 0
-            && (String(projectId) === String(activeProjectId) || entries.length === 1)) {
-            states = globalStates;
-        }
-        const stateId = firstValue(
-            source.stateId,
-            source.state_id,
-            membership.stateId,
-            membership.state_id,
-            state.id,
-        );
-        if (states.length === 0 && stateId !== undefined) {
-            states = [normalizeState({id: stateId, name: source.stateName, kind: source.stateKind}, 0)];
-        }
         return {
-            projectId,
-            projectName: asText(firstValue(source.projectName, project.name, source.name), ''),
-            projectIdValue: asText(firstValue(
-                source.projectIdValue,
-                source.project_id_value,
-                membership.projectIdValue,
-                membership.project_id_value,
-            ), ''),
-            stateId,
-            stateName: asText(firstValue(
-                source.stateName,
-                source.state_name,
-                membership.stateName,
-                membership.state_name,
-                state.name,
-            ), ''),
-            states,
+            projectId: source.projectId,
+            projectName: asText(source.projectName),
+            projectIdValue: asText(source.projectIdValue),
+            stateId: source.stateId,
+            stateName: asText(source.stateName),
+            states: normalizeStates(source.states),
         };
     });
 }
 
 function normalizeOptions(options) {
-    if (Array.isArray(options)) {
-        return options.map((option) => asText(firstValue(option?.value, option), '')).filter((option) => option !== '');
-    }
-    if (typeof options !== 'string' || options.trim() === '') {
-        return [];
-    }
-    try {
-        const parsed = JSON.parse(options);
-        if (Array.isArray(parsed)) {
-            return parsed.map((option) => asText(firstValue(option?.value, option), '')).filter((option) => option !== '');
-        }
-    } catch {
-        // Fall through to the comma-separated format.
-    }
-    return options.split(/[,\n]/).map((option) => option.trim()).filter((option) => option !== '');
+    return asArray(options)
+        .map((option) => asText(option))
+        .filter((option) => option !== '');
 }
 
-function normalizeFields(task, response) {
-    const fields = asArray(firstValue(
-        task.availableFields,
-        task.available_fields,
-        task.fields,
-        response.availableFields,
-        response.available_fields,
-        response.fields,
-    ));
-    return fields.map((entry, index) => {
+function normalizeFields(task) {
+    return asArray(task.availableFields).map((entry, index) => {
         const field = asObject(entry);
         return {
-            id: firstValue(field.id, field.fieldId, field.field_id),
-            projectId: firstValue(field.projectId, field.project_id),
-            name: asText(firstValue(field.name, field.fieldName, field.field_name), `Field ${index + 1}`),
-            type: asText(firstValue(field.fieldType, field.field_type, field.type), 'text').toLowerCase(),
-            options: normalizeOptions(firstValue(field.options, field.optionValues)),
-            required: field.required === true || field.required === 1 || field.required === '1',
-            position: Number.isFinite(Number(field.position)) ? Number(field.position) : index,
+            id: field.id,
+            projectId: field.projectId,
+            name: asText(field.name, `Field ${index + 1}`),
+            type: asText(field.fieldType, 'text').toLowerCase(),
+            options: normalizeOptions(field.options),
+            required: field.required === true,
+            position: Number.isFinite(field.position) ? field.position : index,
         };
     }).sort((left, right) => left.position - right.position);
 }
 
 function normalizeFieldValues(value) {
-    const map = new Map();
-    if (Array.isArray(value)) {
-        for (const entry of value) {
-            const source = asObject(entry);
-            const fieldId = firstValue(
-                source.fieldId,
-                source.field_id,
-                source.field?.id,
-                source.projectFieldId,
-                source.id,
-            );
-            if (fieldId !== undefined) {
-                map.set(String(fieldId), firstValue(source.value, source.fieldValue, source.field_value, ''));
-            }
-        }
-        return map;
-    }
-    for (const [fieldId, fieldValue] of Object.entries(asObject(value))) {
-        map.set(String(fieldId), fieldValue);
-    }
-    return map;
+    return new Map(
+        Object.entries(asObject(value))
+            .map(([fieldId, fieldValue]) => [String(fieldId), fieldValue]),
+    );
 }
 
 function normalizeRelatedTasks(entries, activeProjectId) {
     return entries.map((entry) => {
         const source = asObject(entry);
-        const dependencyTask = asObject(firstValue(source.task, source.dependsOn, source.depends_on));
-        const projects = asArray(firstValue(source.projects, dependencyTask.projects))
+        const projects = asArray(source.projects)
             .map((entry) => {
                 const project = asObject(entry);
                 return {
-                    projectId: firstValue(project.projectId, project.project_id, project.id),
-                    projectIdValue: asText(firstValue(project.projectIdValue, project.project_id_value), ''),
-                    stateId: firstValue(project.stateId, project.state_id),
-                    stateName: asText(firstValue(project.stateName, project.state_name), ''),
-                    stateKind: asText(firstValue(project.stateKind, project.state_kind), '').toLowerCase(),
+                    projectId: project.projectId,
+                    projectIdValue: asText(project.projectIdValue),
+                    stateId: project.stateId,
+                    stateName: asText(project.stateName),
+                    stateKind: asText(project.stateKind).toLowerCase(),
                 };
             })
             .filter((project) => project.projectId !== undefined);
@@ -355,24 +229,10 @@ function normalizeRelatedTasks(entries, activeProjectId) {
             (project) => String(project.projectId) === String(activeProjectId),
         ) ?? projects[0];
         return {
-            taskId: firstValue(
-                source.dependsOnTaskId,
-                source.depends_on_task_id,
-                source.taskId,
-                source.task_id,
-                dependencyTask.id,
-                source.id,
-            ),
-            title: asText(firstValue(source.title, dependencyTask.title), ''),
+            taskId: source.id,
+            title: asText(source.title),
             projectId: targetProject?.projectId,
-            projectIdValue: targetProject === undefined
-                ? asText(firstValue(
-                    source.projectIdValue,
-                    source.project_id_value,
-                    dependencyTask.projectIdValue,
-                    dependencyTask.project_id_value,
-                ), '')
-                : targetProject.projectIdValue,
+            projectIdValue: targetProject === undefined ? '' : targetProject.projectIdValue,
             stateId: targetProject?.stateId,
             stateName: targetProject?.stateName ?? '',
             stateKind: targetProject?.stateKind ?? '',
@@ -380,24 +240,12 @@ function normalizeRelatedTasks(entries, activeProjectId) {
     }).filter((dependency) => dependency.taskId !== undefined);
 }
 
-function normalizeDependencies(task, response, activeProjectId) {
-    return normalizeRelatedTasks(asArray(firstValue(
-        task.dependencies,
-        task.dependsOn,
-        response.dependencies,
-        response.dependsOn,
-    )), activeProjectId);
+function normalizeDependencies(task, activeProjectId) {
+    return normalizeRelatedTasks(asArray(task.dependencies), activeProjectId);
 }
 
-function normalizeDependents(task, response, activeProjectId) {
-    return normalizeRelatedTasks(asArray(firstValue(
-        task.dependents,
-        task.dependentTasks,
-        task.dependent_tasks,
-        response.dependents,
-        response.dependentTasks,
-        response.dependent_tasks,
-    )), activeProjectId);
+function normalizeDependents(task, activeProjectId) {
+    return normalizeRelatedTasks(asArray(task.dependents), activeProjectId);
 }
 
 function normalizeDecision(value) {
@@ -407,14 +255,11 @@ function normalizeDecision(value) {
     const decision = value;
     const options = asArray(decision.options).map((entry, index) => {
         const option = asObject(entry);
-        const text = firstValue(option.text, option.optionText, option.option_text);
         return {
-            id: firstValue(option.id, option.optionId, option.option_id),
-            label: asText(firstValue(option.label, option.name), ''),
-            text: text === null || text === undefined ? null : asText(text),
-            position: Number.isFinite(Number(firstValue(option.position, index)))
-                ? Number(firstValue(option.position, index))
-                : index,
+            id: option.id,
+            label: asText(option.label),
+            text: option.text === null || option.text === undefined ? null : asText(option.text),
+            position: Number.isFinite(option.position) ? option.position : index,
         };
     }).sort((left, right) => left.position - right.position);
     const status = decision.status === 'decided' ? 'decided' : 'undecided';
@@ -423,83 +268,56 @@ function normalizeDecision(value) {
         status,
         canDecide: decision.canDecide === true && status === 'undecided',
         options,
-        chosenOptionId: firstValue(decision.chosenOptionId, decision.chosen_option_id) ?? null,
-        decidedById: firstValue(decision.decidedById, decision.decided_by_id) ?? null,
-        decidedByDisplayName: asText(
-            firstValue(decision.decidedByDisplayName, decision.decided_by_display_name),
-            '',
-        ),
-        decidedAt: asText(firstValue(decision.decidedAt, decision.decided_at), ''),
+        chosenOptionId: decision.chosenOptionId ?? null,
+        decidedById: decision.decidedById ?? null,
+        decidedByDisplayName: asText(decision.decidedByDisplayName),
+        decidedAt: asText(decision.decidedAt),
     };
 }
 
 function normalizeComment(entry) {
     const comment = asObject(entry);
-    const author = asObject(comment.author);
     return {
-        id: firstValue(comment.id, comment.commentId, comment.comment_id),
-        authorId: firstValue(comment.authorId, comment.author_id, author.id),
-        authorDisplayName: asText(firstValue(
-            comment.authorDisplayName,
-            comment.author_display_name,
-            author.displayName,
-            author.display_name,
-        ), 'Unknown'),
-        body: asText(firstValue(comment.body, comment.text), ''),
-        created: asText(firstValue(comment.created, comment.createdAt, comment.created_at), ''),
-        updated: asText(firstValue(comment.updated, comment.updatedAt, comment.updated_at), ''),
+        id: comment.id,
+        authorId: comment.authorId,
+        authorDisplayName: asText(comment.authorDisplayName, 'Unknown'),
+        body: asText(comment.body),
+        created: asText(comment.created),
+        updated: asText(comment.updated),
         edited: comment.edited === true,
         canEdit: comment.canEdit === true,
         canDelete: comment.canDelete === true,
-        decision: normalizeDecision(firstValue(comment.decision)),
+        decision: normalizeDecision(comment.decision),
     };
 }
 
-function normalizeComments(payload) {
-    const entries = Array.isArray(payload)
-        ? payload
-        : asArray(asObject(payload).comments);
-    return entries
+export function normalizeComments(payload) {
+    return asArray(asObject(payload).comments)
         .map((entry) => normalizeComment(entry))
         .filter((comment) => comment.id !== undefined);
 }
 
-function normalizeTaskDetail(payload, activeProjectId) {
-    const response = asObject(payload);
-    const task = asObject(firstValue(response.task, response));
+export function normalizeTaskDetail(payload, activeProjectId) {
+    const task = asObject(payload);
     return {
-        id: firstValue(task.id, task.taskId, response.taskId),
-        title: asText(task.title, ''),
-        description: asText(task.description, ''),
-        priority: Number(firstValue(task.priority, 10)),
-        revision: positiveInteger(firstValue(task.revision, response.revision, 1)) ?? 1,
-        created: asText(firstValue(task.created, task.createdAt, task.created_at), ''),
-        memberships: normalizeMemberships(task, response, activeProjectId),
-        fields: normalizeFields(task, response),
-        fieldValues: normalizeFieldValues(firstValue(
-            task.fieldValues,
-            task.field_values,
-            response.fieldValues,
-            response.field_values,
-            task.values,
-        )),
-        dependencies: normalizeDependencies(task, response, activeProjectId),
-        dependents: normalizeDependents(task, response, activeProjectId),
-        hiddenDependencyCount: nonNegativeInteger(firstValue(
-            task.hiddenDependencyCount,
-            task.hidden_dependency_count,
-            response.hiddenDependencyCount,
-            response.hidden_dependency_count,
-        )),
+        id: task.id,
+        title: asText(task.title),
+        description: asText(task.description),
+        priority: Number.isFinite(task.priority) ? task.priority : 10,
+        revision: positiveInteger(task.revision) ?? 1,
+        created: asText(task.created),
+        memberships: normalizeMemberships(task),
+        fields: normalizeFields(task),
+        fieldValues: normalizeFieldValues(task.fieldValues),
+        dependencies: normalizeDependencies(task, activeProjectId),
+        dependents: normalizeDependents(task, activeProjectId),
+        hiddenDependencyCount: nonNegativeInteger(task.hiddenDependencyCount),
     };
 }
 
 function isTaskDetailResponse(data) {
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-        return false;
-    }
-    const task = asObject(firstValue(data.task, data));
-    return firstValue(task.id, task.taskId, data.taskId) !== undefined;
+    return data !== null && typeof data === 'object' && !Array.isArray(data)
+        && data.id !== undefined && data.id !== null;
 }
 
 function displayDate(value) {
@@ -2851,11 +2669,8 @@ export function createTaskPanel({
                 await reconcileTask();
                 return;
             }
-            const response = asObject(data);
-            const responseTask = asObject(firstValue(response.task, response));
-            const responseId = firstValue(responseTask.id, responseTask.taskId, response.taskId);
+            const responseId = asObject(data).id;
             const completeDetail = isTaskDetailResponse(data)
-                && responseId !== undefined && responseId !== null
                 && String(responseId) === String(currentId);
             if (completeDetail && pendingMutations.size > 0) {
                 // An overlapping full response must update every action-owned
@@ -3439,12 +3254,9 @@ export function createTaskPanel({
                 if (draft !== null && dependencyDraft === draft) {
                     draft.focusAddAfterRefresh = draft.focusControl !== null;
                 }
-                const response = asObject(data);
-                const responseTask = asObject(firstValue(response.task, response));
-                const responseId = firstValue(responseTask.id, responseTask.taskId, response.taskId);
+                const responseId = asObject(data).id;
                 const currentId = currentTask?.id ?? taskId;
                 if (isTaskDetailResponse(data)
-                    && responseId !== undefined && responseId !== null
                     && String(responseId) === String(currentId)) {
                     // Depends On (and its removal) returns the current detail,
                     // so the established no-extra-GET refresh remains valid.

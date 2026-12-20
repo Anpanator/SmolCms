@@ -21,27 +21,12 @@ function asObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
-function firstValue(...values) {
-    return values.find((value) => value !== undefined && value !== null);
-}
-
-function asBoolean(value, fallback = false) {
-    if (value === true || value === 1 || value === '1' || value === 'true') {
-        return true;
-    }
-    if (value === false || value === 0 || value === '0' || value === 'false') {
-        return false;
-    }
-    return fallback;
-}
-
 function asText(value, fallback = '') {
-    return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
+    return typeof value === 'string' ? value : fallback;
 }
 
 function asCount(value) {
-    const number = Number(value);
-    return Number.isSafeInteger(number) && number > 0 ? number : 0;
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
 function normalizeActiveTaskId(value) {
@@ -51,109 +36,31 @@ function normalizeActiveTaskId(value) {
 function normalizeState(source, index) {
     const state = asObject(source);
     return {
-        id: firstValue(state.id, state.stateId, state.state_id),
-        name: asText(firstValue(state.name, state.stateName, state.state_name), ''),
-        kind: asText(firstValue(state.kind, state.stateKind, state.state_kind), '').toLowerCase(),
-        position: Number.isFinite(Number(firstValue(state.position, state.statePosition, state.state_position)))
-            ? Number(firstValue(state.position, state.statePosition, state.state_position))
-            : index,
+        id: state.id,
+        name: asText(state.name),
+        kind: asText(state.kind).toLowerCase(),
+        position: Number.isFinite(state.position) ? state.position : index,
     };
 }
 
-function normalizeTask(item, columnState) {
-    const wrapper = asObject(item);
-    const task = asObject(wrapper.task);
-    const membership = asObject(firstValue(wrapper.membership, wrapper.projectTask, wrapper.project_task));
+function normalizeTask(task) {
+    const source = asObject(task);
     return {
-        id: firstValue(task.id, task.taskId, wrapper.taskId, wrapper.id),
-        title: asText(firstValue(task.title, wrapper.title), ''),
-        projectIdValue: asText(firstValue(
-            wrapper.projectIdValue,
-            wrapper.project_id_value,
-            membership.projectIdValue,
-            membership.project_id_value,
-            task.projectIdValue,
-            task.project_id_value,
-        ), ''),
-        priority: firstValue(task.priority, wrapper.priority),
-        created: firstValue(task.created, wrapper.created),
-        stateId: firstValue(
-            wrapper.stateId,
-            wrapper.state_id,
-            membership.stateId,
-            membership.state_id,
-            task.stateId,
-            columnState?.id,
-        ),
-        hasUnresolvedDecision: asBoolean(firstValue(
-            wrapper.hasUnresolvedDecision,
-            wrapper.has_unresolved_decision,
-            task.hasUnresolvedDecision,
-            task.has_unresolved_decision,
-            membership.hasUnresolvedDecision,
-            membership.has_unresolved_decision,
-        )),
-        hiddenDependencyCount: asCount(firstValue(
-            wrapper.hiddenDependencyCount,
-            wrapper.hidden_dependency_count,
-            task.hiddenDependencyCount,
-            task.hidden_dependency_count,
-            membership.hiddenDependencyCount,
-            membership.hidden_dependency_count,
-        )),
+        id: source.id,
+        title: asText(source.title),
+        priority: source.priority,
+        projectIdValue: asText(source.projectIdValue),
+        stateId: source.stateId,
+        created: source.created,
+        hiddenDependencyCount: asCount(source.hiddenDependencyCount),
+        hasUnresolvedDecision: source.hasUnresolvedDecision === true,
     };
-}
-
-function tasksFrom(value) {
-    if (Array.isArray(value)) {
-        return value;
-    }
-    const source = asObject(value);
-    return asArray(source.items ?? source.tasks);
-}
-
-function tasksForState(flatTasks, state) {
-    return asArray(flatTasks).filter((item) => {
-        const wrapper = asObject(item);
-        const membership = asObject(firstValue(wrapper.membership, wrapper.projectTask, wrapper.project_task));
-        const task = asObject(wrapper.task);
-        const stateId = firstValue(
-            wrapper.stateId,
-            wrapper.state_id,
-            membership.stateId,
-            membership.state_id,
-            task.stateId,
-            task.state_id,
-        );
-        return state.id !== undefined
-            && stateId !== undefined
-            && String(stateId) === String(state.id);
-    });
-}
-
-function stateTasksFromMap(taskMap, state) {
-    if (taskMap === null || typeof taskMap !== 'object' || Array.isArray(taskMap)) {
-        return [];
-    }
-    const candidates = [state.id, state.name].filter((key) => key !== undefined && key !== null);
-    for (const key of candidates) {
-        if (Object.prototype.hasOwnProperty.call(taskMap, key)) {
-            return tasksFrom(taskMap[key]);
-        }
-    }
-    return [];
-}
-
-function boardRoot(payload) {
-    const response = asObject(payload);
-    return asObject(response.board ?? response);
 }
 
 /**
- * Normalizes the supported board response shapes into ordered columns:
- * `{project, columns: [{state, tasks, hasMore}]}`. A column may be either
- * `{state, tasks}` or a state object with an embedded `tasks` array. The
- * response may also use `states` plus a flat or state-keyed `tasks` collection.
+ * Normalizes the canonical `GET /api/projects/{id}/board` response
+ * `{project, states, columns: [{state, tasks, total, hasMore}]}` into ordered
+ * columns.
  *
  * @param {*} payload
  * @returns {{
@@ -162,126 +69,37 @@ function boardRoot(payload) {
  * }}
  */
 export function normalizeBoardData(payload) {
-    const root = boardRoot(payload);
-    const project = asObject(firstValue(root.project, payload?.project));
-    const projectName = asText(firstValue(project.name, root.projectName), '');
-    const projectId = firstValue(project.id, root.projectId);
-    const donePage = asObject(root.done);
-    let columns = asArray(root.columns).map((column, index) => {
-        const source = asObject(column);
-        const stateSource = firstValue(source.state, source.projectState, source.project_state);
-        const state = stateSource !== undefined && stateSource !== null
-            ? normalizeState(stateSource, index)
-            : normalizeState(source, index);
-        const taskPage = tasksFrom(source.tasks);
-        return {
-            state,
-            tasks: taskPage.map((task) => normalizeTask(task, state)),
-            hasMore: asBoolean(firstValue(
-                source.hasMore,
-                source.has_more,
-                source.doneHasMore,
-                source.done_has_more,
-                asObject(source.tasks).hasMore,
-                asObject(source.tasks).has_more,
-            )),
-        };
-    });
-
-    if (columns.length === 0 && asArray(root.states).length > 0) {
-        const flatTasks = root.tasks;
-        columns = asArray(root.states).map((stateSource, index) => {
-            const state = normalizeState(stateSource, index);
-            const embedded = tasksFrom(asObject(stateSource).tasks);
-            const tasks = embedded.length > 0
-                ? embedded
-                : Array.isArray(flatTasks) || flatTasks === undefined || flatTasks === null
-                    ? tasksForState(flatTasks, state)
-                    : stateTasksFromMap(flatTasks, state);
+    const board = asObject(payload);
+    const project = asObject(board.project);
+    return {
+        project: {id: project.id, name: asText(project.name)},
+        columns: asArray(board.columns).map((column, index) => {
+            const source = asObject(column);
+            const state = normalizeState(source.state, index);
             return {
                 state,
-                tasks: tasks.map((task) => normalizeTask(task, state)),
-                hasMore: asBoolean(firstValue(
-                    stateSource.hasMore,
-                    stateSource.has_more,
-                    stateSource.doneHasMore,
-                    stateSource.done_has_more,
-                    asObject(stateSource.tasks).hasMore,
-                )),
+                tasks: asArray(source.tasks).map(normalizeTask),
+                hasMore: source.hasMore === true,
             };
-        });
-    }
-
-    if (columns.length === 0 && donePage.tasks !== undefined) {
-        const state = normalizeState(firstValue(donePage.state, {kind: 'done', name: 'Done'}), 0);
-        columns = [{
-            state,
-            tasks: tasksFrom(donePage.tasks).map((task) => normalizeTask(task, state)),
-            hasMore: asBoolean(firstValue(donePage.hasMore, donePage.has_more)),
-        }];
-    }
-
-    if (columns.length === 0 && root.tasks !== undefined) {
-        const state = {id: undefined, name: 'Done', kind: 'done', position: 0};
-        const taskPage = asObject(root.tasks);
-        columns = [{
-            state,
-            tasks: tasksFrom(root.tasks).map((task) => normalizeTask(task, state)),
-            hasMore: asBoolean(firstValue(
-                root.hasMore,
-                root.has_more,
-                root.doneHasMore,
-                root.done_has_more,
-                taskPage.hasMore,
-                taskPage.has_more,
-            )),
-        }];
-    }
-
-    const rootHasMore = firstValue(root.hasMore, root.has_more, root.doneHasMore, root.done_has_more);
-    for (const column of columns) {
-        if (['done', 'rejected'].includes(column.state.kind)
-            && rootHasMore !== undefined
-            && column.hasMore === false
-        ) {
-            column.hasMore = asBoolean(rootHasMore);
-        }
-    }
-
-    return {
-        project: {id: projectId, name: projectName},
-        columns,
+        }),
     };
 }
 
 /**
- * Extracts the next page for one paginated column from a board response. This
- * accepts the same shapes as normalizeBoardData plus a bare `{tasks, hasMore}`
- * page. A missing state ID falls back to the Done column for legacy payloads.
+ * Extracts the next page for one paginated column from the canonical board
+ * response.
  *
  * @param {*} payload
  * @param {*} [stateId]
  * @returns {{tasks: Array<*>, hasMore: boolean}}
  */
 export function normalizeColumnPage(payload, stateId) {
-    const normalized = normalizeBoardData(payload);
-    const hasStateId = stateId !== undefined && stateId !== null && stateId !== '';
-    if (hasStateId) {
-        const matched = normalized.columns.find((entry) => String(entry.state.id) === String(stateId));
-        return {tasks: matched?.tasks ?? [], hasMore: matched?.hasMore ?? false};
+    if (stateId === undefined || stateId === null || stateId === '') {
+        return {tasks: [], hasMore: false};
     }
-
-    const column = normalized.columns.find((entry) => entry.state.kind === 'done')
-        ?? normalized.columns.find((entry) => entry.state.name.toLowerCase() === 'done')
-        ?? normalized.columns[0];
-    const root = boardRoot(payload);
-    const donePage = asObject(firstValue(root.done, payload?.done));
-    return {
-        tasks: column?.tasks ?? [],
-        hasMore: column !== undefined
-            ? column.hasMore
-            : asBoolean(firstValue(donePage.hasMore, donePage.has_more, root.hasMore, root.doneHasMore)),
-    };
+    const normalized = normalizeBoardData(payload);
+    const matched = normalized.columns.find((entry) => String(entry.state.id) === String(stateId));
+    return {tasks: matched?.tasks ?? [], hasMore: matched?.hasMore ?? false};
 }
 
 function createCard(task, activeTaskId = null) {
