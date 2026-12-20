@@ -67,6 +67,7 @@ export function createProjectBoardView({
     let autoRefreshTimer = null;
     let boardLoading = 0;
     let boardRequestId = 0;
+    let sidebarRequestId = 0;
     let panelActionId = 0;
     const sidebar = createProjectsSidebar({
         activeProjectId: projectId,
@@ -205,14 +206,15 @@ export function createProjectBoardView({
     }
 
     async function loadSidebar() {
+        const currentRequest = ++sidebarRequestId;
         try {
             const data = await get(RoutePath.API_PROJECTS);
-            if (signal?.aborted) {
+            if (signal?.aborted || currentRequest !== sidebarRequestId) {
                 return;
             }
             sidebar.setProjects(data?.owned, data?.assigned);
         } catch (error) {
-            if (signal?.aborted) {
+            if (signal?.aborted || currentRequest !== sidebarRequestId) {
                 return;
             }
             showError(error);
@@ -259,7 +261,7 @@ export function createProjectBoardView({
         await loadBoard({silent: true});
     }
 
-    async function loadBoard({silent = false} = {}) {
+    async function loadBoard({silent = false, contentRefresh = false} = {}) {
         if (projectId === null) {
             return;
         }
@@ -275,10 +277,31 @@ export function createProjectBoardView({
                 board.setLoading();
             }
             const data = await get(boardUrl(projectId, 0, filters));
-            if (signal?.aborted || currentRequest !== boardRequestId || (silent && board.isBusy())) {
+            if (signal?.aborted || currentRequest !== boardRequestId
+                || (silent && !contentRefresh && board.isBusy())) {
                 return;
             }
-            board.render(data, {activeTaskId});
+            const applyData = () => {
+                if (signal?.aborted || currentRequest !== boardRequestId) {
+                    return;
+                }
+                // Read selection and view state at application time, not when
+                // the request started or when a busy board queued the response.
+                board.render(data, {activeTaskId, contentRefresh});
+            };
+            if (contentRefresh && board.isBusy()) {
+                board.whenIdle(() => {
+                    try {
+                        applyData();
+                    } catch (error) {
+                        if (!signal?.aborted && currentRequest === boardRequestId) {
+                            showError(error);
+                        }
+                    }
+                });
+                return;
+            }
+            applyData();
         } catch (error) {
             if (signal?.aborted || currentRequest !== boardRequestId) {
                 return;
@@ -415,7 +438,13 @@ export function createProjectBoardView({
                 board.setActiveTask(null);
                 layout.classList.remove('project-board-layout--panel-open');
             },
-            onChanged: () => Promise.all([loadBoard(), loadSidebar()]),
+            onChanged: (details = {}) => {
+                const contentSave = details.contentSave === true;
+                return Promise.all([
+                    loadBoard({silent: contentSave, contentRefresh: contentSave}),
+                    loadSidebar(),
+                ]);
+            },
         });
         panel = newPanel;
         activeTaskId = parsedTaskId;

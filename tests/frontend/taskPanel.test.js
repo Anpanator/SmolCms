@@ -2426,6 +2426,43 @@ export async function testAutoSaveFiveSecondBoundaryAndContinuousTyping() {
     }
 }
 
+export async function testContentSaveNotificationIsDistinctFromStructuralMutations() {
+    const clock = fakeClock();
+    const notifications = [];
+    const baseHandler = autoSaveHandler();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 204};
+        }
+        return baseHandler(url, options);
+    }, {
+        onChanged: (...args) => notifications.push(args),
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Content notification');
+        clock.advance(5000);
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 1);
+        assertDeepEqual(notifications, [[{contentSave: true}]],
+            'only content success should identify itself as a non-blanking board refresh');
+
+        changeValue(panel.element.querySelector('.project-task-state-select'), '12');
+        await settle();
+        assertEqual(notifications.length, 2);
+        assertEqual(notifications[1].length, 0,
+            'structural mutations must retain their original notification and loading feedback contract');
+    } finally {
+        restore();
+    }
+}
+
 export async function testAutoSaveSerializesEditsDuringFlightAndChainsRevisions() {
     const clock = fakeClock();
     const firstResponse = deferred();

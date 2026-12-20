@@ -599,7 +599,7 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  *   onOpenTask?: ((task: {taskId: *, projectId: *}) => void|Promise<void>)|null,
  *   onClose?: () => void,
  *   onTeardown?: () => void,
- *   onChanged?: () => void|Promise<void>,
+ *   onChanged?: (details?: {contentSave?: boolean}) => void|Promise<void>,
  *   onDeleteStart?: () => void,
  *   autoSaveDelayMs?: number,
  *   setTimeoutFn?: (callback: () => void, delay: number) => *,
@@ -1516,7 +1516,7 @@ export function createTaskPanel({
         element.scrollTop = state.panelScroll;
     }
 
-    function notifyChanged() {
+    function notifyChanged(details = null) {
         const viewState = captureViewState();
         const generation = editGeneration;
         const lifecycle = lifecycleId;
@@ -1527,7 +1527,7 @@ export function createTaskPanel({
         };
         let result;
         try {
-            result = onChanged();
+            result = details === null ? onChanged() : onChanged(details);
         } finally {
             restore();
         }
@@ -2022,7 +2022,7 @@ export function createTaskPanel({
         pendingDiscardAction = null;
         // No renderTask(), comment reload, success message, or follow-up GET:
         // the current controls, selection, scroll and composers stay untouched.
-        notifyChanged();
+        notifyChanged({contentSave: true});
     }
 
     function handleContentSaveError(entry, error) {

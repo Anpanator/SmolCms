@@ -15,6 +15,24 @@ function contentQuery(form, selector) {
     return (panel ?? form).querySelector(selector);
 }
 
+function inputValue(control, value) {
+    control.value = value;
+    control.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+function keyDown(control, key) {
+    control.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+}
+
+function changeValue(control, value) {
+    if (control.type === 'checkbox' || control.type === 'radio') {
+        control.checked = value;
+    } else {
+        control.value = value;
+    }
+    control.dispatchEvent(new Event('change', {bubbles: true}));
+}
+
 function card(id, title, projectIdValue) {
     return {id, title, projectIdValue, priority: 5, created: '2026-12-01T10:00:00Z'};
 }
@@ -91,6 +109,40 @@ function taskDetail(overrides = {}) {
             dependents: [],
             ...overrides,
         },
+    };
+}
+
+function boardComment(overrides = {}) {
+    return {
+        id: 201,
+        taskId: 101,
+        authorId: 7,
+        authorDisplayName: 'Alice',
+        body: 'First comment',
+        created: '2026-12-06 10:00:00',
+        updated: '2026-12-06 10:00:00',
+        edited: false,
+        canEdit: true,
+        canDelete: true,
+        decision: null,
+        ...overrides,
+    };
+}
+
+function boardDecision(overrides = {}) {
+    return {
+        type: 'options',
+        status: 'undecided',
+        canDecide: true,
+        options: [
+            {id: 301, label: 'Approve', text: 'First plan', position: 0},
+            {id: 302, label: 'Reject', text: 'Second plan', position: 1},
+        ],
+        chosenOptionId: null,
+        decidedById: null,
+        decidedByDisplayName: null,
+        decidedAt: null,
+        ...overrides,
     };
 }
 
@@ -192,6 +244,66 @@ function manualIntervals() {
             }
         },
     };
+}
+
+function controllableAutoSaveClock() {
+    const originalSetTimeout = window.setTimeout;
+    const originalClearTimeout = window.clearTimeout;
+    const nativeSetTimeout = originalSetTimeout.bind(window);
+    const nativeClearTimeout = originalClearTimeout.bind(window);
+    const originalNow = Date.now;
+    let now = originalNow();
+    let nextId = -1;
+    const timers = new Map();
+    window.setTimeout = (callback, delay = 0, ...args) => {
+        const milliseconds = Number(delay) || 0;
+        if (milliseconds < 250) {
+            return nativeSetTimeout(callback, milliseconds, ...args);
+        }
+        const id = nextId--;
+        timers.set(id, {callback, args, at: now + milliseconds});
+        return id;
+    };
+    window.clearTimeout = (id) => {
+        if (timers.has(id)) {
+            timers.delete(id);
+            return;
+        }
+        nativeClearTimeout(id);
+    };
+    Date.now = () => now;
+    return {
+        advance(milliseconds) {
+            const target = now + milliseconds;
+            while (true) {
+                const due = [...timers.entries()]
+                    .filter(([, timer]) => timer.at <= target)
+                    .sort((left, right) => left[1].at - right[1].at || right[0] - left[0])[0];
+                if (due === undefined) {
+                    break;
+                }
+                const [id, timer] = due;
+                now = timer.at;
+                timers.delete(id);
+                timer.callback(...timer.args);
+            }
+            now = target;
+        },
+        restore() {
+            window.setTimeout = originalSetTimeout;
+            window.clearTimeout = originalClearTimeout;
+            Date.now = originalNow;
+        },
+    };
+}
+
+function afterNextPaint() {
+    // Chromium's virtual-time --dump-dom mode does not service rAF reliably.
+    // Two native rendering-task opportunities provide the equivalent layout
+    // sampling point while MutationObserver records the intervening DOM work.
+    return new Promise((resolve) => {
+        setTimeout(() => setTimeout(resolve, 16), 16);
+    });
 }
 
 function toggleAutoRefresh(view, enabled) {
@@ -656,6 +768,1286 @@ export async function testManualBoardReloadPreservesScroll() {
         );
     } finally {
         restore();
+    }
+}
+
+export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthoritativeRefresh() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const boardRefreshResponse = deferred();
+    const sidebarRefreshResponse = deferred();
+    const previousPageX = window.scrollX;
+    const previousPageY = window.scrollY;
+    const urlCalls = [];
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    let observer = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarRefreshResponse.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets <= 2
+                    ? {status: 200, body: boardResponse()}
+                    : boardRefreshResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        }, {project: '1'}, {
+            syncUrl: (path, options) => urlCalls.push({path, ...options}),
+        });
+        const {view, fetchMock} = mounted;
+        const search = view.querySelector('.projects-sidebar-search-input');
+        search.value = 'ALP';
+        await submitForm(view.querySelector('.projects-sidebar-search'));
+        const panel = await openBoardPanel(view, 101);
+        const columns = view.querySelector('.project-board-columns');
+        const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+        const originalColumn = originalCard.closest('.project-board-column');
+        const initialCardCount = columns.querySelectorAll('.project-board-card').length;
+        const initialLayout = {
+            width: columns.getBoundingClientRect().width,
+            height: columns.getBoundingClientRect().height,
+        };
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = contentQuery(form, 'input[name="title"]');
+        const sectionSelectors = [
+            '.project-task-edit-form',
+            '.project-task-projects',
+            '.project-task-dependency-section',
+            '.project-task-title-section',
+            '.project-task-description-section',
+            '.project-task-comment-section',
+            '.project-task-danger-zone',
+        ];
+        const sectionIdentities = sectionSelectors.map((selector) => panel.querySelector(selector));
+        const commentInput = panel.querySelector('.project-task-comment-form textarea[name="body"]');
+        commentInput.value = 'Unsent comment during board refresh';
+        panel.querySelector('.project-task-dependency-add').click();
+        const dependencyForm = panel.querySelector('.project-task-dependency-form');
+        const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
+        dependencyInput.value = '103';
+        const relation = dependencyForm.closest('tr').querySelector('.project-task-dependency-relation-select');
+        relation.value = 'blocks';
+        const projectInput = panel.querySelector('.project-task-project-form input[name="projectId"]');
+        projectInput.value = 'Unsaved project query';
+        const urlCallCount = urlCalls.length;
+
+        title.value = 'Saved automatic title';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        title.focus({preventScroll: true});
+        title.setSelectionRange(1, 5);
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1,
+            'the controlled five-second boundary should start one real automatic PATCH');
+        assertEqual(boardGets, 2, 'the board refresh must wait for the deferred PATCH');
+        assertEqual(projectGets, 1, 'the sidebar refresh must wait for the deferred PATCH');
+
+        const mutations = [];
+        const describeNode = (node) => {
+            if (!(node instanceof Element)) {
+                return node.nodeName;
+            }
+            const className = typeof node.className === 'string' ? node.className : '';
+            return `${node.tagName.toLowerCase()}${className === '' ? '' : `.${className.trim().replace(/\s+/g, '.')}`}`;
+        };
+        observer = new MutationObserver((records) => {
+            for (const record of records) {
+                mutations.push({
+                    type: record.type,
+                    target: describeNode(record.target),
+                    added: [...record.addedNodes].map(describeNode),
+                    removed: [...record.removedNodes].map(describeNode),
+                });
+            }
+        });
+        observer.observe(columns, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ['class', 'aria-current'],
+        });
+        const patchCall = boardContentPatches(fetchMock, 101)[0];
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(patchCall.options.body)));
+        await settle();
+
+        const patchIndex = fetchMock.calls.indexOf(patchCall);
+        const refreshCalls = fetchMock.calls.slice(patchIndex + 1);
+        const requestOrder = refreshCalls.map((call) => `${call.options.method ?? 'GET'} ${call.url}`);
+        assertEqual(JSON.stringify(requestOrder), JSON.stringify([
+            'GET /api/projects/1/board?doneLimit=10&doneOffset=0&q=ALP',
+            'GET /api/projects',
+        ]), 'content success should start exactly the full filtered board and sidebar refreshes in final-path order');
+        assertFalse(refreshCalls.some((call) => {
+            const path = new URL(call.url, 'http://localhost').pathname;
+            return path === '/api/projects/tasks/101' || path === '/api/projects/tasks/101/comments';
+        }), 'content success must not issue a task-detail or comments GET');
+
+        await afterNextPaint();
+        const visibleCards = [...columns.querySelectorAll('.project-board-card')]
+            .filter((card) => card.isConnected && card.getClientRects().length > 0);
+        const paint = {
+            status: columns.querySelector('.project-board-status')?.textContent ?? null,
+            cardCount: columns.querySelectorAll('.project-board-card').length,
+            visibleCardCount: visibleCards.length,
+            originalCardConnected: originalCard.isConnected,
+            originalColumnConnected: originalColumn.isConnected,
+            width: columns.getBoundingClientRect().width,
+            height: columns.getBoundingClientRect().height,
+        };
+        const evidence = {requestOrder, initialLayout, paint, mutations: mutations.slice(0, 16)};
+        assertTrue(
+            paint.status === null
+                && paint.cardCount === initialCardCount
+                && paint.visibleCardCount === initialCardCount
+                && paint.originalCardConnected
+                && paint.originalColumnConnected,
+            `the held content refresh must not paint a placeholder/blank or disconnect last-good cards: ${JSON.stringify(evidence)}`,
+        );
+
+        title.value = 'Newer draft while authoritative refresh is pending';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        title.focus({preventScroll: true});
+        title.setSelectionRange(3, 8);
+        const refreshed = boardResponse({
+            done: doneTasks(401, 3),
+            doneHasMore: false,
+            rejected: [],
+            rejectedHasMore: true,
+        });
+        refreshed.columns[0].tasks = [];
+        refreshed.columns[1].tasks = [
+            {...card(101, 'Saved automatic title', 'ALP-101'), priority: 1, hasUnresolvedDecision: true},
+            {...card(103, 'Added by authoritative refresh', 'ALP-103'), priority: 10},
+        ];
+        boardRefreshResponse.resolve({status: 200, body: refreshed});
+        sidebarRefreshResponse.resolve({
+            status: 200,
+            body: {owned: [{id: 1, name: 'Alpha'}, {id: 2, name: 'Beta refreshed'}], assigned: ASSIGNED},
+        });
+        await settle();
+
+        const refinement = view.querySelector('.project-board-column[data-state-id="11"]');
+        const todo = view.querySelector('.project-board-column[data-state-id="12"]');
+        const done = view.querySelector('.project-board-column[data-state-id="15"]');
+        const rejected = view.querySelector('.project-board-column[data-state-id="16"]');
+        assertEqual(refinement.querySelector('.project-board-empty')?.textContent, 'No tasks.',
+            'the authoritative response must remove a card from its old column and render the empty state');
+        assertEqual(
+            [...todo.querySelectorAll('.project-board-card')].map((card) => card.getAttribute('data-task-id')).join(','),
+            '101,103',
+            'the response must apply the state move, priority order, and addition rather than only patching old properties',
+        );
+        assertEqual(view.querySelector('.project-board-card[data-task-id="102"]'), null,
+            'a card omitted by the filtered authoritative response must be removed');
+        const active = todo.querySelector('.project-board-card[data-task-id="101"]');
+        assertEqual(active.querySelector('.project-board-card-title').textContent, 'Saved automatic title');
+        assertTrue(active.classList.contains('project-board-card--active'));
+        assertEqual(active.getAttribute('aria-current'), 'true');
+        assertTrue(active.querySelector('.project-board-card-decision') !== null,
+            'changed card metadata must come from the authoritative response');
+        assertEqual(done.querySelector('.project-board-column-count').textContent, '3');
+        assertEqual(done.querySelector('.project-board-show-more'), null,
+            'Done pagination metadata must be refreshed');
+        assertEqual(rejected.querySelector('.project-board-column-count').textContent, '0');
+        assertTrue(rejected.querySelector('.project-board-empty') !== null);
+        assertTrue(rejected.querySelector('.project-board-show-more') !== null,
+            'Rejected pagination metadata must be refreshed independently');
+        assertTrue([...view.querySelectorAll('.projects-sidebar-link')]
+            .some((link) => link.textContent === 'Beta refreshed'), 'the sidebar response must still be applied');
+
+        assertEqual(boardGets, 3, 'exactly one content board refresh should occur');
+        assertEqual(projectGets, 2, 'exactly one content sidebar refresh should occur');
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1,
+            'the newer draft must remain queued rather than becoming another request during this test');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1,
+            'the whole content refresh must not reload task detail');
+        assertEqual(fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/comments'
+            && (call.options.method ?? 'GET') === 'GET'
+        )).length, 1, 'the whole content refresh must not reload comments');
+        sectionSelectors.forEach((selector, index) => {
+            assertTrue(panel.querySelector(selector) === sectionIdentities[index],
+                `${selector} must retain its identity throughout content refresh`);
+        });
+        assertEqual(title.value, 'Newer draft while authoritative refresh is pending');
+        assertEqual(document.activeElement, title, 'late board/sidebar renders must not restore stale panel focus');
+        assertEqual(title.selectionStart, 3);
+        assertEqual(title.selectionEnd, 8);
+        assertEqual(commentInput.value, 'Unsent comment during board refresh');
+        assertTrue(panel.querySelector('.project-task-dependency-form') === dependencyForm);
+        assertEqual(dependencyInput.value, '103');
+        assertEqual(relation.value, 'blocks');
+        assertEqual(projectInput.value, 'Unsaved project query');
+        assertEqual(urlCalls.length, urlCallCount, 'content refresh must not change the task URL');
+        assertEqual(urlCalls.at(-1)?.path, '/projects/board?project=1&task=101');
+    } finally {
+        observer?.disconnect();
+        patchResponse.resolve({status: 500});
+        boardRefreshResponse.resolve({status: 200, body: boardResponse()});
+        sidebarRefreshResponse.resolve(projectListResponse());
+        await settle();
+        mounted?.restore();
+        clock.restore();
+        window.scrollTo(previousPageX, previousPageY);
+    }
+}
+
+export async function testContentRefreshPreservesNewestScrollFocusAndEveryComposerDraft() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const boardRefresh = deferred();
+    const sidebarRefresh = deferred();
+    const previousPageX = window.scrollX;
+    const previousPageY = window.scrollY;
+    const urlCalls = [];
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    let tall = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const parsed = new URL(url, 'http://localhost');
+            const path = parsed.pathname;
+            if (path === '/api/projects' && parsed.searchParams.has('q')) {
+                return {status: 200, body: {owned: [], assigned: []}};
+            }
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : boardRefresh.promise;
+            }
+            if (path === '/api/projects/tasks/suggest') {
+                return {status: 200, body: {tasks: []}};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {
+                    status: 200,
+                    body: {comments: [
+                        boardComment(),
+                        boardComment({
+                            id: 202,
+                            canEdit: false,
+                            canDelete: false,
+                            decision: boardDecision(),
+                        }),
+                    ]},
+                };
+            }
+            return {status: 204};
+        }, {project: '1'}, {
+            syncUrl: (path, options) => urlCalls.push({path, ...options}),
+        });
+        const {view, fetchMock} = mounted;
+        tall = document.createElement('div');
+        tall.style.height = '2000px';
+        document.getElementById('test-fixture').prepend(tall);
+        const columns = scrollBoard(view, 160);
+        const panel = await openBoardPanel(view, 101);
+        columns.scrollLeft = 160;
+        panel.style.maxHeight = '160px';
+        panel.style.overflowY = 'auto';
+
+        const sectionSelectors = [
+            '.project-task-edit-form',
+            '.project-task-projects',
+            '.project-task-dependency-section',
+            '.project-task-title-section',
+            '.project-task-description-section',
+            '.project-task-comment-section',
+            '.project-task-danger-zone',
+        ];
+        const sectionIdentities = sectionSelectors.map((selector) => panel.querySelector(selector));
+        const commentSection = panel.querySelector('.project-task-comment-section');
+        const commentInput = commentSection.querySelector('.project-task-comment-form textarea[name="body"]');
+        commentInput.value = 'Unsent comment body';
+        const decisionToggle = commentSection.querySelector('.project-task-decision-toggle');
+        changeValue(decisionToggle, true);
+        const optionsType = commentSection.querySelector('#project-task-comment-decision-options');
+        changeValue(optionsType, true);
+        commentSection.querySelector('.project-task-decision-option-add').click();
+        const optionRows = [...commentSection.querySelectorAll('.project-task-decision-option-row')];
+        optionRows[0].querySelector('.project-task-decision-option-label').value = 'Draft label one';
+        optionRows[0].querySelector('.project-task-decision-option-text').value = 'Draft text one';
+        optionRows[1].querySelector('.project-task-decision-option-label').value = 'Draft label two';
+        optionRows[1].querySelector('.project-task-decision-option-text').value = 'Draft text two';
+
+        panel.querySelector('.project-task-comment[data-comment-id="201"] .project-task-comment-edit').click();
+        const editInput = panel.querySelector('.project-task-comment-edit-body');
+        editInput.value = 'Unsent comment edit';
+        const customReveal = panel.querySelector(
+            '.project-task-comment[data-comment-id="202"] .project-task-decision-custom-choose',
+        );
+        customReveal.click();
+        const customInput = panel.querySelector(
+            '.project-task-comment[data-comment-id="202"] .project-task-decision-custom-input',
+        );
+        customInput.value = 'Unsent custom decision';
+
+        panel.querySelector('.project-task-dependency-add').click();
+        const dependencyForm = panel.querySelector('.project-task-dependency-form');
+        const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
+        const relation = dependencyForm.closest('tr').querySelector('.project-task-dependency-relation-select');
+        changeValue(relation, 'blocks');
+        inputValue(dependencyInput, 'draft query');
+        clock.advance(250);
+        await settle();
+        const projectInput = panel.querySelector('.project-task-project-form input[name="projectId"]');
+        inputValue(projectInput, 'project draft');
+        clock.advance(250);
+        await settle();
+
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = contentQuery(form, 'input[name="title"]');
+        const description = contentQuery(form, 'textarea[name="description"]');
+        inputValue(title, 'Saved core title');
+        title.focus({preventScroll: true});
+        title.setSelectionRange(1, 5);
+        panel.scrollTop = 90;
+        columns.scrollLeft = 160;
+        window.scrollTo(0, 120);
+        const initialScroll = {panel: panel.scrollTop, board: columns.scrollLeft, page: window.scrollY};
+        assertTrue(initialScroll.panel > 0 && initialScroll.board > 0 && initialScroll.page > 0,
+            'the integration test must use real panel, board, and page scroll positions');
+        const urlCallCount = urlCalls.length;
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+        const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(boardGets, 2);
+        assertEqual(projectGets, 2);
+        assertTrue(originalCard.isConnected,
+            'the last-good board must remain mounted while the authoritative response is pending');
+        assertEqual(document.activeElement, title, 'PATCH success must preserve core focus');
+        assertEqual(title.selectionStart, 1);
+        assertEqual(title.selectionEnd, 5);
+        assertEqual(panel.scrollTop, initialScroll.panel);
+        assertEqual(columns.scrollLeft, initialScroll.board);
+        assertEqual(window.scrollY, initialScroll.page);
+
+        inputValue(description, 'Newer description while the board is pending');
+        editInput.focus({preventScroll: true});
+        editInput.setSelectionRange(2, 7);
+        panel.scrollTop = 60;
+        columns.scrollLeft = 120;
+        window.scrollTo(0, 140);
+        const newestScroll = {panel: panel.scrollTop, board: columns.scrollLeft, page: window.scrollY};
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Authoritative board title';
+        boardRefresh.resolve({status: 200, body: refreshed});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle();
+
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Authoritative board title',
+        );
+        assertTrue(view.querySelector('.project-board-card[data-task-id="101"]')
+            .classList.contains('project-board-card--active'));
+        assertEqual(document.activeElement, editInput,
+            'a late render must not restore the older core-title focus');
+        assertEqual(editInput.selectionStart, 2);
+        assertEqual(editInput.selectionEnd, 7);
+        assertEqual(panel.scrollTop, newestScroll.panel,
+            'a late render must not restore the older panel scroll');
+        assertEqual(columns.scrollLeft, newestScroll.board,
+            'a late render must not restore the older board scroll');
+        assertEqual(window.scrollY, newestScroll.page,
+            'a late render must not restore the older page scroll');
+        assertEqual(title.value, 'Saved core title');
+        assertEqual(description.value, 'Newer description while the board is pending');
+        sectionSelectors.forEach((selector, index) => {
+            assertTrue(panel.querySelector(selector) === sectionIdentities[index],
+                `${selector} must not be rerendered by board/sidebar activity`);
+        });
+        assertTrue(panel.querySelector('.project-task-comment-section') === commentSection);
+        assertEqual(commentInput.value, 'Unsent comment body');
+        assertEqual(editInput.value, 'Unsent comment edit');
+        assertEqual(customInput.value, 'Unsent custom decision');
+        assertEqual(decisionToggle.checked, true);
+        assertEqual(optionsType.checked, true);
+        const preservedOptions = [...commentSection.querySelectorAll('.project-task-decision-option-row')];
+        assertEqual(preservedOptions.length, 2);
+        assertEqual(preservedOptions[0].querySelector('.project-task-decision-option-label').value, 'Draft label one');
+        assertEqual(preservedOptions[0].querySelector('.project-task-decision-option-text').value, 'Draft text one');
+        assertEqual(preservedOptions[1].querySelector('.project-task-decision-option-label').value, 'Draft label two');
+        assertEqual(preservedOptions[1].querySelector('.project-task-decision-option-text').value, 'Draft text two');
+        assertTrue(panel.querySelector('.project-task-dependency-form') === dependencyForm);
+        assertEqual(dependencyInput.value, 'draft query');
+        assertEqual(relation.value, 'blocks');
+        assertEqual(projectInput.value, 'project draft');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1,
+            'content and board refreshes must not issue a detail GET');
+        assertEqual(fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/comments'
+            && (call.options.method ?? 'GET') === 'GET'
+        )).length, 1, 'content and board refreshes must not issue a comments GET');
+        assertEqual(urlCalls.length, urlCallCount, 'the task URL must remain untouched');
+    } finally {
+        patchResponse.resolve({status: 500});
+        boardRefresh.resolve({status: 200, body: boardResponse()});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle();
+        mounted?.restore();
+        tall?.remove();
+        clock.restore();
+        window.scrollTo(previousPageX, previousPageY);
+    }
+}
+
+export async function testContentRefreshPreservesPendingProjectSuggestionId() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const boardRefresh = deferred();
+    const sidebarRefresh = deferred();
+    const mutationResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let suggestionGets = 0;
+    let mutationPosts = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const parsed = new URL(url, 'http://localhost');
+            const path = parsed.pathname;
+            if (path === '/api/projects' && parsed.searchParams.has('q')) {
+                suggestionGets++;
+                return {
+                    status: 200,
+                    body: {owned: [{id: 2, name: 'Beta', taskShort: 'BET'}], assigned: []},
+                };
+            }
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : boardRefresh.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+                mutationPosts++;
+                return mutationPosts === 1 ? mutationResponse.promise : {status: 500};
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+        const projectsSection = panel.querySelector('.project-task-projects');
+        const projectForm = panel.querySelector('.project-task-project-form');
+        const projectInput = projectForm.querySelector('input[name="projectId"]');
+        inputValue(panel.querySelector('input[name="title"]'), 'Save with project suggestion');
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+
+        inputValue(projectInput, 'bet');
+        clock.advance(250);
+        await settle();
+        assertEqual(suggestionGets, 1);
+        keyDown(projectInput, 'ArrowDown');
+        keyDown(projectInput, 'Enter');
+        await settle();
+        assertEqual(mutationPosts, 0, 'the project POST must wait for the in-flight content PATCH');
+        assertEqual(projectInput.value, 'Beta (BET)');
+
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(mutationPosts, 1);
+        assertEqual(boardGets, 2);
+        assertEqual(projectGets, 2);
+        assertTrue(originalCard.isConnected,
+            'the board must stay mounted while the selected project mutation and board GET are pending');
+        const patchIndex = fetchMock.calls.indexOf(boardContentPatches(fetchMock, 101)[0]);
+        const postIndex = fetchMock.calls.findIndex((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/projects'
+            && call.options.method === 'POST'
+        ));
+        assertTrue(patchIndex < postIndex, 'the content PATCH must precede the structural project POST');
+
+        boardRefresh.resolve({status: 200, body: boardResponse()});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle();
+        assertTrue(panel.querySelector('.project-task-projects') === projectsSection,
+            'the board response must not rerender the action-owned Projects section');
+        assertTrue(panel.querySelector('.project-task-project-form') === projectForm);
+        assertEqual(projectInput.value, 'Beta (BET)');
+
+        mutationResponse.resolve({status: 500});
+        await settle();
+        assertEqual(projectInput.value, 'Beta (BET)',
+            'the failed structural action must retain its suggestion for retry');
+        await submitForm(projectForm);
+        assertEqual(mutationPosts, 2);
+        const posts = fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/projects'
+            && call.options.method === 'POST'
+        ));
+        assertEqual(JSON.parse(posts[1].options.body).projectId, 2,
+            'retry must use the preserved numeric internal ID');
+        assertEqual(suggestionGets, 1, 'retry must not need to query suggestions again');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1);
+    } finally {
+        patchResponse.resolve({status: 500});
+        boardRefresh.resolve({status: 200, body: boardResponse()});
+        sidebarRefresh.resolve(projectListResponse());
+        mutationResponse.resolve({status: 500});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testContentRefreshPreservesPendingDependencySuggestionAndRelation() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const boardRefresh = deferred();
+    const sidebarRefresh = deferred();
+    const mutationResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let suggestionGets = 0;
+    let mutationPosts = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : boardRefresh.promise;
+            }
+            if (path === '/api/projects/tasks/suggest') {
+                suggestionGets++;
+                return {
+                    status: 200,
+                    body: {tasks: [{
+                        id: 103,
+                        title: 'New blocker',
+                        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+                    }]},
+                };
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/103/dependencies' && options.method === 'POST') {
+                mutationPosts++;
+                return mutationPosts === 1 ? mutationResponse.promise : {status: 500};
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+        const dependenciesSection = panel.querySelector('.project-task-dependency-section');
+        panel.querySelector('.project-task-dependency-add').click();
+        const dependencyForm = panel.querySelector('.project-task-dependency-form');
+        const dependencyRow = dependencyForm.closest('tr');
+        const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
+        const relation = dependencyRow.querySelector('.project-task-dependency-relation-select');
+        changeValue(relation, 'blocks');
+        inputValue(panel.querySelector('input[name="title"]'), 'Save with dependency suggestion');
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+
+        inputValue(dependencyInput, 'block');
+        clock.advance(250);
+        await settle();
+        assertEqual(suggestionGets, 1);
+        keyDown(dependencyInput, 'ArrowDown');
+        keyDown(dependencyInput, 'Enter');
+        await settle();
+        assertEqual(mutationPosts, 0, 'the dependency POST must wait for the in-flight content PATCH');
+        assertEqual(dependencyInput.value, 'ALP-103 / New blocker');
+        assertTrue(dependencyRow.querySelector('.project-task-dependency-draft-project').textContent.includes('ALP-103'));
+
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(mutationPosts, 1);
+        assertEqual(boardGets, 2);
+        assertEqual(projectGets, 2);
+        assertTrue(originalCard.isConnected,
+            'the board must stay mounted while the selected dependency mutation and board GET are pending');
+        const firstPost = fetchMock.calls.find((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/103/dependencies'
+            && call.options.method === 'POST'
+        ));
+        assertEqual(JSON.parse(firstPost.options.body).dependsOnTaskId, 101,
+            'the Blocks relation must retain its inverted payload');
+
+        boardRefresh.resolve({status: 200, body: boardResponse()});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle();
+        assertTrue(panel.querySelector('.project-task-dependency-section') === dependenciesSection,
+            'the board response must not rerender the action-owned Dependencies section');
+        assertTrue(panel.querySelector('.project-task-dependency-form') === dependencyForm);
+        assertEqual(dependencyInput.value, 'ALP-103 / New blocker');
+        assertEqual(relation.value, 'blocks');
+        assertTrue(dependencyRow.querySelector('.project-task-dependency-draft-project').textContent.includes('ALP-103'));
+
+        mutationResponse.resolve({status: 500});
+        await settle();
+        assertEqual(dependencyInput.value, 'ALP-103 / New blocker');
+        assertEqual(relation.value, 'blocks');
+        await submitForm(dependencyForm);
+        assertEqual(mutationPosts, 2);
+        const posts = fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/103/dependencies'
+            && call.options.method === 'POST'
+        ));
+        assertEqual(JSON.parse(posts[1].options.body).dependsOnTaskId, 101,
+            'retry must preserve both the numeric internal ID and Blocks direction');
+        assertEqual(suggestionGets, 1, 'dependency retry must not query suggestions again');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1);
+    } finally {
+        patchResponse.resolve({status: 500});
+        boardRefresh.resolve({status: 200, body: boardResponse()});
+        sidebarRefresh.resolve(projectListResponse());
+        mutationResponse.resolve({status: 500});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testContentRefreshRestoresEquivalentSurvivingFocusTargets() {
+    const scenarios = [
+        ['card', '.project-board-card[data-task-id="102"] .project-board-card-button'],
+        ['add', '.project-board-column[data-state-id="12"] .project-board-add-task'],
+        ['load-more', '.project-board-column[data-state-id="15"] .project-board-show-more'],
+        ['sidebar', '.projects-sidebar-item[data-project-id="2"] .projects-sidebar-link'],
+    ];
+    for (const [label, selector] of scenarios) {
+        const patchResponse = deferred();
+        const boardRefresh = deferred();
+        const sidebarRefresh = deferred();
+        let boardGets = 0;
+        let projectGets = 0;
+        let mounted = null;
+        try {
+            mounted = await mountBoard((url, options = {}) => {
+                const path = new URL(url, 'http://localhost').pathname;
+                if (path === '/api/projects') {
+                    projectGets++;
+                    return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+                }
+                if (path === '/api/projects/1/board') {
+                    boardGets++;
+                    return boardGets === 1
+                        ? {status: 200, body: boardResponse()}
+                        : boardRefresh.promise;
+                }
+                if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                    return patchResponse.promise;
+                }
+                if (path === '/api/projects/tasks/101') {
+                    return {status: 200, body: taskDetail()};
+                }
+                if (path === '/api/projects/tasks/101/comments') {
+                    return {status: 200, body: {comments: []}};
+                }
+                return {status: 204};
+            });
+            const {view, fetchMock} = mounted;
+            const panel = await openBoardPanel(view, 101);
+            const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+            const form = panel.querySelector('.project-task-edit-form');
+            inputValue(contentQuery(form, 'input[name="title"]'), `Save with ${label} focus`);
+            await submitForm(form);
+            patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+                boardContentPatches(fetchMock, 101)[0].options.body,
+            )));
+            await settle();
+            assertTrue(originalCard.isConnected,
+                `${label}: the last-good board must remain mounted while the response is pending`);
+            const oldTarget = view.querySelector(selector);
+            assertTrue(oldTarget !== null, `${label}: the surviving focus target should exist`);
+            oldTarget.focus({preventScroll: true});
+
+            boardRefresh.resolve({status: 200, body: boardResponse()});
+            sidebarRefresh.resolve(projectListResponse());
+            await settle();
+            const newTarget = view.querySelector(selector);
+            assertTrue(newTarget !== null && newTarget !== oldTarget,
+                `${label}: the authoritative render should replace the old target`);
+            assertEqual(document.activeElement, newTarget,
+                `${label}: focus should move only to the equivalent surviving target`);
+        } finally {
+            patchResponse.resolve({status: 500});
+            boardRefresh.resolve({status: 200, body: boardResponse()});
+            sidebarRefresh.resolve(projectListResponse());
+            await settle();
+            mounted?.restore();
+        }
+    }
+}
+
+export async function testRejectedContentRefreshKeepsLastGoodBoardAndShowsError() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const boardResponseDeferred = deferred();
+    const sidebarResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : boardResponseDeferred.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        const columns = view.querySelector('.project-board-columns');
+        const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+        const originalColumn = originalCard.closest('.project-board-column');
+        const initialCardCount = columns.querySelectorAll('.project-board-card').length;
+        const title = panel.querySelector('input[name="title"]');
+        inputValue(title, 'Saved but board refresh fails');
+        clock.advance(5000);
+        const patchCall = boardContentPatches(fetchMock, 101)[0];
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(patchCall.options.body)));
+        await settle();
+        assertEqual(boardGets, 2);
+        assertEqual(projectGets, 2);
+
+        boardResponseDeferred.resolve({status: 500});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+
+        assertTrue(originalCard.isConnected,
+            'a rejected content refresh must not disconnect the last-good card');
+        assertTrue(originalColumn.isConnected,
+            'a rejected content refresh must not disconnect the last-good column');
+        assertEqual(columns.querySelector('.project-board-status'), null,
+            'a rejected content refresh must not leave a loading/blank placeholder');
+        assertEqual(columns.querySelectorAll('.project-board-card').length, initialCardCount);
+        const error = view.querySelector('.project-board-content > .form-message');
+        assertEqual(error.hidden, false, 'the existing board error feedback must remain visible');
+        assertEqual(error.textContent, 'Something went wrong on the server. Please try again later.');
+        assertTrue(view.querySelector('.project-task-panel') === panel);
+        assertEqual(title.value, 'Saved but board refresh fails');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1);
+        assertEqual(fetchMock.calls.filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/comments'
+        )).length, 1);
+    } finally {
+        patchResponse.resolve({status: 500});
+        boardResponseDeferred.resolve({status: 500});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testOutOfOrderContentRefreshesKeepNewestBoardAndSidebar() {
+    const clock = controllableAutoSaveClock();
+    const patchResponses = [deferred(), deferred()];
+    const boardResponses = [deferred(), deferred()];
+    const sidebarResponses = [deferred(), deferred()];
+    let patchGets = 0;
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1
+                    ? projectListResponse()
+                    : sidebarResponses[projectGets - 2]?.promise ?? projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : boardResponses[boardGets - 2]?.promise ?? {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                const response = patchResponses[patchGets] ?? null;
+                patchGets++;
+                return response?.promise ?? {status: 500};
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        const title = panel.querySelector('input[name="title"]');
+        inputValue(title, 'First saved value');
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+        patchResponses[0].resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(boardGets, 2, 'the first content success must start its board refresh');
+        assertEqual(projectGets, 2, 'the first content success must start its sidebar refresh');
+
+        inputValue(title, 'Second saved value');
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 2,
+            'a pending board refresh must not block the serialized content queue');
+        assertEqual(JSON.parse(boardContentPatches(fetchMock, 101)[1].options.body).revision, 2);
+        patchResponses[1].resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[1].options.body,
+        )));
+        await settle();
+        assertEqual(boardGets, 3, 'the second content success must not be dropped');
+        assertEqual(projectGets, 3, 'the second sidebar refresh must not be dropped');
+
+        const newestBoard = boardResponse();
+        newestBoard.columns[0].tasks[0].title = 'Newest authoritative board';
+        const olderBoard = boardResponse();
+        olderBoard.columns[0].tasks[0].title = 'Older authoritative board';
+        boardResponses[1].resolve({status: 200, body: newestBoard});
+        sidebarResponses[1].resolve({
+            status: 200,
+            body: {owned: [{id: 1, name: 'Newest sidebar'}, {id: 2, name: 'Beta'}], assigned: ASSIGNED},
+        });
+        await settle();
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Newest authoritative board',
+        );
+        assertTrue([...view.querySelectorAll('.projects-sidebar-link')]
+            .some((link) => link.textContent === 'Newest sidebar'));
+
+        boardResponses[0].resolve({status: 200, body: olderBoard});
+        sidebarResponses[0].resolve({
+            status: 200,
+            body: {owned: [{id: 1, name: 'Older sidebar'}, {id: 2, name: 'Beta'}], assigned: ASSIGNED},
+        });
+        await settle();
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Newest authoritative board',
+            'an older full board response must remain stale');
+        assertTrue([...view.querySelectorAll('.projects-sidebar-link')]
+            .some((link) => link.textContent === 'Newest sidebar'),
+        'an older sidebar response must not overwrite the newest content refresh');
+        assertFalse([...view.querySelectorAll('.projects-sidebar-link')]
+            .some((link) => link.textContent === 'Older sidebar'));
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1);
+    } finally {
+        for (const response of [...patchResponses, ...boardResponses, ...sidebarResponses]) {
+            response.resolve({status: 500});
+        }
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testContentRefreshWaitsForDragWithoutDroppingAuthoritativeResponse() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const boardRefresh = deferred();
+    const sidebarRefresh = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarRefresh.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : boardRefresh.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        inputValue(panel.querySelector('input[name="title"]'), 'Save during a drag');
+        clock.advance(5000);
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(boardGets, 2);
+
+        const draggedCard = view.querySelector('.project-board-card[data-task-id="102"]');
+        const dataTransfer = new DataTransfer();
+        draggedCard.dispatchEvent(new DragEvent('dragstart', {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+        }));
+        assertTrue(draggedCard.classList.contains('project-board-card--dragging'),
+            'the last-good card must remain connected and draggable while the content GET is held');
+
+        const refreshed = boardResponse();
+        refreshed.columns[1].tasks[0].title = 'Fresh data after drag';
+        boardRefresh.resolve({status: 200, body: refreshed});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle();
+        assertTrue(draggedCard.isConnected,
+            'a content response must not disconnect a card during an active drag');
+        assertTrue(draggedCard.classList.contains('project-board-card--dragging'),
+            'a busy content response must be deferred rather than cancelling the drag');
+        assertEqual(draggedCard.querySelector('.project-board-card-title').textContent, 'Write the tests');
+
+        draggedCard.dispatchEvent(new DragEvent('dragend', {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+        }));
+        await settle();
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="102"] .project-board-card-title').textContent,
+            'Fresh data after drag',
+            'the deferred authoritative response must be applied when the drag ends');
+        assertEqual(view.querySelectorAll('.project-board-card--dragging').length, 0);
+        assertEqual(boardGets, 2, 'exactly one content board request should be needed');
+    } finally {
+        patchResponse.resolve({status: 500});
+        boardRefresh.resolve({status: 200, body: boardResponse()});
+        sidebarRefresh.resolve(projectListResponse());
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testContentRefreshWaitsForLoadMoreAndRejectsStalePageData() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const contentBoardResponse = deferred();
+    const pageResponse = deferred();
+    const sidebarResponse = deferred();
+    let boardGets = 0;
+    let projectGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const parsed = new URL(url, 'http://localhost');
+            const path = parsed.pathname;
+            if (path === '/api/projects') {
+                projectGets++;
+                return projectGets === 1 ? projectListResponse() : sidebarResponse.promise;
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                if (parsed.searchParams.get('doneOffset') === '10') {
+                    return pageResponse.promise;
+                }
+                return boardGets === 1
+                    ? {status: 200, body: boardResponse()}
+                    : contentBoardResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const panel = await openBoardPanel(view, 101);
+        inputValue(panel.querySelector('input[name="title"]'), 'Save during Load more');
+        clock.advance(5000);
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+
+        const done = view.querySelector('.project-board-column[data-state-id="15"]');
+        const loadMore = done.querySelector('.project-board-show-more');
+        const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
+        loadMore.click();
+        await settle();
+        assertEqual(new URL(boardCalls(fetchMock).at(-1).url, 'http://localhost').searchParams.get('doneOffset'), '10');
+        assertEqual(loadMore.disabled, true);
+
+        const refreshed = boardResponse();
+        refreshed.columns[0].tasks[0].title = 'Fresh full board after Load more';
+        contentBoardResponse.resolve({status: 200, body: refreshed});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+        assertTrue(originalCard.isConnected,
+            'a full content response must not replace the board while a column page is pending');
+        assertTrue(loadMore.isConnected && loadMore.disabled,
+            'the pending Load more control must remain intact until its request settles');
+
+        pageResponse.resolve({
+            status: 200,
+            body: boardResponse({done: doneTasks(211, 10), doneHasMore: false}),
+        });
+        await settle();
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Fresh full board after Load more',
+            'the required full content response must be applied when Load more finishes');
+        assertEqual(view.querySelector('.project-board-card[data-task-id="211"]'), null,
+            'the older column page must not survive the newer full render');
+        assertEqual(view.querySelector('.project-board-column[data-state-id="15"] .project-board-column-count').textContent, '10');
+    } finally {
+        patchResponse.resolve({status: 500});
+        contentBoardResponse.resolve({status: 200, body: boardResponse()});
+        pageResponse.resolve({status: 200, body: boardResponse()});
+        sidebarResponse.resolve(projectListResponse());
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
+export async function testNewerContentRenderIgnoresOlderLoadingViewSnapshot() {
+    const clock = controllableAutoSaveClock();
+    const patchResponse = deferred();
+    const structuralBoardResponse = deferred();
+    const contentBoardResponse = deferred();
+    const previousPageX = window.scrollX;
+    const previousPageY = window.scrollY;
+    let boardGets = 0;
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                boardGets++;
+                if (boardGets === 2) {
+                    return structuralBoardResponse.promise;
+                }
+                if (boardGets === 3) {
+                    return contentBoardResponse.promise;
+                }
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/1/tasks/102/state' && options.method === 'POST') {
+                return {status: 200, body: {}};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {status: 200, body: taskDetail()};
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view, fetchMock} = mounted;
+        const columns = scrollBoard(view, 100);
+        const panel = await openBoardPanel(view, 101);
+        columns.scrollLeft = 100;
+        const addButton = view.querySelector('.project-board-column[data-state-id="12"] .project-board-add-task');
+        addButton.focus({preventScroll: true});
+        inputValue(panel.querySelector('input[name="title"]'), 'Newest content save');
+        clock.advance(5000);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+
+        const dragged = view.querySelector('.project-board-card[data-task-id="102"]');
+        const done = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(dragged, done);
+        await settle();
+        assertEqual(boardGets, 2, 'the older structural mutation should start its normal loading refresh');
+        assertTrue(columns.querySelector('.project-board-status') !== null,
+            'structural-mutation loading feedback must remain unchanged');
+
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        await settle();
+        assertEqual(boardGets, 3, 'the newer content save should start its own authoritative refresh');
+        const newestBoard = boardResponse();
+        newestBoard.columns[0].tasks[0].title = 'Newest content board';
+        contentBoardResponse.resolve({status: 200, body: newestBoard});
+        await settle();
+        assertTrue(columns.querySelector('.project-board-status') !== null,
+            'the content response should remain queued while the structural drag is moving');
+
+        const scrollProbe = document.createElement('div');
+        scrollProbe.style.width = '2000px';
+        scrollProbe.style.flex = '0 0 2000px';
+        scrollProbe.style.height = '1px';
+        columns.append(scrollProbe);
+        columns.scrollLeft = 180;
+        assertEqual(columns.scrollLeft, 180, 'the newer real board scroll position should be measurable');
+        const title = panel.querySelector('input[name="title"]');
+        title.focus({preventScroll: true});
+        title.blur();
+        assertEqual(document.activeElement, document.body,
+            'the newest user action intentionally leaves board focus unrestored');
+
+        const olderBoard = boardResponse();
+        olderBoard.columns[0].tasks[0].title = 'Older structural board';
+        structuralBoardResponse.resolve({status: 200, body: olderBoard});
+        await settle();
+        await settle();
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Newest content board',
+            'the stale structural response must not win');
+        assertEqual(columns.scrollLeft, 180,
+            'the content render must use apply-time scroll, not the older setLoading snapshot');
+        assertEqual(document.activeElement, document.body,
+            'the content render must not restore focus captured by an older loading request');
+    } finally {
+        patchResponse.resolve({status: 500});
+        structuralBoardResponse.resolve({status: 200, body: boardResponse()});
+        contentBoardResponse.resolve({status: 200, body: boardResponse()});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+        window.scrollTo(previousPageX, previousPageY);
+    }
+}
+
+export async function testLateColumnPageCannotAppendToANewerFullRender() {
+    const pageResponse = deferred();
+    const fullResponse = deferred();
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url) => {
+            const parsed = new URL(url, 'http://localhost');
+            if (parsed.pathname === '/api/projects') {
+                return projectListResponse();
+            }
+            if (parsed.pathname === '/api/projects/1/board') {
+                if (parsed.searchParams.get('doneOffset') === '10') {
+                    return pageResponse.promise;
+                }
+                if (parsed.searchParams.get('q') === 'ALP') {
+                    return fullResponse.promise;
+                }
+                return {status: 200, body: boardResponse()};
+            }
+            return {status: 204};
+        });
+        const {view} = mounted;
+        view.querySelector('.project-board-column[data-state-id="15"] .project-board-show-more').click();
+        await settle();
+        const search = view.querySelector('.projects-sidebar-search-input');
+        search.value = 'ALP';
+        await submitForm(view.querySelector('.projects-sidebar-search'));
+
+        const refreshed = boardResponse({done: doneTasks(401, 2), doneHasMore: false});
+        fullResponse.resolve({status: 200, body: refreshed});
+        await settle();
+        const done = view.querySelector('.project-board-column[data-state-id="15"]');
+        assertEqual(
+            [...done.querySelectorAll('.project-board-card')].map((card) => card.getAttribute('data-task-id')).join(','),
+            '401,402',
+        );
+
+        pageResponse.resolve({
+            status: 200,
+            body: boardResponse({done: doneTasks(211, 10), doneHasMore: false}),
+        });
+        await settle();
+        assertEqual(
+            [...done.querySelectorAll('.project-board-card')].map((card) => card.getAttribute('data-task-id')).join(','),
+            '401,402',
+            'a late page from the replaced render must not append stale cards to the new column');
+        assertEqual(done.querySelector('.project-board-column-count').textContent, '2');
+    } finally {
+        pageResponse.resolve({status: 200, body: boardResponse()});
+        fullResponse.resolve({status: 200, body: boardResponse()});
+        await settle();
+        mounted?.restore();
     }
 }
 

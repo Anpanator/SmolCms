@@ -424,7 +424,9 @@ export function createProjectBoard({
     let dragged = null;
     let moving = false;
     let loadingPages = 0;
+    let renderGeneration = 0;
     let suppressClickUntil = 0;
+    const idleCallbacks = new Set();
     // A rebuilt board keeps the columns' horizontal position unless the page
     // explicitly resets it for a new project or search.
     let pendingScrollLeft = null;
@@ -511,6 +513,7 @@ export function createProjectBoard({
         clearDragOver();
         dragged = null;
         suppressClickUntil = Date.now() + 250;
+        flushIdleCallbacks();
     });
 
     columnsElement.addEventListener('dragover', (event) => {
@@ -558,11 +561,13 @@ export function createProjectBoard({
             || targetStateId === ''
             || targetStateId === fromStateId
         ) {
+            flushIdleCallbacks();
             return;
         }
         moving = true;
         void Promise.resolve(onMoveTask(taskId, targetStateId)).finally(() => {
             moving = false;
+            flushIdleCallbacks();
         });
     });
 
@@ -594,6 +599,25 @@ export function createProjectBoard({
     function clearDragOver() {
         for (const entry of columnsElement.querySelectorAll('.project-board-column--drag-over')) {
             entry.classList.remove('project-board-column--drag-over');
+        }
+    }
+
+    function whenIdle(callback) {
+        if (!isBusy()) {
+            callback();
+            return;
+        }
+        idleCallbacks.add(callback);
+    }
+
+    function flushIdleCallbacks() {
+        if (isBusy() || idleCallbacks.size === 0) {
+            return;
+        }
+        const callbacks = [...idleCallbacks];
+        idleCallbacks.clear();
+        for (const callback of callbacks) {
+            callback();
         }
     }
 
@@ -632,13 +656,19 @@ export function createProjectBoard({
         }
     }
 
-    function render(payload, {activeTaskId: selectedTaskId = currentActiveTaskId} = {}) {
+    function render(
+        payload,
+        {activeTaskId: selectedTaskId = currentActiveTaskId, contentRefresh = false} = {},
+    ) {
         const data = normalizeBoardData(payload);
+        renderGeneration++;
         currentActiveTaskId = normalizeActiveTaskId(selectedTaskId);
-        const scrollLeft = pendingScrollLeft ?? columnsElement.scrollLeft;
+        const scrollLeft = contentRefresh
+            ? columnsElement.scrollLeft
+            : pendingScrollLeft ?? columnsElement.scrollLeft;
         pendingScrollLeft = null;
         const active = document.activeElement;
-        const focus = pendingFocusCaptured
+        const focus = !contentRefresh && pendingFocusCaptured
             && (active === null || active === document.body || active === document.documentElement)
             ? pendingFocus
             : captureBoardFocus();
@@ -700,6 +730,7 @@ export function createProjectBoard({
         if (rendered.loading === true || rendered.showMore === null) {
             return;
         }
+        const generation = renderGeneration;
         rendered.loading = true;
         loadingPages++;
         const button = rendered.showMore;
@@ -710,7 +741,11 @@ export function createProjectBoard({
                 rendered.column.state.id,
                 rendered.column.tasks.length,
             );
-            appendColumnPage(payload, rendered.column.state.id);
+            if (generation === renderGeneration
+                && rendered.element.isConnected
+                && renderedColumns.includes(rendered)) {
+                appendColumnPage(payload, rendered.column.state.id);
+            }
         } finally {
             rendered.loading = false;
             loadingPages--;
@@ -718,6 +753,7 @@ export function createProjectBoard({
                 button.disabled = false;
                 button.textContent = 'Load more';
             }
+            flushIdleCallbacks();
         }
     }
 
@@ -750,6 +786,7 @@ export function createProjectBoard({
         appendColumnPage,
         resetScroll,
         isBusy,
+        whenIdle,
         findTask,
     };
 }
