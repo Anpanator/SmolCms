@@ -5424,6 +5424,7 @@ export async function testActionDetailRefreshUpdatesStateBadgeAndPreservesDraftF
         const dependencyRow = dependencyForm.closest('tr');
         changeValue(dependencyRow.querySelector('.project-task-dependency-relation-select'), 'blocks');
         const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
+        const projectForm = openProjectForm(panel);
         inputValue(dependencyInput, 'draft query');
         dependencyInput.focus({preventScroll: true});
         const commentInput = panel.element.querySelector('.project-task-comment-form textarea');
@@ -5432,7 +5433,6 @@ export async function testActionDetailRefreshUpdatesStateBadgeAndPreservesDraftF
         const expectedScroll = panel.element.scrollTop;
         assertTrue(expectedScroll > 0, 'the action-refresh fixture needs a real panel scroll position');
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
         projectForm.querySelector('input[name="projectId"]').value = '2';
         await submitForm(projectForm);
 
