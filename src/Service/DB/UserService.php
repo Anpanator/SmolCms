@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\UserState;
+use SmolCms\Data\Constant\UserTheme;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\CaseConverter;
@@ -237,6 +238,33 @@ readonly class UserService extends EntityService
         $statement->execute();
 
         return $statement->rowCount() > 0;
+    }
+
+    /**
+     * Changes only the actor's theme preference. The targeted UPDATE is
+     * intentionally independent of the authorization entity snapshot so a
+     * concurrent role, state, profile, or password change cannot be reverted.
+     */
+    public function updateTheme(int $id, string $theme): bool
+    {
+        if (UserTheme::tryFrom($theme) === null) {
+            throw new InvalidArgumentException('Theme must be either light or dark.');
+        }
+
+        return $this->withinTransaction(function () use ($id, $theme): bool {
+            $criteria = new QueryCriteria();
+            $criteria->update(UserEntity::class)
+                ->updateFields(['theme'])
+                ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+                ->withParameters([
+                    'id' => $id,
+                    'theme' => $theme,
+                ]);
+            $statement = $this->prepare($criteria);
+            $statement->execute();
+
+            return $statement->rowCount() > 0;
+        });
     }
 
     /** Creates a self-registered user and records the public registration. */

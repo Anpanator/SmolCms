@@ -229,6 +229,30 @@ h3 {
     font-size: 0.85rem;
 }
 
+/* The account theme menu opens beside its parent and retains the same
+   hover/focus-within behavior as the other navigation submenus. */
+.account-theme-menu > .theme-submenu {
+    top: 0;
+    right: auto;
+    left: 100%;
+}
+
+.theme-choice[aria-pressed="true"] {
+    background: var(--color-accent);
+    color: var(--color-accent-contrast);
+}
+
+.theme-choice:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
+.theme-error {
+    max-width: 14rem;
+    color: var(--color-danger);
+    font-size: 0.85rem;
+}
+
 /* ------------------------------------------------------------------ */
 /* Sidebar + content layout                                            */
 /* ------------------------------------------------------------------ */

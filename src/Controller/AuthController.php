@@ -7,6 +7,7 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\UserState;
+use SmolCms\Data\Constant\UserTheme;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\LoginRequest;
@@ -14,6 +15,7 @@ use SmolCms\Data\Request\SetQuickTagsRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\RateLimitService;
@@ -28,6 +30,7 @@ readonly class AuthController
         private SessionService        $sessionService,
         private UserService           $userService,
         private RateLimitService      $rateLimitService,
+        private RequestIdentityService $requestIdentityService,
     )
     {
     }
@@ -104,7 +107,10 @@ readonly class AuthController
         $this->rateLimitService->reset($this->loginNameRateLimitKey($loginName));
         $this->sessionService->setQuickTagsEnabled(false);
 
-        return new JsonResponse(['user' => $this->serializeUser($sessionUserData)]);
+        return new JsonResponse([
+            'user' => $this->serializeUser($sessionUserData),
+            'theme' => $user->getTheme(),
+        ]);
     }
 
     public function getSessionAction(EmptyRequest $request): Response
@@ -119,6 +125,8 @@ readonly class AuthController
                 'user' => $userData === null ? null : $this->serializeUser($userData),
                 'quickTagsEnabled' => $userData !== null && $this->sessionService->getQuickTagsEnabled(),
                 'csrfToken' => $csrfToken,
+                'theme' => $this->requestIdentityService->getUserEntity()?->getTheme()
+                    ?? UserTheme::LIGHT->value,
             ]
         );
     }

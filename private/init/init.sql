@@ -14,7 +14,8 @@ CREATE TABLE user
     register_date   DATETIME NOT NULL,
     last_login_date DATETIME NULL,
     access_level    INT NOT NULL,
-    logout_generation INT NOT NULL DEFAULT 0
+    logout_generation INT NOT NULL DEFAULT 0,
+    theme           ENUM ('light', 'dark') NOT NULL DEFAULT 'light'
 ) ENGINE = InnoDB;
 
 CREATE TABLE api_key

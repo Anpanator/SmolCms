@@ -17,6 +17,14 @@ administrator changed its role. `GET /api/session` returns the token as
 anonymous browser sessions. Login rotates that token with the session ID;
 registration retains the anonymous session binding.
 
+Each user also has a persistent `light`/`dark` theme (default `light`).
+`POST /login` and `GET /api/session` return it as a top-level `theme` value.
+The session endpoint reads the already cached `RequestIdentityService` user
+row, so ordinary resume adds no user query or session write; anonymous,
+legacy, and missing values use `light`. Cookie-authenticated, CSRF-protected
+`PATCH /api/profile/theme` changes only the current user's column. Logout
+clears the browser session but not this saved preference.
+
 At startup, a presented session ID is checked against stored sessions before
 it is resumed. The validated row is reused for the session read, so a valid
 resume performs one session lookup. A valid resume refreshes the cookie's

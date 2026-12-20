@@ -16,6 +16,7 @@ export async function testInitialLoadFetchesAndCachesUser() {
         assertEqual(user.displayName, 'Amy');
         assertEqual(session.getUser()?.displayName, 'Amy', 'user should be cached');
         assertEqual(session.getQuickTagsEnabled(), false, 'the toggle defaults off when not enabled');
+        assertEqual(session.getTheme(), 'light', 'missing/legacy theme values default to light');
         assertTrue(session.isLoaded());
         assertEqual(fetchMock.calls.length, 1);
     } finally {
@@ -83,6 +84,7 @@ export async function testAnonymousSessionLoadsUserNull() {
         const user = await session.load();
         assertEqual(user, null, '{"user":null} should yield a null user');
         assertEqual(session.getUser(), null);
+        assertEqual(session.getTheme(), 'light', 'anonymous sessions use the light fallback');
         assertTrue(session.isLoaded());
     } finally {
         restore();
@@ -134,9 +136,11 @@ export async function testQuickTagsSettingLoadsUpdatesAndResetsForANewSessionUse
         assertEqual(session.getQuickTagsEnabled(), false);
         session.setQuickTagsEnabled(true);
         assertEqual(session.getQuickTagsEnabled(), true);
+        session.setTheme('dark');
 
         session.setUser(testUser({id: 2}));
         assertEqual(session.getQuickTagsEnabled(), false, 'another login must start with quick tags off');
+        assertEqual(session.getTheme(), 'light', 'another login must not inherit the previous theme');
         session.setQuickTagsEnabled(true);
         session.setUser(null);
         assertEqual(session.getQuickTagsEnabled(), false, 'logging out must clear the in-memory setting');
@@ -193,13 +197,14 @@ export async function testUnauthorizedResponseClearsTheCachedSession() {
     let authenticated = true;
     const navigations = [];
     const fetchMock = mockFetch(() => authenticated
-        ? sessionResponse(testUser(), true, 'session-csrf-token')
+        ? sessionResponse(testUser(), true, 'session-csrf-token', 'dark')
         : {status: 401, body: null});
     const restore = useFetch(fetchMock);
     try {
         const session = createSession({onUnauthorized: (url) => navigations.push(url)});
         await session.load();
         assertTrue(session.getUser() !== null, 'session should start authenticated');
+        assertEqual(session.getTheme(), 'dark');
 
         authenticated = false;
         await assertRejects(() => get('/api/images'));
@@ -207,6 +212,7 @@ export async function testUnauthorizedResponseClearsTheCachedSession() {
         assertEqual(session.getUser(), null, 'a 401 must drop the cached user');
         assertEqual(session.getCsrfToken(), null, 'a 401 must drop the cached CSRF token');
         assertEqual(session.getQuickTagsEnabled(), false, 'a 401 must clear session-scoped settings');
+        assertEqual(session.getTheme(), 'light', 'a 401 must reset the root theme state');
         assertEqual(JSON.stringify(navigations), JSON.stringify(['/api/images']),
             'the global handler should navigate once for the request that invalidated the session');
     } finally {

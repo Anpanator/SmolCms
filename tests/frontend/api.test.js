@@ -1,4 +1,4 @@
-import {ApiError, get, postForm, postFormWithProgress, postJson, request, setCsrfToken, setUnauthorizedHandler} from '../../public/js/api.js';
+import {ApiError, get, patchJson, postForm, postFormWithProgress, postJson, request, setCsrfToken, setUnauthorizedHandler} from '../../public/js/api.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
 import {assertDeepEqual, assertEqual, assertRejects, assertTrue} from './assert.js';
 import {mockFetch, mockXhr, useFetch, useXhr} from './mocks.js';
@@ -28,6 +28,20 @@ export async function testJsonBodyGetsJsonContentType() {
         assertEqual(options.method, 'POST');
         assertEqual(options.headers[HttpHeader.CONTENT_TYPE], HttpContentType.JSON);
         assertDeepEqual(JSON.parse(options.body), { loginName: 'amy', password: 'long-enough-pass' });
+    } finally {
+        restore();
+    }
+}
+
+export async function testPatchJsonUsesPatchAndJsonContentType() {
+    const fetchMock = mockFetch(() => ({status: 200, body: {theme: 'dark'}}));
+    const restore = useFetch(fetchMock);
+    try {
+        await patchJson('/api/profile/theme', {theme: 'dark'});
+        const {options} = fetchMock.calls[0];
+        assertEqual(options.method, 'PATCH');
+        assertEqual(options.headers[HttpHeader.CONTENT_TYPE], HttpContentType.JSON);
+        assertDeepEqual(JSON.parse(options.body), {theme: 'dark'});
     } finally {
         restore();
     }

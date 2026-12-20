@@ -8,7 +8,9 @@ CREATE TABLE user
     register_date   DATETIME     NOT NULL,
     last_login_date DATETIME NULL,
     access_level    INTEGER  NOT NULL,
-    logout_generation INTEGER NOT NULL DEFAULT 0
+    logout_generation INTEGER NOT NULL DEFAULT 0,
+    theme           TEXT     NOT NULL DEFAULT 'light'
+        CHECK (theme IN ('light', 'dark'))
 );
 
 CREATE TABLE api_key

@@ -66,6 +66,7 @@ enum RouteEnum
     case API_USERS;
     case API_USERS_UPDATE;
     case API_PROFILE;
+    case API_PROFILE_THEME;
     case API_PROFILE_API_KEY_POST;
     case API_PROFILE_API_KEY_DELETE;
     case API_USER_PROFILE;
@@ -161,6 +162,7 @@ enum RouteEnum
             self::API_USERS => '/api/users',
             self::API_USERS_UPDATE => '/api/users/update',
             self::API_PROFILE => '/api/profile',
+            self::API_PROFILE_THEME => '/api/profile/theme',
             self::API_PROFILE_API_KEY_POST,
             self::API_PROFILE_API_KEY_DELETE => '/api/profile/api-key',
             self::API_USER_PROFILE => '/api/user/profile',

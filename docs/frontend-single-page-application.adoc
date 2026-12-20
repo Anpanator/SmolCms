@@ -11,9 +11,15 @@ entry module into `#app`.
 The semantic palette in `public/css/main.css` defaults to the existing light
 colors on `:root`. The dark palette, native `color-scheme`, and shadows apply
 only under `:root[data-theme="dark"]`; no attribute or `data-theme="light"`
-preserves the light rendering. The CSS does not select or persist a theme.
-Components use semantic color variables, including surface-based status mixes,
-rather than hard-coded light colors.
+preserves the light rendering. Components use semantic color variables,
+including surface-based status mixes, rather than hard-coded light colors.
+
+The account menu exposes **Theme → Light / Dark** as keyboard-accessible
+buttons with pressed-state and pending/error feedback. `theme.js` applies the
+selected value to the root `data-theme` and `color-scheme`; `session.js` keeps
+only the validated server-delivered value, never a localStorage preference.
+Bootstrap applies it after `session.load()` and before the first route, then
+follows changes and resets to light on logout, a 401, or a different user.
 
 Client path constants live in `public/js/routes.js` and mirror the backend's
 `RouteEnum`. `main.js` maps those paths to views and titles, while `nav.js`

@@ -1,11 +1,13 @@
 /**
  * Session state store.
  *
- * Loads GET /api/session once, caches the user and notifies subscribers on
- * every change. Factories only: importing this module has no side effects.
+ * Loads GET /api/session once, caches the user and theme, and notifies
+ * subscribers on every change. Factories only: importing this module has no
+ * side effects. The server response, never localStorage, is the source of truth.
  */
 import { get, setCsrfToken, setUnauthorizedHandler } from './api.js';
 import { RoutePath } from './routes.js';
+import { normalizeTheme } from './theme.js';
 
 const SESSION_URL = RoutePath.API_SESSION;
 
@@ -18,19 +20,22 @@ const SESSION_URL = RoutePath.API_SESSION;
  *   refresh: () => Promise<*>,
  *   getUser: () => *,
  *   setUser: (user: *) => void,
+ *   getTheme: () => string,
+ *   setTheme: (theme: *) => void,
  *   getQuickTagsEnabled: () => boolean,
  *   setQuickTagsEnabled: (enabled: boolean) => void,
  *   getCsrfToken: () => string|null,
  *   isLoaded: () => boolean,
- *   subscribe: (listener: (user: *) => void) => () => void,
+ *   subscribe: (listener: (user: *, quickTagsEnabled: boolean, theme: string) => void) => () => void,
  * }}
  */
 export function createSession({ onUnauthorized = null } = {}) {
     let user = null;
+    let theme = 'light';
     let quickTagsEnabled = false;
     let csrfToken = null;
     let loaded = false;
-    /** @type {Set<(user: *) => void>} */
+    /** @type {Set<(user: *, quickTagsEnabled: boolean, theme: string) => void>} */
     const subscribers = new Set();
 
     function setToken(nextToken) {
@@ -40,8 +45,18 @@ export function createSession({ onUnauthorized = null } = {}) {
 
     function notify() {
         for (const listener of subscribers) {
-            listener(user, quickTagsEnabled);
+            listener(user, quickTagsEnabled, theme);
         }
+    }
+
+    function sameUser(left, right) {
+        return (left?.id ?? null) === (right?.id ?? null);
+    }
+
+    function resetUserScopedState() {
+        quickTagsEnabled = false;
+        theme = 'light';
+        setToken(null);
     }
 
     async function load({ force = false } = {}) {
@@ -49,8 +64,15 @@ export function createSession({ onUnauthorized = null } = {}) {
             return user;
         }
         const data = await get(SESSION_URL);
-        user = data?.user ?? null;
+        const nextUser = data?.user ?? null;
+        if (nextUser === null || !sameUser(user, nextUser)) {
+            // Clear the old user's state before exposing the new identity. A
+            // valid theme in this response is then applied below for that user.
+            resetUserScopedState();
+        }
+        user = nextUser;
         quickTagsEnabled = user !== null && data?.quickTagsEnabled === true;
+        theme = user === null ? 'light' : normalizeTheme(data?.theme);
         // Anonymous sessions also carry a pre-authentication synchronizer
         // token for login and registration.
         setToken(data?.csrfToken ?? null);
@@ -69,8 +91,7 @@ export function createSession({ onUnauthorized = null } = {}) {
             return;
         }
         user = null;
-        quickTagsEnabled = false;
-        setToken(null);
+        resetUserScopedState();
         loaded = true;
         notify();
         onUnauthorized?.(url);
@@ -81,12 +102,19 @@ export function createSession({ onUnauthorized = null } = {}) {
         refresh: () => load({ force: true }),
         getUser: () => user,
         setUser(nextUser) {
-            if (!nextUser || nextUser?.id !== user?.id) {
-                quickTagsEnabled = false;
-                setToken(null);
+            const normalizedUser = nextUser ?? null;
+            if (normalizedUser === null || !sameUser(user, normalizedUser)) {
+                resetUserScopedState();
             }
-            user = nextUser;
+            user = normalizedUser;
             loaded = true;
+            notify();
+        },
+        getTheme: () => theme,
+        setTheme(nextTheme) {
+            // Anonymous sessions always use the light fallback. Invalid values
+            // are normalized rather than becoming a second source of truth.
+            theme = user === null ? 'light' : normalizeTheme(nextTheme);
             notify();
         },
         getQuickTagsEnabled: () => quickTagsEnabled,

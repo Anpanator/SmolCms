@@ -46,7 +46,7 @@ export async function testValidSubmitPostsLoginAndNavigatesHome() {
     const fetchMock = mockFetch((url, options) => {
         if (url === '/login') {
             loginCalls++;
-            return { status: 200, body: { user: testUser() } };
+            return { status: 200, body: { user: testUser(), theme: 'dark' } };
         }
         if (url === '/api/session') {
             sessionCalls++;
@@ -54,6 +54,7 @@ export async function testValidSubmitPostsLoginAndNavigatesHome() {
                 sessionCalls === 1 ? null : testUser(),
                 false,
                 sessionCalls === 1 ? 'pre-session-token' : 'authenticated-token',
+                sessionCalls === 1 ? 'light' : 'dark',
             );
         }
         throw new Error(`unexpected url ${url}`);
@@ -77,6 +78,7 @@ export async function testValidSubmitPostsLoginAndNavigatesHome() {
             'login must send the anonymous pre-session token');
         assertEqual(JSON.parse(options.body).loginName, 'amy', 'login name should be trimmed');
         assertTrue(session.getUser()?.displayName === testUser().displayName, 'session should be refreshed after login');
+        assertEqual(session.getTheme(), 'dark', 'the refreshed login session must restore the saved theme');
         assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/']), 'should navigate home after login');
     } finally {
         restore();

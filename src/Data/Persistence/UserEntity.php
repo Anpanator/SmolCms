@@ -7,6 +7,7 @@ namespace SmolCms\Data\Persistence;
 use DateTime;
 use SensitiveParameter;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\UserTheme;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
 
@@ -24,8 +25,12 @@ class UserEntity
         private DateTime $registerDate,
         private ?DateTime $lastLoginDate,
         private AccessLevel $accessLevel,
+        private ?string $theme = 'light',
     )
     {
+        // Missing and legacy values are deliberately normalized at the entity
+        // boundary so old rows and old session payloads always mean light.
+        $this->theme = self::normalizeTheme($theme);
     }
 
     public function getId(): ?int
@@ -106,5 +111,22 @@ class UserEntity
     public function setAccessLevel(AccessLevel $accessLevel): void
     {
         $this->accessLevel = $accessLevel;
+    }
+
+    public function getTheme(): string
+    {
+        return self::normalizeTheme($this->theme);
+    }
+
+    public function setTheme(?string $theme): void
+    {
+        $this->theme = self::normalizeTheme($theme);
+    }
+
+    private static function normalizeTheme(?string $theme): string
+    {
+        return $theme === UserTheme::DARK->value
+            ? UserTheme::DARK->value
+            : UserTheme::LIGHT->value;
     }
 }

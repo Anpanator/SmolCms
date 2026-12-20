@@ -1,7 +1,8 @@
 == Database and persistence
 
 SQLite is the default runtime database. Its schema covers users and sessions,
-hashed API keys (`api_key`), content and migration tracking, images,
+including the per-user `theme` preference (`light` by default, with `dark` as
+the only alternative), hashed API keys (`api_key`), content and migration tracking, images,
 tags/categories and image-tag links, per-user quick-tag usage
 (`user_tag_usage`), tag suggestions and approvals, and database-backed
 `rate_limit` counters. API keys record a `last_used_at` timestamp that

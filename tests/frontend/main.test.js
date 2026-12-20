@@ -221,6 +221,55 @@ export async function testBootstrapGlobal401ClosesUserEditModalAndNavigatesOnce(
     }
 }
 
+export async function testBootstrapAppliesThemeBeforeFirstRouteAndResetsOnDestroy(fixture) {
+    const root = document.documentElement;
+    const previousTheme = root.getAttribute('data-theme');
+    const previousColorScheme = root.style.colorScheme;
+    const fetchMock = mockFetch((url) => {
+        if (url === RoutePath.API_SESSION) {
+            return sessionResponse(testUser(), false, null, 'dark');
+        }
+        assertEqual(root.dataset.theme, 'dark', 'the loaded theme must precede route requests');
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const appRoot = document.createElement('div');
+    appRoot.id = 'app';
+    fixture.append(appRoot);
+    let app = null;
+
+    try {
+        await withHistoryStub(async () => {
+            app = await bootstrap({appRoot, installErrorHandlers: false, root});
+            assertEqual(root.dataset.theme, 'dark');
+            assertEqual(root.style.colorScheme, 'dark');
+            app.session.setTheme('light');
+            assertEqual(root.dataset.theme, 'light', 'session changes must update the root immediately');
+            assertEqual(root.style.colorScheme, 'light');
+            app.session.setTheme('dark');
+            assertEqual(root.dataset.theme, 'dark');
+            app.destroy();
+            app = null;
+            assertEqual(root.dataset.theme, 'light', 'destroy must reset the root theme');
+            assertEqual(root.style.colorScheme, 'light');
+        });
+    } finally {
+        if (app !== null) {
+            app.destroy();
+        }
+        setUnauthorizedHandler(null);
+        closeAllModals();
+        restoreFetch();
+        appRoot.remove();
+        if (previousTheme === null) {
+            root.removeAttribute('data-theme');
+        } else {
+            root.setAttribute('data-theme', previousTheme);
+        }
+        root.style.colorScheme = previousColorScheme;
+    }
+}
+
 export async function testBootstrapClosesModalsOnNavigationPopstateAndDestroy(fixture) {
     const fetchMock = mockFetch((url) => (url === RoutePath.API_SESSION
         ? sessionResponse(testUser())

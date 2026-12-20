@@ -5,6 +5,7 @@
 import {createHeaderNav} from './nav.js';
 import {createRouter} from './router.js';
 import {createSession} from './session.js';
+import {applyTheme, resetTheme} from './theme.js';
 import {el} from './dom.js';
 import {createHotkeyHandler} from './hotkeys.js';
 import {closeAllModals} from './modal.js';
@@ -219,12 +220,13 @@ export function createUnauthorizedRedirect({
  * Starts the SPA. Exported with injectable seams so the shell wiring and global
  * 401 path can be exercised directly by the frontend tests.
  *
- * @param {{appRoot?: HTMLElement|null, installErrorHandlers?: boolean}} [options]
+ * @param {{appRoot?: HTMLElement|null, installErrorHandlers?: boolean, root?: HTMLElement}} [options]
  * @returns {Promise<{session: *, router: *, headerNav: *, destroy: () => void}|null>}
  */
 export async function bootstrap({
     appRoot = document.getElementById('app'),
     installErrorHandlers = true,
+    root = document.documentElement,
 } = {}) {
     if (!appRoot) {
         return null;
@@ -246,8 +248,12 @@ export async function bootstrap({
         }),
     });
     await session.load();
+    // Apply the server-loaded value before constructing navigation or starting
+    // the first route, then follow every subsequent session theme change.
+    applyTheme(session.getTheme(), root);
+    const unsubscribeTheme = session.subscribe(() => applyTheme(session.getTheme(), root));
 
-    const headerNav = createHeaderNav({ session, navigate });
+    const headerNav = createHeaderNav({ session, navigate, root });
 
     const viewContainer = el('main', { className: 'view-container' });
     const errorBoundary = createErrorBoundary();
@@ -283,6 +289,7 @@ export async function bootstrap({
         router,
         headerNav,
         destroy() {
+            unsubscribeTheme();
             router.stop();
             headerNav.destroy();
             hotkeyHandler.destroy();
@@ -290,6 +297,7 @@ export async function bootstrap({
             uninstallErrorHandlers();
             header.remove();
             viewContainer.remove();
+            resetTheme(root);
         },
     };
 }

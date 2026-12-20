@@ -105,11 +105,34 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         self::assertSame(HttpStatus::OK, $response->getStatus());
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertSame($userId, $body['user']['id']);
+        self::assertSame('light', $body['theme'], 'the session theme must come from the cached user row');
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
         self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
         self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
         self::assertSame($sessionId, $_COOKIE[SessionService::SESSION_NAME] ?? null);
+    }
+
+    public function testDarkThemeSessionDeliveryAddsNoUserQueryOrSessionWrite(): void
+    {
+        $this->loginUser('query-count-theme', 'Query Count Theme');
+        $userId = $this->sessionService->getUserData()?->id;
+        self::assertNotNull($userId);
+        self::assertTrue($this->userService->updateTheme($userId, 'dark'));
+        $this->persistSessionForNextRequest();
+        $this->queryCountingPdo()->resetQueries();
+
+        $this->resumeSessionStartupAction->runAction();
+        $response = $this->simulateGet(RouteEnum::API_SESSION);
+        self::assertTrue(session_write_close());
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertSame('dark', $body['theme']);
+        self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
+        self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
     }
 
     public function testSelfProfileReusesTheCachedAuthorizationUserRow(): void
@@ -166,6 +189,36 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
             '/^\s*UPDATE\s+user\s+SET\s+id\s*=/is',
         ), $this->formatQueries());
         self::assertSame('Updated Query Count', $this->sessionService->getUserData()?->displayName);
+    }
+
+    public function testThemePatchUsesOnlyTheTargetedUserUpdateAndNoSessionWrite(): void
+    {
+        $this->loginUser('query-count-theme-patch', 'Query Count Theme Patch');
+        $userId = $this->sessionService->getUserData()?->id;
+        self::assertNotNull($userId);
+        $this->persistSessionForNextRequest();
+        $this->queryCountingPdo()->resetQueries();
+
+        $this->resumeSessionStartupAction->runAction();
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: RouteEnum::API_PROFILE_THEME->path()),
+            method: HttpMethod::PATCH,
+            postParams: ['theme' => 'dark'],
+        ));
+        self::assertTrue(session_write_close());
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame('dark', json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR)['theme']);
+        self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
+        self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
+        self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
+        self::assertSame(1, $this->queryCountingPdo()->countQueries(
+            '/^\s*UPDATE\s+user\s+SET\s+theme\s*=\s*:theme\s+WHERE\s+1\s+AND\s+id\s*=\s*:id\s*$/is',
+        ), $this->formatQueries());
+        self::assertSame(0, $this->queryCountingPdo()->countQueries(
+            '/^\s*UPDATE\s+user\s+SET\s+id\s*=/is',
+        ), $this->formatQueries());
     }
 
     public function testApiKeyRequestDoesNotReadOrWriteTheBrowserSession(): void
@@ -361,7 +414,7 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
     private function countAuthorizationUserSelects(): int
     {
         return $this->queryCountingPdo()->countQueries(
-            '/^\s*SELECT\s+id,\s+login_name,\s+password,\s+display_name,\s+state,\s+register_date,\s+last_login_date,\s+access_level\s+FROM\s+user\b/is',
+            '/^\s*SELECT\s+id,\s+login_name,\s+password,\s+display_name,\s+state,\s+register_date,\s+last_login_date,\s+access_level,\s+theme\s+FROM\s+user\b/is',
         );
     }
 

@@ -155,6 +155,9 @@ export const get = (url) => request(url);
 /** POST a JSON body. */
 export const postJson = (url, body) => request(url, { method: 'POST', body });
 
+/** PATCH a JSON body. */
+export const patchJson = (url, body) => request(url, { method: 'PATCH', body });
+
 /** POST a multipart FormData body. */
 export const postForm = (url, body) => request(url, { method: 'POST', body });
 

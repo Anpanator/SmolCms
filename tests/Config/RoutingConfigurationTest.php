@@ -7,6 +7,8 @@ namespace SmolCms\Test\Config;
 use ReflectionMethod;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Controller\HealthController;
+use SmolCms\Controller\UserProfileController;
+use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Service\Core\HandlerMetadata;
@@ -102,6 +104,24 @@ class RoutingConfigurationTest extends SimpleTestCase
                 "RouteEnum::{$route->name} and public/js/routes.js disagree.",
             );
         }
+    }
+
+    public function testThemeRouteIsACookieAuthenticatedPatchEndpoint(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        self::assertArrayHasKey(RouteEnum::API_PROFILE_THEME->name, $routes);
+        $route = $routes[RouteEnum::API_PROFILE_THEME->name];
+        self::assertSame('/api/profile/theme', $route->path);
+        self::assertSame(HttpMethod::PATCH, $route->method);
+        self::assertSame(UserProfileController::class, $route->controller);
+        self::assertSame('patchThemeAction', $route->getHandlerOrDefault());
+
+        $metadata = new HandlerMetadata();
+        self::assertSame(
+            AccessLevel::NOVICE,
+            $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+        );
+        self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
     }
 
     public function testHealthRouteIsPublicAndHandledByTheHealthController(): void

@@ -57,6 +57,7 @@ export const RoutePath = Object.freeze({
     API_USERS: '/api/users',
     API_USERS_UPDATE: '/api/users/update',
     API_PROFILE: '/api/profile',
+    API_PROFILE_THEME: '/api/profile/theme',
     API_PROFILE_API_KEY_POST: '/api/profile/api-key',
     API_PROFILE_API_KEY_DELETE: '/api/profile/api-key',
     API_USER_PROFILE: '/api/user/profile',

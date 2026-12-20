@@ -344,6 +344,12 @@ class RoutingConfiguration
                 controller: ProfileController::class,
                 handler: 'getAction',
             ),
+            RouteEnum::API_PROFILE_THEME->name => new Route(
+                path: RouteEnum::API_PROFILE_THEME->path(),
+                method: HttpMethod::PATCH,
+                controller: UserProfileController::class,
+                handler: 'patchThemeAction',
+            ),
             RouteEnum::API_PROFILE_API_KEY_POST->name => new Route(
                 path: RouteEnum::API_PROFILE_API_KEY_POST->path(),
                 method: HttpMethod::POST,

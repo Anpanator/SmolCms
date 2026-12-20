@@ -2,15 +2,17 @@
  * Header navigation, rendered from session state.
  *
  * Anonymous: Home / Login / Register.
- * Logged in: Home / Upload Image / Tagme / user display name (hover dropdown with
- * profile and logout). Dropdown submenus are plain nested lists whose
- * visibility is toggled purely by CSS (:hover / :focus-within).
+ * Logged in: Home / Upload Image / Tagme / user display name. The account
+ * dropdown contains profile/settings, a nested Theme -> Light / Dark menu,
+ * and logout. Dropdown submenus are plain nested lists whose visibility is
+ * toggled purely by CSS (:hover / :focus-within).
  * Importing this module has no side effects.
  */
-import {postJson} from './api.js';
+import {patchJson, postJson} from './api.js';
 import {AccessLevel, accessLevelName, hasAccessLevel} from './accessLevel.js';
 import {el} from './dom.js';
 import {RoutePath, userProfileHref} from './routes.js';
+import {applyTheme, isTheme} from './theme.js';
 
 function navLink(path, label, activePath, isActive = activePath === path) {
     return el('a', {
@@ -78,16 +80,65 @@ function sessionItems(user, activePath) {
 /**
  * Header navigation with session-aware items and an account dropdown.
  *
- * @param {{ session: *, navigate: Function }} deps
+ * @param {{ session: *, navigate: Function, root?: HTMLElement }} deps
  * @returns {{ element: HTMLElement, setActive: (path: string) => void, destroy: () => void }}
  */
-export function createHeaderNav({ session, navigate }) {
+export function createHeaderNav({ session, navigate, root = document.documentElement }) {
     const nav = el('nav', { className: 'top-nav', attributes: { 'aria-label': 'Main navigation' } });
     const list = el('ul', { className: 'nav-list' });
     nav.append(list);
 
     let activePath = null;
-    const unsubscribe = session.subscribe(() => render(session.getUser()));
+    let renderedUser = session.getUser();
+    let renderedUserId = renderedUser?.id ?? null;
+    let renderedQuickTags = session.getQuickTagsEnabled?.() ?? false;
+    let themePending = false;
+    let themeRequestVersion = 0;
+    let themeError = '';
+
+    function currentTheme() {
+        return typeof session.getTheme === 'function' ? session.getTheme() : 'light';
+    }
+
+    function updateThemeChoices() {
+        const selectedTheme = currentTheme();
+        for (const button of nav.querySelectorAll('.theme-choice')) {
+            const selected = button.dataset.theme === selectedTheme;
+            button.setAttribute('aria-pressed', String(selected));
+            button.disabled = themePending;
+            button.setAttribute('aria-disabled', String(themePending));
+        }
+        const error = nav.querySelector('.theme-error');
+        if (error !== null) {
+            error.textContent = themeError;
+            error.hidden = themeError === '';
+        }
+    }
+
+    const unsubscribe = session.subscribe((user, quickTagsEnabled) => {
+        const nextUserId = user?.id ?? null;
+        const identityChanged = nextUserId !== renderedUserId;
+        const shouldRender = identityChanged
+            || user !== renderedUser
+            || quickTagsEnabled !== renderedQuickTags;
+        if (identityChanged) {
+            // A late response for the previous account must not change the new
+            // account's selection or re-enable its buttons.
+            themeRequestVersion++;
+            themePending = false;
+            themeError = '';
+        }
+        renderedUser = user;
+        renderedUserId = nextUserId;
+        renderedQuickTags = quickTagsEnabled;
+        if (shouldRender) {
+            render(user);
+        } else {
+            // Theme-only notifications update the existing buttons instead of
+            // replacing them, preserving keyboard focus in the submenu.
+            updateThemeChoices();
+        }
+    });
 
     function buildLogoutButton() {
         const button = el('button', {
@@ -113,6 +164,90 @@ export function createHeaderNav({ session, navigate }) {
         return button;
     }
 
+    async function selectTheme(nextTheme) {
+        if (themePending || !isTheme(nextTheme)) {
+            return;
+        }
+        const userId = session.getUser()?.id;
+        if (userId === null || userId === undefined) {
+            return;
+        }
+
+        const requestVersion = ++themeRequestVersion;
+        themePending = true;
+        themeError = '';
+        updateThemeChoices();
+        try {
+            const data = await patchJson(RoutePath.API_PROFILE_THEME, {theme: nextTheme});
+            if (requestVersion !== themeRequestVersion || session.getUser()?.id !== userId) {
+                return;
+            }
+            if (!isTheme(data?.theme)) {
+                throw new Error('The server returned an invalid theme.');
+            }
+            // setTheme notifies the bootstrap subscriber, which applies the
+            // root theme synchronously. Apply here as well for standalone nav
+            // users; both operations are idempotent.
+            session.setTheme(data.theme);
+            applyTheme(data.theme, root);
+        } catch {
+            if (requestVersion !== themeRequestVersion || session.getUser()?.id !== userId) {
+                return;
+            }
+            // Neither the session nor the root is changed on failure, so the
+            // previous selection and palette remain visible.
+            themeError = 'Could not save the theme. Please try again.';
+        } finally {
+            if (requestVersion === themeRequestVersion) {
+                themePending = false;
+                updateThemeChoices();
+            }
+        }
+    }
+
+    function buildThemeMenu() {
+        const choices = ['light', 'dark'].map((theme) => {
+            const button = el('button', {
+                className: `nav-link theme-choice theme-option theme-option--${theme}`,
+                attributes: {
+                    type: 'button',
+                    'data-theme': theme,
+                    'aria-pressed': 'false',
+                },
+                children: theme === 'light' ? 'Light' : 'Dark',
+            });
+            button.addEventListener('click', () => void selectTheme(theme));
+            button.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    if (!event.repeat) {
+                        void selectTheme(theme);
+                    }
+                }
+            });
+            return el('li', {className: 'submenu-item', children: button});
+        });
+        const error = el('li', {
+            className: 'submenu-item theme-error',
+            attributes: {role: 'alert', 'aria-live': 'polite', hidden: 'hidden'},
+        });
+
+        return el('li', {
+            className: 'nav-item has-submenu account-theme-menu',
+            children: [
+                el('button', {
+                    className: 'nav-link nav-submenu-trigger theme-menu-trigger',
+                    attributes: {type: 'button', 'aria-haspopup': 'true'},
+                    children: 'Theme',
+                }),
+                el('ul', {
+                    className: 'submenu theme-submenu',
+                    children: [...choices, error],
+                }),
+            ],
+        });
+    }
+
     function buildAccountDropdown(user) {
         const profileHref = userProfileHref(user.id);
         const accountLinks = [];
@@ -126,6 +261,7 @@ export function createHeaderNav({ session, navigate }) {
             className: 'submenu-item',
             children: navLink(RoutePath.SETTINGS, 'Settings', activePath),
         }));
+        accountLinks.push(buildThemeMenu());
         accountLinks.push(el('li', {
             className: 'submenu-item submenu-label',
             children: `Access level: ${accessLevelName(user.accessLevel)}`,
@@ -133,7 +269,7 @@ export function createHeaderNav({ session, navigate }) {
         accountLinks.push(el('li', {className: 'submenu-item', children: buildLogoutButton()}));
 
         return el('li', {
-            className: 'nav-item has-submenu',
+            className: 'nav-item has-submenu account-menu',
             children: [
                 el('button', {
                     className: 'nav-link nav-submenu-trigger',
@@ -144,7 +280,7 @@ export function createHeaderNav({ session, navigate }) {
                     children: user.displayName,
                 }),
                 el('ul', {
-                    className: 'submenu',
+                    className: 'submenu account-submenu',
                     children: accountLinks,
                 }),
             ],
@@ -157,6 +293,7 @@ export function createHeaderNav({ session, navigate }) {
             items.push(buildAccountDropdown(user));
         }
         list.replaceChildren(...items);
+        updateThemeChoices();
     }
 
     render(session.getUser());
@@ -167,6 +304,10 @@ export function createHeaderNav({ session, navigate }) {
             activePath = path;
             render(session.getUser());
         },
-        destroy: unsubscribe,
+        destroy() {
+            themeRequestVersion++;
+            themePending = false;
+            unsubscribe();
+        },
     };
 }

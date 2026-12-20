@@ -15,6 +15,7 @@ use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
+use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
@@ -38,6 +39,9 @@ class AuthControllerLoginTest extends SimpleTestCase
     #[Stub(RateLimitService::class)]
     private RateLimitService|\PHPUnit\Framework\MockObject\Stub $rateLimitService;
 
+    #[Stub(RequestIdentityService::class)]
+    private RequestIdentityService|\PHPUnit\Framework\MockObject\Stub $requestIdentityService;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -46,6 +50,7 @@ class AuthControllerLoginTest extends SimpleTestCase
             $this->sessionService,
             $this->userService,
             $this->rateLimitService,
+            $this->requestIdentityService,
         );
     }
 

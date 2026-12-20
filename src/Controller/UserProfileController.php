@@ -7,6 +7,7 @@ use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\Request\UpdateThemeRequest;
 use SmolCms\Data\Request\UserSettingsUpdateRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
@@ -23,6 +24,22 @@ readonly class UserProfileController
         private UserService             $userService,
     )
     {
+    }
+
+    #[Authenticated(AccessLevel::NOVICE)]
+    public function patchThemeAction(UpdateThemeRequest $request): Response
+    {
+        $userData = $this->requestIdentityService->requireUserData();
+        $theme = (string)$request->theme;
+        if (!$this->userService->updateTheme($userData->id, $theme)) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+
+        // Keep the request-scoped row coherent without writing the session or
+        // re-reading the user. The next session request gets a fresh cached row.
+        $this->requestIdentityService->getUserEntity()?->setTheme($theme);
+
+        return new JsonResponse(['theme' => $theme]);
     }
 
     #[Authenticated(AccessLevel::NOVICE)]

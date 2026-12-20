@@ -29,6 +29,10 @@ export async function testRoutePathsMirrorTheBackendEnum() {
     assertDeepEqual(sortEntries(RoutePath), sortEntries(canonical));
 }
 
+export function testThemeEndpointUsesTheSharedRouteConstant() {
+    assertEqual(RoutePath.API_PROFILE_THEME, '/api/profile/theme');
+}
+
 export function testRoutePathsAreImmutableAndWellFormed() {
     assertTrue(Object.isFrozen(RoutePath));
     assertTrue(Object.keys(RoutePath).every((name) => /^[A-Z][A-Z0-9_]*$/.test(name)));
@@ -56,6 +60,7 @@ export async function testQuickTagsUsesSharedRouteConstants() {
 export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
     const sources = [
         'session.js',
+        'nav.js',
         'search.js',
         'quickTags.js',
         'tagList.js',

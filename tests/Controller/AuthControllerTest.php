@@ -81,6 +81,7 @@ class AuthControllerTest extends FunctionalTestCase
                     'displayName' => 'Admin User',
                     'accessLevel' => AccessLevel::FELLOW->value,
                 ],
+                'theme' => 'light',
             ],
             json_decode((string)$response->getContent(), true)
         );
@@ -123,6 +124,7 @@ class AuthControllerTest extends FunctionalTestCase
                     'displayName' => 'Already Authenticated',
                     'accessLevel' => AccessLevel::NOVICE->value,
                 ],
+                'theme' => 'light',
             ],
             json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
         );

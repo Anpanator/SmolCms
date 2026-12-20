@@ -49,6 +49,32 @@ export async function testLoggedInNavRendersUserAndLogout() {
     }
 }
 
+export async function testAccountMenuContainsAccessibleThemeChoices() {
+    const { session, restore } = await createLoadedSession(() => sessionResponse(testUser()));
+    try {
+        const nav = createHeaderNav({ session, navigate: () => {} });
+        const accountMenu = nav.element.querySelector('.account-menu');
+        const themeMenu = accountMenu?.querySelector('.account-theme-menu');
+        assertTrue(themeMenu !== null && themeMenu !== undefined, 'Theme must be nested in the account menu');
+        assertEqual(themeMenu.querySelector('.theme-menu-trigger')?.textContent, 'Theme');
+        const choices = [...themeMenu.querySelectorAll('.theme-choice')];
+        assertEqual(choices.length, 2);
+        assertTrue(choices.every((button) => button.tagName === 'BUTTON' && button.type === 'button'));
+        assertEqual(choices[0].textContent, 'Light');
+        assertEqual(choices[1].textContent, 'Dark');
+        assertEqual(choices[0].getAttribute('aria-pressed'), 'true');
+        assertEqual(choices[1].getAttribute('aria-pressed'), 'false');
+        assertEqual(themeMenu.querySelectorAll('a.theme-choice').length, 0, 'choices must not be navigation links');
+
+        session.setTheme('dark');
+        nav.setActive('/');
+        assertEqual(nav.element.querySelector('.theme-option--dark')?.getAttribute('aria-pressed'), 'true');
+        assertEqual(nav.element.querySelector('.theme-option--light')?.getAttribute('aria-pressed'), 'false');
+    } finally {
+        restore();
+    }
+}
+
 export async function testLogoutPostsRefreshesAndNavigatesHome() {
     let sessionCalls = 0;
     const { session, fetchMock, restore } = await createLoadedSession((url) => {
