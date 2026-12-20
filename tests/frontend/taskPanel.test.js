@@ -5513,6 +5513,8 @@ export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRe
 
 export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies() {
     const detail = withSecondMembership(taskDetail());
+    detail.task.memberships[0].projectIdValue = 'WWWWWWWW-1';
+    detail.task.memberships[1].projectIdValue = 'WWWWWWWWWW-1';
     const decided = optionsDecision({
         status: 'decided',
         canDecide: false,
@@ -5594,9 +5596,142 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
             }
         };
 
+        const snapshotDependencies = (root) => {
+            const table = root.querySelector('.project-task-dependencies-table');
+            assertTrue(table !== null, 'the dependency geometry snapshot needs its table');
+            const metric = (element) => {
+                const rect = element.getBoundingClientRect();
+                const style = styleFor(element);
+                return {
+                    width: rect.width,
+                    height: rect.height,
+                    fontSize: style.fontSize,
+                    lineHeight: style.lineHeight,
+                    padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft],
+                    whiteSpace: style.whiteSpace,
+                    overflowWrap: style.overflowWrap,
+                };
+            };
+            const draft = table.querySelector('.project-task-dependency-draft');
+            return {
+                tableLayout: styleFor(table).tableLayout,
+                table: metric(table),
+                rows: [...table.querySelectorAll('tr.project-task-dependency')].map((row) => ({
+                    relation: row.getAttribute('data-relation'),
+                    cells: [...row.children].map(metric),
+                })),
+                draftControls: draft === null ? [] : [...draft.querySelectorAll('select, input, button')].map(metric),
+                panelOverflow: root.scrollWidth - root.clientWidth,
+                rootOverflow: root.ownerDocument.documentElement.scrollWidth
+                    - root.ownerDocument.defaultView.innerWidth,
+            };
+        };
+
+        const assertProjectMetrics = (root, label) => {
+            const doc = root.ownerDocument;
+            const view = doc.defaultView;
+            assertTrue(view !== null);
+            const rootSize = Number.parseFloat(view.getComputedStyle(doc.documentElement).fontSize);
+            assertEqual(rootSize, 16, `${label}: metric coverage requires the default 16px root`);
+            const size = (rem) => `${Number((rootSize * rem).toFixed(4))}px`;
+            const nameHeader = root.querySelector('.project-task-membership-header');
+            const nameSpan = root.querySelector('.project-task-project-name');
+            const idSpan = root.querySelector('.project-task-project-id');
+            const stateSelect = root.querySelector('.project-task-state-select');
+            const fieldsHeader = root.querySelector('.project-task-core-form .project-task-field-label');
+            const fieldsValue = root.querySelector('.project-task-core-form .project-task-field-value');
+            const fieldsSelect = root.querySelector('[data-field-id="24"] select');
+            for (const [element, role] of [
+                [nameHeader, 'Projects name th'],
+                [nameSpan, 'Projects name span'],
+                [idSpan, 'Projects ID span'],
+                [stateSelect, 'Projects state select'],
+                [fieldsHeader, 'Fields th'],
+                [fieldsValue, 'Fields read-only value'],
+                [fieldsSelect, 'Fields dynamic select'],
+            ]) {
+                assertTrue(element !== null, `${label}: missing ${role}`);
+            }
+
+            for (const [element, role] of [[nameHeader, 'th'], [nameSpan, 'span']]) {
+                assertEqual(styleFor(element).fontSize, size(0.75),
+                    `${label}: Projects name ${role} must be 0.75rem`);
+                assertEqual(styleFor(element).lineHeight, size(1.125),
+                    `${label}: Projects name ${role} must have an 18px line height at the default root`);
+            }
+            assertEqual(styleFor(nameHeader).fontSize, styleFor(fieldsHeader).fontSize,
+                `${label}: Projects name th must match Fields th`);
+            assertEqual(styleFor(nameSpan).fontSize, styleFor(fieldsHeader).fontSize,
+                `${label}: Projects name span must match Fields th`);
+            assertEqual(styleFor(idSpan).fontSize, size(1),
+                `${label}: the visible Project ID must be 1rem, not metadata-sized`);
+            assertEqual(styleFor(idSpan).lineHeight, size(1.5),
+                `${label}: the visible Project ID must have a 24px line height at the default root`);
+            assertEqual(styleFor(idSpan).fontSize, styleFor(fieldsValue).fontSize,
+                `${label}: the visible Project ID must match Fields read-only values`);
+            assertEqual(styleFor(idSpan).lineHeight, styleFor(fieldsValue).lineHeight,
+                `${label}: the visible Project ID line height must match Fields read-only values`);
+
+            const stateStyle = styleFor(stateSelect);
+            assertEqual(stateStyle.fontSize, size(0.75), `${label}: the state select must remain 0.75rem`);
+            assertEqual(stateStyle.lineHeight, 'normal',
+                `${label}: the native state select must retain its normal line height`);
+            assertEqual(stateStyle.boxSizing, 'border-box',
+                `${label}: the state select must retain border-box sizing`);
+            for (const property of ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth']) {
+                assertEqual(stateStyle[property], '1px', `${label}: the state select border must remain 1px`);
+            }
+            const expectedPadding = {
+                paddingTop: size(0.2),
+                paddingRight: size(0.45),
+                paddingBottom: size(0.2),
+                paddingLeft: size(0.45),
+            };
+            for (const [property, expected] of Object.entries(expectedPadding)) {
+                assertEqual(stateStyle[property], expected,
+                    `${label}: the state select must use 0.2rem 0.45rem padding`);
+                assertEqual(styleFor(fieldsSelect)[property], expected,
+                    `${label}: the Fields dynamic select reference must use the same padding`);
+            }
+            assertEqual(stateSelect.getBoundingClientRect().height, 27.375,
+                `${label}: the state select must be exactly 27.375px high`);
+            assertEqual(stateSelect.getBoundingClientRect().height, fieldsSelect.getBoundingClientRect().height,
+                `${label}: the state select height must match the Fields dynamic select`);
+
+            const cells = root.querySelectorAll('.project-task-memberships th, .project-task-memberships td');
+            assertTrue(cells.length > 0, `${label}: Projects cells must exist`);
+            for (const cell of cells) {
+                const style = styleFor(cell);
+                for (const [property, expected] of Object.entries(expectedPadding)) {
+                    assertEqual(style[property], expected,
+                        `${label}: Projects-only cell padding must be 0.2rem 0.45rem`);
+                }
+            }
+            assertDependencyContentColumns(root.querySelector('.project-task-dependencies-table'));
+
+            if (label.startsWith('mobile')) {
+                const panelRect = root.getBoundingClientRect();
+                const projectsRect = root.querySelector('.project-task-memberships').getBoundingClientRect();
+                assertTrue(projectsRect.left >= panelRect.left - 1 && projectsRect.right <= panelRect.right + 1,
+                    `${label}: wide Project IDs must not widen the Projects table beyond the panel`);
+                assertTrue(root.scrollWidth <= root.clientWidth + 1,
+                    `${label}: wide Project IDs must not create panel overflow`);
+                assertTrue(doc.documentElement.scrollWidth <= view.innerWidth + 1,
+                    `${label}: wide Project IDs must not create page overflow`);
+                for (const id of root.querySelectorAll('.project-task-project-id')) {
+                    assertEqual(styleFor(id).overflowWrap, 'anywhere',
+                        `${label}: visible Project IDs must retain narrow wrapping`);
+                }
+            }
+        };
+
+        assertTrue(window.innerWidth > 768, 'desktop metric coverage requires a desktop viewport');
+        const desktopDependencySnapshots = [];
         for (const theme of ['light', 'dark']) {
             document.documentElement.dataset.theme = theme;
             assertTargeted(panel.element, theme);
+            assertProjectMetrics(panel.element, theme);
+            desktopDependencySnapshots.push(snapshotDependencies(panel.element));
             assertBaseline(panel.element, theme);
             for (const control of [
                 panel.element.querySelector('input[name="projectId"]'),
@@ -5611,6 +5746,8 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
                 );
             }
         }
+        assertDeepEqual(desktopDependencySnapshots[1], desktopDependencySnapshots[0],
+            'desktop light/dark Dependencies geometry and draft metrics must remain identical');
 
         for (const label of panel.element.querySelectorAll('.project-task-core-form .project-task-field-label')) {
             assertEqual(styleFor(label).fontSize, compactSize,
@@ -5619,7 +5756,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
         const intentionalStyles = [
             ['.project-task-panel-title', 1.15],
             ['.project-task-section-title', 0.95],
-            ['.project-task-project-id', 0.8],
+            ['.project-task-project-id', 1],
             ['.project-task-core-form .project-task-field-row:first-child .project-task-field-value', 1],
             ['.project-task-core-form .field-error', 0.7],
             ['.project-task-project-submit', 1],
@@ -5669,11 +5806,16 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
             assertTrue(Math.abs(widthOf(section) - bodyWidth) <= 1,
                 `mobile ${sectionName} must retain its baseline width outside Dependencies`);
         }
+        const narrowDependencySnapshots = [];
         for (const theme of ['light', 'dark']) {
             doc.documentElement.dataset.theme = theme;
             assertTargeted(narrowPanel, `mobile ${theme}`);
+            assertProjectMetrics(narrowPanel, `mobile ${theme}`);
+            narrowDependencySnapshots.push(snapshotDependencies(narrowPanel));
             assertBaseline(narrowPanel, `mobile ${theme}`);
         }
+        assertDeepEqual(narrowDependencySnapshots[1], narrowDependencySnapshots[0],
+            'mobile light/dark Dependencies geometry and draft metrics must remain identical');
     } finally {
         frame?.remove();
         if (previousTheme === null) {

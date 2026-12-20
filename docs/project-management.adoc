@@ -121,13 +121,16 @@ Content controls use separate valid forms; project and dependency controls
 cannot submit the core edit form accidentally. Only the core field table,
 Projects, and Dependencies labels and editable controls use 0.75rem type;
 Title, Description, Comments, and every later section retain their baseline
-typography. Headings, buttons, read-only values, metadata, and errors keep their
-existing sizes. Projects is a table with separate Project name and Project
-ID columns, one per-project state selector as the sole current-state display,
-and an accessible red minus only when more than one visible membership exists.
-State changes save on change, and Add to project remains directly below the
-table. A failed transition restores the last applied option so the same choice
-can be retried.
+typography. Headings, buttons, metadata, and errors keep their existing sizes,
+except for the measured Projects corrections below. Projects name row headings
+match Fields labels, while visible Project IDs match Fields read-only values at
+1rem and wrap without narrow-screen overflow. Projects-only cells and state
+controls use the Fields padding; Dependencies sizing remains independent.
+Projects is a table with separate Project name and Project ID columns, one
+per-project state selector as the sole current-state display, and an accessible
+red minus only when more than one visible membership exists. State changes save
+on change, and Add to project remains directly below the table. A failed
+transition restores the last applied option so the same choice can be retried.
 
 Dependencies and blocked tasks share one four-column, heading-free table:
 relation, 🏷️-prefixed Project-ID link, title, and an accessible red minus.

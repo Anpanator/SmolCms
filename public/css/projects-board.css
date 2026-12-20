@@ -708,6 +708,11 @@
     overflow-wrap: anywhere;
 }
 
+.project-task-memberships th,
+.project-task-memberships td {
+    padding: 0.2rem 0.45rem;
+}
+
 .project-task-memberships tr:last-child th,
 .project-task-memberships tr:last-child td,
 .project-task-dependencies-table tr:last-child th,
@@ -722,6 +727,7 @@
 
 .project-task-membership-header {
     width: 38%;
+    font-size: 0.75rem;
     font-weight: 600;
 }
 
@@ -738,13 +744,14 @@
 .project-task-project-id {
     display: block;
     color: var(--color-muted);
-    font-size: 0.8rem;
+    font-size: 1rem;
     font-weight: 400;
 }
 
 .project-task-state-controls .field-input {
     width: min(100%, 9rem);
     min-width: 0;
+    padding: 0.2rem 0.45rem;
 }
 
 .project-task-membership-actions {
