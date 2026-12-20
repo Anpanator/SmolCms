@@ -2,6 +2,12 @@ import {assertEqual, assertTrue, settle} from './assert.js';
 import {deferred, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProjectSearchView} from '../../public/js/views/projectSearch.js';
+import {
+    TASK_STATES,
+    taskDetail as canonicalTaskDetail,
+    taskProject,
+    taskSearchTask,
+} from './fixtures/taskFixtures.js';
 
 const flush = () => settle(4);
 
@@ -30,23 +36,54 @@ const PROJECTS = {
     assigned: [{id: 9, name: 'Beta', slug: 'beta', taskShort: 'BET'}],
 };
 const TASKS = [
-    {
+    taskSearchTask({
         id: 42,
         title: 'Fix board',
         description: 'Drag and drop tasks',
         priority: 8,
         created: '2026-12-01 10:00:00',
-        projects: [{projectId: 7, projectIdValue: 'ALP-2', state: {name: 'WIP'}}],
-    },
-    {
+        updated: '2026-12-01 10:00:00',
+        projects: [taskProject({
+            projectId: 7,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-2',
+            stateId: 12,
+            stateName: 'WIP',
+            stateKind: 'wip',
+            position: 3,
+        })],
+    }),
+    taskSearchTask({
         id: 43,
         title: 'Write docs',
         description: 'Document the API',
         priority: 3,
         created: '2026-11-30 09:00:00',
-        projectIds: ['ALP-3', 'BET-1'],
-        states: ['TODO', 'Done'],
-    },
+        updated: '2026-11-30 09:00:00',
+        projects: [
+            taskProject({
+                projectId: 7,
+                projectName: 'Alpha',
+                slug: 'alpha',
+                projectIdValue: 'ALP-3',
+                stateId: 11,
+                stateName: 'TODO',
+                stateKind: 'todo',
+                position: 2,
+            }),
+            taskProject({
+                projectId: 9,
+                projectName: 'Beta',
+                slug: 'beta',
+                projectIdValue: 'BET-1',
+                stateId: 15,
+                stateName: 'Done',
+                stateKind: 'done',
+                position: 5,
+            }),
+        ],
+    }),
 ];
 
 async function createView(handler = () => undefined, query = '', options = {}) {
@@ -97,19 +134,20 @@ async function createView(handler = () => undefined, query = '', options = {}) {
 
 function taskDetailResponse(taskId, revision = 1, overrides = {}) {
     const task = TASKS.find((entry) => String(entry.id) === String(taskId)) ?? TASKS[0];
-    return {
-        task: {
-            ...task,
-            id: taskId,
-            revision,
-            memberships: [],
-            fieldValues: {},
-            availableFields: [],
-            dependencies: [],
-            dependents: [],
-            ...overrides,
-        },
-    };
+    const projects = task.projects.map((project) => ({
+        ...project,
+        states: TASK_STATES.map((state) => ({...state})),
+    }));
+    return canonicalTaskDetail({
+        ...task,
+        id: taskId,
+        revision,
+        projects,
+        availableFields: [],
+        dependencies: [],
+        dependents: [],
+        ...overrides,
+    });
 }
 
 function successfulTaskPatch(taskId, body) {

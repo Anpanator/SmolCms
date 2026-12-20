@@ -1,6 +1,14 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {deferred, mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
+import {
+    taskBoardTask,
+    taskComment as boardComment,
+    taskDecision as boardDecision,
+    taskDetail as canonicalTaskDetail,
+    taskProject,
+    taskRelatedTask,
+} from './fixtures/taskFixtures.js';
 
 const OWNED = [
     {id: 1, name: 'Alpha'},
@@ -86,23 +94,37 @@ function assertSoleStateDisplay(row, stateId, stateName) {
     assertEqual(select.selectedOptions[0]?.textContent, stateName);
 }
 
-function card(id, title, projectIdValue) {
-    return {id, title, projectIdValue, priority: 5, created: '2026-12-01T10:00:00Z'};
+function card(id, title, projectIdValue, stateId) {
+    return taskBoardTask({
+        id,
+        title,
+        projectIdValue,
+        stateId,
+        priority: 5,
+        created: '2026-12-01 10:00:00',
+    });
 }
 
 function doneTasks(start, count) {
     return Array.from({length: count}, (_, index) => {
         const id = start + index;
-        return card(id, `Done task ${id}`, `ALP-${id}`);
+        return card(id, `Done task ${id}`, `ALP-${id}`, 15);
     });
 }
 
 function rejectedTasks(start, count) {
     return Array.from({length: count}, (_, index) => {
         const id = start + index;
-        return card(id, `Rejected task ${id}`, `ALP-${id}`);
+        return card(id, `Rejected task ${id}`, `ALP-${id}`, 16);
     });
 }
+
+const BOARD_STATES = [
+    {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+    {id: 12, name: 'TODO', kind: 'todo', position: 2},
+    {id: 15, name: 'Done', kind: 'done', position: 5},
+    {id: 16, name: 'Rejected', kind: 'rejected', position: 6},
+];
 
 function boardResponse({
     done = doneTasks(201, 10),
@@ -111,103 +133,81 @@ function boardResponse({
     rejectedHasMore = true,
 } = {}) {
     return {
-        project: {id: 1, name: 'Alpha'},
+        project: {
+            id: 1,
+            name: 'Alpha',
+            slug: 'alpha',
+            taskShort: 'ALP',
+            ownerId: 1,
+            isOwner: true,
+            fields: [],
+        },
+        states: BOARD_STATES.map((state) => ({...state})),
         columns: [
             {
-                state: {id: 11, name: 'Refinement', kind: 'custom', position: 1},
-                tasks: [card(101, 'Refine the board', 'ALP-101')],
+                state: {...BOARD_STATES[0]},
+                tasks: [card(101, 'Refine the board', 'ALP-101', 11)],
+                total: 1,
                 hasMore: false,
             },
             {
-                state: {id: 12, name: 'TODO', kind: 'todo', position: 2},
-                tasks: [card(102, 'Write the tests', 'ALP-102')],
+                state: {...BOARD_STATES[1]},
+                tasks: [card(102, 'Write the tests', 'ALP-102', 12)],
+                total: 1,
                 hasMore: false,
             },
             {
-                state: {id: 15, name: 'Done', kind: 'done', position: 5},
+                state: {...BOARD_STATES[2]},
                 tasks: done,
+                total: done.length + (doneHasMore ? 1 : 0),
                 hasMore: doneHasMore,
             },
             {
-                state: {id: 16, name: 'Rejected', kind: 'rejected', position: 6},
+                state: {...BOARD_STATES[3]},
                 tasks: rejected,
+                total: rejected.length + (rejectedHasMore ? 1 : 0),
                 hasMore: rejectedHasMore,
             },
         ],
     };
 }
 
-function taskDetail(overrides = {}) {
-    return {
-        task: {
-            id: 101,
-            title: 'Refine the board',
-            description: 'Make it usable.',
-            priority: 6,
-            created: '2026-12-01T10:00:00Z',
-            memberships: [{
-                projectId: 1,
-                projectName: 'Alpha',
-                projectIdValue: 'ALP-101',
-                stateId: 11,
-                stateName: 'Refinement',
-                states: [
-                    {id: 11, name: 'Refinement', kind: 'custom', position: 1},
-                    {id: 15, name: 'Done', kind: 'done', position: 5},
-                ],
-            }],
-            availableFields: [],
-            fieldValues: [],
-            dependencies: [],
-            dependents: [],
-            ...overrides,
-        },
-    };
-}
-
-function boardComment(overrides = {}) {
-    return {
-        id: 201,
-        taskId: 101,
-        authorId: 7,
-        authorDisplayName: 'Alice',
-        body: 'First comment',
-        created: '2026-12-06 10:00:00',
-        updated: '2026-12-06 10:00:00',
-        edited: false,
-        canEdit: true,
-        canDelete: true,
-        decision: null,
+function boardTaskDetail(overrides = {}) {
+    return canonicalTaskDetail({
+        title: 'Refine the board',
+        description: 'Make it usable.',
+        priority: 6,
+        projects: [taskProject({
+            projectId: 1,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-101',
+            stateId: 11,
+            stateName: 'Refinement',
+            stateKind: 'custom',
+            position: 1,
+            states: [
+                {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                {id: 15, name: 'Done', kind: 'done', position: 5},
+            ],
+        })],
+        availableFields: [],
+        fieldValues: {},
+        dependencies: [],
+        dependents: [],
         ...overrides,
-    };
-}
-
-function boardDecision(overrides = {}) {
-    return {
-        type: 'options',
-        status: 'undecided',
-        canDecide: true,
-        options: [
-            {id: 301, label: 'Approve', text: 'First plan', position: 0},
-            {id: 302, label: 'Reject', text: 'Second plan', position: 1},
-        ],
-        chosenOptionId: null,
-        decidedById: null,
-        decidedByDisplayName: null,
-        decidedAt: null,
-        ...overrides,
-    };
+    });
 }
 
 function successfulBoardPatch(taskId, body) {
-    const detail = taskDetail({
+    const detail = boardTaskDetail({
         id: taskId,
         title: body.title,
         description: body.description,
         priority: body.priority,
         revision: body.revision + 1,
     });
-    detail.task.fieldValues = body.fieldValues;
+    detail.fieldValues = body.fieldValues;
     return {status: 200, body: detail};
 }
 
@@ -463,13 +463,13 @@ export async function testBoardMarksCardsWithUnresolvedDecisions() {
         if (path === '/api/projects/1/board') {
             const body = boardResponse();
             body.columns[0].tasks[0].hasUnresolvedDecision = true;
-            body.columns[1].tasks[0].has_unresolved_decision = true;
+            body.columns[1].tasks[0].hasUnresolvedDecision = true;
             body.columns[2].tasks[0].hasUnresolvedDecision = true;
             body.columns[2].tasks[1].hasUnresolvedDecision = false;
             return {status: 200, body};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -486,10 +486,10 @@ export async function testBoardMarksCardsWithUnresolvedDecisions() {
         );
         assertEqual(marked.getAttribute('draggable'), 'true', 'marked cards should remain draggable');
 
-        const snakeCaseMarked = view.querySelector('.project-board-card[data-task-id="102"]');
+        const secondColumnMarked = view.querySelector('.project-board-card[data-task-id="102"]');
         assertTrue(
-            snakeCaseMarked.querySelector('.project-board-card-decision') !== null,
-            'the snake_case response field should also mark the card',
+            secondColumnMarked.querySelector('.project-board-card-decision') !== null,
+            'cards in other columns with an unresolved decision should also be marked',
         );
 
         assertTrue(
@@ -579,7 +579,7 @@ export async function testAutoRefreshDoesNotReloadTheOpenTaskPanel() {
             return {status: 200, body};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     }, {project: '1'}, {
@@ -637,7 +637,7 @@ export async function testAutoRefreshRestoresScrollAndTheActiveCardWithoutReopen
             return {status: 200, body};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     }, {project: '1'}, {
@@ -690,7 +690,7 @@ export async function testTaskHighlightSurvivesLinkAndHistoryRebuilds() {
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -759,7 +759,7 @@ export async function testChangingTheBoardSearchResetsScrollAndStaleHighlight() 
             return {status: 200, body};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -799,7 +799,7 @@ export async function testManualBoardReloadPreservesScroll() {
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
             return {status: 204};
@@ -857,20 +857,25 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail({
-                    dependencies: [{
-                        taskId: 102,
-                        title: 'Existing blocker',
-                        projects: [{
-                            projectId: 1,
-                            projectName: 'Alpha',
-                            projectIdValue: 'ALP-102',
-                            stateId: 12,
-                            stateName: 'WIP',
-                            stateKind: 'wip',
-                        }],
-                    }],
-                })};
+                return {
+                    status: 200,
+                    body: boardTaskDetail({
+                        dependencies: [taskRelatedTask({
+                            id: 102,
+                            title: 'Existing blocker',
+                            projects: [taskProject({
+                                projectId: 1,
+                                projectName: 'Alpha',
+                                slug: 'alpha',
+                                projectIdValue: 'ALP-102',
+                                stateId: 12,
+                                stateName: 'WIP',
+                                stateKind: 'wip',
+                                position: 2,
+                            })],
+                        })],
+                    }),
+                };
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -1052,8 +1057,8 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         });
         refreshed.columns[0].tasks = [];
         refreshed.columns[1].tasks = [
-            {...card(101, 'Saved automatic title', 'ALP-101'), priority: 1, hasUnresolvedDecision: true},
-            {...card(103, 'Added by authoritative refresh', 'ALP-103'), priority: 10},
+            {...card(101, 'Saved automatic title', 'ALP-101', 15), priority: 1, hasUnresolvedDecision: true},
+            {...card(103, 'Added by authoritative refresh', 'ALP-103', 15), priority: 10},
         ];
         boardRefreshResponse.resolve({status: 200, body: refreshed});
         sidebarRefreshResponse.resolve({
@@ -1169,7 +1174,7 @@ export async function testContentRefreshKeepsTaskActionsMenuOpenAndFocused() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -1288,7 +1293,7 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {
@@ -1493,8 +1498,8 @@ export async function testTaskSwitchDropsProjectDraftAndAbortsSuggestionWork() {
             if (detailMatch !== null && (options.method ?? 'GET') === 'GET') {
                 const id = Number(detailMatch[1]);
                 detailGets.push(id);
-                const detail = taskDetail({id, title: `Task ${id}`});
-                detail.task.memberships[0].projectIdValue = `ALP-${id}`;
+                const detail = boardTaskDetail({id, title: `Task ${id}`});
+                detail.projects[0].projectIdValue = `ALP-${id}`;
                 return {status: 200, body: detail};
             }
             if (/^\/api\/projects\/tasks\/\d+\/comments$/.test(path)) {
@@ -1582,7 +1587,7 @@ export async function testContentRefreshPreservesPendingProjectSuggestionId() {
                 return mutationPosts === 1 ? mutationResponse.promise : {status: 500};
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -1701,7 +1706,7 @@ export async function testContentRefreshPreservesPendingDependencySuggestionAndR
                 return mutationPosts === 1 ? mutationResponse.promise : {status: 500};
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -1815,7 +1820,7 @@ export async function testContentRefreshRestoresEquivalentSurvivingFocusTargets(
                     return patchResponse.promise;
                 }
                 if (path === '/api/projects/tasks/101') {
-                    return {status: 200, body: taskDetail()};
+                    return {status: 200, body: boardTaskDetail()};
                 }
                 if (path === '/api/projects/tasks/101/comments') {
                     return {status: 200, body: {comments: []}};
@@ -1881,7 +1886,7 @@ export async function testRejectedContentRefreshKeepsLastGoodBoardAndShowsError(
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -1963,7 +1968,7 @@ export async function testOutOfOrderContentRefreshesKeepNewestBoardAndSidebar() 
                 return response?.promise ?? {status: 500};
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -2063,7 +2068,7 @@ export async function testContentRefreshWaitsForDragWithoutDroppingAuthoritative
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -2153,7 +2158,7 @@ export async function testContentRefreshWaitsForLoadMoreAndRejectsStalePageData(
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -2242,7 +2247,7 @@ export async function testNewerContentRenderIgnoresOlderLoadingViewSnapshot() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -2381,7 +2386,7 @@ export async function testFreshBoardDoesNotRestoreAnotherViewsScrollOrHighlight(
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -2500,7 +2505,7 @@ export async function testOpeningTaskShowsTheLatestApiDetailNotTheBoardCard() {
             return {status: 200, body};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail({title: 'Latest task title'})};
+            return {status: 200, body: boardTaskDetail({title: 'Latest task title'})};
         }
         return {status: 204};
     });
@@ -2704,7 +2709,7 @@ export async function testDraggingCardToAnotherColumnUpdatesStateAndDoesNotOpenP
             return {status: 200, body: {}};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -2762,7 +2767,7 @@ export async function testDraggingUnrelatedCardDoesNotReloadTheOpenTaskPanel() {
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         if (path === '/api/projects/1/tasks/102/state' && options.method === 'POST') {
             return {status: 200, body: {}};
@@ -2807,17 +2812,17 @@ export async function testDraggingUnrelatedCardDoesNotReloadTheOpenTaskPanel() {
 }
 
 export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheDraft() {
-    let detail = taskDetail({
+    let detail = boardTaskDetail({
         availableFields: [{
             id: 21,
             projectId: 1,
             name: 'Notes',
             fieldType: 'text',
-            options: null,
-            required: 0,
+            options: [],
+            required: false,
             position: 0,
         }],
-        fieldValues: [{fieldId: 21, value: 'Original note'}],
+        fieldValues: {21: 'Original note'},
     });
     const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -2835,17 +2840,25 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
             return {status: 200, body: detail};
         }
         if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
-            return {status: 200, body: taskDetail({memberships: [{
-                projectId: 1,
-                projectName: 'Alpha',
-                projectIdValue: 'ALP-101',
-                stateId: 15,
-                stateName: 'Done',
-                states: [
-                    {id: 11, name: 'Refinement', kind: 'custom', position: 1},
-                    {id: 15, name: 'Done', kind: 'done', position: 5},
-                ],
-            }]})};
+            return {
+                status: 200,
+                body: boardTaskDetail({
+                    projects: [taskProject({
+                        projectId: 1,
+                        projectName: 'Alpha',
+                        slug: 'alpha',
+                        projectIdValue: 'ALP-101',
+                        stateId: 15,
+                        stateName: 'Done',
+                        stateKind: 'done',
+                        position: 5,
+                        states: [
+                            {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                            {id: 15, name: 'Done', kind: 'done', position: 5},
+                        ],
+                    })],
+                }),
+            };
         }
         return {status: 204};
     });
@@ -2901,36 +2914,65 @@ export async function testBoardDragSyncRestartsOlderPanelReconciliation() {
     const addResponse = deferred();
     const olderRead = deferred();
     const freshRead = deferred();
-    const blocker = {
-        taskId: 102,
+    const blocker = taskRelatedTask({
+        id: 102,
         title: 'Blocker',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-102'}],
-    };
-    const added = {
-        taskId: 103,
-        title: 'Added blocker',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
-    };
-    const initial = taskDetail({dependencies: [blocker]});
-    const olderSnapshot = taskDetail({dependencies: [blocker, added]});
-    const removed = taskDetail({dependencies: [added]});
-    const doneDetail = taskDetail({
-        dependencies: [added],
-        memberships: [{
+        projects: [taskProject({
             projectId: 1,
             projectName: 'Alpha',
-            projectIdValue: 'ALP-101',
-            stateId: 15,
-            stateName: 'Done',
+            slug: 'alpha',
+            projectIdValue: 'ALP-102',
+            stateId: 11,
+            stateName: 'Refinement',
+            stateKind: 'custom',
+            position: 1,
             states: [
                 {id: 11, name: 'Refinement', kind: 'custom', position: 1},
                 {id: 15, name: 'Done', kind: 'done', position: 5},
             ],
-        }],
+        })],
+    });
+    const added = taskRelatedTask({
+        id: 103,
+        title: 'Added blocker',
+        projects: [taskProject({
+            projectId: 1,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-103',
+            stateId: 11,
+            stateName: 'Refinement',
+            stateKind: 'custom',
+            position: 1,
+            states: [
+                {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                {id: 15, name: 'Done', kind: 'done', position: 5},
+            ],
+        })],
+    });
+    const initial = boardTaskDetail({dependencies: [blocker]});
+    const olderSnapshot = boardTaskDetail({dependencies: [blocker, added]});
+    const removed = boardTaskDetail({dependencies: [added]});
+    const doneDetail = boardTaskDetail({
+        dependencies: [added],
+        projects: [taskProject({
+            projectId: 1,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-101',
+            stateId: 15,
+            stateName: 'Done',
+            stateKind: 'done',
+            position: 5,
+            states: [
+                {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                {id: 15, name: 'Done', kind: 'done', position: 5},
+            ],
+        })],
     });
     const boardAfterDrag = boardResponse();
     boardAfterDrag.columns[0].tasks = [];
-    boardAfterDrag.columns[2].tasks = [card(101, 'Refine the board', 'ALP-101'), ...boardAfterDrag.columns[2].tasks];
+    boardAfterDrag.columns[2].tasks = [card(101, 'Refine the board', 'ALP-101', 15), ...boardAfterDrag.columns[2].tasks];
     let dragCommitted = false;
     let gets = 0;
     const {view, restore} = await mountBoard((url, options = {}) => {
@@ -3018,26 +3060,42 @@ export async function testBoardDragSyncRestartsOlderPanelReconciliation() {
 export async function testPanelActionStartedAfterDragCommitIsNotCancelledByLateSync() {
     const contentResponse = deferred();
     const boardAfterDragResponse = deferred();
-    const added = {
-        taskId: 103,
+    const added = taskRelatedTask({
+        id: 103,
         title: 'Added blocker',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
-    };
-    const doneDetail = taskDetail({memberships: [{
+        projects: [taskProject({
+            projectId: 1,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-103',
+            stateId: 11,
+            stateName: 'Refinement',
+            stateKind: 'custom',
+            position: 1,
+            states: [
+                {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                {id: 15, name: 'Done', kind: 'done', position: 5},
+            ],
+        })],
+    });
+    const doneDetail = boardTaskDetail({projects: [taskProject({
         projectId: 1,
         projectName: 'Alpha',
+        slug: 'alpha',
         projectIdValue: 'ALP-101',
         stateId: 15,
         stateName: 'Done',
+        stateKind: 'done',
+        position: 5,
         states: [
             {id: 11, name: 'Refinement', kind: 'custom', position: 1},
             {id: 15, name: 'Done', kind: 'done', position: 5},
         ],
-    }]});
+    })]});
     const boardAfterDrag = boardResponse();
     boardAfterDrag.columns[0].tasks = [];
-    boardAfterDrag.columns[2].tasks = [card(101, 'Refine the board', 'ALP-101'), ...boardAfterDrag.columns[2].tasks];
-    let detail = taskDetail();
+    boardAfterDrag.columns[2].tasks = [card(101, 'Refine the board', 'ALP-101', 15), ...boardAfterDrag.columns[2].tasks];
+    let detail = boardTaskDetail();
     let boardGets = 0;
     let dependencyPosts = 0;
     let statePosts = 0;
@@ -3068,7 +3126,7 @@ export async function testPanelActionStartedAfterDragCommitIsNotCancelledByLateS
         }
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
             dependencyPosts++;
-            detail = {task: {...detail.task, dependencies: [added]}};
+            detail = {...detail, dependencies: [added]};
             return {status: 200, body: detail};
         }
         return {status: 204};
@@ -3104,14 +3162,14 @@ export async function testPanelActionStartedAfterDragCommitIsNotCancelledByLateS
 
         const patch = boardContentPatches(fetchMock, 101)[0];
         const patchBody = JSON.parse(patch.options.body);
-        detail = taskDetail({
+        detail = boardTaskDetail({
             title: patchBody.title,
             description: patchBody.description,
             priority: patchBody.priority,
             revision: patchBody.revision + 1,
-            memberships: doneDetail.task.memberships,
+            projects: doneDetail.projects,
         });
-        detail.task.fieldValues = patchBody.fieldValues;
+        detail.fieldValues = patchBody.fieldValues;
         contentResponse.resolve({status: 200, body: detail});
         await settle();
         assertEqual(dependencyPosts, 1,
@@ -3130,21 +3188,24 @@ export async function testPanelActionStartedAfterDragCommitIsNotCancelledByLateS
 
 export async function testOlderDragSyncCannotOverwriteNewerPanelStateResponse() {
     const boardAfterDragResponse = deferred();
-    const membership = (stateId, stateName) => ({
+    const membership = (stateId, stateName) => taskProject({
         projectId: 1,
         projectName: 'Alpha',
+        slug: 'alpha',
         projectIdValue: 'ALP-101',
         stateId,
         stateName,
+        stateKind: stateId === 11 ? 'custom' : stateId === 12 ? 'wip' : 'done',
+        position: stateId === 11 ? 1 : stateId === 12 ? 2 : 5,
         states: [
             {id: 11, name: 'Refinement', kind: 'custom', position: 1},
             {id: 12, name: 'WIP', kind: 'wip', position: 2},
             {id: 15, name: 'Done', kind: 'done', position: 5},
         ],
     });
-    const initial = taskDetail({memberships: [membership(11, 'Refinement')]});
-    const doneDetail = taskDetail({memberships: [membership(15, 'Done')]});
-    const newerDetail = taskDetail({memberships: [membership(12, 'WIP')]});
+    const initial = boardTaskDetail({projects: [membership(11, 'Refinement')]});
+    const doneDetail = boardTaskDetail({projects: [membership(15, 'Done')]});
+    const newerDetail = boardTaskDetail({projects: [membership(12, 'WIP')]});
     let detail = initial;
     let boardGets = 0;
     let statePosts = 0;
@@ -3212,17 +3273,20 @@ export async function testOlderDragSyncCannotOverwriteNewerPanelStateResponse() 
 
 export async function testDragDuringInitialPanelLoadReconcilesInvalidatedRead() {
     const initialRead = deferred();
-    const doneDetail = taskDetail({memberships: [{
+    const doneDetail = boardTaskDetail({projects: [taskProject({
         projectId: 1,
         projectName: 'Alpha',
+        slug: 'alpha',
         projectIdValue: 'ALP-101',
         stateId: 15,
         stateName: 'Done',
+        stateKind: 'done',
+        position: 5,
         states: [
             {id: 11, name: 'Refinement', kind: 'custom', position: 1},
             {id: 15, name: 'Done', kind: 'done', position: 5},
         ],
-    }]});
+    })]});
     let gets = 0;
     let statePosts = 0;
     const {view, restore} = await mountBoard((url, options = {}) => {
@@ -3276,17 +3340,20 @@ export async function testDragDuringInitialPanelLoadReconcilesInvalidatedRead() 
 export async function testFailedReplacementInitialReadShowsTerminalError() {
     const initialRead = deferred();
     const replacementRead = deferred();
-    const doneDetail = taskDetail({memberships: [{
+    const doneDetail = boardTaskDetail({projects: [taskProject({
         projectId: 1,
         projectName: 'Alpha',
+        slug: 'alpha',
         projectIdValue: 'ALP-101',
         stateId: 15,
         stateName: 'Done',
+        stateKind: 'done',
+        position: 5,
         states: [
             {id: 11, name: 'Refinement', kind: 'custom', position: 1},
             {id: 15, name: 'Done', kind: 'done', position: 5},
         ],
-    }]});
+    })]});
     let gets = 0;
     let statePosts = 0;
     const {view, restore} = await mountBoard((url, options = {}) => {
@@ -3354,7 +3421,7 @@ export async function testDraggingOpenTaskPreservesAConflictBanner() {
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101' && options.method === 'GET') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
             return {status: 409};
@@ -3504,7 +3571,7 @@ export async function testCardClickOpensThePanelAndCloseRestoresTheBoardWidth() 
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -3560,7 +3627,7 @@ export async function testOpenTaskHighlightsTheCardAndUpdatesTheUrl() {
                 return {status: 200, body: boardResponse()};
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             return {status: 204};
         });
@@ -3601,43 +3668,48 @@ export async function testOpenTaskHighlightsTheCardAndUpdatesTheUrl() {
 }
 
 export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheBoard() {
-    const dependency = {
-        taskId: 102,
+    const dependency = taskRelatedTask({
+        id: 102,
         title: 'Blocker',
-        projectIdValue: 'ALP-102',
-        projects: [{
+        projects: [taskProject({
             projectId: 1,
             projectName: 'Alpha',
+            slug: 'alpha',
             projectIdValue: 'ALP-102',
             stateId: 12,
             stateName: 'TODO',
             stateKind: 'todo',
-        }],
-    };
-    const dependent = {
-        taskId: 103,
+            position: 2,
+        })],
+    });
+    const dependent = taskRelatedTask({
+        id: 103,
         title: 'Blocked task',
-        projectIdValue: 'ALP-103',
-        projects: [{
+        projects: [taskProject({
             projectId: 1,
             projectName: 'Alpha',
+            slug: 'alpha',
             projectIdValue: 'ALP-103',
             stateId: 12,
             stateName: 'TODO',
             stateKind: 'todo',
-        }],
-    };
-    const membership = (id, projectIdValue, stateName) => [{
+            position: 2,
+        })],
+    });
+    const membership = (id, projectIdValue, stateName) => [taskProject({
         projectId: 1,
         projectName: 'Alpha',
+        slug: 'alpha',
         projectIdValue,
-        stateId: 11,
+        stateId: stateName === 'Refinement' ? 11 : 12,
         stateName,
+        stateKind: stateName === 'Refinement' ? 'custom' : 'todo',
+        position: stateName === 'Refinement' ? 1 : 2,
         states: [
             {id: 11, name: 'Refinement', kind: 'custom', position: 1},
             {id: 12, name: 'TODO', kind: 'todo', position: 2},
         ],
-    }];
+    })];
     await withHistoryStub(async (history) => {
         const {view, fetchMock, navigateCalls, restore} = await mountBoard((url) => {
             const path = new URL(url, 'http://localhost').pathname;
@@ -3648,25 +3720,25 @@ export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheB
                 return {status: 200, body: boardResponse()};
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail({dependencies: [dependency], dependents: [dependent]})};
+                return {status: 200, body: boardTaskDetail({dependencies: [dependency], dependents: [dependent]})};
             }
             if (path === '/api/projects/tasks/102') {
                 return {
                     status: 200,
-                    body: taskDetail({
+                    body: boardTaskDetail({
                         id: 102,
                         title: 'Blocker',
-                        memberships: membership(1, 'ALP-102', 'TODO'),
+                        projects: membership(1, 'ALP-102', 'TODO'),
                     }),
                 };
             }
             if (path === '/api/projects/tasks/103') {
                 return {
                     status: 200,
-                    body: taskDetail({
+                    body: boardTaskDetail({
                         id: 103,
                         title: 'Blocked task',
-                        memberships: membership(1, 'ALP-103', 'TODO'),
+                        projects: membership(1, 'ALP-103', 'TODO'),
                         dependencies: [dependency],
                     }),
                 };
@@ -3720,19 +3792,20 @@ export async function testSameProjectTaskLinksUpdateThePanelWithoutReloadingTheB
 }
 
 export async function testCrossProjectTaskLinksNavigateToTheProjectBoard() {
-    const dependency = {
-        taskId: 104,
+    const dependency = taskRelatedTask({
+        id: 104,
         title: 'Other project blocker',
-        projectIdValue: 'BET-104',
-        projects: [{
+        projects: [taskProject({
             projectId: 2,
             projectName: 'Beta',
+            slug: 'beta',
             projectIdValue: 'BET-104',
             stateId: 31,
             stateName: 'QA',
             stateKind: 'custom',
-        }],
-    };
+            position: 4,
+        })],
+    });
     await withHistoryStub(async (history) => {
         const {view, fetchMock, navigateCalls, restore} = await mountBoard((url) => {
             const path = new URL(url, 'http://localhost').pathname;
@@ -3743,7 +3816,7 @@ export async function testCrossProjectTaskLinksNavigateToTheProjectBoard() {
                 return {status: 200, body: boardResponse()};
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail({dependencies: [dependency]})};
+                return {status: 200, body: boardTaskDetail({dependencies: [dependency]})};
             }
             return {status: 204};
         }, {project: '1', task: '101'});
@@ -3783,7 +3856,7 @@ export async function testTaskQueryOpensTheTaskPanelDirectly() {
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     }, {project: '1', task: '101'});
@@ -3822,7 +3895,7 @@ export async function testPanelMutationsRefreshTheBoardAndSidebar() {
             return {status: 200, body: boardResponse()};
         }
         if (parsed.pathname === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         if (parsed.pathname === '/api/projects/tasks/101' && options.method === 'PATCH') {
             return {status: 204};
@@ -3910,29 +3983,28 @@ export async function testColumnAddButtonCreatesEmptyTaskInStateAndOpensPanel() 
         if (path === '/api/projects/tasks/150') {
             return {
                 status: 200,
-                body: {
-                    task: {
-                        id: 150,
-                        title: '',
-                        description: '',
-                        priority: 10,
-                        created: '2026-12-06T10:00:00Z',
-                        memberships: [{
-                            projectId: 1,
-                            projectName: 'Alpha',
-                            projectIdValue: 'ALP-150',
-                            stateId: 12,
-                            stateName: 'TODO',
-                            states: [
-                                {id: 12, name: 'TODO', kind: 'todo', position: 2},
-                                {id: 13, name: 'WIP', kind: 'wip', position: 3},
-                            ],
-                        }],
-                        availableFields: [],
-                        fieldValues: {},
-                        dependencies: [],
-                    },
-                },
+                body: boardTaskDetail({
+                    id: 150,
+                    title: '',
+                    description: '',
+                    priority: 10,
+                    projects: [taskProject({
+                        projectId: 1,
+                        projectName: 'Alpha',
+                        slug: 'alpha',
+                        projectIdValue: 'ALP-150',
+                        stateId: 12,
+                        stateName: 'TODO',
+                        stateKind: 'todo',
+                        position: 2,
+                        states: [
+                            {id: 12, name: 'TODO', kind: 'todo', position: 2},
+                            {id: 13, name: 'WIP', kind: 'wip', position: 3},
+                        ],
+                    })],
+                    fieldValues: {},
+                    dependencies: [],
+                }),
             };
         }
         return {status: 204};
@@ -4122,7 +4194,7 @@ export async function testBoardSearchWaitsForFlushAndFailurePreservesTheDraft() 
             return attempts === 1 ? firstPatch.promise : {status: 500};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -4204,7 +4276,7 @@ export async function testBoardTaskSwitchWaitsForFlushAndFailureKeepsCurrentPane
             const taskId = Number(match[1]);
             return {
                 status: 200,
-                body: taskDetail({
+                body: boardTaskDetail({
                     id: taskId,
                     title: taskId === 101 ? 'Refine the board' : 'Write the tests',
                 }),
@@ -4269,7 +4341,7 @@ export async function testFailedContentFlushCancelsDraggingTheOpenTask() {
             return {status: 500};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -4312,7 +4384,7 @@ export async function testBoardNavigationGuardFlushesAndConfirmedDiscardNavigate
             return attempts === 1 ? firstPatch.promise : {status: 500};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -4430,7 +4502,7 @@ export async function testBoardTaskUrlsUseRouterSyncWhenProvided() {
             return {status: 200, body: boardResponse()};
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     }, {project: '1'}, {
@@ -4466,7 +4538,7 @@ export async function testContentRefreshPreservesFocusedSidebarProjectLink() {
             return patchResponse.promise;
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     });
@@ -4521,7 +4593,7 @@ export async function testDirectCloseIsNewerThanPendingTaskSelection() {
             const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
             if (match !== null) {
                 const taskId = Number(match[1]);
-                return {status: 200, body: taskDetail({id: taskId})};
+                return {status: 200, body: boardTaskDetail({id: taskId})};
             }
             return {status: 204};
         });
@@ -4573,7 +4645,7 @@ export async function testSearchAfterPendingTaskSwitchClearsAllPanelState() {
             const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
             if (match !== null) {
                 const taskId = Number(match[1]);
-                return {status: 200, body: taskDetail({id: taskId})};
+                return {status: 200, body: boardTaskDetail({id: taskId})};
             }
             return {status: 204};
         });
@@ -4630,7 +4702,7 @@ export async function testSameTaskSelectionCancelsPendingClose() {
             const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
             if (match !== null) {
                 const taskId = Number(match[1]);
-                return {status: 200, body: taskDetail({id: taskId})};
+                return {status: 200, body: boardTaskDetail({id: taskId})};
             }
             return {status: 204};
         });
@@ -4690,7 +4762,7 @@ export async function testSuccessfulDeleteAllowsNewerTaskSelectionToFinish() {
                 const taskId = Number(match[1]);
                 return {
                     status: 200,
-                    body: taskDetail({
+                    body: boardTaskDetail({
                         id: taskId,
                         title: taskId === 101 ? 'Refine the board' : 'Write the tests',
                     }),
@@ -4763,7 +4835,7 @@ export async function testNewerDeleteInvalidatesOlderPendingTaskSelection() {
                 const taskId = Number(match[1]);
                 return {
                     status: 200,
-                    body: taskDetail({
+                    body: boardTaskDetail({
                         id: taskId,
                         title: taskId === 101 ? 'Refine the board' : 'Write the tests',
                     }),
@@ -4834,7 +4906,7 @@ export async function testBoardNavigationStartedDuringDeleteSucceedsAfterTeardow
             return deleteResponse.promise;
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     }, {project: '1'}, {syncUrl: () => {}});
@@ -4886,7 +4958,7 @@ export async function testBoardOlderNavigationStaysCancelledByNewerDelete() {
             return deleteResponse.promise;
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     }, {project: '1'}, {syncUrl: () => {}});
@@ -4942,7 +5014,7 @@ export async function testNewerDeleteCancelsOlderPendingDragMutation() {
             return deleteResponse.promise;
         }
         if (path === '/api/projects/tasks/101') {
-            return {status: 200, body: taskDetail()};
+            return {status: 200, body: boardTaskDetail()};
         }
         return {status: 204};
     }, {project: '1'}, {syncUrl: () => {}});
@@ -5023,7 +5095,7 @@ export async function testDeferredContentDoesNotClearNewerPageError() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -5093,7 +5165,7 @@ export async function testDeferredContentDoesNotClearNewerMoveError() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -5172,7 +5244,7 @@ export async function testPageErrorSurvivesContentResponseOrdering() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -5241,7 +5313,7 @@ export async function testMoveErrorSurvivesContentResponseOrdering() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -5315,7 +5387,7 @@ export async function testSuccessfulContentRetryClearsOlderBoardError() {
                 return successfulBoardPatch(101, JSON.parse(options.body));
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -5385,7 +5457,7 @@ export async function testSidebarErrorSurvivesDeferredContentRender() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -5460,7 +5532,7 @@ export async function testStalePageErrorDoesNotSurviveNewerRender() {
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: boardTaskDetail()};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};

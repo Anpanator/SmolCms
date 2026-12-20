@@ -5,88 +5,28 @@ import {
     POST_DEPENDENCIES_FONT_SIZES_DB7,
     snapshotPostDependenciesFontSizes,
 } from './fixtures/postDependenciesDb7.js';
-
-const STATES = [
-    {id: 11, name: 'TODO', kind: 'todo', position: 2},
-    {id: 12, name: 'WIP', kind: 'wip', position: 3},
-    {id: 15, name: 'Done', kind: 'done', position: 5},
-    {id: 16, name: 'Rejected', kind: 'rejected', position: 6},
-];
-
-function taskDetail({
-    stateId = 11,
-    stateName = 'TODO',
-    dependencies = null,
-    dependents = null,
-    revision = 1,
-    hiddenDependencyCount = 0,
-} = {}) {
-    return {
-        task: {
-            id: 101,
-            title: 'Ship the board',
-            description: 'Build the board and panel.',
-            priority: 7,
-            revision,
-            created: '2026-12-01T10:00:00Z',
-            memberships: [{
-                projectId: 1,
-                projectName: 'Alpha',
-                projectIdValue: 'ALP-101',
-                stateId,
-                stateName,
-                states: STATES,
-            }],
-            availableFields: [
-                {id: 21, projectId: 1, name: 'Notes', fieldType: 'text', options: null, required: 0, position: 0},
-                {id: 22, projectId: 1, name: 'Estimate', fieldType: 'number', options: null, required: 0, position: 1},
-                {id: 23, projectId: 1, name: 'Due', fieldType: 'date', options: null, required: 0, position: 2},
-                {
-                    id: 24,
-                    projectId: 1,
-                    name: 'Kind',
-                    fieldType: 'select',
-                    options: 'bug,feature',
-                    required: 0,
-                    position: 3,
-                },
-                {id: 25, projectId: 1, name: 'Blocked', fieldType: 'checkbox', options: null, required: 0, position: 4},
-            ],
-            fieldValues: [
-                {fieldId: 21, value: 'note value'},
-                {fieldId: 22, value: '5'},
-                {fieldId: 23, value: '2026-12-31'},
-                {fieldId: 24, value: 'bug'},
-                {fieldId: 25, value: '1'},
-            ],
-            dependencies: dependencies ?? [{
-                taskId: 102,
-                title: 'Blocker',
-                projectIdValue: 'ALP-2',
-                projects: [{
-                    projectId: 2,
-                    projectName: 'Beta',
-                    projectIdValue: 'ALP-2',
-                    stateId: 21,
-                    stateName: 'WIP',
-                    stateKind: 'wip',
-                }],
-            }],
-            dependents: dependents ?? [],
-            hiddenDependencyCount,
-        },
-    };
-}
+import {
+    TASK_STATES as STATES,
+    optionsDecision,
+    simpleDecision,
+    taskComment,
+    taskDetail,
+    taskProject,
+    taskRelatedTask,
+} from './fixtures/taskFixtures.js';
 
 function withSecondMembership(detail) {
-    detail.task.memberships.push({
+    detail.projects.push(taskProject({
         projectId: 2,
         projectName: 'Beta',
+        slug: 'beta',
         projectIdValue: 'BET-101',
-        stateId: 21,
+        stateId: 11,
         stateName: 'TODO',
+        stateKind: 'todo',
+        position: 2,
         states: STATES,
-    });
+    }));
     return detail;
 }
 
@@ -102,10 +42,10 @@ function patchCalls(fetchMock) {
 
 function successfulPatch(body) {
     const detail = taskDetail({revision: body.revision + 1});
-    detail.task.title = body.title;
-    detail.task.description = body.description;
-    detail.task.priority = body.priority;
-    detail.task.fieldValues = body.fieldValues;
+    detail.title = body.title;
+    detail.description = body.description;
+    detail.priority = body.priority;
+    detail.fieldValues = body.fieldValues;
     return {status: 200, body: detail};
 }
 
@@ -785,57 +725,6 @@ function commentItemCalls(fetchMock) {
     ));
 }
 
-function taskComment(overrides = {}) {
-    return {
-        id: 201,
-        taskId: 101,
-        authorId: 7,
-        authorDisplayName: 'Alice',
-        body: 'First comment',
-        created: '2026-12-06 10:00:00',
-        updated: '2026-12-06 10:00:00',
-        edited: false,
-        canEdit: true,
-        canDelete: true,
-        ...overrides,
-    };
-}
-
-
-function simpleDecision(overrides = {}) {
-    return {
-        type: 'simple',
-        status: 'undecided',
-        canDecide: true,
-        options: [
-            {id: 301, label: 'Approve', text: null, position: 0},
-            {id: 302, label: 'Reject', text: null, position: 1},
-        ],
-        chosenOptionId: null,
-        decidedById: null,
-        decidedByDisplayName: null,
-        decidedAt: null,
-        ...overrides,
-    };
-}
-
-function optionsDecision(overrides = {}) {
-    return {
-        type: 'options',
-        status: 'undecided',
-        canDecide: true,
-        options: [
-            {id: 311, label: 'Alpha', text: 'First plan', position: 0},
-            {id: 312, label: 'Beta', text: 'Second plan', position: 1},
-        ],
-        chosenOptionId: null,
-        decidedById: null,
-        decidedByDisplayName: null,
-        decidedAt: null,
-        ...overrides,
-    };
-}
-
 async function mountPanel(handler, {
     onChanged = () => {},
     onClose = () => {},
@@ -950,7 +839,7 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         const fieldRows = fieldsTable.querySelectorAll('.project-task-field-row');
         assertEqual(fieldRows[0].querySelector('.project-task-field-value').textContent, '101');
         assertEqual(fieldRows[1].querySelector('.project-task-field-value').textContent, 'ALP-101');
-        assertEqual(fieldRows[2].querySelector('.project-task-field-value').textContent, '2026-12-01T10:00:00Z');
+        assertEqual(fieldRows[2].querySelector('.project-task-field-value').textContent, '2026-12-01 10:00:00');
         assertEqual(fieldsTable.querySelector('input[name="priority"]').value, '7');
         assertEqual(panel.element.querySelector('input[name="title"]').value, 'Ship the board');
         assertEqual(panel.element.querySelector('textarea[name="description"]').value, 'Build the board and panel.');
@@ -1237,7 +1126,7 @@ export async function testTaskActionsOutsideDismissalAndListenerCleanup() {
 export async function testTaskActionsCancelPreservesCurrentDraftConflictAndComposers() {
     const clock = fakeClock();
     const detail = taskDetail();
-    detail.task.title = 'Latest server title';
+    detail.title = 'Latest server title';
     const baseHandler = autoSaveHandler(() => ({status: 409}));
     const {panel, fetchMock, restore} = await mountMenuPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -1443,10 +1332,10 @@ export async function testHostileTaskAndCommentValuesRenderAsText() {
     const hostileDependency = '<script>window.__hostileTask = 1</script> dependency';
     const hostileState = '<img src=x onerror="window.__hostileTask = 1"> state & "quoted"';
     const detail = taskDetail();
-    detail.task.title = hostileTitle;
-    detail.task.description = hostileDescription;
-    detail.task.dependencies[0].title = hostileDependency;
-    detail.task.dependencies[0].projects[0].stateName = hostileState;
+    detail.title = hostileTitle;
+    detail.description = hostileDescription;
+    detail.dependencies[0].title = hostileDependency;
+    detail.dependencies[0].projects[0].stateName = hostileState;
     const {panel, restore} = await mountPanel((url) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101/comments') {
@@ -1485,29 +1374,32 @@ export async function testHostileTaskAndCommentValuesRenderAsText() {
 }
 
 export async function testDependencyLinkPrefersTheActiveProject() {
-    const dependencies = [{
-        taskId: 104,
+    const dependencies = [taskRelatedTask({
+        id: 104,
         title: 'Shared blocker',
-        projectIdValue: 'BET-4',
         projects: [
-            {
+            taskProject({
                 projectId: 2,
                 projectName: 'Beta',
+                slug: 'beta',
                 projectIdValue: 'BET-4',
                 stateId: 21,
                 stateName: 'Done',
                 stateKind: 'done',
-            },
-            {
+                position: 5,
+            }),
+            taskProject({
                 projectId: 1,
                 projectName: 'Alpha',
+                slug: 'alpha',
                 projectIdValue: 'ALP-4',
                 stateId: 14,
                 stateName: 'TODO',
                 stateKind: 'todo',
-            },
+                position: 2,
+            }),
         ],
-    }];
+    })];
     const {panel, restore} = await mountPanel(() => ({
         status: 200,
         body: taskDetail({dependencies}),
@@ -1534,29 +1426,32 @@ export async function testDependencyLinkPrefersTheActiveProject() {
 }
 
 export async function testDependencyLinkFallsBackToTheLinkedProject() {
-    const dependencies = [{
-        taskId: 106,
+    const dependencies = [taskRelatedTask({
+        id: 106,
         title: 'Other project blocker',
-        projectIdValue: 'BET-6',
         projects: [
-            {
+            taskProject({
                 projectId: 2,
                 projectName: 'Beta',
+                slug: 'beta',
                 projectIdValue: 'BET-6',
                 stateId: 22,
                 stateName: 'QA',
                 stateKind: 'custom',
-            },
-            {
+                position: 4,
+            }),
+            taskProject({
                 projectId: 3,
                 projectName: 'Gamma',
+                slug: 'gamma',
                 projectIdValue: 'GAM-6',
                 stateId: 23,
                 stateName: 'Done',
                 stateKind: 'done',
-            },
+                position: 5,
+            }),
         ],
-    }];
+    })];
     const {panel, restore} = await mountPanel(() => ({
         status: 200,
         body: taskDetail({dependencies}),
@@ -1580,23 +1475,30 @@ export async function testDependencyLinkFallsBackToTheLinkedProject() {
 
 export async function testDependencyUnknownProjectRendersPlaceholders() {
     const dependencies = [
-        {
-            taskId: 107,
+        taskRelatedTask({
+            id: 107,
             title: 'Missing state',
-            projectIdValue: 'ALP-7',
             projects: [
-                {projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-7'},
                 {
+                    projectId: 1,
+                    projectName: 'Alpha',
+                    slug: 'alpha',
+                    projectIdValue: 'ALP-7',
+                    position: 2,
+                },
+                taskProject({
                     projectId: 2,
                     projectName: 'Beta',
+                    slug: 'beta',
                     projectIdValue: 'BET-7',
                     stateId: 15,
                     stateName: 'Done',
                     stateKind: 'done',
-                },
+                    position: 5,
+                }),
             ],
-        },
-        {taskId: 108, title: 'No project', projects: []},
+        }),
+        taskRelatedTask({id: 108, title: 'No project', projects: []}),
     ];
     const {panel, restore} = await mountPanel(() => ({
         status: 200,
@@ -1671,19 +1573,20 @@ export async function testDependenciesEmptyStateAndSingleDraftRow() {
 }
 
 export async function testDependentsRenderAsLinksAndTaskLinksUseTheCallback() {
-    const dependents = [{
-        taskId: 103,
+    const dependents = [taskRelatedTask({
+        id: 103,
         title: 'Blocked task',
-        projectIdValue: 'ALP-3',
-        projects: [{
+        projects: [taskProject({
             projectId: 1,
             projectName: 'Alpha',
+            slug: 'alpha',
             projectIdValue: 'ALP-3',
             stateId: 15,
             stateName: 'Done',
             stateKind: 'done',
-        }],
-    }];
+            position: 5,
+        })],
+    })];
     const opened = [];
     const {panel, restore} = await mountPanel((url) => {
         if (new URL(url, 'http://localhost').pathname === '/api/projects/tasks/101') {
@@ -1772,8 +1675,19 @@ export async function testPanelUpdatesStateImmediatelyOnChange() {
             return {status: 204};
         }
         if (parsed.pathname === '/api/projects/tasks/101') {
-            const stateName = STATES.find((state) => state.id === stateId)?.name ?? 'TODO';
-            return {status: 200, body: taskDetail({stateId, stateName})};
+            const state = STATES.find((entry) => entry.id === stateId) ?? STATES[0];
+            return {
+                status: 200,
+                body: taskDetail({
+                    projects: [taskProject({
+                        stateId,
+                        stateName: state.name,
+                        stateKind: state.kind,
+                        position: state.position,
+                        states: STATES,
+                    })],
+                }),
+            };
         }
         return {status: 204};
     }, {onChanged: () => {
@@ -2179,14 +2093,17 @@ export async function testPanelProjectSuggestionUsesNumericIdExcludesMemberships
         if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
             mutations.push(JSON.parse(options.body));
             detail = taskDetail();
-            detail.task.memberships.push({
+            detail.projects.push(taskProject({
                 projectId: 2,
                 projectName: 'Beta',
+                slug: 'beta',
                 projectIdValue: 'BET-101',
                 stateId: 11,
                 stateName: 'TODO',
+                stateKind: 'todo',
+                position: 2,
                 states: STATES,
-            });
+            }));
             return {status: 200, body: detail};
         }
         return {status: 204};
@@ -2225,7 +2142,7 @@ export async function testPanelProjectSuggestionUsesNumericIdExcludesMemberships
 export async function testPanelDependencySuggestionPrefersActiveProjectAndExcludesLinkedTasks() {
     const clock = fakeClock();
     let detail = taskDetail({
-        dependents: [{taskId: 104, title: 'Already blocking', projects: []}],
+        dependents: [taskRelatedTask({id: 104, title: 'Already blocking', projects: []})],
     });
     let detailGets = 0;
     const mutations = [];
@@ -2234,8 +2151,26 @@ export async function testPanelDependencySuggestionPrefersActiveProjectAndExclud
         {projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-9'},
     ];
     const newTaskDetailProjects = [
-        {...newTaskProjects[0], stateId: 15, stateName: 'Done', stateKind: 'done'},
-        {...newTaskProjects[1], stateId: 12, stateName: 'WIP', stateKind: 'wip'},
+        taskProject({
+            projectId: 2,
+            projectName: 'Beta',
+            slug: 'beta',
+            projectIdValue: 'BET-7',
+            stateId: 15,
+            stateName: 'Done',
+            stateKind: 'done',
+            position: 5,
+        }),
+        taskProject({
+            projectId: 1,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-9',
+            stateId: 12,
+            stateName: 'WIP',
+            stateKind: 'wip',
+            position: 3,
+        }),
     ];
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -2259,13 +2194,13 @@ export async function testPanelDependencySuggestionPrefersActiveProjectAndExclud
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
             mutations.push(JSON.parse(options.body));
             detail = taskDetail({
-                dependents: [{taskId: 104, title: 'Already blocking', projects: []}],
+                dependents: [taskRelatedTask({id: 104, title: 'Already blocking', projects: []})],
             });
-            detail.task.dependencies.push({
-                taskId: 103,
+            detail.dependencies.push(taskRelatedTask({
+                id: 103,
                 title: 'New blocker',
                 projects: newTaskDetailProjects,
-            });
+            }));
             return {status: 200, body: detail};
         }
         return {status: 204};
@@ -2373,17 +2308,20 @@ export async function testProjectDraftSurvivesUnrelatedRefreshWithSelectionFocus
     let dependencyPosts = 0;
     let changes = 0;
     const addMembership = (projectId, projectName, projectIdValue) => {
-        if (detail.task.memberships.some((membership) => membership.projectId === projectId)) {
+        if (detail.projects.some((project) => project.projectId === projectId)) {
             return;
         }
-        detail.task.memberships.push({
+        detail.projects.push(taskProject({
             projectId,
             projectName,
+            slug: projectName.toLowerCase(),
             projectIdValue,
             stateId: 11,
             stateName: 'TODO',
+            stateKind: 'todo',
+            position: 2,
             states: STATES,
-        });
+        }));
     };
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const parsed = new URL(url, 'http://localhost');
@@ -2422,12 +2360,16 @@ export async function testProjectDraftSurvivesUnrelatedRefreshWithSelectionFocus
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
             dependencyPosts++;
             addMembership(3, 'Gamma', 'GAM-101');
-            detail.task.dependencies.push({
-                taskId: 103,
+            detail.dependencies.push(taskRelatedTask({
+                id: 103,
                 title: 'New blocker',
-                projectIdValue: 'ALP-103',
-                projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
-            });
+                projects: [taskProject({
+                    projectId: 1,
+                    projectName: 'Alpha',
+                    slug: 'alpha',
+                    projectIdValue: 'ALP-103',
+                })],
+            }));
             return {status: 200, body: detail};
         }
         return {status: 204};
@@ -2546,24 +2488,31 @@ export async function testPendingProjectDraftSurvivesOverlappingRefreshAndErrorR
             if (projectPosts === 1) {
                 return projectResponse.promise;
             }
-            detail.task.memberships.push({
+            detail.projects.push(taskProject({
                 projectId: 2,
                 projectName: 'Beta',
+                slug: 'beta',
                 projectIdValue: 'BET-101',
                 stateId: 11,
                 stateName: 'TODO',
+                stateKind: 'todo',
+                position: 2,
                 states: STATES,
-            });
+            }));
             return {status: 200, body: detail};
         }
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
             dependencyPosts++;
-            detail.task.dependencies.push({
-                taskId: 103,
+            detail.dependencies.push(taskRelatedTask({
+                id: 103,
                 title: 'New blocker',
-                projectIdValue: 'ALP-103',
-                projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
-            });
+                projects: [taskProject({
+                    projectId: 1,
+                    projectName: 'Alpha',
+                    slug: 'alpha',
+                    projectIdValue: 'ALP-103',
+                })],
+            }));
             return {status: 200, body: detail};
         }
         return {status: 204};
@@ -3244,8 +3193,8 @@ export async function testPanelCapturesRevisionWhenTheEditFormLoads() {
     try {
         const form = panel.element.querySelector('.project-task-edit-form');
         // Another user changes the task after this form was loaded.
-        detail.task.revision = 9;
-        detail.task.title = 'Remote title';
+        detail.revision = 9;
+        detail.title = 'Remote title';
         fillDraft(form);
         assertEqual(
             taskCalls(fetchMock).filter((call) => call.options.method === 'GET').length,
@@ -3333,8 +3282,8 @@ export async function testConflictLoadLatestRequiresConfirmationAndKeepsDraftUnt
     const latestResponse = deferred();
     let taskGets = 0;
     const latest = taskDetail({revision: 6});
-    latest.task.title = 'Latest title';
-    latest.task.description = 'Latest description';
+    latest.title = 'Latest title';
+    latest.description = 'Latest description';
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
@@ -3405,7 +3354,7 @@ export async function testConflictOverwriteFetchesLatestRevisionAndResubmitsTheD
     let taskGets = 0;
     let changes = 0;
     const latest = taskDetail({revision: 8});
-    latest.task.title = 'Remote title';
+    latest.title = 'Remote title';
     const patches = [];
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -3416,10 +3365,10 @@ export async function testConflictOverwriteFetchesLatestRevisionAndResubmitsTheD
                 return {status: 409};
             }
             current = taskDetail({revision: body.revision + 1});
-            current.task.title = body.title;
-            current.task.description = body.description;
-            current.task.priority = body.priority;
-            current.task.fieldValues = [{fieldId: 21, value: body.fieldValues['21']}];
+            current.title = body.title;
+            current.description = body.description;
+            current.priority = body.priority;
+            current.fieldValues = {21: body.fieldValues['21']};
             return {status: 200, body: current};
         }
         if (path === '/api/projects/tasks/101') {
@@ -3488,7 +3437,7 @@ export async function testConflictOverwriteHandlesRepeatConflictWithoutLosingThe
                 return {status: 409};
             }
             current = taskDetail({revision: body.revision + 1});
-            current.task.title = body.title;
+            current.title = body.title;
             return {status: 200, body: current};
         }
         if (path === '/api/projects/tasks/101') {
@@ -3498,7 +3447,7 @@ export async function testConflictOverwriteHandlesRepeatConflictWithoutLosingThe
             }
             current = taskDetail({revision: nextRevision});
             nextRevision++;
-            current.task.title = `Remote title ${current.task.revision}`;
+            current.title = `Remote title ${current.revision}`;
             return {status: 200, body: current};
         }
         return {status: 204};
@@ -3553,7 +3502,18 @@ export async function testPanelStateActionKeepsDraftAndConflictBanner() {
             return {status: 409};
         }
         if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
-            return {status: 200, body: taskDetail({stateId: 12, stateName: 'WIP'})};
+            return {
+                status: 200,
+                body: taskDetail({
+                    projects: [taskProject({
+                        stateId: 12,
+                        stateName: 'WIP',
+                        stateKind: 'wip',
+                        position: 3,
+                        states: STATES,
+                    })],
+                }),
+            };
         }
         return {status: 204};
     });
@@ -3598,24 +3558,27 @@ export async function testPanelAddProjectKeepsDraftAndConflictBanner() {
         }
         if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
             const updated = taskDetail();
-            updated.task.memberships.push({
+            updated.projects.push(taskProject({
                 projectId: 2,
                 projectName: 'Beta',
+                slug: 'beta',
                 projectIdValue: 'BET-101',
                 stateId: 21,
                 stateName: 'TODO',
+                stateKind: 'todo',
+                position: 2,
                 states: [
                     {id: 20, name: 'Refinement', kind: 'custom', position: 1},
                     {id: 21, name: 'TODO', kind: 'todo', position: 2},
                 ],
-            });
-            updated.task.availableFields.push({
+            }));
+            updated.availableFields.push({
                 id: 31,
                 projectId: 2,
                 name: 'Beta note',
                 fieldType: 'text',
-                options: null,
-                required: 0,
+                options: [],
+                required: false,
                 position: 5,
             });
             return {status: 200, body: updated};
@@ -3660,24 +3623,27 @@ export async function testPanelAddProjectKeepsDraftAndConflictBanner() {
 export async function testPanelRemoveProjectKeepsDraftAndConflictBanner() {
     let gets = 0;
     const initial = taskDetail();
-    initial.task.memberships.push({
+    initial.projects.push(taskProject({
         projectId: 2,
         projectName: 'Beta',
+        slug: 'beta',
         projectIdValue: 'BET-101',
         stateId: 21,
         stateName: 'TODO',
+        stateKind: 'todo',
+        position: 2,
         states: [
             {id: 20, name: 'Refinement', kind: 'custom', position: 1},
             {id: 21, name: 'TODO', kind: 'todo', position: 2},
         ],
-    });
-    initial.task.availableFields.push({
+    }));
+    initial.availableFields.push({
         id: 31,
         projectId: 2,
         name: 'Beta note',
         fieldType: 'text',
-        options: null,
-        required: 0,
+        options: [],
+        required: false,
         position: 5,
     });
     const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
@@ -3744,19 +3710,21 @@ export async function testPanelAddDependencyKeepsDraftAndConflictBanner() {
             return {status: 409};
         }
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
-            const dependencies = taskDetail().task.dependencies;
-            dependencies.push({
-                taskId: 103,
+            const dependencies = taskDetail().dependencies;
+            dependencies.push(taskRelatedTask({
+                id: 103,
                 title: 'New blocker',
-                projects: [{
+                projects: [taskProject({
                     projectId: 2,
                     projectName: 'Beta',
+                    slug: 'beta',
                     projectIdValue: 'ALP-3',
                     stateId: 21,
                     stateName: 'WIP',
                     stateKind: 'wip',
-                }],
-            });
+                    position: 3,
+                })],
+            }));
             detail = taskDetail({dependencies});
             return {status: 200, body: detail};
         }
@@ -4656,21 +4624,24 @@ export async function testMembershipRefreshRestoresFocusScrollAndCommentDrafts()
             return contentResponse.promise;
         }
         if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
-            detail.task.memberships.push({
+            detail.projects.push(taskProject({
                 projectId: 2,
                 projectName: 'Beta',
+                slug: 'beta',
                 projectIdValue: 'BET-101',
                 stateId: 21,
                 stateName: 'TODO',
+                stateKind: 'todo',
+                position: 2,
                 states: [{id: 21, name: 'TODO', kind: 'todo', position: 2}],
-            });
-            detail.task.availableFields.push({
+            }));
+            detail.availableFields.push({
                 id: 31,
                 projectId: 2,
                 name: 'Beta note',
                 fieldType: 'text',
                 options: [],
-                required: 0,
+                required: false,
                 position: 5,
             });
             return {status: 200, body: detail};
@@ -4869,7 +4840,7 @@ export async function testFallbackDetailGetFlushesAndRecapturesNewerEdits() {
         const title = panel.element.querySelector('input[name="title"]');
         inputValue(title, 'Newer edit during fallback GET');
         const stale = taskDetail({revision: 1});
-        stale.task.title = 'Stale action response';
+        stale.title = 'Stale action response';
         detailResponse.resolve({status: 200, body: stale});
         await settle();
 
@@ -4897,7 +4868,7 @@ export async function testLoadLatestDoesNotDiscardEditsMadeDuringItsGet() {
     const latestResponse = deferred();
     let taskGets = 0;
     const latest = taskDetail({revision: 5});
-    latest.task.title = 'Remote latest title';
+    latest.title = 'Remote latest title';
     const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101/comments') {
@@ -5020,9 +4991,9 @@ export async function testImmediateEditsAndExplicitFlushQueueExactlyOneTrailingS
 export async function testCleanActionResponseAdvancesFormAndRevisionTogether() {
     const actionResponse = deferred();
     const initial = taskDetail({revision: 1});
-    initial.task.title = 'Local';
+    initial.title = 'Local';
     const remote = taskDetail({revision: 2});
-    remote.task.title = 'Remote';
+    remote.title = 'Remote';
     let detail = initial;
     const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -5480,8 +5451,8 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
     let gets = 0;
     const posts = [];
     const selectedResponse = taskDetail();
-    selectedResponse.task.id = 103;
-    selectedResponse.task.title = 'Selected task response must not replace the panel';
+    selectedResponse.id = 103;
+    selectedResponse.title = 'Selected task response must not replace the panel';
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101' && options.method === 'GET') {
@@ -5501,18 +5472,20 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
         if (path === '/api/projects/tasks/103/dependencies' && options.method === 'POST') {
             posts.push({path, body: JSON.parse(options.body)});
             detail = taskDetail({
-                dependents: [{
-                    taskId: 103,
+                dependents: [taskRelatedTask({
+                    id: 103,
                     title: 'New blocked task',
-                    projects: [{
+                    projects: [taskProject({
                         projectId: 1,
                         projectName: 'Alpha',
+                        slug: 'alpha',
                         projectIdValue: 'ALP-103',
                         stateId: 15,
                         stateName: 'Done',
                         stateKind: 'done',
-                    }],
-                }],
+                        position: 5,
+                    })],
+                })],
             });
             return mutation.promise;
         }
@@ -5568,11 +5541,16 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
 
 export async function testBlockedTaskRemovalUsesInversePayloadAndConfirmation() {
     let detail = taskDetail({
-        dependents: [{
-            taskId: 103,
+        dependents: [taskRelatedTask({
+            id: 103,
             title: 'Blocked task',
-            projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
-        }],
+            projects: [taskProject({
+                projectId: 1,
+                projectName: 'Alpha',
+                slug: 'alpha',
+                projectIdValue: 'ALP-103',
+            })],
+        })],
     });
     let gets = 0;
     const posts = [];
@@ -5586,7 +5564,7 @@ export async function testBlockedTaskRemovalUsesInversePayloadAndConfirmation() 
             posts.push({path, body: JSON.parse(options.body)});
             detail = taskDetail({dependents: []});
             const selectedResponse = taskDetail();
-            selectedResponse.task.id = 103;
+            selectedResponse.id = 103;
             return {status: 200, body: selectedResponse};
         }
         return {status: 204};
@@ -5683,10 +5661,10 @@ export async function testDependencyMutationFlushesContentBeforePost() {
         }
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
             posts++;
-            detail.task.dependencies.push({
-                taskId: 103,
+            detail.dependencies.push({
+                id: 103,
                 title: 'New blocker',
-                projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+                projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
             });
             return {status: 200, body: detail};
         }
@@ -5775,9 +5753,9 @@ export async function testActionDetailRefreshUpdatesStateBadgeAndPreservesDraftF
         if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
             projectPosts++;
             detail = withSecondMembership(taskDetail());
-            detail.task.dependencies[0].projects[0].stateId = 15;
-            detail.task.dependencies[0].projects[0].stateName = 'Done';
-            detail.task.dependencies[0].projects[0].stateKind = 'done';
+            detail.dependencies[0].projects[0].stateId = 15;
+            detail.dependencies[0].projects[0].stateName = 'Done';
+            detail.dependencies[0].projects[0].stateKind = 'done';
             return {status: 200, body: detail};
         }
         return {status: 204};
@@ -5921,10 +5899,10 @@ export async function testPendingDependencyDraftIsNotReplacedByAnOverlappingRefr
         }
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
             dependencyPosts++;
-            detail.task.dependencies.push({
-                taskId: 103,
+            detail.dependencies.push({
+                id: 103,
                 title: 'New blocker',
-                projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+                projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
             });
             return dependencyResponse.promise;
         }
@@ -5974,7 +5952,7 @@ export async function testDeferredCleanAdvanceCannotOverwriteRemoteWithStaleCont
     const clock = fakeClock();
     const dependencyResponse = deferred();
     let detail = taskDetail({revision: 1});
-    detail.task.title = 'Local';
+    detail.title = 'Local';
     let patches = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -5990,7 +5968,7 @@ export async function testDeferredCleanAdvanceCannotOverwriteRemoteWithStaleCont
         }
         if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
             detail = withSecondMembership(taskDetail({revision: 2}));
-            detail.task.title = 'Remote';
+            detail.title = 'Remote';
             return {status: 200, body: detail};
         }
         if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
@@ -6020,10 +5998,10 @@ export async function testDeferredCleanAdvanceCannotOverwriteRemoteWithStaleCont
         assertEqual(panel.element.querySelector('.project-task-conflict').hidden, false,
             'editing stale controls must suspend saving against the advanced revision');
 
-        detail.task.dependencies.push({
-            taskId: 103,
+        detail.dependencies.push({
+            id: 103,
             title: 'New blocker',
-            projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+            projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
         });
         dependencyResponse.resolve({status: 200, body: detail});
         await settle();
@@ -6043,15 +6021,15 @@ export async function testDeferredCleanAdvanceCannotOverwriteRemoteWithStaleCont
 export async function testOlderBlocksGetCannotResurrectNewerRemovedDependency() {
     const blocksGet = deferred();
     const blocked = {
-        taskId: 103,
+        id: 103,
         title: 'Blocked by current task',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+        projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
     };
     const initial = taskDetail();
     const stale = taskDetail({dependents: [blocked]});
     const newer = taskDetail({dependencies: [], dependents: [blocked]});
     const selectedResponse = taskDetail();
-    selectedResponse.task.id = 103;
+    selectedResponse.id = 103;
     let gets = 0;
     let removalBody = null;
     const {panel, restore} = await mountPanel((url, options = {}) => {
@@ -6157,11 +6135,19 @@ export async function testNewerActionDuringFlushCancelsOlderMutationPost() {
 export async function testOutOfOrderStateResponsesReconcileTheLatestDetail() {
     const olderState = deferred();
     const initial = withSecondMembership(taskDetail());
-    initial.task.memberships[1].stateId = 11;
-    initial.task.memberships[1].stateName = 'TODO';
-    const final = withSecondMembership(taskDetail({stateId: 12, stateName: 'WIP'}));
-    final.task.memberships[1].stateId = 12;
-    final.task.memberships[1].stateName = 'WIP';
+    initial.projects[1].stateId = 11;
+    initial.projects[1].stateName = 'TODO';
+    const final = withSecondMembership(taskDetail({
+        projects: [taskProject({
+            stateId: 12,
+            stateName: 'WIP',
+            stateKind: 'wip',
+            position: 3,
+            states: STATES,
+        })],
+    }));
+    final.projects[1].stateId = 12;
+    final.projects[1].stateName = 'WIP';
     let gets = 0;
     let olderPosts = 0;
     let newerPosts = 0;
@@ -6218,11 +6204,11 @@ export async function testOlderDirectResponseCannotOverwriteNewerMutationWhileDr
     const removeResponse = deferred();
     const initial = taskDetail();
     const added = {
-        taskId: 103,
+        id: 103,
         title: 'New blocker',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+        projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
     };
-    const older = taskDetail({dependencies: [initial.task.dependencies[0], added]});
+    const older = taskDetail({dependencies: [initial.dependencies[0], added]});
     const newer = taskDetail({dependencies: [added]});
     let addPosts = 0;
     let removePosts = 0;
@@ -6288,14 +6274,14 @@ export async function testNewerFailedMutationDoesNotStrandSuccessfulBlocksRefres
     const blocksGet = deferred();
     const reconciliationRead = deferred();
     const blocked = {
-        taskId: 103,
+        id: 103,
         title: 'Blocked by current task',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+        projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
     };
     const initial = taskDetail();
     const latest = taskDetail({dependents: [blocked]});
     const selectedResponse = taskDetail();
-    selectedResponse.task.id = 103;
+    selectedResponse.id = 103;
     let gets = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -6353,22 +6339,30 @@ export async function testDirectSnapshotCannotCancelNewerReconciliationRead() {
     const reconciliationRead = deferred();
     const initial = taskDetail();
     const added = {
-        taskId: 103,
+        id: 103,
         title: 'New blocker',
-        projects: [{
+        projects: [taskProject({
             projectId: 1,
             projectName: 'Alpha',
+            slug: 'alpha',
             projectIdValue: 'ALP-103',
             stateId: 11,
             stateName: 'TODO',
             stateKind: 'todo',
-        }],
+            position: 2,
+        })],
     };
     const finalAdded = {
         ...added,
-        projects: [{...added.projects[0], stateId: 15, stateName: 'Done', stateKind: 'done'}],
+        projects: [{
+            ...added.projects[0],
+            stateId: 15,
+            stateName: 'Done',
+            stateKind: 'done',
+            position: 5,
+        }],
     };
-    const olderSnapshot = taskDetail({dependencies: [initial.task.dependencies[0], added]});
+    const olderSnapshot = taskDetail({dependencies: [initial.dependencies[0], added]});
     const final = taskDetail({dependencies: [finalAdded]});
     let gets = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
@@ -6441,12 +6435,21 @@ export async function testMutationDuringReconciliationRestartsTheFreshRead() {
     const secondRead = deferred();
     const initial = taskDetail();
     const added = {
-        taskId: 103,
+        id: 103,
         title: 'New blocker',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+        projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
     };
-    const olderSnapshot = taskDetail({dependencies: [initial.task.dependencies[0], added]});
-    const final = taskDetail({dependencies: [added], stateId: 12, stateName: 'WIP'});
+    const olderSnapshot = taskDetail({dependencies: [initial.dependencies[0], added]});
+    const final = taskDetail({
+        dependencies: [added],
+        projects: [taskProject({
+            stateId: 12,
+            stateName: 'WIP',
+            stateKind: 'wip',
+            position: 3,
+            states: STATES,
+        })],
+    });
     let gets = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -6522,11 +6525,19 @@ export async function testStateResponseCannotCancelCompleteReconciliation() {
     const secondState = deferred();
     const reconciliationRead = deferred();
     const initial = withSecondMembership(taskDetail());
-    initial.task.memberships[1].stateId = 11;
-    initial.task.memberships[1].stateName = 'TODO';
-    const final = withSecondMembership(taskDetail({stateId: 12, stateName: 'WIP'}));
-    final.task.memberships[1].stateId = 12;
-    final.task.memberships[1].stateName = 'WIP';
+    initial.projects[1].stateId = 11;
+    initial.projects[1].stateName = 'TODO';
+    const final = withSecondMembership(taskDetail({
+        projects: [taskProject({
+            stateId: 12,
+            stateName: 'WIP',
+            stateKind: 'wip',
+            position: 3,
+            states: STATES,
+        })],
+    }));
+    final.projects[1].stateId = 12;
+    final.projects[1].stateName = 'WIP';
     let gets = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -6584,16 +6595,16 @@ export async function testFullStateResponseCannotCancelDependencyReconciliation(
     const stateResponse = deferred();
     const reconciliationRead = deferred();
     const initial = withSecondMembership(taskDetail({dependencies: []}));
-    initial.task.memberships[1].stateId = 11;
-    initial.task.memberships[1].stateName = 'TODO';
+    initial.projects[1].stateId = 11;
+    initial.projects[1].stateName = 'TODO';
     const added = {
-        taskId: 103,
+        id: 103,
         title: 'New blocker',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+        projects: [taskProject({projectId: 1, projectName: 'Alpha', slug: 'alpha', projectIdValue: 'ALP-103'})],
     };
     const final = withSecondMembership(taskDetail({dependencies: [added]}));
-    final.task.memberships[1].stateId = 12;
-    final.task.memberships[1].stateName = 'WIP';
+    final.projects[1].stateId = 12;
+    final.projects[1].stateName = 'WIP';
     let gets = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -6663,7 +6674,18 @@ export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRe
         }
         if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
             statePosts++;
-            return {status: 200, body: taskDetail({stateId: 12, stateName: 'WIP'})};
+            return {
+                status: 200,
+                body: taskDetail({
+                    projects: [taskProject({
+                        stateId: 12,
+                        stateName: 'WIP',
+                        stateKind: 'wip',
+                        position: 3,
+                        states: STATES,
+                    })],
+                }),
+            };
         }
         return {status: 204};
     }, {
@@ -6698,12 +6720,11 @@ export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRe
 
 export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies() {
     const detail = withSecondMembership(taskDetail());
-    detail.task.memberships[0].projectIdValue = 'WWWWWWWW-1';
-    detail.task.memberships[1].projectIdValue = 'WWWWWWWWWW-1';
-    detail.task.dependencies[0].title = 'A long related-task title that must wrap without sizing the other columns '.repeat(4);
-    detail.task.dependencies[0].projectIdValue = 'WWWWWWWW-2';
-    detail.task.dependencies[0].projects[0].projectIdValue = 'WWWWWWWW-2';
-    detail.task.dependencies[0].projects[0].stateName = 'WIP';
+    detail.projects[0].projectIdValue = 'WWWWWWWW-1';
+    detail.projects[1].projectIdValue = 'WWWWWWWWWW-1';
+    detail.dependencies[0].title = 'A long related-task title that must wrap without sizing the other columns '.repeat(4);
+    detail.dependencies[0].projects[0].projectIdValue = 'WWWWWWWW-2';
+    detail.dependencies[0].projects[0].stateName = 'WIP';
     const decided = optionsDecision({
         status: 'decided',
         canDecide: false,
@@ -7081,7 +7102,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
 
 export async function testProjectsEmptyRowSpansTheThreeDataColumns() {
     const detail = taskDetail();
-    detail.task.memberships = [];
+    detail.projects = [];
     const {panel, restore} = await mountPanel((url) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101/comments') {
@@ -7107,11 +7128,19 @@ export async function testProjectsEmptyRowSpansTheThreeDataColumns() {
 
 export async function testDependencyLongTitlesReceiveSpaceAfterContentSizedColumns() {
     const longTitle = 'Long dependency title with enough words to wrap across several lines '.repeat(5);
-    const related = (taskId, title) => ({
-        taskId,
+    const related = (taskId, title) => taskRelatedTask({
+        id: taskId,
         title,
-        projectIdValue: `ALP-${taskId}`,
-        projects: [{projectId: 2, projectName: 'Beta', projectIdValue: `ALP-${taskId}`}],
+        projects: [taskProject({
+            projectId: 2,
+            projectName: 'Beta',
+            slug: 'beta',
+            projectIdValue: `ALP-${taskId}`,
+            stateId: 21,
+            stateName: 'WIP',
+            stateKind: 'wip',
+            position: 3,
+        })],
     });
     const detail = taskDetail({
         dependencies: [related(102, longTitle)],
@@ -7165,19 +7194,20 @@ export async function testDependencyDraftAndLongTitlesFitMinimumWidthViewport() 
     const stateName = 'WIP';
     const wideProjectId = 'WWWWWWWWWW-1220';
     const detail = taskDetail({
-        dependencies: [{
-            taskId: 102,
+        dependencies: [taskRelatedTask({
+            id: 102,
             title: longTitle,
-            projectIdValue: wideProjectId,
-            projects: [{
+            projects: [taskProject({
                 projectId: 2,
                 projectName: 'Beta',
+                slug: 'beta',
                 projectIdValue: wideProjectId,
                 stateId: 21,
                 stateName,
                 stateKind: 'custom',
-            }],
-        }],
+                position: 2,
+            })],
+        })],
         dependents: [],
     });
     const {panel, restore} = await mountPanel((url) => {
@@ -7330,18 +7360,19 @@ export async function testDependencyDraftAndLongTitlesFitMinimumWidthViewport() 
 
 export async function testDependencyWideProjectIdsFitMinimumWidthBoardLayout() {
     const longTitle = 'Long dependency title with enough words to wrap across several lines '.repeat(5);
-    const related = (taskId, stateName, stateKind) => ({
-        taskId,
+    const related = (taskId, stateName, stateKind) => taskRelatedTask({
+        id: taskId,
         title: longTitle,
-        projectIdValue: 'ALP-102',
-        projects: [{
+        projects: [taskProject({
             projectId: 1,
             projectName: 'Alpha',
+            slug: 'alpha',
             projectIdValue: 'ALP-102',
             stateId: stateKind === 'done' ? 15 : 12,
             stateName,
             stateKind,
-        }],
+            position: stateKind === 'done' ? 5 : 3,
+        })],
     });
     const detail = taskDetail({
         dependencies: [related(102, 'WIP', 'wip')],
@@ -7506,18 +7537,19 @@ export async function testDependencyLongStateWrapsWithinMeasuredCapsInRealGrid()
     const longState = 'Pending dependency review with extended context';
     const longTitle = 'Long related-task title that must retain usable space beside a wrapped state '.repeat(4);
     for (const id of ['ALP-102', 'WWWWWWWWWW-1220']) {
-        const related = (taskId) => ({
-            taskId,
+        const related = (taskId) => taskRelatedTask({
+            id: taskId,
             title: longTitle,
-            projectIdValue: id,
-            projects: [{
+            projects: [taskProject({
                 projectId: 1,
                 projectName: 'Alpha',
+                slug: 'alpha',
                 projectIdValue: id,
                 stateId: 21,
                 stateName: longState,
                 stateKind: 'custom',
-            }],
+                position: 2,
+            })],
         });
         const detail = taskDetail({dependencies: [related(102)], dependents: [related(103)]});
         const mutation = deferred();
@@ -7717,18 +7749,19 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
     const longTitle = 'A long related-task title that must wrap without sizing the other columns '.repeat(4);
 
     const buildTemplate = async (draftDirection) => {
-        const related = (taskId) => ({
-            taskId,
+        const related = (taskId) => taskRelatedTask({
+            id: taskId,
             title: longTitle,
-            projectIdValue: wideId,
-            projects: [{
+            projects: [taskProject({
                 projectId: 1,
                 projectName: 'Alpha',
+                slug: 'alpha',
                 projectIdValue: wideId,
                 stateId: 21,
                 stateName: longState,
                 stateKind: 'custom',
-            }],
+                position: 2,
+            })],
         });
         const detail = taskDetail({dependencies: [related(102)], dependents: [related(103)]});
         const mutation = deferred();
@@ -8183,33 +8216,37 @@ export async function testDependencyNoBreakColumnsFitMinimumWidthContract() {
     const verifyId = async (id) => {
         const prefix = id.replace(/-[0-9]+$/, '');
         const longTitle = 'A long related-task title that must wrap without sizing the other columns '.repeat(4);
-        const related = (taskId, stateName, stateKind) => ({
-            taskId,
+        const related = (taskId, stateName, stateKind) => taskRelatedTask({
+            id: taskId,
             title: longTitle,
             projects: [
-                {
+                taskProject({
                     projectId: 1,
                     projectName: 'Alpha',
+                    slug: 'alpha',
                     projectIdValue: id,
                     stateId: 12,
                     stateName,
                     stateKind,
-                },
-                {
+                    position: 3,
+                }),
+                taskProject({
                     projectId: 2,
                     projectName: 'Beta',
+                    slug: 'beta',
                     projectIdValue: `BET-${taskId}`,
                     stateId: 16,
                     stateName: 'Rejected',
                     stateKind: 'rejected',
-                },
+                    position: 6,
+                }),
             ],
         });
         const detail = taskDetail({
             dependencies: [related(102, 'WIP', 'wip')],
             dependents: [related(103, 'Done', 'done')],
         });
-        detail.task.memberships[0].projectIdValue = `${prefix}-101`;
+        detail.projects[0].projectIdValue = `${prefix}-101`;
         const mutation = deferred();
         const {panel, restore} = await mountPanel((url, options = {}) => {
             const path = new URL(url, 'http://localhost').pathname;
