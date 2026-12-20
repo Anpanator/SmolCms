@@ -157,10 +157,14 @@ explanation; the draft autocomplete remains in the title cell and retains its
 placeholder until a successful full-detail refresh. Hidden
 memberships are never disclosed or fetched, and fully hidden related tasks
 retain their existing count and explanation.
-The relation and Project ID columns stay content-sized, while state and action
-stay compact and the title receives the maximum remaining space. Long titles,
-state names, and unbroken Project IDs wrap without horizontal overflow,
-including in the unsaved draft row and on narrow screens. Current dependencies
+Relation, Project ID, state, and action are content-sized and stay on one
+unbroken line at every width; only the title wraps and receives the remaining
+space. Dependencies-only compacting inside the narrow container query preserves
+that rule without horizontal scroll containers or page/panel/table overflow.
+Desktop dependency-link typography and all post-Dependencies sizes are unchanged.
+The draft Add button may wrap internally at medium widths but stays inside the
+title cell; cancel remains in the fifth action cell. The separate Projects table
+retains its existing Project-ID wrapping. Current dependencies
 precede blocked tasks in API order, with ⏳/Depends On and ⛔/Blocks relation
 text for assistive technology. The green
 plus opens at most one unsaved draft row with a relation selector, autocomplete,

@@ -1239,11 +1239,22 @@ export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixtu
     badge.textContent = 'WIP';
     const expectedForeground = document.createElement('span');
     expectedForeground.style.color = 'color-mix(in srgb, var(--color-muted) 96%, var(--color-text))';
-    fixture.append(badge, expectedForeground);
+    const table = document.createElement('table');
+    table.className = 'project-task-dependencies-table';
+    const body = document.createElement('tbody');
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.className = 'project-task-dependency-state-cell';
+    cell.append(badge);
+    row.append(cell);
+    body.append(row);
+    table.append(body);
+    fixture.append(table, expectedForeground);
 
     try {
+        const rules = collectRules(findMainStylesheet());
         const rule = findRule(
-            collectRules(findMainStylesheet()),
+            rules,
             '.project-task-dependency-state',
             'background:var(--color-surface-alt)',
         );
@@ -1253,10 +1264,19 @@ export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixtu
             'var(--color-text)',
             'var(--color-border)',
             'border-radius:var(--radius)',
-            'max-width:100%',
-            'overflow-wrap:anywhere',
+            'width:max-content',
+            'max-width:none',
         ]) {
             assertTrue(rule.text.includes(declaration), `the dependency state badge should retain ${declaration}`);
+        }
+        const noBreakRule = findRule(
+            rules,
+            '.project-task-dependencies-table .project-task-dependency-state',
+            'white-space:nowrap',
+        );
+        assertTrue(noBreakRule !== undefined, 'the state badge needs a separate explicit no-break rule');
+        for (const declaration of ['overflow-wrap:normal', 'word-break:normal']) {
+            assertTrue(noBreakRule.text.includes(declaration), `the state no-break rule needs ${declaration}`);
         }
         for (const kindColor of ['--color-danger', '--color-success', '--color-warning', '--color-accent']) {
             assertTrue(!rule.text.includes(kindColor),
@@ -1276,12 +1296,73 @@ export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixtu
                 assertContrast(style.color, style.backgroundColor, 4.5, `${label} dependency state badge`);
                 assertEqual(style.display, 'inline-block',
                     `${label}: the badge should stay compact inside its dedicated state cell`);
-                assertEqual(style.overflowWrap, 'anywhere', `${label}: long state names should wrap`);
+                assertEqual(style.whiteSpace, 'nowrap', `${label}: state names must not wrap`);
+                assertEqual(style.overflowWrap, 'normal', `${label}: state overflow-wrap must be normal`);
+                assertEqual(style.wordBreak, 'normal', `${label}: state word-break must be normal`);
             });
         }
     } finally {
         fixture.replaceChildren();
     }
+}
+
+export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
+    const rules = collectRules(findMainStylesheet());
+    for (const selector of [
+        '.project-task-dependencies-table td:nth-child(1)',
+        '.project-task-dependencies-table td:nth-child(2)',
+        '.project-task-dependencies-table td:nth-child(4)',
+        '.project-task-dependencies-table td:nth-child(5)',
+        '.project-task-dependencies-table .project-task-dependency-link',
+    ]) {
+        const rule = findRule(rules, selector, 'white-space:nowrap');
+        assertTrue(rule !== undefined, `${selector} needs an explicit no-break rule`);
+        for (const declaration of ['overflow-wrap:normal', 'word-break:normal']) {
+            assertTrue(rule.text.includes(declaration), `${selector} must retain ${declaration}`);
+        }
+    }
+
+    const titleRule = findRule(rules, '.project-task-dependencies-table td:nth-child(3)', 'width:100%');
+    assertTrue(titleRule !== undefined, 'the title must retain width:100%');
+    for (const declaration of ['min-width:0', 'white-space:normal', 'overflow-wrap:anywhere', 'word-break:normal']) {
+        assertTrue(titleRule.text.includes(declaration), `the title-only wrapping rule needs ${declaration}`);
+    }
+
+    const stateSizing = findRule(rules, '.project-task-dependencies-table td:nth-child(4)', 'min-width:0');
+    assertTrue(stateSizing !== undefined, 'the state cell must not have a fixed minimum width');
+    assertTrue(stateSizing.text.includes('max-width:none'), 'the state cell must not be capped at 5rem');
+    assertTrue(!stateSizing.text.includes('5rem'), 'the old 5rem state cap must be removed');
+    assertTrue(
+        findRule(rules, '.project-task-dependencies-table .project-task-dependency-link', 'overflow-wrap:anywhere')
+            === undefined,
+        'the superseded Dependencies Project ID wrapping rule must be removed',
+    );
+
+    const panelRule = findRule(rules, '.project-task-panel', 'overflow:');
+    assertTrue(panelRule !== undefined, 'the panel must have an explicit overflow rule');
+    assertTrue(
+        panelRule.text.includes('overflow:hidden auto')
+            || panelRule.text.includes('overflow:hiddenauto')
+            || (panelRule.text.includes('overflow-x:hidden') && panelRule.text.includes('overflow-y:auto')),
+        'the panel must suppress horizontal scrolling while preserving vertical scrolling',
+    );
+    assertTrue(
+        findRule(rules, '.project-task-dependency-section', 'overflow-x:auto') === undefined
+            && findRule(rules, '.project-task-dependency-section', 'overflow-x:scroll') === undefined,
+        'the Dependencies section must not become a horizontal scroll container',
+    );
+
+    const compactLink = findRule(
+        rules,
+        '.project-task-dependencies-table .project-task-dependency-link',
+        'font-size:clamp(0.5rem,2.5cqw,1rem)',
+    );
+    assertTrue(compactLink !== undefined,
+        'only the narrow Dependencies link may use container-scaled compacting');
+    assertTrue(
+        findRule(rules, '.project-task-project-id', 'white-space:nowrap') === undefined,
+        'the separate Projects Project ID must not inherit the Dependencies no-break rule',
+    );
 }
 
 export function testThemeTextAndFocusContrast(fixture) {
