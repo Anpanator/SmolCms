@@ -506,8 +506,9 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  *   nowFn?: () => number,
  *   eventTarget?: EventTarget,
  * }} [options]
- * @returns {{element: HTMLElement, close: (options?: *) => Promise<boolean>, cancel: () => void,
- *   flush: (options?: *) => Promise<boolean>, reload: () => Promise<void>, syncState: Function}}
+ * @returns {{element: HTMLElement, close: (options?: *) => Promise<boolean>,
+ *   keepOpen: () => boolean, cancel: () => void, flush: (options?: *) => Promise<boolean>,
+ *   reload: () => Promise<void>, syncState: Function}}
  */
 export function createTaskPanel({
     taskId = null,
@@ -646,7 +647,7 @@ export function createTaskPanel({
     let pendingDiscardAction = null;
     let pendingDiscardNotify = true;
     let closeDiscardBusy = false;
-    let closeNotify = true;
+    let closeGeneration = 0;
 
     closeButton.addEventListener('click', () => void close());
     loadLatestButton.addEventListener('click', () => {
@@ -676,27 +677,37 @@ export function createTaskPanel({
     eventTarget.addEventListener('pagehide', handlePageHide);
     void loadTask();
 
-    return {element, close, cancel, flush, flushForMutation, reload: loadTask, syncState};
+    return {element, close, keepOpen, cancel, flush, flushForMutation, reload: loadTask, syncState};
 
     async function close({notify = true, discardAction = null} = {}) {
         if (closed) {
             return true;
         }
-        // Callers share one flush, but the newest close determines whether its
-        // notification and URL/focus cleanup must run during teardown.
-        closeNotify = notify;
+        const generation = ++closeGeneration;
         const saved = await flush();
+        if (generation !== closeGeneration) {
+            return false;
+        }
         if (closed) {
-            // A concurrent close/task switch already completed the teardown.
-            // Let the newest view operation continue instead of reviving the
-            // panel or silently discarding a newer draft.
             return true;
         }
         if (!saved) {
             offerDiscard(discardAction, notify);
             return false;
         }
-        finalizeClose(closeNotify);
+        finalizeClose(notify);
+        return true;
+    }
+
+    function keepOpen() {
+        if (closed) {
+            return false;
+        }
+        // A newer selection of the same task/row cancels only teardown. The
+        // shared flush may finish and clean the form, but must not close it.
+        closeGeneration++;
+        pendingDiscardAction = null;
+        closeFailureBanner.hidden = true;
         return true;
     }
 
@@ -708,6 +719,7 @@ export function createTaskPanel({
         if (closed) {
             return;
         }
+        closeGeneration++;
         closed = true;
         notifyDeleteFinished();
         lifecycleId++;

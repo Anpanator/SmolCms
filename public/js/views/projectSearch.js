@@ -611,6 +611,7 @@ export function createProjectSearchView({
             return false;
         }
         if (panel !== null && panel.element.isConnected && panelRow === row) {
+            panel.keepOpen();
             panel.element.focus({preventScroll: true});
             return true;
         }

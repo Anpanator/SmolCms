@@ -344,6 +344,7 @@ export function createProjectBoardView({
         }
         if (panel !== null && panel.element.isConnected
             && String(activeTaskId) === String(parsedTaskId)) {
+            panel.keepOpen();
             panel.element.focus({preventScroll: true});
             return true;
         }

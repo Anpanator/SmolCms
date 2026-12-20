@@ -2446,3 +2446,61 @@ export async function testSearchAfterPendingTaskSwitchClearsAllPanelState() {
         }
     });
 }
+
+export async function testSameTaskSelectionCancelsPendingClose() {
+    await withHistoryStub(async (history) => {
+        const patchResponse = deferred();
+        const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
+            if (match !== null) {
+                const taskId = Number(match[1]);
+                return {status: 200, body: taskDetail({id: taskId})};
+            }
+            return {status: 204};
+        });
+        try {
+            const panel = await openBoardPanel(view, 101);
+            const form = panel.querySelector('.project-task-edit-form');
+            const title = form.querySelector('input[name="title"]');
+            title.value = 'Keep this task open';
+            title.dispatchEvent(new Event('input', {bubbles: true}));
+            await submitForm(form);
+            view.querySelector('.project-board-card[data-task-id="102"] .project-board-card-button').click();
+            await settle();
+            const replacements = history.replace.length;
+
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+            patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+                boardContentPatches(fetchMock, 101)[0].options.body,
+            )));
+            await settle();
+            await settle();
+
+            assertTrue(panel.isConnected,
+                'a newer selection of the same task should cancel its pending close');
+            assertEqual(panel.querySelector('input[name="title"]').value, 'Keep this task open');
+            assertEqual(boardTaskGets(fetchMock, 102).length, 0);
+            assertTrue(view.querySelector('.project-board-layout').classList
+                .contains('project-board-layout--panel-open'));
+            assertTrue(view.querySelector(
+                '.project-board-card[data-task-id="101"].project-board-card--active',
+            ) !== null);
+            assertEqual(history.replace.length, replacements,
+                'the cancelled close must not clear or replace the task URL');
+            assertEqual(history.push.at(-1).url, '/projects/board?project=1&task=101');
+        } finally {
+            patchResponse.resolve({status: 500});
+            restore();
+        }
+    });
+}

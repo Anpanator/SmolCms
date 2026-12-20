@@ -60,9 +60,12 @@ export function createRouter({
     let currentUrl = null;
     let activeView = null;
     let navigationId = 0;
+    let pendingNavigationId = null;
     let currentHistoryIndex = 0;
+    let browserHistoryIndex = null;
     let correctiveHistoryIndex = null;
     let browserUrl = null;
+    const deferredUrlSyncs = new Map();
 
     // Programmatic navigation moves focus to this container so keyboard and
     // screen-reader users start at the new page instead of the old content.
@@ -97,6 +100,7 @@ export function createRouter({
         if (view === null) {
             return;
         }
+        deferredUrlSyncs.delete(view);
         activeView = null;
         const cleanups = view.cleanups.splice(0).reverse();
         for (const cleanup of cleanups) {
@@ -120,6 +124,7 @@ export function createRouter({
     /** Render immediately. Navigation guards belong to navigate/popstate. */
     function render(path) {
         navigationId++;
+        pendingNavigationId = null;
         const targetUrl = normalizeUrl(path);
         const pathname = normalizePath(targetUrl);
         const factory = resolve(pathname);
@@ -187,20 +192,47 @@ export function createRouter({
             history[method](state, '', path);
             browserUrl = path;
             currentHistoryIndex = index;
+            browserHistoryIndex = index;
         } catch {
             // history API is unavailable (e.g. file:// origins): keep rendering
         }
     }
 
-    function syncUrl(path, {replace = false} = {}) {
+    function commitUrl(path, {replace = false} = {}) {
         const targetUrl = normalizeUrl(path);
         const index = replace ? currentHistoryIndex : currentHistoryIndex + 1;
         updateHistory(targetUrl, replace ? 'replaceState' : 'pushState', index);
         currentUrl = targetUrl;
         currentPath = normalizePath(targetUrl);
-        // URL synchronization reports an in-view action; it must not cancel a
-        // newer route request merely because that older action finished late.
         return currentPath;
+    }
+
+    function syncUrl(path, options) {
+        const view = activeView;
+        if (view === null) {
+            return undefined;
+        }
+        if (pendingNavigationId !== null || correctiveHistoryIndex !== null) {
+            // Never write an in-view URL into a destination entry while a
+            // navigation or corrective traversal is using it. Only the latest
+            // sync for each view is retained.
+            deferredUrlSyncs.set(view, {path, options});
+            return undefined;
+        }
+        return commitUrl(path, options);
+    }
+
+    function flushDeferredUrlSyncs() {
+        if (pendingNavigationId !== null || correctiveHistoryIndex !== null) {
+            return;
+        }
+        const entries = [...deferredUrlSyncs];
+        deferredUrlSyncs.clear();
+        for (const [view, request] of entries) {
+            if (activeView === view && !view.controller.signal.aborted) {
+                commitUrl(request.path, request.options);
+            }
+        }
     }
 
     function restoreCancelledPopstate(previousUrl, previousIndex, destinationIndex) {
@@ -245,8 +277,8 @@ export function createRouter({
     ) {
         const targetUrl = normalizeUrl(path);
         const id = ++navigationId;
+        pendingNavigationId = id;
         const previousUrl = currentUrl ?? currentPath;
-        const previousIndex = currentHistoryIndex;
         const guards = force ? [] : [
             ...(activeView?.navigationGuards ?? []),
             ...(typeof beforeNavigate === 'function' ? [beforeNavigate] : []),
@@ -254,29 +286,41 @@ export function createRouter({
         const details = {from: currentPath, replace, source};
 
         const finish = (allowed) => {
+            if (pendingNavigationId === id) {
+                pendingNavigationId = null;
+            }
             if (id !== navigationId) {
                 return undefined;
             }
-            if (allowed === false) {
-                const visibleUrl = currentUrl ?? previousUrl;
-                if (source === 'popstate' || (browserUrl !== null && browserUrl !== visibleUrl)) {
-                    restoreCancelledPopstate(
-                        visibleUrl,
-                        currentHistoryIndex,
-                        source === 'popstate' ? destinationIndex : null,
+            try {
+                if (allowed === false) {
+                    const visibleUrl = currentUrl ?? previousUrl;
+                    const browserDiffers = browserUrl !== null && (
+                        browserUrl !== visibleUrl
+                        || (browserHistoryIndex !== null && browserHistoryIndex !== currentHistoryIndex)
                     );
+                    if (source === 'popstate' || browserDiffers) {
+                        restoreCancelledPopstate(
+                            visibleUrl,
+                            currentHistoryIndex,
+                            browserHistoryIndex,
+                        );
+                    }
+                    return undefined;
                 }
-                return undefined;
-            }
-            if (source === 'popstate') {
-                if (destinationIndex !== null) {
-                    currentHistoryIndex = destinationIndex;
+                if (source === 'popstate') {
+                    if (destinationIndex !== null) {
+                        currentHistoryIndex = destinationIndex;
+                    }
+                } else {
+                    const browserIndex = browserHistoryIndex ?? currentHistoryIndex;
+                    const index = replace ? browserIndex : browserIndex + 1;
+                    updateHistory(targetUrl, replace ? 'replaceState' : 'pushState', index);
                 }
-            } else {
-                const index = replace ? previousIndex : previousIndex + 1;
-                updateHistory(targetUrl, replace ? 'replaceState' : 'pushState', index);
+                return render(targetUrl);
+            } finally {
+                flushDeferredUrlSyncs();
             }
-            return render(targetUrl);
         };
 
         let guarded;
@@ -337,10 +381,12 @@ export function createRouter({
         const targetUrl = location.pathname + location.search + location.hash;
         browserUrl = targetUrl;
         const destinationIndex = readHistoryIndex(event?.state?.[HISTORY_INDEX]);
+        browserHistoryIndex = destinationIndex;
         if (correctiveHistoryIndex !== null) {
             const expectedIndex = correctiveHistoryIndex;
             correctiveHistoryIndex = null;
             if (destinationIndex === expectedIndex) {
+                flushDeferredUrlSyncs();
                 return;
             }
         }
@@ -371,6 +417,7 @@ export function createRouter({
                 // Keep the in-memory index when history state is unavailable.
             }
             currentHistoryIndex = initialIndex;
+            browserHistoryIndex = initialIndex;
             if (!tagged) {
                 const path = location.pathname + location.search + location.hash;
                 updateHistory(path, 'replaceState', initialIndex);
@@ -382,8 +429,11 @@ export function createRouter({
         },
         stop() {
             navigationId++;
+            pendingNavigationId = null;
             correctiveHistoryIndex = null;
+            browserHistoryIndex = null;
             browserUrl = null;
+            deferredUrlSyncs.clear();
             if (started) {
                 document.removeEventListener('click', handleClick);
                 window.removeEventListener('popstate', handlePopState);

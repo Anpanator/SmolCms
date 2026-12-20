@@ -759,3 +759,43 @@ export async function testDirectCloseIsNewerThanPendingSearchTaskSelection() {
         restore();
     }
 }
+
+export async function testSameRowSelectionCancelsPendingSearchPanelClose() {
+    const patchResponse = deferred();
+    const {view, fetchMock, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const {panel} = await openSearchPanel(view, 42);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        title.value = 'Keep this row open';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        view.querySelector('.project-search-row[data-task-id="43"]').click();
+        await settle();
+
+        view.querySelector('.project-search-row[data-task-id="42"]').click();
+        patchResponse.resolve(successfulTaskPatch(42, JSON.parse(
+            contentPatches(fetchMock, 42)[0].options.body,
+        )));
+        await settle();
+        await settle();
+
+        assertTrue(panel.isConnected,
+            'a newer selection of the same row should cancel its pending close');
+        assertEqual(panel.querySelector('input[name="title"]').value, 'Keep this row open');
+        assertEqual(contentPatches(fetchMock, 43).length, 0);
+        assertEqual(view.querySelector('.projects-search-panel-slot').hidden, false);
+        assertEqual(document.activeElement, panel);
+    } finally {
+        patchResponse.resolve({status: 500});
+        restore();
+    }
+}

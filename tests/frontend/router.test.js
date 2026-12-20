@@ -870,3 +870,445 @@ export async function testForcedNavigationBypassesAndInvalidatesPendingGuards() 
         }
     });
 }
+
+export async function testLateSyncDuringPopstateCannotRewriteDestinationEntry() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        const boardUrl = '/projects/board?project=1&task=101';
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                [location.pathname]: textView('section', 'destination'),
+                '/projects/board': (context) => {
+                    syncUrl = context.syncUrl;
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'board')(context);
+                },
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.navigate(boardUrl);
+            assertEqual(history.push.at(-1).data.__smolcmsRouterIndex, 1);
+            const replacements = history.replace.length;
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 0},
+            }));
+            syncUrl('/projects/board?project=1', {replace: true});
+            assertEqual(history.replace.length, replacements,
+                'close synchronization should wait for the pending popstate');
+
+            guard.resolve(true);
+            await settle();
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'destination');
+            assertEqual(router.getPath(), location.pathname);
+            assertEqual(history.replace.length, replacements,
+                'an approved popstate must not inherit the old panel close URL');
+            assertTrue(history.replace.at(-1)?.url !== '/projects/board?project=1');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testDeferredPushSyncCannotDuplicateProgrammaticHistoryIndex() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    syncUrl = context.syncUrl;
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const navigation = router.navigate('/second');
+            syncUrl('/first?task=1', {replace: false});
+            assertEqual(history.push.length, 0,
+                'push synchronization should wait for the programmatic guard');
+            guard.resolve(true);
+
+            assertEqual(await navigation, '/second');
+            assertEqual(history.push.length, 1,
+                'the superseded view sync should be discarded on teardown');
+            assertEqual(history.push[0].url, '/second');
+            assertEqual(history.push[0].data.__smolcmsRouterIndex, 1,
+                'the approved navigation should receive the only new index');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testTaggedMixedFailureTraversesInsteadOfRewritingDestination() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guards = [deferred(), deferred()];
+        let guardCalls = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/start': textView('section', 'start'),
+                '/second': (context) => {
+                    context.onBeforeNavigate(() => guards[guardCalls++].promise);
+                    return textView('section', 'second')(context);
+                },
+                '/third': textView('section', 'third'),
+                [location.pathname]: textView('section', 'destination'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.render('/start');
+            router.navigate('/second');
+            const replacements = history.replace.length;
+            assertEqual(history.push.at(-1).data.__smolcmsRouterIndex, 1);
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 0},
+            }));
+            const programmatic = router.navigate('/third');
+            assertEqual(guardCalls, 2);
+
+            guards[1].resolve(false);
+            assertEqual(await programmatic, undefined);
+            assertEqual(history.forward, 1,
+                'the tagged cancellation should traverse forward to the visible entry');
+            assertEqual(history.back, 0);
+            assertEqual(history.replace.length, replacements,
+                'the cancelled destination entry must not be rewritten');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'second');
+            assertEqual(router.getPath(), '/second');
+
+            guards[0].resolve(false);
+            await settle();
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 1},
+            }));
+            await settle();
+            assertEqual(history.forward, 1);
+            assertEqual(history.replace.length, replacements);
+            assertEqual(guardCalls, 2, 'the corrective popstate should not run another guard');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testDeferredSyncFlushedAfterProgrammaticFailureUsesFreshIndex() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    syncUrl = context.syncUrl;
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const navigation = router.navigate('/second');
+            syncUrl('/first?task=1', {replace: false});
+            assertEqual(history.push.length, 0);
+            guard.resolve(false);
+
+            assertEqual(await navigation, undefined);
+            assertEqual(history.push.length, 1,
+                'the retained view sync should flush after navigation failure');
+            assertEqual(history.push[0].url, '/first?task=1');
+            assertEqual(history.push[0].data.__smolcmsRouterIndex, 1);
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'first');
+            assertEqual(router.getPath(), '/first');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testDeferredCloseSyncFlushedOnlyAfterCorrectiveTraversal() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        const boardUrl = '/projects/board?project=1&task=101';
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                [location.pathname]: textView('section', 'destination'),
+                '/projects/board': (context) => {
+                    syncUrl = context.syncUrl;
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'board')(context);
+                },
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.navigate(boardUrl);
+            const replacements = history.replace.length;
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 0},
+            }));
+            syncUrl('/projects/board?project=1', {replace: true});
+            guard.resolve(false);
+            await settle();
+
+            assertEqual(history.forward, 1,
+                'cancellation should first traverse back to the visible board entry');
+            assertEqual(history.replace.length, replacements,
+                'close sync must wait for the corrective popstate');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'board');
+
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 1},
+            }));
+            await settle();
+            assertEqual(history.replace.length, replacements + 1);
+            assertEqual(history.replace.at(-1).url, '/projects/board?project=1');
+            assertEqual(history.replace.at(-1).data.__smolcmsRouterIndex, 1);
+            assertEqual(router.getPath(), '/projects/board');
+        } finally {
+            router.stop();
+        }
+    });
+}
+
+export async function testForcedNavigationDuringPendingPopstateUsesBrowserHistoryIndex() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let guardCalls = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onBeforeNavigate(() => {
+                        guardCalls++;
+                        return guard.promise;
+                    });
+                    return textView('section', 'first')(context);
+                },
+                '/third': textView('section', 'third'),
+                [location.pathname]: textView('section', 'second'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.render('/first');
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 1},
+            }));
+            assertEqual(guardCalls, 1);
+
+            assertEqual(router.navigate('/third', {force: true}), '/third');
+            assertEqual(history.push.length, 1);
+            assertEqual(history.push[0].url, '/third');
+            assertEqual(history.push[0].data.__smolcmsRouterIndex, 2,
+                'the forced push must start after the browser destination index');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'third');
+
+            const pushes = history.push.length;
+            const replacements = history.replace.length;
+            guard.resolve(false);
+            await settle();
+            assertEqual(history.push.length, pushes,
+                'the stale popstate completion must not add history');
+            assertEqual(history.replace.length, replacements,
+                'the stale popstate completion must not restore an obsolete URL');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'third');
+        } finally {
+            guard.resolve(false);
+            router.stop();
+        }
+    });
+}
+
+export async function testStalePendingPopstateDoesNotBlockNewViewSyncOrRestart() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guard = deferred();
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    context.onBeforeNavigate(() => guard.promise);
+                    return textView('section', 'first')(context);
+                },
+                '/third': (context) => {
+                    syncUrl = context.syncUrl;
+                    return textView('section', 'third')(context);
+                },
+                [location.pathname]: (context) => {
+                    syncUrl = context.syncUrl;
+                    return textView('section', 'second')(context);
+                },
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.render('/first');
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 1},
+            }));
+            assertEqual(router.navigate('/third', {force: true}), '/third');
+
+            const pushes = history.push.length;
+            assertEqual(syncUrl('/third?task=1'), '/third',
+                'an obsolete pending popstate must not defer the new view sync');
+            assertEqual(history.push.length, pushes + 1);
+            assertEqual(history.push.at(-1).url, '/third?task=1');
+
+            router.stop();
+            router.start();
+            const restartPushes = history.push.length;
+            const restartReplacements = history.replace.length;
+            assertEqual(syncUrl('/restarted?task=1', {replace: true}), '/restarted',
+                'stop/restart must reset obsolete pending navigation state');
+            assertEqual(history.push.length, restartPushes);
+            assertEqual(history.replace.length, restartReplacements + 1);
+            assertEqual(history.replace.at(-1).url, '/restarted?task=1');
+
+            guard.resolve(false);
+            await settle();
+            assertEqual(history.push.length, restartPushes,
+                'the pre-restart guard must not write history after restart');
+            assertEqual(history.replace.length, restartReplacements + 1,
+                'the pre-restart guard must not restore a URL after restart');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'second');
+            assertEqual(router.getPath(), '/restarted');
+        } finally {
+            guard.resolve(false);
+            router.stop();
+        }
+    });
+}
+
+export async function testStaleGuardCompletionCannotClearNewerPendingNavigation() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guards = [deferred(), deferred()];
+        let guardCalls = 0;
+        let syncUrl = null;
+        const router = createRouter({
+            container,
+            routes: {
+                '/first': (context) => {
+                    syncUrl = context.syncUrl;
+                    context.onBeforeNavigate(() => guards[guardCalls++].promise);
+                    return textView('section', 'first')(context);
+                },
+                '/second': textView('section', 'second'),
+                '/third': textView('section', 'third'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/first');
+            const older = router.navigate('/second');
+            const newer = router.navigate('/third');
+            assertEqual(guardCalls, 2);
+
+            guards[0].resolve(true);
+            assertEqual(await older, undefined);
+            const replacements = history.replace.length;
+            assertEqual(syncUrl('/first?task=1', {replace: true}), undefined,
+                'a stale completion must not clear the newer pending marker');
+            assertEqual(history.replace.length, replacements,
+                'URL synchronization must remain deferred for the newer guard');
+
+            guards[1].resolve(false);
+            assertEqual(await newer, undefined);
+            assertEqual(history.replace.length, replacements + 1,
+                'the retained sync should flush when the newer guard finishes');
+            assertEqual(history.replace.at(-1).url, '/first?task=1');
+        } finally {
+            guards[0].resolve(false);
+            guards[1].resolve(false);
+            router.stop();
+        }
+    });
+}
+
+export async function testMixedCancellationWithSameUrlUsesHistoryIndex() {
+    await withHistoryStub(async (history) => {
+        const container = document.createElement('div');
+        const guards = [deferred(), deferred()];
+        const sameUrl = location.pathname + location.search + location.hash;
+        let guardCalls = 0;
+        const router = createRouter({
+            container,
+            routes: {
+                [location.pathname]: (context) => {
+                    context.onBeforeNavigate(() => {
+                        const guard = guards[guardCalls++];
+                        return guard?.promise ?? true;
+                    });
+                    return textView('section', 'same')(context);
+                },
+                '/other': textView('section', 'other'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.start();
+            router.navigate(sameUrl, {force: true});
+            assertEqual(history.push.at(-1).data.__smolcmsRouterIndex, 1);
+            const replacements = history.replace.length;
+            const pushes = history.push.length;
+
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 0},
+            }));
+            const programmatic = router.navigate('/other');
+            assertEqual(guardCalls, 2);
+            guards[1].resolve(false);
+            assertEqual(await programmatic, undefined);
+
+            assertEqual(history.forward, 1,
+                'equal URLs with different indices still require corrective traversal');
+            assertEqual(history.back, 0);
+            assertEqual(history.replace.length, replacements,
+                'the shared destination URL must not be rewritten');
+            assertEqual(history.push.length, pushes);
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'same');
+            assertEqual(router.getPath(), location.pathname);
+
+            window.dispatchEvent(new PopStateEvent('popstate', {
+                state: {__smolcmsRouterIndex: 1},
+            }));
+            await settle();
+            assertEqual(guardCalls, 2, 'the corrective popstate should not run another guard');
+            guards[0].resolve(false);
+            await settle();
+            assertEqual(history.forward, 1,
+                'the stale popstate completion must not traverse again');
+            assertEqual(history.replace.length, replacements);
+        } finally {
+            guards[0].resolve(false);
+            guards[1].resolve(false);
+            router.stop();
+        }
+    });
+}
