@@ -1,4 +1,4 @@
-import {assertDeepEqual, assertEqual, assertThrows, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertRejects, assertThrows, assertTrue, settle} from './assert.js';
 import {assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
 import {createTaskPanel, TASK_AUTO_SAVE_DELAY_MS} from '../../public/js/projects/taskPanel.js';
 import {
@@ -298,6 +298,29 @@ function intrinsicWidth(element, sizing = 'max-content') {
     return width;
 }
 
+function intrinsicWidths(elements, sizing = 'max-content') {
+    const probes = elements.map((element) => {
+        if (element === null) {
+            return null;
+        }
+        const probe = element.cloneNode(true);
+        probe.removeAttribute('id');
+        probe.style.setProperty('position', 'absolute', 'important');
+        probe.style.setProperty('width', sizing, 'important');
+        probe.style.setProperty('max-width', 'none', 'important');
+        probe.style.setProperty('visibility', 'hidden', 'important');
+        element.parentElement.append(probe);
+        return probe;
+    });
+    try {
+        return probes.map((probe) => probe === null ? null : widthOf(probe));
+    } finally {
+        for (const probe of probes) {
+            probe?.remove();
+        }
+    }
+}
+
 function assertWidthClose(actual, expected, message) {
     assertTrue(
         Math.abs(actual - expected) <= 2,
@@ -328,33 +351,51 @@ function assertSingleLine(element, label) {
 function assertDependencyContentColumns(table) {
     const rows = [...table.querySelectorAll('tr.project-task-dependency')];
     assertTrue(rows.length > 0, 'the dependency layout fixture should contain rows');
-    const relationWidth = Math.max(...rows.map((row) => {
+    const relationContents = rows.map((row) => {
+        const cell = row.children[0];
+        return cell.querySelector('.project-task-dependency-relation-select')
+            ?? cell.querySelector('.project-task-dependency-relation-icon');
+    });
+    const relationIntrinsicWidths = intrinsicWidths(relationContents);
+    const relationWidth = Math.max(...rows.map((row, index) => {
         const cell = row.children[0];
         const select = cell.querySelector('.project-task-dependency-relation-select');
-        const content = select ?? cell.querySelector('.project-task-dependency-relation-icon');
+        const content = relationContents[index];
         const margin = select === null ? Number.parseFloat(styleFor(content).marginRight) : 0;
-        return intrinsicWidth(content) + margin + cellPaddingWidth(cell);
+        return relationIntrinsicWidths[index] + margin + cellPaddingWidth(cell);
     }));
-    const projectWidth = Math.max(...rows.map((row) => {
-        const cell = row.children[1];
-        const content = cell.querySelector(
+    const projectContents = rows.map((row) => {
+        const content = row.children[1].querySelector(
             '.project-task-dependency-link, .project-task-dependency-draft-project',
         );
         assertTrue(content !== null, 'each layout fixture row should have visible Project ID content');
-        return intrinsicWidth(content, 'max-content') + cellPaddingWidth(cell);
-    }));
-    const stateWidth = Math.max(...rows.map((row) => {
-        const cell = row.children[3];
-        const badge = cell.querySelector('.project-task-dependency-state');
+        return content;
+    });
+    const projectIntrinsicWidths = intrinsicWidths(projectContents);
+    const projectWidth = Math.max(...rows.map((row, index) => (
+        projectIntrinsicWidths[index] + cellPaddingWidth(row.children[1])
+    )));
+    const stateContents = rows.map((row) => {
+        const badge = row.children[3].querySelector('.project-task-dependency-state');
         assertTrue(badge !== null, 'each layout fixture row should have a state badge');
-        const naturalWidth = intrinsicWidth(badge, 'max-content') + cellPaddingWidth(cell);
+        return badge;
+    });
+    const stateIntrinsicWidths = intrinsicWidths(stateContents);
+    const stateWidth = Math.max(...rows.map((row, index) => {
+        const cell = row.children[3];
+        const naturalWidth = stateIntrinsicWidths[index] + cellPaddingWidth(cell);
         const cap = Number.parseFloat(styleFor(cell).maxWidth) || Number.POSITIVE_INFINITY;
         return Math.min(naturalWidth, cap);
     }));
-    const actionWidth = Math.max(...rows.map((row) => {
+    const actionContents = rows.map((row) => (
+        row.children[4].querySelector('.project-task-dependency-actions .button')
+    ));
+    const actionIntrinsicWidths = intrinsicWidths(actionContents);
+    const actionWidth = Math.max(...rows.map((row, index) => {
         const cell = row.children[4];
-        const button = cell.querySelector('.project-task-dependency-actions .button');
-        const contentWidth = button === null ? 0 : intrinsicWidth(button, 'max-content') + cellPaddingWidth(cell);
+        const contentWidth = actionContents[index] === null
+            ? 0
+            : actionIntrinsicWidths[index] + cellPaddingWidth(cell);
         const minimumWidth = Number.parseFloat(styleFor(cell).minWidth) || 0;
         return Math.max(contentWidth, minimumWidth);
     }));
@@ -7663,6 +7704,10 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
     const criticalWidths = new Set([
         320, 430, 431, 450, 451, 452, 480, 514, 515, 516, 640, 674, 675, 676, 704, 705, 768, 1024,
     ]);
+    const darkRepeatMutations = new Map([
+        [675, {queryWidth: 641, cellWidth: 167.390625, naturalWidth: 187.415625}],
+        [451, {queryWidth: 417, cellWidth: 161.015625, naturalWidth: 181.015625}],
+    ]);
     const widths = [...criticalWidths];
     for (let width = 430; width <= 768; width += 48) {
         widths.push(width);
@@ -7767,6 +7812,22 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
     const view = frame.contentWindow;
     assertTrue(doc !== null && view !== null);
     const intrinsicWidthCache = new Map();
+    const geometryProperties = [
+        'display', 'position', 'boxSizing', 'width', 'minWidth', 'maxWidth',
+        'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+        'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
+        'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
+        'borderTopStyle', 'borderRightStyle', 'borderBottomStyle', 'borderLeftStyle',
+        'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontKerning',
+        'fontFeatureSettings', 'fontVariationSettings', 'letterSpacing', 'wordSpacing',
+        'lineHeight', 'textTransform', 'textRendering', 'whiteSpace', 'overflowWrap',
+        'wordBreak', 'direction', 'writingMode', 'tableLayout', 'borderCollapse',
+        'borderSpacing', 'containerType', 'containerName', 'zoom',
+    ];
+    const geometryStyle = (element) => {
+        const style = styleFor(element);
+        return geometryProperties.map((property) => style[property] ?? null);
+    };
     const sizingCacheKey = (table, panel, variant, state) => {
         const queryWidth = dependencyQueryWidth(panel);
         const queryBand = queryWidth <= 384 ? '384'
@@ -7774,37 +7835,27 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                 : queryWidth <= 768 ? '768' : 'wide';
         const rows = [...table.querySelectorAll('tr.project-task-dependency')].map((row) => [
             row.getAttribute('data-relation'),
-            row.classList.contains('project-task-dependency-draft'),
+            row.className,
+            row.textContent,
+            geometryStyle(row),
             [...row.children].map((cell) => {
-                const cellStyle = styleFor(cell);
                 const content = cell.firstElementChild;
-                const contentStyle = content === null ? null : styleFor(content);
+                const nested = content?.firstElementChild ?? null;
                 return [
                     cell.className,
-                    cellStyle.paddingLeft,
-                    cellStyle.paddingRight,
-                    cellStyle.minWidth,
-                    cellStyle.maxWidth,
-                    content?.className ?? null,
-                    content?.textContent ?? null,
-                    content?.value ?? null,
-                    contentStyle?.fontSize ?? null,
-                    contentStyle?.fontFamily ?? null,
-                    contentStyle?.fontWeight ?? null,
-                    contentStyle?.fontStyle ?? null,
-                    contentStyle?.letterSpacing ?? null,
-                    contentStyle?.textTransform ?? null,
-                    contentStyle?.paddingLeft ?? null,
-                    contentStyle?.paddingRight ?? null,
-                    contentStyle?.marginLeft ?? null,
-                    contentStyle?.marginRight ?? null,
-                    contentStyle?.borderLeftWidth ?? null,
-                    contentStyle?.borderRightWidth ?? null,
-                    contentStyle?.whiteSpace ?? null,
-                    contentStyle?.overflowWrap ?? null,
-                    contentStyle?.wordBreak ?? null,
-                    contentStyle?.boxSizing ?? null,
-                    contentStyle?.minWidth ?? null,
+                    cell.textContent,
+                    geometryStyle(cell),
+                    content === null ? null : [
+                        content.className,
+                        content.textContent,
+                        content.value ?? null,
+                        geometryStyle(content),
+                    ],
+                    nested === null ? null : [
+                        nested.className,
+                        nested.textContent,
+                        geometryStyle(nested),
+                    ],
                 ];
             }),
         ]);
@@ -7815,7 +7866,8 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
             queryBand,
             view.innerWidth <= 768 ? 'compact-media' : 'wide-media',
             styleFor(doc.documentElement).fontSize,
-            styleFor(table).borderCollapse,
+            geometryStyle(panel),
+            geometryStyle(table),
             rows,
         ]);
     };
@@ -7850,6 +7902,33 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                 assertTrue(queryWidth <= 768,
                     `${variant.stage}/${viewportWidth}: the real-grid sweep must exercise the compact range`);
 
+                const measureSizedPanel = (theme, state) => {
+                    doc.documentElement.dataset.theme = theme;
+                    // Computed-style reads below flush the theme before identity lookup.
+                    const cacheKey = sizingCacheKey(table, boardPanel, variant, state);
+                    const expectedContentWidths = intrinsicWidthCache.get(cacheKey) ?? null;
+                    const measureIntrinsic = expectedContentWidths === null;
+                    const label = `${variant.stage}/${variant.direction ?? 'both'}/${theme}/${viewportWidth}/${state}`;
+                    const signature = assertDependencyPanelLayout(
+                        table,
+                        label,
+                        24,
+                        viewportWidth < 430,
+                        430,
+                        measureIntrinsic,
+                        expectedContentWidths,
+                    );
+                    if (measureIntrinsic) {
+                        intrinsicWidthCache.set(cacheKey, {
+                            relationWidth: signature.relationWidth,
+                            projectWidth: signature.projectWidth,
+                            stateWidth: signature.stateWidth,
+                            actionWidth: signature.actionWidth,
+                        });
+                    }
+                    return {signature, label};
+                };
+
                 for (const state of stateFixtures) {
                     if (!criticalWidths.has(viewportWidth) && !['Refinement', longState].includes(state)) {
                         continue;
@@ -7862,22 +7941,41 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                         badge.textContent = state;
                         badge.setAttribute('aria-label', `${direction} state for ${wideId}: ${state}`);
                     }
-                    const cacheKey = sizingCacheKey(table, boardPanel, variant, state);
-                    let expectedContentWidths = intrinsicWidthCache.get(cacheKey) ?? null;
                     let lightSignature = null;
                     for (const theme of ['light', 'dark']) {
-                        doc.documentElement.dataset.theme = theme;
-                        const label = `${variant.stage}/${variant.direction ?? 'both'}/${theme}/${viewportWidth}/${state}`;
-                        const measureIntrinsic = theme === 'light' && expectedContentWidths === null;
-                        const signature = assertDependencyPanelLayout(
-                            table,
-                            label,
-                            24,
-                            viewportWidth < 430,
-                            430,
-                            measureIntrinsic,
-                            expectedContentWidths ?? lightSignature,
-                        );
+                        const mutation = theme === 'dark' && variant.stage === 'existing' && state === 'Refinement'
+                            ? darkRepeatMutations.get(viewportWidth) ?? null
+                            : null;
+                        if (mutation !== null) {
+                            const mutationStyle = doc.createElement('style');
+                            mutationStyle.textContent = `
+                                @container task-panel (min-width: ${mutation.queryWidth}px) and (max-width: ${mutation.queryWidth}px) {
+                                    .project-task-dependencies-table td:nth-child(2) {
+                                        min-width: ${mutation.cellWidth}px;
+                                        max-width: ${mutation.cellWidth}px;
+                                    }
+                                    .project-task-dependencies-table .project-task-dependency-link {
+                                        word-spacing: 20px;
+                                    }
+                                }
+                            `;
+                            doc.head.append(mutationStyle);
+                            try {
+                                const error = await assertRejects(
+                                    () => measureSizedPanel(theme, state),
+                                    `the ${viewportWidth}px dark-repeat mutation must fail the content-sizing guard`,
+                                );
+                                assertTrue(error.message.includes('the Project ID column should be content-sized'),
+                                    `the dark mutation must fail with the content-sizing message: ${error.message}`);
+                                assertTrue(error.message.includes(`expected ${mutation.naturalWidth}px`),
+                                    `the dark mutation must measure natural width ${mutation.naturalWidth}px: ${error.message}`);
+                                assertTrue(error.message.includes(`got ${mutation.cellWidth}px`),
+                                    `the dark mutation must report fixed cell width ${mutation.cellWidth}px: ${error.message}`);
+                            } finally {
+                                mutationStyle.remove();
+                            }
+                        }
+                        const {signature, label} = await measureSizedPanel(theme, state);
                         for (const row of table.querySelectorAll('tr.project-task-dependency')) {
                             const isDraft = row.classList.contains('project-task-dependency-draft');
                             const badge = row.querySelector('.project-task-dependency-state');
@@ -7916,15 +8014,6 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                             }
                         }
                         if (theme === 'light') {
-                            if (measureIntrinsic) {
-                                expectedContentWidths = {
-                                    relationWidth: signature.relationWidth,
-                                    projectWidth: signature.projectWidth,
-                                    stateWidth: signature.stateWidth,
-                                    actionWidth: signature.actionWidth,
-                                };
-                                intrinsicWidthCache.set(cacheKey, expectedContentWidths);
-                            }
                             lightSignature = signature;
                         } else {
                             assertDeepEqual(signature, lightSignature, `${label}: light/dark geometry must match`);
