@@ -1092,10 +1092,6 @@ export function createTaskPanel({
             if (row.getAttribute('data-project-id') !== String(projectIdToSync)) {
                 continue;
             }
-            const stateNameElement = row.querySelector('.project-task-state-name');
-            if (stateNameElement !== null) {
-                stateNameElement.textContent = membership.stateName;
-            }
             const stateSelect = row.querySelector('.project-task-state-select');
             if (stateSelect !== null) {
                 stateSelect.value = String(membership.stateId);
@@ -2333,7 +2329,7 @@ export function createTaskPanel({
             rows.push(el('tr', {
                 className: 'project-task-empty-row',
                 children: el('td', {
-                    attributes: {colspan: showRemove ? '3' : '2'},
+                    attributes: {colspan: showRemove ? '4' : '3'},
                     className: 'project-task-empty',
                     children: 'No project memberships.',
                 }),
@@ -2434,28 +2430,25 @@ export function createTaskPanel({
             }
             void changeState(membership, stateId, stateSelect);
         });
-        const stateName = el('span', {
-            className: 'project-task-state-name',
-            children: membership.stateName,
-        });
         const cells = [
             el('th', {
                 className: 'project-task-membership-header',
                 attributes: {scope: 'row'},
-                children: [
-                    el('span', {
-                        className: 'project-task-project-name',
-                        children: projectName,
-                    }),
-                    el('span', {
-                        className: 'project-task-project-id',
-                        children: membership.projectIdValue,
-                    }),
-                ],
+                children: el('span', {
+                    className: 'project-task-project-name',
+                    children: projectName,
+                }),
+            }),
+            el('td', {
+                className: 'project-task-project-id-cell',
+                children: el('span', {
+                    className: 'project-task-project-id',
+                    children: membership.projectIdValue,
+                }),
             }),
             el('td', {
                 className: 'project-task-state-controls',
-                children: [stateSelect, stateName],
+                children: stateSelect,
             }),
         ];
         if (showRemove) {

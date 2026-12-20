@@ -43,6 +43,18 @@ function changeValue(control, value) {
     control.dispatchEvent(new Event('change', {bubbles: true}));
 }
 
+function assertSoleStateDisplay(row, stateId, stateName) {
+    assertTrue(row !== null, 'the membership row should exist');
+    const select = row.querySelector('.project-task-state-select');
+    assertTrue(select !== null, 'the editable state select should exist');
+    assertEqual(row.querySelectorAll('.project-task-state-select').length, 1);
+    assertEqual(row.querySelector('.project-task-state-name'), null,
+        'the duplicate read-only state badge must not be rendered');
+    assertEqual(row.querySelector('.project-task-state-controls').children.length, 1);
+    assertEqual(select.value, String(stateId));
+    assertEqual(select.selectedOptions[0]?.textContent, stateName);
+}
+
 function card(id, title, projectIdValue) {
     return {id, title, projectIdValue, priority: 5, created: '2026-12-01T10:00:00Z'};
 }
@@ -2688,8 +2700,7 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
         assertEqual(form.querySelector('input[name="priority"]').value, '3');
         assertEqual(form.querySelector('[data-field-id="21"] input').value, 'Draft note');
         const membership = panel.querySelector('.project-task-membership[data-project-id="1"]');
-        assertEqual(membership.querySelector('.project-task-state-name').textContent, 'Done');
-        assertEqual(membership.querySelector('.project-task-state-select').value, '15');
+        assertSoleStateDisplay(membership, 15, 'Done');
     } finally {
         restore();
     }
@@ -2790,8 +2801,7 @@ export async function testBoardDragSyncRestartsOlderPanelReconciliation() {
         await settle();
         await settle();
         assertTrue(dragCommitted, 'the real board drag should complete its state POST');
-        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done',
-            'the real board sync should apply Done before the older read is released');
+        assertSoleStateDisplay(panel.querySelector('.project-task-membership[data-project-id="1"]'), 15, 'Done');
 
         olderRead.resolve({status: 200, body: removed});
         await settle();
@@ -2799,9 +2809,11 @@ export async function testBoardDragSyncRestartsOlderPanelReconciliation() {
             'the external board sync must invalidate and restart the older panel read');
         freshRead.resolve({status: 200, body: doneDetail});
         await settle();
-        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done',
-            'the older pre-drag read must not overwrite the board drag state');
-        assertEqual(panel.querySelector('.project-task-state-select').value, '15');
+        assertSoleStateDisplay(
+            panel.querySelector('.project-task-membership[data-project-id="1"]'),
+            15,
+            'Done',
+        );
         assertTrue(panel.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
         assertEqual(panel.querySelector('.project-task-dependency-draft'), null);
     } finally {
@@ -2916,7 +2928,7 @@ export async function testPanelActionStartedAfterDragCommitIsNotCancelledByLateS
             'a panel action started after the drag commit must not be cancelled by the later sync registration');
         assertTrue(panel.querySelector('.project-task-dependency[data-task-id="103"]') !== null,
             'the newer dependency response should render after the older drag sync');
-        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done');
+        assertSoleStateDisplay(panel.querySelector('.project-task-membership[data-project-id="1"]'), 15, 'Done');
         assertEqual(panel.querySelector('.project-task-dependency-draft'), null);
         assertEqual(panel.querySelector('input[name="title"]').value, patchBody.title);
     } finally {
@@ -2985,8 +2997,11 @@ export async function testOlderDragSyncCannotOverwriteNewerPanelStateResponse() 
         await settle();
         await settle();
         assertEqual(statePosts, 2, 'the newer panel state POST should complete before the drag sync');
-        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'WIP',
-            'the newer complete panel response should be applied first');
+        assertSoleStateDisplay(
+            panel.querySelector('.project-task-membership[data-project-id="1"]'),
+            12,
+            'WIP',
+        );
         assertEqual(boardTaskGets(fetchMock, 101).length, 1);
 
         boardAfterDragResponse.resolve({status: 200, body: boardResponse()});
@@ -2994,9 +3009,11 @@ export async function testOlderDragSyncCannotOverwriteNewerPanelStateResponse() 
         await settle();
         assertEqual(boardTaskGets(fetchMock, 101).length, 2,
             'the superseded external sync should reconcile complete detail');
-        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'WIP',
-            'the older drag sync must not overwrite the newer panel state response');
-        assertEqual(panel.querySelector('.project-task-state-select').value, '12');
+        assertSoleStateDisplay(
+            panel.querySelector('.project-task-membership[data-project-id="1"]'),
+            12,
+            'WIP',
+        );
     } finally {
         boardAfterDragResponse.resolve({status: 500});
         restore();
@@ -3059,8 +3076,7 @@ export async function testDragDuringInitialPanelLoadReconcilesInvalidatedRead() 
         assertTrue(panel.querySelector('.project-task-edit-form') !== null,
             'an invalidated initial read must be reconciled instead of leaving the panel stuck at Loading');
         assertEqual(gets, 2, 'the invalidated initial read should be replaced by a fresh detail read');
-        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done');
-        assertEqual(panel.querySelector('.project-task-state-select').value, '15');
+        assertSoleStateDisplay(panel.querySelector('.project-task-membership[data-project-id="1"]'), 15, 'Done');
     } finally {
         initialRead.resolve({status: 500});
         restore();

@@ -34,8 +34,8 @@ use function trim;
 final class FrontendTest extends SimpleTestCase
 {
     // The suite's settle() helpers advance virtual time; the Projects modules
-    // pushed the total past the old 20-second budget.
-    private const CHROMIUM_FLAGS = '--headless=new --no-sandbox --disable-gpu --allow-file-access-from-files --virtual-time-budget=60000 --dump-dom';
+    // and computed layout coverage pushed the total past the old 60-second budget.
+    private const CHROMIUM_FLAGS = '--headless=new --no-sandbox --disable-gpu --allow-file-access-from-files --virtual-time-budget=120000 --dump-dom';
     private const MODULE_ENV = 'FRONTEND_MODULE';
 
     /** @var array{total: int, passed: int, failed: int, failures: array<int, array<string, string>>, modules: array<string, array<string, mixed>>}|null */

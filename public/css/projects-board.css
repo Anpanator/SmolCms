@@ -382,6 +382,8 @@
 /* ------------------------------------------------------------------ */
 
 .project-task-panel {
+    container-name: task-panel;
+    container-type: inline-size;
     position: sticky;
     top: var(--space-4);
     display: flex;
@@ -508,6 +510,15 @@
     flex-direction: column;
     gap: var(--space-4);
     min-width: 0;
+}
+
+.project-task-core-form label,
+.project-task-core-form .field-input:not([readonly]),
+.project-task-projects label,
+.project-task-projects .field-input:not([readonly]),
+.project-task-dependency-section label,
+.project-task-dependency-section .field-input:not([readonly]) {
+    font-size: 0.75rem;
 }
 
 .project-task-conflict {
@@ -682,6 +693,10 @@
     table-layout: fixed;
 }
 
+.project-task-dependencies-table {
+    table-layout: auto;
+}
+
 .project-task-memberships th,
 .project-task-memberships td,
 .project-task-dependencies-table th,
@@ -706,7 +721,7 @@
 }
 
 .project-task-membership-header {
-    width: 42%;
+    width: 38%;
     font-weight: 600;
 }
 
@@ -716,20 +731,15 @@
     font-weight: 600;
 }
 
+.project-task-project-id-cell {
+    width: 24%;
+}
+
 .project-task-project-id {
     display: block;
     color: var(--color-muted);
     font-size: 0.8rem;
     font-weight: 400;
-}
-
-.project-task-state-name {
-    display: inline-block;
-    margin-left: var(--space-1);
-    padding: 0 var(--space-1);
-    background: var(--color-surface-alt);
-    border-radius: var(--radius);
-    font-size: 0.8rem;
 }
 
 .project-task-state-controls .field-input {
@@ -742,16 +752,19 @@
     text-align: center;
 }
 
-.project-task-dependencies-table td:nth-child(1) {
-    width: 28%;
+.project-task-dependencies-table td:nth-child(1),
+.project-task-dependencies-table td:nth-child(2) {
+    width: 1%;
+    white-space: nowrap;
 }
 
-.project-task-dependencies-table td:nth-child(2) {
-    width: 24%;
+.project-task-dependencies-table td:nth-child(3) {
+    width: 100%;
 }
 
 .project-task-dependencies-table td:nth-child(4) {
     width: 2.75rem;
+    white-space: nowrap;
 }
 
 .project-task-dependency-relation {
@@ -764,8 +777,9 @@
 }
 
 .project-task-dependency-relation-select {
-    width: 100%;
-    min-width: 0;
+    width: max-content;
+    min-width: max-content;
+    max-width: none;
     font-size: 0.8rem;
 }
 
@@ -1036,6 +1050,32 @@
     font-size: 0.8rem;
 }
 
+@container task-panel (max-width: 30rem) {
+    .project-task-dependencies-table td {
+        padding: 0.3rem 0.2rem;
+    }
+
+    .project-task-dependencies-table td:nth-child(2),
+    .project-task-dependencies-table .project-task-dependency-link {
+        overflow-wrap: normal;
+        white-space: normal;
+    }
+
+    .project-task-dependencies-table .project-task-dependency-relation-select,
+    .project-task-dependencies-table .project-task-dependency-form .field-input {
+        padding: 0.2rem;
+    }
+
+    .project-task-dependencies-table .project-task-dependency-submit {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        padding: 0.2rem;
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+}
+
 @media (max-width: 48rem) {
     .project-board-layout,
     .project-board-layout.project-board-layout--panel-open {
@@ -1045,6 +1085,10 @@
     .project-task-panel {
         position: static;
         max-height: none;
+    }
+
+    .project-task-dependency-section {
+        margin-inline: calc(-1 * var(--space-2));
     }
 
     .project-task-panel-header {

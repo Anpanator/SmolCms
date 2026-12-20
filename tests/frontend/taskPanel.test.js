@@ -1,6 +1,10 @@
 import {assertDeepEqual, assertEqual, assertTrue, settle} from './assert.js';
 import {assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
 import {createTaskPanel, TASK_AUTO_SAVE_DELAY_MS} from '../../public/js/projects/taskPanel.js';
+import {
+    POST_DEPENDENCIES_FONT_SIZES_DB7,
+    snapshotPostDependenciesFontSizes,
+} from './fixtures/postDependenciesDb7.js';
 
 const STATES = [
     {id: 11, name: 'TODO', kind: 'todo', position: 2},
@@ -178,7 +182,7 @@ function keyEvent(control, key, options = {}) {
 }
 
 function changeValue(control, value) {
-    if (control.type === 'checkbox') {
+    if (control.type === 'checkbox' || control.type === 'radio') {
         control.checked = value;
     } else {
         control.value = value;
@@ -186,13 +190,106 @@ function changeValue(control, value) {
     control.dispatchEvent(new Event('change', {bubbles: true}));
 }
 
-function variableColor(name) {
-    const probe = document.createElement('span');
-    probe.style.color = `var(${name})`;
-    document.getElementById('test-fixture').append(probe);
-    const color = getComputedStyle(probe).color;
+function assertSoleStateDisplay(row, stateId, stateName) {
+    assertTrue(row !== null, 'the membership row should exist');
+    const controls = row.querySelector('.project-task-state-controls');
+    const selects = row.querySelectorAll('.project-task-state-select');
+    assertEqual(selects.length, 1, 'the editable select should be the only current-state control');
+    assertEqual(row.querySelector('.project-task-state-name'), null,
+        'the duplicate read-only state badge must not be rendered');
+    assertEqual(controls.children.length, 1, 'the state cell should contain only the select');
+    assertTrue(controls.children[0] === selects[0]);
+    assertEqual(selects[0].value, String(stateId));
+    assertEqual(selects[0].selectedOptions[0]?.textContent, stateName,
+        'the selected option should be the sole visible current-state value');
+}
+
+function styleFor(element) {
+    return element.ownerDocument.defaultView.getComputedStyle(element);
+}
+
+function widthOf(element) {
+    return element.getBoundingClientRect().width;
+}
+
+function cellPaddingWidth(cell) {
+    const style = styleFor(cell);
+    return Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight);
+}
+
+function intrinsicWidth(element, sizing = 'max-content') {
+    const probe = element.cloneNode(true);
+    probe.removeAttribute('id');
+    probe.style.setProperty('position', 'absolute', 'important');
+    probe.style.setProperty('width', sizing, 'important');
+    probe.style.setProperty('max-width', 'none', 'important');
+    probe.style.setProperty('visibility', 'hidden', 'important');
+    element.parentElement.append(probe);
+    const width = widthOf(probe);
     probe.remove();
-    return color;
+    return width;
+}
+
+function assertWidthClose(actual, expected, message) {
+    assertTrue(
+        Math.abs(actual - expected) <= 2,
+        `${message}: expected ${expected}px, got ${actual}px`,
+    );
+}
+
+function assertDependencyContentColumns(table) {
+    const rows = [...table.querySelectorAll('tr.project-task-dependency')];
+    assertTrue(rows.length > 0, 'the dependency layout fixture should contain rows');
+    const relationWidth = Math.max(...rows.map((row) => {
+        const cell = row.children[0];
+        const select = cell.querySelector('.project-task-dependency-relation-select');
+        const content = select ?? cell.querySelector('.project-task-dependency-relation-icon');
+        const margin = select === null ? Number.parseFloat(styleFor(content).marginRight) : 0;
+        return intrinsicWidth(content) + margin + cellPaddingWidth(cell);
+    }));
+    const projectWidth = Math.max(...rows.map((row) => {
+        const cell = row.children[1];
+        const content = cell.querySelector(
+            '.project-task-dependency-link, .project-task-dependency-draft-project',
+        );
+        assertTrue(content !== null, 'each layout fixture row should have visible Project ID content');
+        const sizing = styleFor(cell).whiteSpace === 'nowrap' ? 'max-content' : 'min-content';
+        return intrinsicWidth(content, sizing) + cellPaddingWidth(cell);
+    }));
+    const tableWidth = widthOf(rows[0]);
+    const actionWidth = widthOf(rows[0].children[3]);
+    for (const row of rows) {
+        const rowRelationWidth = widthOf(row.children[0]);
+        const rowProjectWidth = widthOf(row.children[1]);
+        const rowActionWidth = widthOf(row.children[3]);
+        assertWidthClose(rowRelationWidth, relationWidth,
+            'the relation column should be content-sized');
+        assertWidthClose(rowProjectWidth, projectWidth,
+            'the Project ID column should be content-sized');
+        assertWidthClose(
+            widthOf(row.children[2]),
+            tableWidth - rowRelationWidth - rowProjectWidth - rowActionWidth,
+            'the title column should receive all remaining table space',
+        );
+        assertWidthClose(rowActionWidth, actionWidth,
+            'the action column should stay compact and consistent');
+    }
+    return {rows, relationWidth, projectWidth, actionWidth, tableWidth};
+}
+
+function textLineCount(element) {
+    const range = element.ownerDocument.createRange();
+    range.selectNodeContents(element);
+    return range.getClientRects().length;
+}
+
+function variableColor(name, property = 'color') {
+    const probe = document.createElement('span');
+    probe.style.setProperty(property, `var(${name})`);
+    document.getElementById('test-fixture').append(probe);
+    const value = getComputedStyle(probe).getPropertyValue(property);
+    probe.remove();
+    return value;
 }
 
 function fakeClock() {
@@ -428,12 +525,22 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         const projects = panel.element.querySelector('.project-task-projects');
         assertEqual(projects.querySelector('.project-task-section-title').textContent, 'Projects');
         const membership = projects.querySelector('.project-task-membership[data-project-id="1"]');
-        assertEqual(membership.children.length, 2, 'one membership has no remove column');
+        assertEqual(membership.children.length, 3, 'one membership has name, Project ID, and state cells');
+        assertDeepEqual(
+            [...membership.children].map((cell) => cell.className),
+            ['project-task-membership-header', 'project-task-project-id-cell', 'project-task-state-controls'],
+            'Project name, Project ID, and editable state should be separate columns in that order',
+        );
+        assertEqual(membership.children[0].tagName, 'TH');
+        assertEqual(membership.children[0].querySelector('.project-task-project-name').textContent, 'Alpha');
+        assertEqual(membership.children[0].querySelector('.project-task-project-id'), null);
+        assertEqual(membership.children[1].tagName, 'TD');
+        assertEqual(membership.children[1].querySelector('.project-task-project-id').textContent, 'ALP-101');
+        assertEqual(membership.children[1].querySelector('.project-task-project-name'), null);
         assertEqual(membership.querySelector('.project-task-project-remove'), null);
-        assertEqual(membership.querySelector('.project-task-project-id').textContent, 'ALP-101');
-        assertEqual(membership.querySelector('.project-task-state-name').textContent, 'TODO');
         const stateSelect = membership.querySelector('.project-task-state-select');
-        assertEqual(stateSelect.value, '11');
+        assertEqual(stateSelect.getAttribute('aria-label'), 'State in Alpha');
+        assertSoleStateDisplay(membership, 11, 'TODO');
         assertEqual(
             [...stateSelect.options].map((option) => option.textContent).join('|'),
             'TODO|WIP|Done|Rejected',
@@ -1152,12 +1259,11 @@ export async function testPanelUpdatesStateImmediatelyOnChange() {
         assertEqual(calls[0].options.method, 'POST');
         assertEqual(JSON.parse(calls[0].options.body).stateId, 12);
         assertEqual(changed, 1, 'a state change should notify the board');
-        assertEqual(
-            panel.element.querySelector('.project-task-state-name').textContent,
+        assertSoleStateDisplay(
+            panel.element.querySelector('.project-task-membership[data-project-id="1"]'),
+            12,
             'WIP',
-            'the panel should reload after the state change',
         );
-        assertEqual(panel.element.querySelector('.project-task-state-select').value, '12');
         assertEqual(panel.element.querySelector('.form-message').textContent, 'Task state updated.');
         assertTrue(panel.element.querySelector('.form-message').classList.contains('form-message--success'));
     } finally {
@@ -1187,12 +1293,13 @@ export async function testPanelShowsBlockedStateTransitions() {
         );
         assertTrue(message.classList.contains('form-message--error'));
         assertEqual(select.value, '11', 'a failed POST must restore the applied state');
-        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'TODO');
+        assertSoleStateDisplay(select.closest('.project-task-membership'), 11, 'TODO');
 
         changeValue(select, '12');
         await settle();
         assertEqual(stateCalls(fetchMock).length, 2, 'the restored select must allow the same transition to be retried');
         assertEqual(select.value, '11', 'a repeated failure must restore the applied state again');
+        assertSoleStateDisplay(select.closest('.project-task-membership'), 11, 'TODO');
     } finally {
         restore();
     }
@@ -2423,8 +2530,7 @@ export async function testPanelStateActionKeepsDraftAndConflictBanner() {
         assertEqual(form.querySelector('[data-field-id="21"] input').value, 'draft note');
         assertEqual(banner.hidden, false, 'the state action should keep the conflict banner visible');
         const membership = panel.element.querySelector('.project-task-membership[data-project-id="1"]');
-        assertEqual(membership.querySelector('.project-task-state-name').textContent, 'WIP');
-        assertEqual(membership.querySelector('.project-task-state-select').value, '12');
+        assertSoleStateDisplay(membership, 12, 'WIP');
         assertEqual(panel.element.querySelector('.form-message').textContent, 'Task state updated.');
     } finally {
         restore();
@@ -4282,7 +4388,17 @@ export async function testMultipleMembershipsHaveAccessibleRemoveColumns() {
         const rows = [...panel.element.querySelectorAll('.project-task-membership')];
         assertEqual(rows.length, 2);
         for (const row of rows) {
-            assertEqual(row.children.length, 3);
+            assertEqual(row.children.length, 4);
+            assertDeepEqual(
+                [...row.children].map((cell) => cell.className),
+                [
+                    'project-task-membership-header',
+                    'project-task-project-id-cell',
+                    'project-task-state-controls',
+                    'project-task-membership-actions project-task-remove-column',
+                ],
+                'the conditional remove action should follow name, Project ID, and state',
+            );
             const remove = row.querySelector('.project-task-project-remove');
             assertTrue(remove !== null);
             assertEqual(remove.textContent, '−');
@@ -4923,8 +5039,7 @@ export async function testOutOfOrderStateResponsesReconcileTheLatestDetail() {
         assertEqual(gets, 2, 'the superseded state response should reconcile through a detail read');
         for (const projectId of [1, 2]) {
             const row = panel.element.querySelector(`.project-task-membership[data-project-id="${projectId}"]`);
-            assertEqual(row.querySelector('.project-task-state-select').value, '12');
-            assertEqual(row.querySelector('.project-task-state-name').textContent, 'WIP');
+            assertSoleStateDisplay(row, 12, 'WIP');
         }
     } finally {
         olderState.resolve({status: 500});
@@ -5202,7 +5317,11 @@ export async function testMutationDuringReconciliationRestartsTheFreshRead() {
         assertEqual(panel.element.querySelector('.project-task-dependency[data-task-id="102"]'), null);
         assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
-        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'WIP');
+        assertSoleStateDisplay(
+            panel.element.querySelector('.project-task-membership[data-project-id="1"]'),
+            12,
+            'WIP',
+        );
     } finally {
         removeResponse.resolve({status: 500});
         addResponse.resolve({status: 500});
@@ -5265,7 +5384,7 @@ export async function testStateResponseCannotCancelCompleteReconciliation() {
             const row = panel.element.querySelector(`.project-task-membership[data-project-id="${projectId}"]`);
             assertEqual(row.querySelector('.project-task-state-select').value, '12',
                 `project ${projectId} should retain the complete reconciled state`);
-            assertEqual(row.querySelector('.project-task-state-name').textContent, 'WIP');
+            assertSoleStateDisplay(row, 12, 'WIP');
         }
     } finally {
         firstState.resolve({status: 500});
@@ -5332,7 +5451,7 @@ export async function testFullStateResponseCannotCancelDependencyReconciliation(
             'the complete state detail and reconciliation must retain the added dependency');
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
         const secondRow = panel.element.querySelector('.project-task-membership[data-project-id="2"]');
-        assertEqual(secondRow.querySelector('.project-task-state-name').textContent, 'WIP');
+        assertSoleStateDisplay(secondRow, 12, 'WIP');
     } finally {
         addResponse.resolve({status: 500});
         stateResponse.resolve({status: 500});
@@ -5378,7 +5497,7 @@ export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRe
         assertEqual(patches, 1);
         assertEqual(statePosts, 0, 'a failed content flush must prevent the state POST');
         assertEqual(select.value, '11', 'a failed content flush must restore the applied state');
-        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'TODO');
+        assertSoleStateDisplay(select.closest('.project-task-membership'), 11, 'TODO');
         assertTrue(!select.disabled);
 
         changeValue(select, '12');
@@ -5386,8 +5505,406 @@ export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRe
         assertEqual(patches, 2, 'the next attempt should retry the failed content flush');
         assertEqual(statePosts, 1);
         assertEqual(select.value, '12');
-        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'WIP');
+        assertSoleStateDisplay(select.closest('.project-task-membership'), 12, 'WIP');
     } finally {
+        restore();
+    }
+}
+
+export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies() {
+    const detail = withSecondMembership(taskDetail());
+    const decided = optionsDecision({
+        status: 'decided',
+        canDecide: false,
+        chosenOptionId: 311,
+        decidedById: 9,
+        decidedByDisplayName: 'Bob',
+        decidedAt: '2026-12-06 12:00:00',
+    });
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {
+                status: 200,
+                body: {comments: [
+                    taskComment(),
+                    taskComment({id: 202, decision: optionsDecision()}),
+                    taskComment({id: 203, decision: decided}),
+                ]},
+            };
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    const previousTheme = document.documentElement.getAttribute('data-theme');
+    let frame = null;
+
+    const assertBaseline = (root, label) => {
+        const actual = snapshotPostDependenciesFontSizes(root);
+        const expected = POST_DEPENDENCIES_FONT_SIZES_DB7;
+        assertDeepEqual(
+            Object.keys(actual).sort(),
+            Object.keys(expected).sort(),
+            `${label}: the complete post-Dependencies DOM should match the db7aeb7 fixture`,
+        );
+        for (const [path, fontSize] of Object.entries(expected)) {
+            assertEqual(actual[path], fontSize, `${label}: ${path} must retain its db7aeb7 size`);
+        }
+    };
+
+    try {
+        openDependencyDraft(panel);
+        changeValue(panel.element.querySelector('.project-task-decision-toggle'), true);
+        changeValue(panel.element.querySelector('#project-task-comment-decision-options'), true);
+        panel.element.querySelector('[data-comment-id="202"] .project-task-decision-custom-choose').click();
+        panel.element.querySelector('[data-comment-id="201"] .project-task-comment-edit').click();
+        assertTrue(!panel.element.querySelector('.project-task-decision-fields').hidden,
+            'the decision composer should be open for computed-style coverage');
+        assertTrue(!panel.element.querySelector('.project-task-decision-options').hidden,
+            'the decision options composer should be open for computed-style coverage');
+        assertTrue(!panel.element.querySelector('[data-comment-id="202"] .project-task-decision-custom-input').hidden,
+            'the custom decision input should be visible for computed-style coverage');
+        assertTrue(panel.element.querySelector('[data-comment-id="201"] .project-task-comment-edit-body') !== null,
+            'the comment editor should be open for computed-style coverage');
+
+        const rootFontSize = Number.parseFloat(styleFor(document.documentElement).fontSize);
+        const expectedSize = (rem) => `${Number((rootFontSize * rem).toFixed(4))}px`;
+        const compactSize = expectedSize(0.75);
+        const assertTargeted = (root, label) => {
+            for (const sectionName of ['core', 'projects', 'dependencies']) {
+                const section = root.querySelector(`[data-task-section="${sectionName}"]`);
+                assertTrue(section !== null, `${label}: the ${sectionName} section should exist`);
+                const controls = [...section.querySelectorAll('label, input, select, textarea')]
+                    .filter((control) => control.tagName === 'LABEL'
+                        || control.tagName === 'SELECT'
+                        || ((control.tagName === 'INPUT' || control.tagName === 'TEXTAREA')
+                            && !control.readOnly
+                            && !['hidden', 'submit', 'button', 'reset'].includes(control.type)));
+                assertTrue(controls.length > 0, `${label}: ${sectionName} should contribute typography coverage`);
+                for (const control of controls) {
+                    assertEqual(
+                        styleFor(control).fontSize,
+                        compactSize,
+                        `${label}: targeted ${sectionName} labels/editable controls should be 0.75rem: `
+                            + `${control.tagName}.${control.className}`,
+                    );
+                }
+            }
+        };
+
+        for (const theme of ['light', 'dark']) {
+            document.documentElement.dataset.theme = theme;
+            assertTargeted(panel.element, theme);
+            assertBaseline(panel.element, theme);
+            for (const control of [
+                panel.element.querySelector('input[name="projectId"]'),
+                panel.element.querySelector('input[name="title"]'),
+            ]) {
+                assertEqual(styleFor(control).color, variableColor('--color-text'),
+                    `${theme} targeted and later controls should retain the semantic text color`);
+                assertEqual(
+                    styleFor(control).backgroundColor,
+                    variableColor('--color-bg', 'background-color'),
+                    `${theme} targeted and later controls should retain the semantic input background`,
+                );
+            }
+        }
+
+        for (const label of panel.element.querySelectorAll('.project-task-core-form .project-task-field-label')) {
+            assertEqual(styleFor(label).fontSize, compactSize,
+                'every core table label, including read-only row headings, should remain 0.75rem');
+        }
+        const intentionalStyles = [
+            ['.project-task-panel-title', 1.15],
+            ['.project-task-section-title', 0.95],
+            ['.project-task-project-id', 0.8],
+            ['.project-task-core-form .project-task-field-row:first-child .project-task-field-value', 1],
+            ['.project-task-core-form .field-error', 0.7],
+            ['.project-task-project-submit', 1],
+            ['.project-task-dependency-submit', 1],
+            ['.project-task-dependency-add', 1.1],
+            ['.project-task-project-remove', 1],
+            ['.project-task-dependency-title', 1],
+            ['.project-task-dependency-link', 1],
+            ['.project-task-dependency-section .project-task-empty', 0.9],
+        ];
+        for (const [selector, rem] of intentionalStyles) {
+            const elements = panel.element.querySelectorAll(selector);
+            assertTrue(elements.length > 0, `the intentional-style fixture should include ${selector}`);
+            for (const element of elements) {
+                assertEqual(styleFor(element).fontSize, expectedSize(rem),
+                    `${selector} should keep its intentional ${rem}rem typography`);
+            }
+        }
+
+        frame = document.createElement('iframe');
+        frame.style.width = '320px';
+        frame.style.height = '640px';
+        frame.style.border = '0';
+        frame.srcdoc = `<!DOCTYPE html>
+            <html><head><link rel="stylesheet" href="../../public/css/main.css">
+            <style>html, body { margin: 0; padding: 0; }</style></head><body></body></html>`;
+        const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+        document.getElementById('test-fixture').append(frame);
+        await loaded;
+        const doc = frame.contentDocument;
+        const view = frame.contentWindow;
+        assertTrue(doc !== null && view !== null);
+        const narrowPanel = doc.importNode(panel.element, true);
+        narrowPanel.style.position = 'static';
+        narrowPanel.style.width = '100%';
+        narrowPanel.style.maxWidth = '100%';
+        narrowPanel.style.maxHeight = 'none';
+        doc.body.append(narrowPanel);
+        assertEqual(view.innerWidth, 320);
+        assertEqual(view.getComputedStyle(narrowPanel).paddingTop, expectedSize(1),
+            'mobile must retain the db7aeb7 panel padding');
+        assertEqual(view.getComputedStyle(narrowPanel).paddingLeft, expectedSize(1),
+            'mobile must retain the db7aeb7 panel padding on both inline sides');
+        const bodyWidth = widthOf(narrowPanel.querySelector('.project-task-panel-body'));
+        for (const sectionName of ['title', 'description', 'comments']) {
+            const section = narrowPanel.querySelector(`[data-task-section="${sectionName}"]`);
+            assertTrue(Math.abs(widthOf(section) - bodyWidth) <= 1,
+                `mobile ${sectionName} must retain its baseline width outside Dependencies`);
+        }
+        for (const theme of ['light', 'dark']) {
+            doc.documentElement.dataset.theme = theme;
+            assertTargeted(narrowPanel, `mobile ${theme}`);
+            assertBaseline(narrowPanel, `mobile ${theme}`);
+        }
+    } finally {
+        frame?.remove();
+        if (previousTheme === null) {
+            document.documentElement.removeAttribute('data-theme');
+        } else {
+            document.documentElement.setAttribute('data-theme', previousTheme);
+        }
+        restore();
+    }
+}
+
+export async function testProjectsEmptyRowSpansTheThreeDataColumns() {
+    const detail = taskDetail();
+    detail.task.memberships = [];
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: detail};
+    });
+    try {
+        const table = panel.element.querySelector('.project-task-projects-table');
+        const rows = table.querySelectorAll('tbody tr');
+        assertEqual(rows.length, 1);
+        assertEqual(rows[0].children.length, 1);
+        const empty = rows[0].querySelector('.project-task-empty');
+        assertEqual(empty.getAttribute('colspan'), '3',
+            'the empty row should span Project name, Project ID, and state');
+        assertEqual(empty.colSpan, 3);
+        assertEqual(table.querySelector('.project-task-state-select'), null);
+        assertEqual(table.querySelector('.project-task-project-remove'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependencyLongTitlesReceiveSpaceAfterContentSizedColumns() {
+    const longTitle = 'Long dependency title with enough words to wrap across several lines '.repeat(5);
+    const related = (taskId, title) => ({
+        taskId,
+        title,
+        projectIdValue: `ALP-${taskId}`,
+        projects: [{projectId: 2, projectName: 'Beta', projectIdValue: `ALP-${taskId}`}],
+    });
+    const detail = taskDetail({
+        dependencies: [related(102, longTitle)],
+        dependents: [related(103, `${longTitle} blocked task`)],
+    });
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: detail};
+    });
+    try {
+        panel.element.style.position = 'static';
+        panel.element.style.width = '640px';
+        panel.element.style.maxHeight = 'none';
+        const table = panel.element.querySelector('.project-task-dependencies-table');
+        const layout = assertDependencyContentColumns(table);
+        assertDeepEqual(
+            layout.rows.map((row) => row.getAttribute('data-relation')),
+            ['dependsOn', 'blocks'],
+            'both dependency directions should retain the same sizing contract',
+        );
+        assertTrue(layout.relationWidth < layout.tableWidth * 0.15,
+            `the relation column should shrink below its old 28% share: ${layout.relationWidth}/${layout.tableWidth}`);
+        assertTrue(layout.projectWidth < layout.tableWidth * 0.2,
+            `the Project ID column should shrink below its old 24% share: ${layout.projectWidth}/${layout.tableWidth}`);
+        assertTrue(layout.actionWidth < layout.tableWidth * 0.12,
+            'the remove/action column should remain compact');
+        for (const row of layout.rows) {
+            const title = row.querySelector('.project-task-dependency-title');
+            assertTrue(widthOf(title) > layout.tableWidth * 0.6,
+                'the long-title column should receive the substantial remaining width');
+            assertTrue(textLineCount(title) > 1, 'a long dependency title should wrap instead of widening the table');
+            assertTrue(title.scrollWidth <= title.clientWidth + 1,
+                'wrapped title content should not create horizontal cell overflow');
+            assertTrue(row.querySelector('.project-task-dependency-link') !== null,
+                'the content-sized Project ID should remain a link');
+        }
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependencyDraftAndLongTitlesFitNarrowViewport() {
+    const longTitle = 'A draft beside an exceptionally long dependency title that must wrap safely '.repeat(5);
+    const detail = taskDetail({
+        dependencies: [{
+            taskId: 102,
+            title: longTitle,
+            projectIdValue: 'ALP-102',
+            projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'ALP-102'}],
+        }],
+        dependents: [],
+    });
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: detail};
+    });
+    let frame = null;
+    try {
+        panel.element.style.position = 'static';
+        panel.element.style.width = '640px';
+        panel.element.style.maxHeight = 'none';
+        const form = openDependencyDraft(panel);
+        const draft = form.closest('tr');
+        assertEqual(draft.children.length, 4);
+        assertEqual(draft.querySelector('.project-task-dependency-relation-select').value, 'dependsOn');
+        assertEqual(draft.querySelector('.project-task-dependency-draft-project').textContent, '—');
+
+        const table = panel.element.querySelector('.project-task-dependencies-table');
+        const wideLayout = assertDependencyContentColumns(table);
+        assertEqual(wideLayout.rows.length, 2, 'existing and draft rows should share the sizing contract');
+        assertTrue(wideLayout.relationWidth < wideLayout.tableWidth * 0.25,
+            'the draft relation selector should remain content-sized');
+        assertTrue(wideLayout.projectWidth < wideLayout.tableWidth * 0.2,
+            'the draft Project ID placeholder should not reserve a fixed percentage');
+        assertTrue(widthOf(draft.children[2]) > wideLayout.tableWidth * 0.45,
+            'the draft autocomplete should receive the remaining title-column space');
+
+        assertTrue(window.innerWidth > 768, 'the compact-panel fixture should use a wide viewport');
+        panel.element.style.width = '360px';
+        const compactLayout = assertDependencyContentColumns(table);
+        const compactPanelRect = panel.element.getBoundingClientRect();
+        const compactTableRect = table.getBoundingClientRect();
+        assertTrue(compactTableRect.left >= compactPanelRect.left - 1
+            && compactTableRect.right <= compactPanelRect.right + 1,
+            'a narrow panel in a wide viewport should contain its dependency table');
+        assertTrue(panel.element.scrollWidth <= panel.element.clientWidth + 1,
+            'a narrow panel in a wide viewport should not gain horizontal overflow');
+        for (const row of compactLayout.rows) {
+            assertTrue(widthOf(row.children[2]) > 0,
+                'the compact panel should retain positive title/draft space');
+        }
+        const compactDraftRect = draft.querySelector('.project-task-dependency-title').getBoundingClientRect();
+        for (const control of draft.querySelectorAll(
+            '.project-task-dependency-form .field-input, .project-task-dependency-submit',
+        )) {
+            const rect = control.getBoundingClientRect();
+            assertTrue(rect.left >= compactDraftRect.left - 1 && rect.right <= compactDraftRect.right + 1,
+                'compact-panel draft controls should stay inside the title cell');
+        }
+        panel.element.style.width = '640px';
+
+        frame = document.createElement('iframe');
+        frame.style.width = '320px';
+        frame.style.height = '640px';
+        frame.style.border = '0';
+        frame.srcdoc = `<!DOCTYPE html>
+            <html><head><link rel="stylesheet" href="../../public/css/main.css">
+            <style>html, body { margin: 0; padding: 0; }</style></head><body></body></html>`;
+        const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+        document.getElementById('test-fixture').append(frame);
+        await loaded;
+        const doc = frame.contentDocument;
+        const view = frame.contentWindow;
+        assertTrue(doc !== null && view !== null);
+        const narrowPanel = doc.importNode(panel.element, true);
+        narrowPanel.style.position = 'static';
+        narrowPanel.style.width = '100%';
+        narrowPanel.style.maxWidth = '100%';
+        narrowPanel.style.maxHeight = 'none';
+        doc.body.append(narrowPanel);
+
+        assertEqual(view.innerWidth, 320);
+        const narrowTable = narrowPanel.querySelector('.project-task-dependencies-table');
+        const narrowLayout = assertDependencyContentColumns(narrowTable);
+        assertEqual(narrowLayout.rows.length, 2);
+        for (const row of narrowLayout.rows) {
+            assertTrue(widthOf(row.children[2]) > 0,
+                'the title/draft column should retain positive space at narrow width');
+        }
+        const existingTitle = narrowTable.querySelector(
+            '.project-task-dependency:not(.project-task-dependency-draft) .project-task-dependency-title',
+        );
+        assertTrue(textLineCount(existingTitle) > 1,
+            'the existing long title should wrap in the narrow title column');
+        assertTrue(existingTitle.scrollWidth <= existingTitle.clientWidth + 1);
+
+        const narrowDraft = narrowTable.querySelector('.project-task-dependency-draft');
+        const draftTitleRect = narrowDraft.querySelector('.project-task-dependency-title').getBoundingClientRect();
+        for (const selector of ['.project-task-dependency-form .field-input', '.project-task-dependency-submit']) {
+            const control = narrowDraft.querySelector(selector);
+            const rect = control.getBoundingClientRect();
+            assertTrue(
+                rect.left >= draftTitleRect.left - 1 && rect.right <= draftTitleRect.right + 1,
+                `${selector} should stay inside the narrow draft title cell: `
+                    + JSON.stringify({left: rect.left, right: rect.right, cell: draftTitleRect}),
+            );
+        }
+        const panelRect = narrowPanel.getBoundingClientRect();
+        const tableRect = narrowTable.getBoundingClientRect();
+        assertTrue(tableRect.left >= panelRect.left - 1 && tableRect.right <= panelRect.right + 1,
+            'the dependency table should stay inside the narrow panel');
+        assertTrue(narrowPanel.scrollWidth <= narrowPanel.clientWidth + 1,
+            `the narrow panel should not gain horizontal overflow: ${narrowPanel.scrollWidth}/${narrowPanel.clientWidth}`);
+        assertTrue(doc.documentElement.scrollWidth <= view.innerWidth,
+            `the narrow page should not overflow: ${doc.documentElement.scrollWidth}/${view.innerWidth}`);
+
+        const rootFontSize = Number.parseFloat(view.getComputedStyle(doc.documentElement).fontSize);
+        const compactSize = `${Number((rootFontSize * 0.75).toFixed(4))}px`;
+        for (const theme of ['light', 'dark']) {
+            doc.documentElement.dataset.theme = theme;
+            for (const selector of [
+                '.project-task-state-select',
+                '.project-task-dependency-relation-select',
+                '.project-task-dependency-form .field-input',
+            ]) {
+                assertEqual(view.getComputedStyle(narrowPanel.querySelector(selector)).fontSize, compactSize,
+                    `${theme} narrow controls should retain 0.75rem typography`);
+            }
+        }
+        const probe = doc.createElement('span');
+        probe.style.color = 'var(--color-text)';
+        doc.body.append(probe);
+        const expectedColor = view.getComputedStyle(probe).color;
+        probe.remove();
+        assertEqual(
+            view.getComputedStyle(narrowPanel.querySelector('input[name="title"]')).color,
+            expectedColor,
+            'the narrow dark theme should retain semantic control colors',
+        );
+    } finally {
+        frame?.remove();
         restore();
     }
 }

@@ -118,14 +118,22 @@ feedback, and auto-save/flush/delete lifecycle are unchanged. Opening,
 dismissing, or cancelling the menu is a local interaction: it does not flush
 or render the form, and confirmed deletion retains the lifecycle below.
 Content controls use separate valid forms; project and dependency controls
-cannot submit the core edit form accidentally. Projects is a table with the
-per-project state selector and an accessible red minus only when more than one
-visible membership exists. State changes save on change, and Add to project
-remains directly below the table. A failed transition restores the last
-applied option so the same choice can be retried.
+cannot submit the core edit form accidentally. Only the core field table,
+Projects, and Dependencies labels and editable controls use 0.75rem type;
+Title, Description, Comments, and every later section retain their baseline
+typography. Headings, buttons, read-only values, metadata, and errors keep their
+existing sizes. Projects is a table with separate Project name and Project
+ID columns, one per-project state selector as the sole current-state display,
+and an accessible red minus only when more than one visible membership exists.
+State changes save on change, and Add to project remains directly below the
+table. A failed transition restores the last applied option so the same choice
+can be retried.
 
 Dependencies and blocked tasks share one four-column, heading-free table:
 relation, 🏷️-prefixed Project-ID link, title, and an accessible red minus.
+The relation and Project ID columns stay content-sized, while long titles wrap
+in the remaining space, including in the unsaved draft row and in narrow panels
+or on narrow screens.
 Current dependencies precede blocked tasks in API order, with ⏳/Depends On and
 ⛔/Blocks relation text for assistive technology. Hidden related tasks remain
 undisclosed and retain their explanation. The green plus opens at most one
