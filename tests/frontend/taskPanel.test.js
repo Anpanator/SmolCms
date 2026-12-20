@@ -7744,7 +7744,6 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
     const criticalWidths = new Set([
         320, 430, 431, 450, 451, 452, 480, 514, 515, 516, 640, 674, 675, 676, 704, 705, 768, 1024,
     ]);
-    const requiredWidths = new Set(VIEWPORT_WIDTHS);
     const darkRepeatMutations = new Map([
         [675, {queryWidth: 641, cellWidth: 167.390625, naturalWidth: 187.415625}],
         [451, {queryWidth: 417, cellWidth: 161.015625, naturalWidth: 181.015625}],
@@ -7842,9 +7841,18 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                 : null);
             const boardPanel = board.querySelector('.project-task-panel');
             const table = boardPanel.querySelector('.project-task-dependencies-table');
-            const existingRows = [...table.querySelectorAll(
-                'tr.project-task-dependency:not(.project-task-dependency-draft)',
-            )];
+            const dependencyRows = [...table.querySelectorAll('tr.project-task-dependency')];
+            const rowInfo = dependencyRows.map((row) => ({
+                row,
+                isDraft: row.classList.contains('project-task-dependency-draft'),
+                badge: row.querySelector('.project-task-dependency-state'),
+                project: row.querySelector(
+                    '.project-task-dependency-link, .project-task-dependency-draft-project',
+                ),
+                direction: row.getAttribute('data-relation') === 'blocks' ? 'Blocked task' : 'Dependency',
+            }));
+            const existingRows = rowInfo.filter((info) => !info.isDraft).map((info) => info.row);
+            const existingBadges = rowInfo.filter((info) => !info.isDraft);
             const draft = table.querySelector('.project-task-dependency-draft');
             if (variant.stage === 'existing') {
                 assertEqual(draft, null, 'the existing stage must not contain a draft');
@@ -7878,20 +7886,16 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                     return {signature, label};
                 };
 
-                for (const state of stateFixtures) {
-                    if (!requiredWidths.has(viewportWidth) && state !== longState) {
-                        continue;
-                    }
-                    for (const row of existingRows) {
-                        const badge = row.querySelector('.project-task-dependency-state');
-                        const direction = row.getAttribute('data-relation') === 'blocks'
-                            ? 'Blocked task'
-                            : 'Dependency';
-                        badge.textContent = state;
-                        badge.setAttribute('aria-label', `${direction} state for ${wideId}: ${state}`);
-                    }
-                    let lightSignature = null;
-                    for (const theme of THEMES) {
+                const measuredStates = stateFixtures.filter((state) => (
+                    criticalWidths.has(viewportWidth) || ['Refinement', longState].includes(state)
+                ));
+                const lightSignatures = new Map();
+                for (const theme of THEMES) {
+                    for (const state of measuredStates) {
+                        for (const {badge, direction} of existingBadges) {
+                            badge.textContent = state;
+                            badge.setAttribute('aria-label', `${direction} state for ${wideId}: ${state}`);
+                        }
                         const mutation = theme === 'dark' && variant.stage === 'existing' && state === 'Refinement'
                             ? darkRepeatMutations.get(viewportWidth) ?? null
                             : null;
@@ -7925,12 +7929,9 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                             }
                         }
                         const {signature, label} = measureSizedPanel(theme, state);
-                        for (const row of table.querySelectorAll('tr.project-task-dependency')) {
-                            const isDraft = row.classList.contains('project-task-dependency-draft');
-                            const badge = row.querySelector('.project-task-dependency-state');
-                            const project = row.querySelector(
-                                '.project-task-dependency-link, .project-task-dependency-draft-project',
-                            );
+                        for (const {
+                            row, isDraft, badge, project, direction,
+                        } of rowInfo) {
                             assertTrue(widthOf(row.children[2]) >= (isDraft ? 24 : 40),
                                 `${label}: usable title width`);
                             assertTrue(Math.abs(widthOf(row.children[4]) - 44) < 0.01,
@@ -7950,9 +7951,6 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                                     `${label}: Add height must remain bounded`);
                                 assertEqual(styleFor(submit).fontSize, '16px', `${label}: Add font`);
                             } else {
-                                const direction = row.getAttribute('data-relation') === 'blocks'
-                                    ? 'Blocked task'
-                                    : 'Dependency';
                                 assertDependencyStateBadge(row, state, `${direction} state for ${wideId}: ${state}`);
                                 assertEqual(badge.textContent, state, `${label}: full state text`);
                                 if (state === 'Refinement' || state === 'WIP') {
@@ -7963,9 +7961,9 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                             }
                         }
                         if (theme === 'light') {
-                            lightSignature = signature;
+                            lightSignatures.set(state, signature);
                         } else {
-                            assertDeepEqual(signature, lightSignature, `${label}: light/dark geometry must match`);
+                            assertDeepEqual(signature, lightSignatures.get(state), `${label}: light/dark geometry must match`);
                         }
                     }
                 }
