@@ -2,6 +2,8 @@ import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {deferred, mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 import {
+    taskBoardColumn,
+    taskBoardResponse,
     taskBoardTask,
     taskComment as boardComment,
     taskDecision as boardDecision,
@@ -132,44 +134,31 @@ function boardResponse({
     rejected = rejectedTasks(301, 10),
     rejectedHasMore = true,
 } = {}) {
-    return {
-        project: {
-            id: 1,
-            name: 'Alpha',
-            slug: 'alpha',
-            taskShort: 'ALP',
-            ownerId: 1,
-            isOwner: true,
-            fields: [],
-        },
+    return taskBoardResponse({
         states: BOARD_STATES.map((state) => ({...state})),
         columns: [
-            {
+            taskBoardColumn({
                 state: {...BOARD_STATES[0]},
                 tasks: [card(101, 'Refine the board', 'ALP-101', 11)],
-                total: 1,
-                hasMore: false,
-            },
-            {
+            }),
+            taskBoardColumn({
                 state: {...BOARD_STATES[1]},
                 tasks: [card(102, 'Write the tests', 'ALP-102', 12)],
-                total: 1,
-                hasMore: false,
-            },
-            {
+            }),
+            taskBoardColumn({
                 state: {...BOARD_STATES[2]},
                 tasks: done,
                 total: done.length + (doneHasMore ? 1 : 0),
                 hasMore: doneHasMore,
-            },
-            {
+            }),
+            taskBoardColumn({
                 state: {...BOARD_STATES[3]},
                 tasks: rejected,
                 total: rejected.length + (rejectedHasMore ? 1 : 0),
                 hasMore: rejectedHasMore,
-            },
+            }),
         ],
-    };
+    });
 }
 
 function boardTaskDetail(overrides = {}) {
@@ -1056,10 +1045,12 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
             rejectedHasMore: true,
         });
         refreshed.columns[0].tasks = [];
+        refreshed.columns[0].total = 0;
         refreshed.columns[1].tasks = [
-            {...card(101, 'Saved automatic title', 'ALP-101', 15), priority: 1, hasUnresolvedDecision: true},
-            {...card(103, 'Added by authoritative refresh', 'ALP-103', 15), priority: 10},
+            {...card(101, 'Saved automatic title', 'ALP-101', 12), priority: 1, hasUnresolvedDecision: true},
+            {...card(103, 'Added by authoritative refresh', 'ALP-103', 12), priority: 10},
         ];
+        refreshed.columns[1].total = 2;
         boardRefreshResponse.resolve({status: 200, body: refreshed});
         sidebarRefreshResponse.resolve({
             status: 200,

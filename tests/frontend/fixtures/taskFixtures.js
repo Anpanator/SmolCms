@@ -192,6 +192,44 @@ export function taskBoardTask(overrides = {}) {
     };
 }
 
+/** Project summary embedded in a board response. */
+export function taskBoardProject(overrides = {}) {
+    return {
+        id: 1,
+        name: 'Alpha',
+        slug: 'alpha',
+        taskShort: 'ALP',
+        ownerId: 1,
+        isOwner: true,
+        fields: [],
+        ...overrides,
+    };
+}
+
+/** State column embedded in a board response. */
+export function taskBoardColumn({
+    state,
+    tasks = [],
+    total = tasks.length,
+    hasMore = false,
+} = {}) {
+    return {state, tasks, total, hasMore: hasMore === true};
+}
+
+/** Full response from `GET /api/projects/{id}/board`. */
+export function taskBoardResponse({
+    project = {},
+    states = null,
+    columns = [],
+} = {}) {
+    const boardColumns = columns.map((column) => taskBoardColumn(column));
+    return {
+        project: taskBoardProject(project),
+        states: states ?? boardColumns.map((column) => column.state),
+        columns: boardColumns,
+    };
+}
+
 /** Comment entry from the task comment endpoints. */
 export function taskComment(overrides = {}) {
     return {

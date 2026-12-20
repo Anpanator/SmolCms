@@ -5,6 +5,14 @@ import { createImageView } from '../../public/js/views/image.js';
 import { createTagsView } from '../../public/js/views/tags.js';
 import { createProjectBoardView } from '../../public/js/views/projectBoard.js';
 import { createRouter } from '../../public/js/router.js';
+import {
+    TASK_STATES,
+    taskBoardColumn,
+    taskBoardResponse,
+    taskBoardTask,
+    taskDetail,
+    taskProject,
+} from './fixtures/taskFixtures.js';
 
 function textView(tag, label) {
     return ({ path }) => {
@@ -1373,7 +1381,43 @@ export async function testApprovedNavigationClearsSupersededCorrectiveTraversal(
 export async function testNavigationDuringDeleteRendersDestinationAndDiscardsCloseSync() {
     await withHistoryStub(async (history) => {
         const deleteResponse = deferred();
-        const state = {id: 11, name: 'TODO', kind: 'todo', position: 2};
+        const state = {...TASK_STATES[0]};
+        const project = taskProject({
+            projectId: 1,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-101',
+            stateId: state.id,
+            stateName: state.name,
+            stateKind: state.kind,
+            position: state.position,
+            states: [state],
+        });
+        const board = taskBoardResponse({
+            states: [state],
+            columns: [taskBoardColumn({
+                state,
+                tasks: [taskBoardTask({
+                    id: 101,
+                    title: 'Task',
+                    projectIdValue: 'ALP-101',
+                    stateId: state.id,
+                })],
+            })],
+        });
+        const detail = taskDetail({
+            id: 101,
+            title: 'Task',
+            description: '',
+            priority: 5,
+            revision: 1,
+            projects: [project],
+            availableFields: [],
+            fieldValues: {},
+            dependencies: [],
+            dependents: [],
+            hiddenDependencyCount: 0,
+        });
         const fetchMock = mockFetch((url, options = {}) => {
             const path = new URL(url, 'http://localhost').pathname;
             if (path === '/api/projects') {
@@ -1383,23 +1427,7 @@ export async function testNavigationDuringDeleteRendersDestinationAndDiscardsClo
                 };
             }
             if (path === '/api/projects/1/board') {
-                return {
-                    status: 200,
-                    body: {
-                        project: {id: 1, name: 'Alpha'},
-                        columns: [{
-                            state,
-                            tasks: [{
-                                id: 101,
-                                title: 'Task',
-                                projectIdValue: 'ALP-101',
-                                priority: 5,
-                                created: '2026-12-01T10:00:00Z',
-                            }],
-                            hasMore: false,
-                        }],
-                    },
-                };
+                return {status: 200, body: board};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -1408,32 +1436,7 @@ export async function testNavigationDuringDeleteRendersDestinationAndDiscardsClo
                 return deleteResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {
-                    status: 200,
-                    body: {
-                        task: {
-                            id: 101,
-                            title: 'Task',
-                            description: '',
-                            priority: 5,
-                            revision: 1,
-                            created: '2026-12-01T10:00:00Z',
-                            memberships: [{
-                                projectId: 1,
-                                projectName: 'Alpha',
-                                projectIdValue: 'ALP-101',
-                                stateId: 11,
-                                stateName: 'TODO',
-                                states: [state],
-                            }],
-                            availableFields: [],
-                            fieldValues: [],
-                            dependencies: [],
-                            dependents: [],
-                            hiddenDependencyCount: 0,
-                        },
-                    },
-                };
+                return {status: 200, body: detail};
             }
             return {status: 204};
         });
