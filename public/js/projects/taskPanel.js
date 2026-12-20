@@ -609,7 +609,7 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  * }} [options]
  * @returns {{element: HTMLElement, close: (options?: *) => Promise<boolean>,
  *   keepOpen: () => boolean, cancel: () => void, flush: (options?: *) => Promise<boolean>,
- *   reload: () => Promise<void>, syncState: Function}}
+ *   reload: () => Promise<void>, syncState: Function, beginExternalMutation: Function}}
  */
 export function createTaskPanel({
     taskId = null,
@@ -793,7 +793,17 @@ export function createTaskPanel({
     eventTarget.addEventListener('pagehide', handlePageHide);
     void loadTask();
 
-    return {element, close, keepOpen, cancel, flush, flushForMutation, reload: loadTask, syncState};
+    return {
+        element,
+        close,
+        keepOpen,
+        cancel,
+        flush,
+        flushForMutation,
+        reload: loadTask,
+        syncState,
+        beginExternalMutation,
+    };
 
     async function close({notify = true, discardAction = null} = {}) {
         if (closed) {
@@ -955,7 +965,28 @@ export function createTaskPanel({
         setConflictBusy(false);
     }
 
-    function syncState(taskIdToSync, projectIdToSync, stateId, responseData = null, external = true) {
+    function syncState(taskIdToSync, projectIdToSync, stateId, responseData = null, externalMutation = null) {
+        if (closed || currentTask === null || String(currentTask.id) !== String(taskIdToSync)) {
+            return;
+        }
+        const operation = externalMutation?.operation ?? null;
+        // Response processing invalidates reads that began while the external
+        // POST and board refreshes were pending, without assigning a new action
+        // ID. A panel opened during the drag has no token; its complete read is
+        // reconciled without cancelling any action that started in that panel.
+        requestId++;
+        if (operation === null || isSupersededMutation(operation)) {
+            void reconcileTask();
+            return;
+        }
+        const reconcile = needsReconciliation(operation);
+        applyStateSync(taskIdToSync, projectIdToSync, stateId, responseData);
+        if (reconcile && reconciliationPromise === null) {
+            void reconcileTask();
+        }
+    }
+
+    function applyStateSync(taskIdToSync, projectIdToSync, stateId, responseData = null) {
         if (closed || currentTask === null || String(currentTask.id) !== String(taskIdToSync)) {
             return;
         }
@@ -964,13 +995,6 @@ export function createTaskPanel({
         );
         if (membership === undefined) {
             return;
-        }
-        if (external) {
-            // Board drag/drop completes outside the panel. Register that settled
-            // mutation so older reads restart and older responses reconcile
-            // instead of overwriting the external state sync.
-            const operation = beginMutation();
-            settleMutation(operation);
         }
 
         let state = membership.states.find((entry) => String(entry.id) === String(stateId));
@@ -1041,6 +1065,15 @@ export function createTaskPanel({
         // even while its own POST is still pending.
         requestId++;
         return operation;
+    }
+
+    function beginExternalMutation() {
+        const operation = beginMutation();
+        return {
+            operation,
+            isSuperseded: () => closed || isSupersededMutation(operation),
+            settle: () => settleMutation(operation),
+        };
     }
 
     function settleMutation(operation) {
@@ -2468,7 +2501,7 @@ export function createTaskPanel({
             }
             // The ordinary isolated transition keeps its no-GET, same-form
             // behavior; only overlapping responses need complete reconciliation.
-            syncState(currentId, membership.projectId, stateId, data, false);
+            applyStateSync(currentId, membership.projectId, stateId, data);
             if (dependencyDraft?.pending === true) {
                 renderTask(captureEditState(), currentRequest);
             }

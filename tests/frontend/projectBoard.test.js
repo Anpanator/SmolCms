@@ -1303,6 +1303,196 @@ export async function testBoardDragSyncRestartsOlderPanelReconciliation() {
     }
 }
 
+export async function testPanelActionStartedAfterDragCommitIsNotCancelledByLateSync() {
+    const contentResponse = deferred();
+    const boardAfterDragResponse = deferred();
+    const added = {
+        taskId: 103,
+        title: 'Added blocker',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const doneDetail = taskDetail({memberships: [{
+        projectId: 1,
+        projectName: 'Alpha',
+        projectIdValue: 'ALP-101',
+        stateId: 15,
+        stateName: 'Done',
+        states: [
+            {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+            {id: 15, name: 'Done', kind: 'done', position: 5},
+        ],
+    }]});
+    const boardAfterDrag = boardResponse();
+    boardAfterDrag.columns[0].tasks = [];
+    boardAfterDrag.columns[2].tasks = [card(101, 'Refine the board', 'ALP-101'), ...boardAfterDrag.columns[2].tasks];
+    let detail = taskDetail();
+    let boardGets = 0;
+    let dependencyPosts = 0;
+    let statePosts = 0;
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            boardGets++;
+            return boardGets === 2
+                ? boardAfterDragResponse.promise
+                : {status: 200, body: boardGets === 1 ? boardResponse() : boardAfterDrag};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return contentResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            statePosts++;
+            detail = doneDetail;
+            return {status: 200, body: doneDetail};
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            dependencyPosts++;
+            detail = {task: {...detail.task, dependencies: [added]}};
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        const panel = await openBoardPanel(view, 101);
+        const cardElement = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(cardElement, doneColumn);
+        await settle();
+        assertEqual(statePosts, 1, 'the drag state POST should commit before the panel action starts');
+        assertEqual(boardGets, 2, 'the post-drag board GET should be held');
+
+        const editForm = panel.querySelector('.project-task-edit-form');
+        const title = contentQuery(editForm, 'input[name="title"]');
+        title.value = 'Title saved before the dependency';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        panel.querySelector('.project-task-dependency-add').click();
+        const dependencyForm = panel.querySelector('.project-task-dependency-form');
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1,
+            'the newer panel action should be waiting for its content PATCH');
+        assertEqual(dependencyPosts, 0, 'the dependency POST should still be waiting for content');
+
+        boardAfterDragResponse.resolve({status: 200, body: boardAfterDrag});
+        await settle();
+        await settle();
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1,
+            'the older drag sync should wait for the newer panel action before reading');
+        assertEqual(dependencyPosts, 0, 'the newer panel action should still be flushing content');
+
+        const patch = boardContentPatches(fetchMock, 101)[0];
+        const patchBody = JSON.parse(patch.options.body);
+        detail = taskDetail({
+            title: patchBody.title,
+            description: patchBody.description,
+            priority: patchBody.priority,
+            revision: patchBody.revision + 1,
+            memberships: doneDetail.task.memberships,
+        });
+        detail.task.fieldValues = patchBody.fieldValues;
+        contentResponse.resolve({status: 200, body: detail});
+        await settle();
+        assertEqual(dependencyPosts, 1,
+            'a panel action started after the drag commit must not be cancelled by the later sync registration');
+        assertTrue(panel.querySelector('.project-task-dependency[data-task-id="103"]') !== null,
+            'the newer dependency response should render after the older drag sync');
+        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done');
+        assertEqual(panel.querySelector('.project-task-dependency-draft'), null);
+        assertEqual(panel.querySelector('input[name="title"]').value, patchBody.title);
+    } finally {
+        contentResponse.resolve({status: 500});
+        boardAfterDragResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testOlderDragSyncCannotOverwriteNewerPanelStateResponse() {
+    const boardAfterDragResponse = deferred();
+    const membership = (stateId, stateName) => ({
+        projectId: 1,
+        projectName: 'Alpha',
+        projectIdValue: 'ALP-101',
+        stateId,
+        stateName,
+        states: [
+            {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+            {id: 12, name: 'WIP', kind: 'wip', position: 2},
+            {id: 15, name: 'Done', kind: 'done', position: 5},
+        ],
+    });
+    const initial = taskDetail({memberships: [membership(11, 'Refinement')]});
+    const doneDetail = taskDetail({memberships: [membership(15, 'Done')]});
+    const newerDetail = taskDetail({memberships: [membership(12, 'WIP')]});
+    let detail = initial;
+    let boardGets = 0;
+    let statePosts = 0;
+    const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            boardGets++;
+            return boardGets === 2
+                ? boardAfterDragResponse.promise
+                : {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            statePosts++;
+            detail = statePosts === 1 ? doneDetail : newerDetail;
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        const panel = await openBoardPanel(view, 101);
+        const cardElement = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(cardElement, doneColumn);
+        await settle();
+        assertEqual(statePosts, 1);
+        assertEqual(boardGets, 2, 'the older drag should still be waiting for its board GET');
+
+        const select = panel.querySelector('.project-task-state-select');
+        select.value = '12';
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+        await settle();
+        await settle();
+        assertEqual(statePosts, 2, 'the newer panel state POST should complete before the drag sync');
+        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'WIP',
+            'the newer complete panel response should be applied first');
+        assertEqual(boardTaskGets(fetchMock, 101).length, 1);
+
+        boardAfterDragResponse.resolve({status: 200, body: boardResponse()});
+        await settle();
+        await settle();
+        assertEqual(boardTaskGets(fetchMock, 101).length, 2,
+            'the superseded external sync should reconcile complete detail');
+        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'WIP',
+            'the older drag sync must not overwrite the newer panel state response');
+        assertEqual(panel.querySelector('.project-task-state-select').value, '12');
+    } finally {
+        boardAfterDragResponse.resolve({status: 500});
+        restore();
+    }
+}
+
 export async function testDraggingOpenTaskPreservesAConflictBanner() {
     const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;

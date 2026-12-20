@@ -306,27 +306,40 @@ export function createProjectBoardView({
         if (projectId === null) {
             return false;
         }
+        const currentPanel = panel;
+        const externalMutation = currentPanel !== null && String(activeTaskId) === String(taskId)
+            ? currentPanel.beginExternalMutation()
+            : null;
         try {
-            const currentPanel = panel;
-            if (currentPanel !== null && String(activeTaskId) === String(taskId)) {
+            if (externalMutation !== null) {
                 const operation = panelActionId;
                 const flushed = await currentPanel.flushForMutation();
                 if (!flushed || signal?.aborted || panel !== currentPanel
-                    || operation !== panelActionId) {
+                    || operation !== panelActionId || externalMutation.isSuperseded()) {
                     return false;
                 }
             }
             const data = await postJson(projectApiPath(RoutePath.API_PROJECT_TASK_STATE, {
                 projectId,
                 taskId,
-            }), {stateId: Number(stateId)});
+            }), {stateId: Number(stateId)}).finally(() => {
+                // Board/sidebar refreshes are response processing, not a sent
+                // mutation, and must not hold the reconciliation barrier.
+                externalMutation?.settle();
+            });
             if (signal?.aborted) {
                 return false;
             }
             await loadBoard();
             await loadSidebar();
             if (panel !== null && String(activeTaskId) === String(taskId)) {
-                panel.syncState(taskId, projectId, stateId, data);
+                panel.syncState(
+                    taskId,
+                    projectId,
+                    stateId,
+                    data,
+                    panel === currentPanel ? externalMutation : null,
+                );
             }
             return true;
         } catch (error) {
@@ -341,6 +354,8 @@ export function createProjectBoardView({
                     : 'This transition is blocked by unfinished dependencies.',
             ));
             return false;
+        } finally {
+            externalMutation?.settle();
         }
     }
 
