@@ -1348,9 +1348,39 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
         'max-width:4.5625rem',
     );
     assertTrue(compactStateSizing !== undefined, 'compact state cells must use the measured 73px cap');
+    assertTrue(compactStateSizing.condition.includes('48rem'),
+        'the compact state cap must cover the complete medium-width container range');
     assertTrue(compactStateSizing.text.includes('padding-right:0')
         && compactStateSizing.text.includes('padding-left:0'),
     'compact state-cell inline padding must be removed');
+    const globalSubmit = rules.find((rule) => (
+        rule.selector.includes('.project-task-dependencies-table .project-task-dependency-submit')
+        && rule.condition === ''
+        && rule.text.includes('flex:01auto')
+    ));
+    assertTrue(globalSubmit !== undefined,
+        'draft Add containment must apply globally, outside every container query');
+    for (const declaration of ['min-width:0', 'max-width:100%', 'overflow-wrap:anywhere', 'white-space:normal']) {
+        assertTrue(globalSubmit.text.includes(declaration), `global Add containment needs ${declaration}`);
+    }
+    const globalForm = rules.find((rule) => (
+        rule.selector.includes('.project-task-dependency-form')
+        && rule.condition === ''
+        && rule.text.includes('max-width:100%')
+    ));
+    const globalSuggest = rules.find((rule) => (
+        rule.selector.includes('.project-task-dependency-form .auto-suggest')
+        && rule.condition === ''
+        && rule.text.includes('max-width:100%')
+    ));
+    assertTrue(globalForm !== undefined && globalSuggest !== undefined,
+        'the draft form and autocomplete must also have global inline containment');
+    assertTrue(!rules.some((rule) => rule.condition.includes('40rem')
+        && rule.selector.includes('.project-task-dependency-submit')),
+    'Add containment must not remain limited to the old 40rem query');
+    assertTrue(!rules.some((rule) => rule.condition.includes('26rem')
+        && rule.selector.includes('.project-task-dependency')),
+    'the superseded 26rem dependency boundary must not leave a compact-rule gap');
     const collapsedTable = findRule(rules, '.project-task-dependencies-table', 'border-collapse:collapse');
     assertTrue(collapsedTable !== undefined,
         'collapsed Dependencies borders must keep scrollWidth equal to clientWidth');
@@ -1401,6 +1431,8 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
         'margin-inline:calc(-1*var(--space-4))',
     );
     assertTrue(smallestSection !== undefined, 'the smallest grid panels may use the panel inline padding');
+    assertTrue(smallestSection.condition.includes('30rem'),
+        'the zero-padding section rule must cover the 451px compact boundary');
     const smallestSubmit = findRule(
         rules,
         '.project-task-dependencies-table .project-task-dependency-submit',
@@ -1420,6 +1452,8 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
         'font-size:0.65rem',
     );
     assertTrue(compactRelation !== undefined, 'the relation select may use the readable 0.65rem floor');
+    assertTrue(compactRelation.condition.includes('30rem'),
+        'the tighter relation rule must use the same 30rem boundary as the compact table');
     assertTrue(compactRelation.text.includes('padding:0.15rem'),
         'relation-select compaction must be limited to a slight padding reduction');
     const actionSizing = findRule(rules, '.project-task-dependencies-table td:nth-child(5)', 'min-width:2.75rem');

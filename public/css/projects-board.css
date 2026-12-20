@@ -866,6 +866,7 @@
     align-items: center;
     gap: var(--space-1);
     min-width: 0;
+    max-width: 100%;
     margin: 0;
 }
 
@@ -879,6 +880,7 @@
 .project-task-dependency-form .auto-suggest {
     flex: 1 1 8rem;
     min-width: 0;
+    max-width: 100%;
 }
 
 .project-task-dependency-form .field-input {
@@ -1147,17 +1149,15 @@
     font-size: 0.8rem;
 }
 
-@container task-panel (max-width: 40rem) {
-    .project-task-dependencies-table .project-task-dependency-submit {
-        flex: 0 1 auto;
-        min-width: 0;
-        max-width: 100%;
-        overflow-wrap: anywhere;
-        white-space: normal;
-    }
+.project-task-dependencies-table .project-task-dependency-submit {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
-@container task-panel (max-width: 30rem) {
+@container task-panel (max-width: 48rem) {
     .project-task-dependencies-table td {
         padding: 0.3rem 0.2rem;
     }
@@ -1213,7 +1213,7 @@
     }
 }
 
-@container task-panel (max-width: 26rem) {
+@container task-panel (max-width: 30rem) {
     .project-task-dependencies-table .field-input.project-task-dependency-relation-select {
         padding: 0.15rem;
         font-size: 0.65rem;
@@ -1282,7 +1282,7 @@
     }
 }
 
-@container task-panel (max-width: 26rem) {
+@container task-panel (max-width: 30rem) {
     .project-task-dependency-section {
         margin-inline: calc(-1 * var(--space-4));
     }
