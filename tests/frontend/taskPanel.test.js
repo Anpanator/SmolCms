@@ -204,16 +204,40 @@ function assertSoleStateDisplay(row, stateId, stateName) {
         'the selected option should be the sole visible current-state value');
 }
 
-function assertDependencyStateBadge(row, visibleText, accessibleName) {
+function assertDependencyColumnOrder(row) {
     assertTrue(row !== null, 'the dependency row should exist');
+    assertEqual(row.children.length, 5,
+        'dependency rows must use relation/Project-ID/title/state/action columns');
+    const expectedClasses = [
+        'project-task-dependency-relation',
+        'project-task-dependency-project',
+        'project-task-dependency-title',
+        'project-task-dependency-state-cell',
+        'project-task-dependency-actions',
+    ];
+    expectedClasses.forEach((className, index) => {
+        assertTrue(row.children[index].classList.contains(className),
+            `dependency cell ${index + 1} must be ${className}`);
+    });
+    assertTrue(row.children[4].classList.contains('project-task-remove-column'),
+        'the action must remain the fifth and final cell');
+}
+
+function assertDependencyStateBadge(row, visibleText, accessibleName) {
+    assertDependencyColumnOrder(row);
     const badges = row.querySelectorAll('.project-task-dependency-state');
     assertEqual(badges.length, 1, 'each related-task row should have exactly one state badge');
     const badge = badges[0];
     assertEqual(badge.textContent, visibleText);
     assertEqual(badge.getAttribute('role'), 'note');
     assertEqual(badge.getAttribute('aria-label'), accessibleName);
-    assertTrue(row.children[2].firstElementChild === badge,
-        'the state badge should be the first content in the existing title cell');
+    const titleCell = row.children[2];
+    const stateCell = row.children[3];
+    assertTrue(stateCell.contains(badge), 'the state badge must occupy its own state cell');
+    assertTrue(stateCell.firstElementChild === badge && stateCell.children.length === 1,
+        'the state cell must contain only its badge');
+    assertEqual(titleCell.querySelector('.project-task-dependency-state'), null,
+        'the old above-title badge placement is forbidden');
     return badge;
 }
 
@@ -278,25 +302,31 @@ function assertDependencyContentColumns(table) {
         return intrinsicWidth(content, sizing) + cellPaddingWidth(cell);
     }));
     const tableWidth = widthOf(rows[0]);
-    const actionWidth = widthOf(rows[0].children[3]);
+    const stateWidth = widthOf(rows[0].children[3]);
+    const actionWidth = widthOf(rows[0].children[4]);
     for (const row of rows) {
-        assertEqual(row.children.length, 4, 'dependency rows must retain exactly four cells');
+        assertDependencyColumnOrder(row);
         const rowRelationWidth = widthOf(row.children[0]);
         const rowProjectWidth = widthOf(row.children[1]);
-        const rowActionWidth = widthOf(row.children[3]);
+        const rowStateWidth = widthOf(row.children[3]);
+        const rowActionWidth = widthOf(row.children[4]);
         assertWidthClose(rowRelationWidth, relationWidth,
             'the relation column should be content-sized');
         assertWidthClose(rowProjectWidth, projectWidth,
             'the Project ID column should be content-sized');
         assertWidthClose(
             widthOf(row.children[2]),
-            tableWidth - rowRelationWidth - rowProjectWidth - rowActionWidth,
+            tableWidth - rowRelationWidth - rowProjectWidth - rowStateWidth - rowActionWidth,
             'the title column should receive all remaining table space',
         );
+        assertWidthClose(rowStateWidth, stateWidth,
+            'the state column should stay compact and consistent');
+        assertTrue(stateWidth > 0 && stateWidth <= 104,
+            `the state column should remain compact: ${stateWidth}px`);
         assertWidthClose(rowActionWidth, actionWidth,
             'the action column should stay compact and consistent');
     }
-    return {rows, relationWidth, projectWidth, actionWidth, tableWidth};
+    return {rows, relationWidth, projectWidth, stateWidth, actionWidth, tableWidth};
 }
 
 function textLineCount(element) {
@@ -591,7 +621,7 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
             'tbody tr.project-task-dependency[data-task-id="102"]',
         );
         assertTrue(dependencyRow !== null, 'each dependency should be a table row');
-        assertEqual(dependencyRow.children.length, 4);
+        assertEqual(dependencyRow.children.length, 5);
         assertTrue(dependencyRow.children[0].textContent.includes('⏳'));
         assertTrue(dependencyRow.children[0].textContent.includes('Depends On'));
         const dependencyLink = dependencyRow.querySelector('.project-task-dependency-link');
@@ -608,6 +638,34 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         assertEqual(remove.textContent, '−');
         assertEqual(remove.getAttribute('aria-label'), 'Remove dependency ALP-2');
         assertEqual(taskCalls(fetchMock).length, 1, 'the panel should fetch the task detail exactly once');
+    } finally {
+        restore();
+    }
+}
+
+export async function testDependencyStateUsesDedicatedCellAfterTitle() {
+    const {panel, restore} = await mountPanel(() => ({status: 200, body: taskDetail()}));
+    try {
+        const existing = panel.element.querySelector('.project-task-dependency[data-task-id="102"]');
+        assertDependencyStateBadge(existing, 'State: WIP', 'Dependency state for ALP-2: WIP');
+        assertEqual(existing.children[2].textContent, 'Blocker',
+            'the title cell must contain only the related-task title');
+        assertEqual(existing.children[3].textContent, 'State: WIP',
+            'the state must be immediately after the title');
+        assertTrue(existing.children[4].querySelector('.project-task-dependency-remove') !== null,
+            'the action must follow the state cell');
+
+        const form = openDependencyDraft(panel);
+        const draft = form.closest('tr');
+        assertDraftStatePlaceholder(draft);
+        assertTrue(draft.children[2].contains(form),
+            'the autocomplete form must remain in the title cell');
+        assertEqual(draft.children[3].contains(form), false,
+            'the draft form must not move into the state cell');
+        assertEqual(draft.children[2].querySelector('.project-task-dependency-state'), null,
+            'the draft placeholder must not remain above the form in the title cell');
+        assertTrue(draft.children[4].querySelector('.project-task-dependency-cancel') !== null,
+            'the draft action must remain after the placeholder state cell');
     } finally {
         restore();
     }
@@ -1130,7 +1188,7 @@ export async function testDependencyLinkFallsBackToTheLinkedProject() {
         assertDependencyStateBadge(row, 'State: QA', 'Dependency state for BET-6: QA');
         assertTrue(!row.textContent.includes('State: Done'),
             'the first-visible fallback must not render a later membership state');
-        assertEqual(row.children.length, 4);
+        assertEqual(row.children.length, 5);
         assertTrue(row.children[0].textContent.includes('⏳'));
     } finally {
         restore();
@@ -1172,7 +1230,7 @@ export async function testDependencyUnknownProjectRendersPlaceholders() {
         );
         assertTrue(!missingState.textContent.includes('State: Done'),
             'a missing active-membership state must not fall back to another project state');
-        assertEqual(missingState.children.length, 4);
+        assertEqual(missingState.children.length, 5);
 
         const noProject = panel.element.querySelector('.project-task-dependency[data-task-id="108"]');
         assertEqual(noProject.querySelector('.project-task-dependency-project').textContent, '—');
@@ -1187,7 +1245,7 @@ export async function testDependencyUnknownProjectRendersPlaceholders() {
             'State: —',
             'Dependency state for Task #108 (Project ID unavailable): state unavailable',
         );
-        assertEqual(noProject.children.length, 4);
+        assertEqual(noProject.children.length, 5);
     } finally {
         restore();
     }
@@ -1208,7 +1266,7 @@ export async function testDependenciesEmptyStateAndSingleDraftRow() {
         const row = form.closest('tr');
         assertDraftStatePlaceholder(row);
         assertEqual(fetchMock.calls.length, requestCount, 'a blank draft must not fetch related-task state');
-        assertEqual(row.children.length, 4);
+        assertEqual(row.children.length, 5);
         assertEqual(row.querySelector('.project-task-dependency-relation-select').value, 'dependsOn');
         assertEqual(row.querySelector('.project-task-dependency-relation-select').getAttribute('aria-label'), 'Dependency relation');
         assertEqual(row.querySelector('input[name="taskId"]').getAttribute('aria-label'), 'Task to depend on');
@@ -5944,11 +6002,14 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
             const dependencyTable = root.querySelector('.project-task-dependencies-table');
             assertDependencyContentColumns(dependencyTable);
             for (const badge of dependencyTable.querySelectorAll('.project-task-dependency-state')) {
-                const titleCell = badge.closest('.project-task-dependency-title');
+                const stateCell = badge.closest('.project-task-dependency-state-cell');
+                assertTrue(stateCell !== null, `${label}: every badge needs its own state cell`);
+                assertEqual(badge.closest('.project-task-dependency-title'), null,
+                    `${label}: badges must not remain in the title cell`);
                 const badgeRect = badge.getBoundingClientRect();
-                const cellRect = titleCell.getBoundingClientRect();
+                const cellRect = stateCell.getBoundingClientRect();
                 assertTrue(badgeRect.left >= cellRect.left - 1 && badgeRect.right <= cellRect.right + 1,
-                    `${label}: state badges must stay inside the existing title cell`);
+                    `${label}: state badges must stay inside their own state cell`);
                 assertTrue(badge.scrollWidth <= badge.clientWidth + 1,
                     `${label}: long state names must not overflow their badge`);
                 assertEqual(styleFor(badge).overflowWrap, 'anywhere',
@@ -6147,8 +6208,12 @@ export async function testDependencyLongTitlesReceiveSpaceAfterContentSizedColum
             'the remove/action column should remain compact');
         for (const row of layout.rows) {
             const title = row.querySelector('.project-task-dependency-title');
-            assertTrue(widthOf(title) > layout.tableWidth * 0.6,
-                'the long-title column should receive the substantial remaining width');
+            assertWidthClose(
+                widthOf(title),
+                layout.tableWidth - layout.relationWidth - layout.projectWidth
+                    - layout.stateWidth - layout.actionWidth,
+                'the long-title column should receive all space left by the compact columns',
+            );
             assertTrue(textLineCount(title) > 1, 'a long dependency title should wrap instead of widening the table');
             assertTrue(title.scrollWidth <= title.clientWidth + 1,
                 'wrapped title content should not create horizontal cell overflow');
@@ -6185,7 +6250,7 @@ export async function testDependencyDraftAndLongTitlesFitNarrowViewport() {
         panel.element.style.maxHeight = 'none';
         const form = openDependencyDraft(panel);
         const draft = form.closest('tr');
-        assertEqual(draft.children.length, 4);
+        assertEqual(draft.children.length, 5);
         assertEqual(draft.querySelector('.project-task-dependency-relation-select').value, 'dependsOn');
         assertEqual(draft.querySelector('.project-task-dependency-draft-project').textContent, '—');
 
@@ -6196,8 +6261,12 @@ export async function testDependencyDraftAndLongTitlesFitNarrowViewport() {
             'the draft relation selector should remain content-sized');
         assertTrue(wideLayout.projectWidth < wideLayout.tableWidth * 0.2,
             'the draft Project ID placeholder should not reserve a fixed percentage');
-        assertTrue(widthOf(draft.children[2]) > wideLayout.tableWidth * 0.45,
-            'the draft autocomplete should receive the remaining title-column space');
+        assertWidthClose(
+            widthOf(draft.children[2]),
+            wideLayout.tableWidth - wideLayout.relationWidth - wideLayout.projectWidth
+                - wideLayout.stateWidth - wideLayout.actionWidth,
+            'the draft autocomplete should receive all space left by the compact columns',
+        );
 
         assertTrue(window.innerWidth > 768, 'the compact-panel fixture should use a wide viewport');
         panel.element.style.width = '360px';

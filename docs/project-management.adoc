@@ -132,20 +132,23 @@ red minus only when more than one visible membership exists. State changes save
 on change, and Add to project remains directly below the table. A failed
 transition restores the last applied option so the same choice can be retried.
 
-Dependencies and blocked tasks share one four-column, heading-free table:
-relation, 🏷️-prefixed Project-ID link, title, and an accessible red minus.
-One neutral `State: <name>` badge starts the existing title cell above the
-related-task title. It uses the same visible membership as the displayed
-Project ID and link: the active panel project when present, otherwise the first
-visible project. A missing project/state and every unsaved draft show `State: —`
-with an accessible unavailable explanation; drafts retain it until a successful
-full-detail refresh. Hidden memberships are never disclosed or fetched, and
-fully hidden related tasks retain their existing count and explanation.
-The relation and Project ID columns stay content-sized, while long titles and
-state names wrap in the remaining space, including in the unsaved draft row.
-Narrow panels also wrap unbroken Project IDs without horizontal overflow on
-narrow screens. Current dependencies precede blocked tasks in API order, with
-⏳/Depends On and ⛔/Blocks relation text for assistive technology. The green
+Dependencies and blocked tasks share one five-column, heading-free table:
+relation, 🏷️-prefixed Project-ID link, title, state, and an accessible red minus.
+One neutral `State: <name>` badge occupies its own fourth cell, immediately
+after the title and before the action. It uses the same visible membership as
+the displayed Project ID and link: the active panel project when present,
+otherwise the first visible project. A missing project/state and every unsaved
+draft show `State: —` in that same separate state cell with an accessible
+unavailable explanation; the draft autocomplete remains in the title cell and
+retains its placeholder until a successful full-detail refresh. Hidden
+memberships are never disclosed or fetched, and fully hidden related tasks
+retain their existing count and explanation.
+The relation and Project ID columns stay content-sized, while state and action
+stay compact and the title receives the maximum remaining space. Long titles,
+state names, and unbroken Project IDs wrap without horizontal overflow,
+including in the unsaved draft row and on narrow screens. Current dependencies
+precede blocked tasks in API order, with ⏳/Depends On and ⛔/Blocks relation
+text for assistive technology. The green
 plus opens at most one unsaved draft row with a relation selector, autocomplete,
 selected Project ID or placeholder, and a local cancel minus. Suggestion or
 valid raw-ID submission is immediate, disables that row while pending, and

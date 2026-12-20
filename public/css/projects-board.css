@@ -770,6 +770,14 @@
 }
 
 .project-task-dependencies-table td:nth-child(4) {
+    box-sizing: border-box;
+    width: 5rem;
+    min-width: 5rem;
+    max-width: 5rem;
+    white-space: normal;
+}
+
+.project-task-dependencies-table td:nth-child(5) {
     width: 2.75rem;
     white-space: nowrap;
 }
@@ -795,11 +803,11 @@
 }
 
 .project-task-dependency-state {
-    display: block;
+    display: inline-block;
     box-sizing: border-box;
     width: fit-content;
     max-width: 100%;
-    margin: 0 0 var(--space-1);
+    margin: 0;
     padding: 0.1rem 0.35rem;
     border: 1px solid var(--color-border);
     border-radius: var(--radius);

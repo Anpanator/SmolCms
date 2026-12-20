@@ -1128,7 +1128,8 @@ export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixtu
                 assertEqual(style.borderTopColor, hexToRgbString(readVariable('--color-border')),
                     `${label}: the badge should use the semantic border color`);
                 assertContrast(style.color, style.backgroundColor, 4.5, `${label} dependency state badge`);
-                assertEqual(style.display, 'block', `${label}: the badge should occupy its own line`);
+                assertEqual(style.display, 'inline-block',
+                    `${label}: the badge should stay compact inside its dedicated state cell`);
                 assertEqual(style.overflowWrap, 'anywhere', `${label}: long state names should wrap`);
             });
         }

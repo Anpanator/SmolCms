@@ -858,6 +858,12 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         );
         assertEqual(dependencyBadge.textContent, 'State: WIP');
         assertEqual(dependencyBadge.getAttribute('aria-label'), 'Dependency state for ALP-102: WIP');
+        const dependencyRow = dependencyBadge.closest('tr');
+        assertEqual(dependencyRow.children.length, 5);
+        assertTrue(dependencyBadge.parentElement === dependencyRow.children[3],
+            'the existing badge must occupy the fourth state cell');
+        assertEqual(dependencyRow.children[2].querySelector('.project-task-dependency-state'), null,
+            'the existing badge must not remain above the title');
         const columns = view.querySelector('.project-board-columns');
         const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
         const originalColumn = originalCard.closest('.project-board-column');
@@ -884,6 +890,12 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         const draftStateBadge = dependencyForm.closest('tr').querySelector('.project-task-dependency-state');
         assertEqual(draftStateBadge.textContent, 'State: —');
         assertEqual(draftStateBadge.getAttribute('aria-label'), 'Dependency state unavailable until saved');
+        const draftRow = dependencyForm.closest('tr');
+        assertEqual(draftRow.children.length, 5);
+        assertTrue(draftStateBadge.parentElement === draftRow.children[3],
+            'the draft placeholder must occupy the fourth state cell');
+        assertTrue(draftRow.children[2].contains(dependencyForm),
+            'the draft autocomplete must remain in the third title cell');
         const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
         dependencyInput.value = '103';
         const relation = dependencyForm.closest('tr').querySelector('.project-task-dependency-relation-select');

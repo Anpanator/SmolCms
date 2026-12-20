@@ -2801,7 +2801,6 @@ export function createTaskPanel({
                     el('td', {
                         className: 'project-task-dependency-title',
                         children: [
-                            createDependencyStateBadge(null, draft.relation, true),
                             el('label', {
                                 className: 'project-task-sr-only',
                                 attributes: {for: dependencyInput.id},
@@ -2809,6 +2808,10 @@ export function createTaskPanel({
                             }),
                             dependencyForm,
                         ],
+                    }),
+                    el('td', {
+                        className: 'project-task-dependency-state-cell',
+                        children: createDependencyStateBadge(null, draft.relation, true),
                     }),
                     el('td', {
                         className: 'project-task-dependency-actions project-task-remove-column',
@@ -3043,10 +3046,11 @@ export function createTaskPanel({
                 }),
                 el('td', {
                     className: 'project-task-dependency-title',
-                    children: [
-                        createDependencyStateBadge(dependency, direction),
-                        titleContent,
-                    ],
+                    children: titleContent,
+                }),
+                el('td', {
+                    className: 'project-task-dependency-state-cell',
+                    children: createDependencyStateBadge(dependency, direction),
                 }),
                 el('td', {
                     className: 'project-task-dependency-actions project-task-remove-column',
