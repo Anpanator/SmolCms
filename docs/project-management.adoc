@@ -128,8 +128,10 @@ or placeholder, and a local cancel minus. Suggestion or valid raw-ID submission
 is immediate, disables that row while pending, and flushes pending content
 first. Success refreshes the current detail while preserving content drafts,
 conflicts, comments, focus, and scroll; errors retain the draft for retry.
-Action responses and detail GETs are generation-ordered so a late refresh
-cannot restore stale relationship rows or replace a newer deferred render.
+Mutations are sequenced from action start, including while content flushes are
+pending. Superseded responses are reconciled through a fresh detail read; late
+GETs and older deferred renders cannot restore stale relationship rows or
+replace newer action state.
 Content auto-save itself never rerenders these action tables or comments.
 
 === Dynamic project fields

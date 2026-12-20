@@ -733,6 +733,7 @@ export function createTaskPanel({
     let conflictBusy = false;
     let requestId = 0;
     let appliedRequestId = 0;
+    let mutationId = 0;
 
     // Content saves have one queue per panel. A generation identifies the
     // newest edit, while the revision is the server's optimistic-lock token.
@@ -1018,7 +1019,19 @@ export function createTaskPanel({
         };
     }
 
-    async function applyActionTaskResponse(data, {discardDependencyDraft = null} = {}) {
+    function beginMutation() {
+        const operation = {id: ++mutationId};
+        // A newer mutation invalidates detail reads that started before it,
+        // even while its own POST is still pending.
+        requestId++;
+        return operation;
+    }
+
+    function isSupersededMutation(operation) {
+        return operation !== null && operation.id < mutationId;
+    }
+
+    async function applyActionTaskResponse(data, {discardDependencyDraft = null, operation = null} = {}) {
         // A content edit may have started while the action was in flight. Drain
         // it before replacing any action-owned sections, then preserve the
         // newest draft rather than the draft from the action's start.
@@ -1030,6 +1043,12 @@ export function createTaskPanel({
             preserved.dependencyDraft = null;
             preserved.discardDependencyDraft = true;
         }
+        if (isSupersededMutation(operation)) {
+            // Never render an older mutation snapshot. Re-read the current
+            // detail so independent newer mutations and this completed mutation
+            // are reconciled without resurrecting removed rows.
+            return await loadTask(preserved, {reconcile: true});
+        }
         if (isTaskDetailResponse(data)) {
             // A direct action response is newer than every detail GET that is
             // still in flight. Advance the generation before applying it so a
@@ -1037,16 +1056,18 @@ export function createTaskPanel({
             const currentRequest = ++requestId;
             return applyTask(data, preserved, currentRequest);
         }
-        return await loadTask(preserved);
+        return await loadTask(preserved, {operation});
     }
 
-    async function loadTask(preserved = null) {
+    async function loadTask(preserved = null, {operation = null, reconcile = false} = {}) {
         if (closed) {
             return false;
         }
         const currentRequest = ++requestId;
         const keepState = preserved !== null && typeof preserved === 'object';
         const discardDependencyDraft = keepState && preserved.discardDependencyDraft === true;
+        const supersededReadResult = () => appliedRequestId > currentRequest
+            && (reconcile || (keepState && discardDependencyDraft));
         if (!keepState) {
             hideConflict();
             showStatus('Loading task…');
@@ -1060,8 +1081,7 @@ export function createTaskPanel({
                 // The mutation POST already succeeded. If a newer action has
                 // supplied the current detail, its refresh supersedes this GET
                 // rather than turning the successful mutation into an error.
-                return keepState && preserved.discardDependencyDraft === true
-                    && appliedRequestId > currentRequest;
+                return supersededReadResult();
             }
             if (keepState) {
                 // The action fallback started with an older snapshot. Drain and
@@ -1070,8 +1090,7 @@ export function createTaskPanel({
                     return false;
                 }
                 if (currentRequest !== requestId) {
-                    return preserved.discardDependencyDraft === true
-                        && appliedRequestId > currentRequest;
+                    return supersededReadResult();
                 }
                 preserved = captureEditState();
                 if (discardDependencyDraft) {
@@ -1080,10 +1099,16 @@ export function createTaskPanel({
                     preserved.dependencyDraft = null;
                 }
             }
+            if (isSupersededMutation(operation)) {
+                return keepState && discardDependencyDraft;
+            }
             return applyTask(data, keepState ? preserved : null, currentRequest);
         } catch (error) {
-            if (closed || currentRequest !== requestId || !element.isConnected) {
+            if (closed || !element.isConnected) {
                 return false;
+            }
+            if (currentRequest !== requestId) {
+                return reconcile && supersededReadResult();
             }
             if (handleError(error) && !keepState) {
                 showStatus('Could not load this task.');
@@ -2270,13 +2295,14 @@ export function createTaskPanel({
     }
 
     async function changeState(membership, stateId, button) {
-        if (button.disabled) {
+        if (closed || button.disabled) {
             return;
         }
+        const operation = beginMutation();
         let succeeded = false;
         button.disabled = true;
         try {
-            if (!(await flushForMutation()) || closed) {
+            if (!(await flushForMutation()) || closed || isSupersededMutation(operation)) {
                 return;
             }
             const currentId = currentTask?.id ?? taskId;
@@ -2287,23 +2313,46 @@ export function createTaskPanel({
             if (closed) {
                 return;
             }
+            if (isSupersededMutation(operation)) {
+                await loadTask(captureEditState(), {reconcile: true});
+                return;
+            }
+            const currentRequest = ++requestId;
             showMessage(message, 'Task state updated.', 'success');
             notifyChanged();
+            if (isSupersededMutation(operation)) {
+                await loadTask(captureEditState(), {reconcile: true});
+                return;
+            }
+            if (currentRequest !== requestId) {
+                return;
+            }
             syncState(currentId, membership.projectId, stateId, data);
+            appliedRequestId = currentRequest;
+            if (dependencyDraft?.pending === true) {
+                // Keep the old controls until the pending row finishes, but
+                // retain this newer state for that final render.
+                renderTask(captureEditState(), currentRequest);
+            }
             succeeded = true;
         } catch (error) {
-            handleError(
-                error,
-                (currentTask?.hiddenDependencyCount ?? 0) > 0
-                    ? 'This transition is blocked by dependencies you cannot see.'
-                    : 'This transition is blocked by unfinished dependencies.',
-            );
+            if (!closed && !isSupersededMutation(operation)) {
+                handleError(
+                    error,
+                    (currentTask?.hiddenDependencyCount ?? 0) > 0
+                        ? 'This transition is blocked by dependencies you cannot see.'
+                        : 'This transition is blocked by unfinished dependencies.',
+                );
+            }
         } finally {
             if (button.isConnected) {
                 if (!succeeded) {
-                    // Restore the persisted value so selecting the same state
-                    // again emits a change and retries the failed transition.
-                    button.value = String(membership.stateId ?? '');
+                    // Restore the newest persisted value so selecting the same
+                    // state again emits a change and retries the transition.
+                    const appliedMembership = currentTask?.memberships.find(
+                        (entry) => String(entry.projectId) === String(membership.projectId),
+                    ) ?? membership;
+                    button.value = String(appliedMembership.stateId ?? '');
                 }
                 button.disabled = false;
             }
@@ -2311,19 +2360,27 @@ export function createTaskPanel({
     }
 
     async function changeProject(url, body, successMessage, conflictMessage) {
+        if (closed) {
+            return false;
+        }
+        const operation = beginMutation();
         try {
-            if (!(await flushForMutation()) || closed) {
+            if (!(await flushForMutation()) || closed || isSupersededMutation(operation)) {
                 return false;
             }
             const data = await postJson(url, body);
             if (closed) {
                 return false;
             }
-            showMessage(message, successMessage, 'success');
-            notifyChanged();
-            return await applyActionTaskResponse(data) !== false;
+            if (!isSupersededMutation(operation)) {
+                showMessage(message, successMessage, 'success');
+                notifyChanged();
+            }
+            return await applyActionTaskResponse(data, {operation}) !== false;
         } catch (error) {
-            handleError(error, conflictMessage);
+            if (!closed && !isSupersededMutation(operation)) {
+                handleError(error, conflictMessage);
+            }
             return false;
         }
     }
@@ -2811,16 +2868,22 @@ export function createTaskPanel({
         conflictMessage,
         {refreshCurrent = false, draft = null} = {},
     ) {
+        if (closed) {
+            return false;
+        }
+        const operation = beginMutation();
         try {
-            if (!(await flushForMutation()) || closed) {
+            if (!(await flushForMutation()) || closed || isSupersededMutation(operation)) {
                 return false;
             }
             const data = await postJson(url, {dependsOnTaskId: dependencyTaskId});
             if (closed) {
                 return false;
             }
-            showMessage(message, successMessage, 'success');
-            notifyChanged();
+            if (!isSupersededMutation(operation)) {
+                showMessage(message, successMessage, 'success');
+                notifyChanged();
+            }
             if (refreshCurrent) {
                 if (draft !== null && dependencyDraft === draft) {
                     draft.focusAddAfterRefresh = draft.focusControl !== null;
@@ -2834,7 +2897,10 @@ export function createTaskPanel({
                     && String(responseId) === String(currentId)) {
                     // Depends On (and its removal) returns the current detail,
                     // so the established no-extra-GET refresh remains valid.
-                    return await applyActionTaskResponse(data, {discardDependencyDraft: draft}) !== false;
+                    return await applyActionTaskResponse(data, {
+                        discardDependencyDraft: draft,
+                        operation,
+                    }) !== false;
                 }
                 // A Blocks mutation returns the selected task, not the task in
                 // this panel. Re-read the current task instead of applying that
@@ -2844,11 +2910,16 @@ export function createTaskPanel({
                     preserved.dependencyDraft = null;
                     preserved.discardDependencyDraft = true;
                 }
-                return await loadTask(preserved) !== false;
+                return await loadTask(
+                    preserved,
+                    isSupersededMutation(operation) ? {reconcile: true} : {operation},
+                ) !== false;
             }
-            return await applyActionTaskResponse(data) !== false;
+            return await applyActionTaskResponse(data, {operation}) !== false;
         } catch (error) {
-            handleError(error, conflictMessage);
+            if (!closed && !isSupersededMutation(operation)) {
+                handleError(error, conflictMessage);
+            }
             return false;
         }
     }

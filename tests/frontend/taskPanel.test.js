@@ -4367,6 +4367,192 @@ export async function testOlderBlocksGetCannotResurrectNewerRemovedDependency() 
     }
 }
 
+export async function testNewerActionDuringFlushCancelsOlderMutationPost() {
+    const contentResponse = deferred();
+    let detail = taskDetail();
+    let contentBody = null;
+    let dependencyPosts = 0;
+    let projectPosts = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            contentBody = JSON.parse(options.body);
+            return contentResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            dependencyPosts++;
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            projectPosts++;
+            detail = withSecondMembership(detail);
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Draft during overlapping flushes');
+        const dependencyForm = openDependencyDraft(panel);
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(dependencyPosts, 0, 'the older dependency POST should wait for content');
+
+        const projectForm = panel.element.querySelector('.project-task-project-form');
+        projectForm.querySelector('input[name="projectId"]').value = '2';
+        projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(projectPosts, 0, 'the newer project POST should share the content flush');
+
+        detail = successfulPatch(contentBody).body;
+        contentResponse.resolve({status: 200, body: detail});
+        await settle();
+        assertEqual(dependencyPosts, 0,
+            'the older action must not send its POST after the newer action starts');
+        assertEqual(projectPosts, 1, 'the newest action should proceed after the shared flush');
+    } finally {
+        contentResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testOutOfOrderStateResponsesReconcileTheLatestDetail() {
+    const olderState = deferred();
+    const initial = withSecondMembership(taskDetail());
+    initial.task.memberships[1].stateId = 11;
+    initial.task.memberships[1].stateName = 'TODO';
+    const final = withSecondMembership(taskDetail({stateId: 12, stateName: 'WIP'}));
+    final.task.memberships[1].stateId = 12;
+    final.task.memberships[1].stateName = 'WIP';
+    let gets = 0;
+    let olderPosts = 0;
+    let newerPosts = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            return {status: 200, body: gets === 1 ? initial : final};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            olderPosts++;
+            return olderState.promise;
+        }
+        if (path === '/api/projects/2/tasks/101/state' && options.method === 'POST') {
+            newerPosts++;
+            return {status: 204};
+        }
+        return {status: 204};
+    });
+    try {
+        const firstSelect = panel.element.querySelector(
+            '.project-task-membership[data-project-id="1"] .project-task-state-select',
+        );
+        changeValue(firstSelect, '12');
+        await settle();
+        assertEqual(olderPosts, 1);
+
+        const secondSelect = panel.element.querySelector(
+            '.project-task-membership[data-project-id="2"] .project-task-state-select',
+        );
+        changeValue(secondSelect, '12');
+        await settle();
+        assertEqual(newerPosts, 1);
+        assertEqual(secondSelect.value, '12');
+
+        olderState.resolve({status: 204});
+        await settle();
+        assertEqual(gets, 2, 'the superseded state response should reconcile through a detail read');
+        for (const projectId of [1, 2]) {
+            const row = panel.element.querySelector(`.project-task-membership[data-project-id="${projectId}"]`);
+            assertEqual(row.querySelector('.project-task-state-select').value, '12');
+            assertEqual(row.querySelector('.project-task-state-name').textContent, 'WIP');
+        }
+    } finally {
+        olderState.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testOlderDirectResponseCannotOverwriteNewerMutationWhileDraftIsDeferred() {
+    const addResponse = deferred();
+    const removeResponse = deferred();
+    const initial = taskDetail();
+    const added = {
+        taskId: 103,
+        title: 'New blocker',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const older = taskDetail({dependencies: [initial.task.dependencies[0], added]});
+    const newer = taskDetail({dependencies: [added]});
+    let addPosts = 0;
+    let removePosts = 0;
+    let gets = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            return {status: 200, body: gets === 1 ? initial : newer};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            addPosts++;
+            return addResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101/dependencies/remove' && options.method === 'POST') {
+            removePosts++;
+            return removeResponse.promise;
+        }
+        return {status: 204};
+    });
+    try {
+        // The first detail response is the initial [102] state; subsequent
+        // detail reads represent the final server state after both mutations.
+        const form = openDependencyDraft(panel);
+        form.querySelector('input[name="taskId"]').value = '103';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(addPosts, 1);
+        assertTrue(form.closest('tr').querySelector('input').disabled);
+
+        const remove = panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+        );
+        const dialog = openConfirmDialog(remove);
+        dialog.querySelector('.modal-actions .button--primary').click();
+        await settle();
+        assertEqual(removePosts, 1);
+
+        removeResponse.resolve({status: 200, body: newer});
+        await settle();
+        assertTrue(panel.element.querySelector('.project-task-dependency-draft') !== null,
+            'the newer response should be deferred behind the older pending draft');
+
+        addResponse.resolve({status: 200, body: older});
+        await settle();
+        assertEqual(panel.element.querySelector('.project-task-dependency[data-task-id="102"]'), null,
+            'the late older add response must not resurrect the removed dependency');
+        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null,
+            'the final server dependency must remain rendered');
+        assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null,
+            'the superseded draft should finish against the newest state');
+    } finally {
+        addResponse.resolve({status: 500});
+        removeResponse.resolve({status: 500});
+        restore();
+    }
+}
+
 export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRetries() {
     const clock = fakeClock();
     let patches = 0;
