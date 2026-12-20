@@ -5,11 +5,15 @@ namespace SmolCms\Test\Service\DB;
 
 use DateTime;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\UserFixtureTrait;
+
+use function serialize;
 
 class SessionEntityServiceTest extends FunctionalTestCase
 {
@@ -167,6 +171,51 @@ class SessionEntityServiceTest extends FunctionalTestCase
             'A missing row must report failure so the handler can discard the stale write.',
         );
         self::assertNull($this->sessionEntityService->findOneBySessionId('session-service-update'));
+    }
+
+    public function testDeleteForUser_deletesOnlyMatchingNativeSessions(): void
+    {
+        $firstUserId = IdTestUtils::requireId(
+            $this->createUserFixture('session-delete-first', 'First Session User')->getId(),
+        );
+        $secondUserId = IdTestUtils::requireId(
+            $this->createUserFixture('session-delete-second', 'Second Session User')->getId(),
+        );
+        $this->saveNativeSession('session-service-user-a1', $firstUserId, 'First Session User');
+        $this->saveNativeSession('session-service-user-a2', $firstUserId, 's:2:"id";i:999;');
+        $this->saveNativeSession('session-service-user-b', $secondUserId, 'Second Session User');
+        $malformed = new SessionEntity(
+            id: null,
+            sessionId: 'session-service-malformed',
+            created: new DateTime('2024-01-01 00:00:00'),
+            data: 'not a native session payload',
+        );
+        $this->sessionEntityService->saveAsNew($malformed);
+
+        self::assertSame(2, $this->sessionEntityService->deleteForUser($firstUserId));
+        self::assertNull($this->sessionEntityService->findOneBySessionId('session-service-user-a1'));
+        self::assertNull($this->sessionEntityService->findOneBySessionId('session-service-user-a2'));
+        self::assertNotNull($this->sessionEntityService->findOneBySessionId('session-service-user-b'));
+        self::assertNotNull($this->sessionEntityService->findOneBySessionId('session-service-malformed'));
+        self::assertSame(0, $this->sessionEntityService->deleteForUser($firstUserId));
+        self::assertSame(0, $this->sessionEntityService->deleteForUser(0));
+
+        self::assertSame(1, $this->sessionEntityService->deleteForUser($secondUserId));
+        self::assertNull($this->sessionEntityService->findOneBySessionId('session-service-user-b'));
+        self::assertNotNull($this->sessionEntityService->findOneBySessionId('session-service-malformed'));
+    }
+
+    private function saveNativeSession(string $sessionId, int $userId, string $displayName): void
+    {
+        $data = 'absoluteExpiresAt|i:1800329643;user|'
+            . serialize(new SessionUserData($userId, $displayName))
+            . 'quickTagsEnabled|b:0;';
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $sessionId,
+            created: new DateTime('2026-01-01 00:00:00'),
+            data: $data,
+        ));
     }
 
     public function testDeleteOlderThan_deletesExpiredSessionsOnly(): void

@@ -5,8 +5,12 @@ namespace SmolCms\Service\DB;
 
 use DateTime;
 use SmolCms\Data\Constant\DateTimeFormat;
+use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Persistence\UserLogoutEntity;
+
+use function preg_match;
+use function preg_quote;
 
 readonly class SessionEntityService extends EntityService
 {
@@ -110,6 +114,39 @@ readonly class SessionEntityService extends EntityService
             ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'sessionId')
             ->withParameters(["sessionId" => $sessionId]);
         $this->execute($qc);
+    }
+
+    /** Deletes every native PHP session containing the given user identity. */
+    public function deleteForUser(int $userId): int
+    {
+        if ($userId < 1) {
+            return 0;
+        }
+
+        return $this->withinTransaction(function () use ($userId): int {
+            $criteria = new QueryCriteria();
+            $criteria->select(SessionEntity::class);
+            $deleted = 0;
+            foreach ($this->execute($criteria) ?? [] as $session) {
+                if (self::sessionUserId($session->getData()) !== $userId) {
+                    continue;
+                }
+                $this->deleteBySessionId($session->getSessionId());
+                $deleted++;
+            }
+            return $deleted;
+        });
+    }
+
+    private static function sessionUserId(string $data): ?int
+    {
+        $class = preg_quote(SessionUserData::class, '/');
+        // SessionUserData declares id first; never evaluate the stored payload.
+        $pattern = '/(?:^|;)user\|O:\d+:"' . $class . '":\d+:\{s:2:"id";i:(\d+);/';
+        if (preg_match($pattern, $data, $matches) !== 1) {
+            return null;
+        }
+        return (int)$matches[1];
     }
 
     /**

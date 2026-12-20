@@ -7,15 +7,20 @@ use DateTime;
 use PDO;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\DB\AuditLogQueryService;
+use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\UserFixtureTrait;
+
+use function serialize;
 
 class UserServiceTest extends FunctionalTestCase
 {
@@ -29,6 +34,9 @@ class UserServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private AuditLogQueryService $auditLogQueryService;
+
+    #[Autowire]
+    private SessionEntityService $sessionEntityService;
 
     public function testFindOneByLoginNameAndId_returnsSavedUser(): void
     {
@@ -552,13 +560,34 @@ class UserServiceTest extends FunctionalTestCase
             |> array_values(...);
     }
 
-    public function testDeleteByIdRemovesTheUserAndReportsMissingIds(): void
+    public function testDeleteByIdRemovesTheUserAndSessionsAndReportsMissingIds(): void
     {
         $user = $this->createUserFixture('delete-user-' . bin2hex(random_bytes(4)), 'Delete User');
         $userId = IdTestUtils::requireId($user->getId());
+        $retainedUserId = IdTestUtils::requireId(
+            $this->createUserFixture('retained-user-' . bin2hex(random_bytes(4)), 'Retained User')->getId(),
+        );
+        $this->saveNativeSession('delete-user-session', $userId, 'Delete User');
+        $this->saveNativeSession('retained-user-session', $retainedUserId, 'Retained User');
 
         self::assertTrue($this->userService->deleteById($userId));
         self::assertNull($this->userService->findOneById($userId));
+        self::assertNull($this->sessionEntityService->findOneBySessionId('delete-user-session'));
+        self::assertNotNull($this->sessionEntityService->findOneBySessionId('retained-user-session'));
         self::assertFalse($this->userService->deleteById($userId));
+        self::assertNotNull($this->sessionEntityService->findOneBySessionId('retained-user-session'));
+    }
+
+    private function saveNativeSession(string $sessionId, int $userId, string $displayName): void
+    {
+        $data = 'absoluteExpiresAt|i:1800329643;user|'
+            . serialize(new SessionUserData($userId, $displayName))
+            . 'quickTagsEnabled|b:0;';
+        $this->sessionEntityService->saveAsNew(new SessionEntity(
+            id: null,
+            sessionId: $sessionId,
+            created: new DateTime('2026-01-01 00:00:00'),
+            data: $data,
+        ));
     }
 }

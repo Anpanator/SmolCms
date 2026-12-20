@@ -21,6 +21,7 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\QueryBuilder;
+use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\User\UserManagementPolicy;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -80,6 +81,7 @@ class AuthControllerRehashRaceTest extends FunctionalTestCase
                     EntityAttributeProcessor::class,
                     AuditLogService::class,
                     UserManagementPolicy::class,
+                    SessionEntityService::class,
                     self::$hook,
                 ],
             ),
@@ -240,6 +242,7 @@ readonly class RehashRaceUserService extends UserService
         EntityAttributeProcessor $entityAttributeProcessor,
         AuditLogService $auditLogService,
         UserManagementPolicy $userManagementPolicy,
+        SessionEntityService $sessionEntityService,
         private RehashRaceHook $hook,
     ) {
         parent::__construct(
@@ -249,6 +252,7 @@ readonly class RehashRaceUserService extends UserService
             $entityAttributeProcessor,
             $auditLogService,
             $userManagementPolicy,
+            $sessionEntityService,
         );
     }
 

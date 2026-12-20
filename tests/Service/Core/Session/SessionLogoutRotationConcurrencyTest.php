@@ -251,6 +251,7 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
             $processor,
             $audit,
             new UserManagementPolicy(),
+            new SessionEntityService($connection, $caseConverter, $queryBuilder, $processor),
         );
     }
 }

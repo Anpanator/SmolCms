@@ -27,6 +27,7 @@ readonly class UserService extends EntityService
         EntityAttributeProcessor $entityAttributeProcessor,
         private AuditLogService $auditLogService,
         private UserManagementPolicy $userManagementPolicy,
+        private SessionEntityService $sessionEntityService,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -43,16 +44,22 @@ readonly class UserService extends EntityService
         return $result[0] ?? null;
     }
 
-    /** Deletes a user row; returns false when the id does not exist. */
+    /** Deletes a user row and its database sessions; returns false when the id does not exist. */
     public function deleteById(int $id): bool
     {
-        $criteria = new QueryCriteria();
-        $criteria->delete(UserEntity::class)
-            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
-            ->withParameters(['id' => $id]);
-        $statement = $this->prepare($criteria);
-        $statement->execute();
-        return $statement->rowCount() > 0;
+        return $this->withinTransaction(function () use ($id): bool {
+            $criteria = new QueryCriteria();
+            $criteria->delete(UserEntity::class)
+                ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+                ->withParameters(['id' => $id]);
+            $statement = $this->prepare($criteria);
+            $statement->execute();
+            $deleted = $statement->rowCount() > 0;
+            if ($deleted) {
+                $this->sessionEntityService->deleteForUser($id);
+            }
+            return $deleted;
+        });
     }
 
     /**

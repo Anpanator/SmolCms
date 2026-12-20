@@ -72,7 +72,10 @@ authentication; see <<_precontrolleraction_chain>>. The snapshot is written
 back only when that role or the display name changed, and the freshly loaded
 `UserEntity` is cached in `RequestIdentityService` for the rest of the request
 so controllers do not load the same row again. A user whose stored `state` is
-not `active` is rejected and has its session destroyed.
+not `active` is rejected and has its session destroyed. Explicit operator or
+fixture deletion through `UserService::deleteById()` also revokes that user's
+native database sessions in the same transaction instead of leaving rows to be
+invalidated lazily.
 
 Request identity is separate from the cookie session. Authorization resolves
 the current actor from the session or from an allowed Bearer API key and stores
