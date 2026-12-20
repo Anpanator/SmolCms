@@ -1236,7 +1236,7 @@ export function testThemeNoticesAndConflictBannerKeepContrast(fixture) {
 export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixture) {
     const badge = document.createElement('span');
     badge.className = 'project-task-dependency-state';
-    badge.textContent = 'State: WIP';
+    badge.textContent = 'WIP';
     const expectedForeground = document.createElement('span');
     expectedForeground.style.color = 'color-mix(in srgb, var(--color-muted) 96%, var(--color-text))';
     fixture.append(badge, expectedForeground);

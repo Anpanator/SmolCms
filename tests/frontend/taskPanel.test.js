@@ -240,9 +240,13 @@ function assertDependencyStateBadge(row, visibleText, accessibleName) {
     const badges = row.querySelectorAll('.project-task-dependency-state');
     assertEqual(badges.length, 1, 'each related-task row should have exactly one state badge');
     const badge = badges[0];
-    assertEqual(badge.textContent, visibleText);
+    assertTrue(!badge.textContent.startsWith('State:'),
+        'visible state badges and placeholders must not have a State: prefix');
+    assertEqual(badge.textContent, visibleText,
+        'visible text must contain only the state name or unavailable placeholder');
     assertEqual(badge.getAttribute('role'), 'note');
-    assertEqual(badge.getAttribute('aria-label'), accessibleName);
+    assertEqual(badge.getAttribute('aria-label'), accessibleName,
+        'the programmatic accessible name must retain its existing context');
     const titleCell = row.children[2];
     const stateCell = row.children[3];
     assertTrue(stateCell.contains(badge), 'the state badge must occupy its own state cell');
@@ -256,7 +260,7 @@ function assertDependencyStateBadge(row, visibleText, accessibleName) {
 function assertDraftStatePlaceholder(row) {
     return assertDependencyStateBadge(
         row,
-        'State: —',
+        '—',
         'Dependency state unavailable until saved',
     );
 }
@@ -644,7 +648,7 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
             dependencyRow.querySelector('.project-task-dependency-title-text').textContent,
             'Blocker',
         );
-        assertDependencyStateBadge(dependencyRow, 'State: WIP', 'Dependency state for ALP-2: WIP');
+        assertDependencyStateBadge(dependencyRow, 'WIP', 'Dependency state for ALP-2: WIP');
         assertEqual(dependencyRow.querySelector('.project-task-dependency-title a'), null);
         const remove = dependencyRow.querySelector('.project-task-dependency-remove');
         assertEqual(remove.textContent, '−');
@@ -659,10 +663,10 @@ export async function testDependencyStateUsesDedicatedCellAfterTitle() {
     const {panel, restore} = await mountPanel(() => ({status: 200, body: taskDetail()}));
     try {
         const existing = panel.element.querySelector('.project-task-dependency[data-task-id="102"]');
-        assertDependencyStateBadge(existing, 'State: WIP', 'Dependency state for ALP-2: WIP');
+        assertDependencyStateBadge(existing, 'WIP', 'Dependency state for ALP-2: WIP');
         assertEqual(existing.children[2].textContent, 'Blocker',
             'the title cell must contain only the related-task title');
-        assertEqual(existing.children[3].textContent, 'State: WIP',
+        assertEqual(existing.children[3].textContent, 'WIP',
             'the state must be immediately after the title');
         assertTrue(existing.children[4].querySelector('.project-task-dependency-remove') !== null,
             'the action must follow the state cell');
@@ -1096,7 +1100,7 @@ export async function testHostileTaskAndCommentValuesRenderAsText() {
         );
         assertDependencyStateBadge(
             dependencyRow,
-            `State: ${hostileState}`,
+            hostileState,
             `Dependency state for ALP-2: ${hostileState}`,
         );
         assertEqual(
@@ -1152,8 +1156,8 @@ export async function testDependencyLinkPrefersTheActiveProject() {
             row.querySelector('.project-task-dependency-link').getAttribute('href'),
             '/projects/board?project=1&task=104',
         );
-        assertDependencyStateBadge(row, 'State: TODO', 'Dependency state for ALP-4: TODO');
-        assertTrue(!row.textContent.includes('State: Done'),
+        assertDependencyStateBadge(row, 'TODO', 'Dependency state for ALP-4: TODO');
+        assertTrue(row.querySelector('.project-task-dependency-state').textContent !== 'Done',
             'the inactive membership state must not render beside the active Project ID');
         assertTrue(row.children[0].textContent.includes('⏳'));
         assertTrue(row.children[0].textContent.includes('Depends On'));
@@ -1197,8 +1201,8 @@ export async function testDependencyLinkFallsBackToTheLinkedProject() {
             row.querySelector('.project-task-dependency-link').getAttribute('href'),
             '/projects/board?project=2&task=106',
         );
-        assertDependencyStateBadge(row, 'State: QA', 'Dependency state for BET-6: QA');
-        assertTrue(!row.textContent.includes('State: Done'),
+        assertDependencyStateBadge(row, 'QA', 'Dependency state for BET-6: QA');
+        assertTrue(row.querySelector('.project-task-dependency-state').textContent !== 'Done',
             'the first-visible fallback must not render a later membership state');
         assertEqual(row.children.length, 5);
         assertTrue(row.children[0].textContent.includes('⏳'));
@@ -1237,10 +1241,10 @@ export async function testDependencyUnknownProjectRendersPlaceholders() {
         assertTrue(missingState.querySelector('.project-task-dependency-link') !== null);
         assertDependencyStateBadge(
             missingState,
-            'State: —',
+            '—',
             'Dependency state for ALP-7: state unavailable',
         );
-        assertTrue(!missingState.textContent.includes('State: Done'),
+        assertTrue(missingState.querySelector('.project-task-dependency-state').textContent !== 'Done',
             'a missing active-membership state must not fall back to another project state');
         assertEqual(missingState.children.length, 5);
 
@@ -1254,7 +1258,7 @@ export async function testDependencyUnknownProjectRendersPlaceholders() {
         assertEqual(noProject.querySelector('.project-task-dependency-title-text').textContent, 'No project');
         assertDependencyStateBadge(
             noProject,
-            'State: —',
+            '—',
             'Dependency state for Task #108 (Project ID unavailable): state unavailable',
         );
         assertEqual(noProject.children.length, 5);
@@ -1334,10 +1338,10 @@ export async function testDependentsRenderAsLinksAndTaskLinksUseTheCallback() {
         assertTrue(item.textContent.includes('Blocked task'));
         assertTrue(item.children[0].textContent.includes('⛔'));
         assertTrue(item.children[0].textContent.includes('Blocks'));
-        assertDependencyStateBadge(item, 'State: Done', 'Blocked task state for ALP-3: Done');
+        assertDependencyStateBadge(item, 'Done', 'Blocked task state for ALP-3: Done');
         assertDependencyStateBadge(
             section.querySelector('.project-task-dependency[data-task-id="102"]'),
-            'State: WIP',
+            'WIP',
             'Dependency state for ALP-2: WIP',
         );
         assertEqual(item.querySelector('.project-task-dependency-remove').getAttribute('data-relation'), 'blocks');
@@ -1928,8 +1932,8 @@ export async function testPanelDependencySuggestionPrefersActiveProjectAndExclud
         assertEqual(typeof mutations[0].dependsOnTaskId, 'number');
         const addedRow = panel.element.querySelector('.project-task-dependency[data-task-id="103"]');
         assertTrue(addedRow !== null);
-        assertDependencyStateBadge(addedRow, 'State: WIP', 'Dependency state for ALP-9: WIP');
-        assertTrue(!addedRow.textContent.includes('State: Done'),
+        assertDependencyStateBadge(addedRow, 'WIP', 'Dependency state for ALP-9: WIP');
+        assertTrue(addedRow.querySelector('.project-task-dependency-state').textContent !== 'Done',
             'the successful detail must render only the displayed Project ID membership state');
         assertEqual(panel.element.querySelector('input[name="taskId"]'), null,
             'a successful dependency submission closes its draft row');
@@ -4246,7 +4250,7 @@ export async function testContentSavePreservesScrollFocusSelectionAndCommentDraf
             'content success should not rebuild the Dependencies table');
         assertTrue(dependenciesSection.querySelector('.project-task-dependency-state') === dependencyBadge,
             'content auto-save should not rerender the related-state badge');
-        assertEqual(dependencyBadge.textContent, 'State: WIP');
+        assertEqual(dependencyBadge.textContent, 'WIP');
         assertEqual(commentCalls(fetchMock, 'GET').length, commentGets,
             'content success should not reload comments');
         assertEqual(commentInput.value, 'Unsent comment body');
@@ -5186,7 +5190,7 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
         assertEqual(panel.element.querySelector('input[name="title"]').value, 'Ship the board');
         const addedRow = panel.element.querySelector('.project-task-dependent[data-task-id="103"]');
         assertTrue(addedRow !== null);
-        assertDependencyStateBadge(addedRow, 'State: Done', 'Blocked task state for ALP-103: Done');
+        assertDependencyStateBadge(addedRow, 'Done', 'Blocked task state for ALP-103: Done');
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
         assertEqual(gets, 2, 'Blocks success needs only its established current-task refresh');
     } finally {
@@ -5416,7 +5420,7 @@ export async function testActionDetailRefreshUpdatesStateBadgeAndPreservesDraftF
         panel.element.style.overflowY = 'auto';
         assertDependencyStateBadge(
             panel.element.querySelector('.project-task-dependency[data-task-id="102"]'),
-            'State: WIP',
+            'WIP',
             'Dependency state for ALP-2: WIP',
         );
 
@@ -5441,7 +5445,7 @@ export async function testActionDetailRefreshUpdatesStateBadgeAndPreservesDraftF
         assertEqual(commentGets, 1, 'the action response must not reload comments');
         assertDependencyStateBadge(
             panel.element.querySelector('.project-task-dependency[data-task-id="102"]'),
-            'State: Done',
+            'Done',
             'Dependency state for ALP-2: Done',
         );
         const restoredRow = panel.element.querySelector('.project-task-dependency-draft');
@@ -6048,10 +6052,10 @@ export async function testDirectSnapshotCannotCancelNewerReconciliationRead() {
         assertTrue(reconciledRow !== null);
         assertDependencyStateBadge(
             reconciledRow,
-            'State: Done',
+            'Done',
             'Dependency state for ALP-103: Done',
         );
-        assertTrue(!reconciledRow.textContent.includes('State: TODO'),
+        assertTrue(reconciledRow.querySelector('.project-task-dependency-state').textContent !== 'TODO',
             'the older direct snapshot must not restore its stale related-state badge');
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
     } finally {

@@ -518,7 +518,7 @@ function createDependencyStateBadge(dependency, direction = 'dependsOn', draft =
         return el('span', {
             className: 'project-task-dependency-state project-task-dependency-state--unavailable',
             attributes: {role: 'note', 'aria-label': 'Dependency state unavailable until saved'},
-            children: 'State: —',
+            children: '—',
         });
     }
     const reference = dependency.projectIdValue === ''
@@ -537,7 +537,7 @@ function createDependencyStateBadge(dependency, direction = 'dependsOn', draft =
             role: 'note',
             'aria-label': `${directionLabel} state for ${reference}${unavailableProject}: ${accessibleState}`,
         },
-        children: `State: ${stateName === '' ? '—' : stateName}`,
+        children: stateName === '' ? '—' : stateName,
     });
 }
 

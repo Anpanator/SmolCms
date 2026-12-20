@@ -145,13 +145,16 @@ retried.
 
 Dependencies and blocked tasks share one five-column, heading-free table:
 relation, 🏷️-prefixed Project-ID link, title, state, and an accessible red minus.
-One neutral `State: <name>` badge occupies its own fourth cell, immediately
-after the title and before the action. It uses the same visible membership as
-the displayed Project ID and link: the active panel project when present,
-otherwise the first visible project. A missing project/state and every unsaved
-draft show `State: —` in that same separate state cell with an accessible
-unavailable explanation; the draft autocomplete remains in the title cell and
-retains its placeholder until a successful full-detail refresh. Hidden
+One neutral `<name>` badge occupies its own fourth cell, immediately
+after the title and before the action. Visible text contains only the state
+name, without a `State:` prefix; the programmatic accessible name retains its
+direction, related-task reference, Project ID, and state context. The badge
+uses the same visible membership as the displayed Project ID and link: the
+active panel project when present, otherwise the first visible project. A
+missing project/state and every unsaved draft show exactly `—`, also without a
+prefix, in that same separate state cell with an accessible unavailable
+explanation; the draft autocomplete remains in the title cell and retains its
+placeholder until a successful full-detail refresh. Hidden
 memberships are never disclosed or fetched, and fully hidden related tasks
 retain their existing count and explanation.
 The relation and Project ID columns stay content-sized, while state and action

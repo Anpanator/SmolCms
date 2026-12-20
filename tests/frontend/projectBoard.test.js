@@ -867,7 +867,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         const dependencyBadge = panel.querySelector(
             '.project-task-dependency[data-task-id="102"] .project-task-dependency-state',
         );
-        assertEqual(dependencyBadge.textContent, 'State: WIP');
+        assertEqual(dependencyBadge.textContent, 'WIP');
         assertEqual(dependencyBadge.getAttribute('aria-label'), 'Dependency state for ALP-102: WIP');
         const dependencyRow = dependencyBadge.closest('tr');
         assertEqual(dependencyRow.children.length, 5);
@@ -899,7 +899,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         panel.querySelector('.project-task-dependency-add').click();
         const dependencyForm = panel.querySelector('.project-task-dependency-form');
         const draftStateBadge = dependencyForm.closest('tr').querySelector('.project-task-dependency-state');
-        assertEqual(draftStateBadge.textContent, 'State: —');
+        assertEqual(draftStateBadge.textContent, '—');
         assertEqual(draftStateBadge.getAttribute('aria-label'), 'Dependency state unavailable until saved');
         const draftRow = dependencyForm.closest('tr');
         assertEqual(draftRow.children.length, 5);
@@ -1061,10 +1061,10 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         assertTrue(panel.querySelector(
             '.project-task-dependency[data-task-id="102"] .project-task-dependency-state',
         ) === dependencyBadge, 'board/sidebar refreshes must not rerender the existing state badge');
-        assertEqual(dependencyBadge.textContent, 'State: WIP');
+        assertEqual(dependencyBadge.textContent, 'WIP');
         assertTrue(dependencyForm.closest('tr').querySelector('.project-task-dependency-state') === draftStateBadge,
             'board/sidebar refreshes must not rerender the draft placeholder');
-        assertEqual(draftStateBadge.textContent, 'State: —');
+        assertEqual(draftStateBadge.textContent, '—');
         assertEqual(dependencyInput.value, '103');
         assertEqual(relation.value, 'blocks');
         assertEqual(projectInput.value, 'Unsaved project query');
