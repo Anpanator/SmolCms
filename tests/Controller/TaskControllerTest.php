@@ -49,6 +49,7 @@ class TaskControllerTest extends FunctionalTestCase
         $routes = [
             [HttpMethod::POST, '/api/projects/tasks'],
             [HttpMethod::GET, '/api/projects/tasks/search'],
+            [HttpMethod::GET, '/api/projects/tasks/suggest'],
             [HttpMethod::GET, '/api/projects/tasks/1'],
             [HttpMethod::PATCH, '/api/projects/tasks/1'],
             [HttpMethod::DELETE, '/api/projects/tasks/1'],
@@ -965,11 +966,19 @@ class TaskControllerTest extends FunctionalTestCase
                 ],
                 $headers,
             );
+            $suggested = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/suggest',
+                ['q' => 'Isolated'],
+                $headers,
+            );
         } finally {
             $cookieEmitterProperty->setValue($this->sessionService, $previousCookieEmitter);
         }
 
         self::assertSame(HttpStatus::CREATED, $created->getStatus());
+        self::assertSame(HttpStatus::OK, $suggested->getStatus());
+        self::assertSame('Isolated API task', $this->decode($suggested)['tasks'][0]['title']);
         self::assertSame([], $emittedCookies, 'API key authentication must not emit a session cookie.');
         self::assertSame(PHP_SESSION_NONE, session_status());
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);

@@ -472,6 +472,20 @@ h3 {
     display: none;
 }
 
+.auto-suggest {
+    position: relative;
+}
+
+.auto-suggest__listbox {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+}
+
+.auto-suggest__option--raw {
+    font-weight: 600;
+}
+
 .search-suggestion {
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius);

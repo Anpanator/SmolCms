@@ -4,6 +4,7 @@
  * Importing this module has no side effects.
  */
 import {get, postJson, request} from '../api.js';
+import {attachAutoSuggest} from '../autoSuggest.js';
 import {el} from '../dom.js';
 import {
     clearMessage,
@@ -47,6 +48,91 @@ function asText(value, fallback = '') {
 function positiveInteger(value) {
     const number = Number(value);
     return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+function suggestionId(value) {
+    if ((typeof value !== 'number' && typeof value !== 'string')
+        || (typeof value === 'string' && !/^[0-9]+$/.test(value.trim()))) {
+        return null;
+    }
+    const id = Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function compareSuggestionNames(left, right) {
+    const leftName = left.name.toLowerCase();
+    const rightName = right.name.toLowerCase();
+    if (leftName < rightName) {
+        return -1;
+    }
+    if (leftName > rightName) {
+        return 1;
+    }
+    return left.id - right.id;
+}
+
+async function loadProjectSuggestions(query, {signal}, excludedProjectIds) {
+    const data = asObject(await get(
+        `${RoutePath.API_PROJECTS}?q=${encodeURIComponent(query)}`,
+        {signal},
+    ));
+    const suggestions = [...asArray(data.owned), ...asArray(data.assigned)]
+        .map((project) => {
+            const source = asObject(project);
+            const id = suggestionId(source.id);
+            const name = asText(source.name, '');
+            const taskShort = asText(source.taskShort, '');
+            return id === null || excludedProjectIds.has(String(id))
+                ? null
+                : {id, name, label: `${name} (${taskShort})`};
+        })
+        .filter((suggestion) => suggestion !== null);
+    suggestions.sort(compareSuggestionNames);
+    return suggestions.slice(0, 5);
+}
+
+function taskSuggestionLabel(task, activeProjectId) {
+    const source = asObject(task);
+    const id = suggestionId(source.id);
+    const projects = asArray(source.projects)
+        .map((project) => {
+            const membership = asObject(project);
+            const projectId = suggestionId(membership.projectId);
+            return projectId === null ? null : {
+                projectId,
+                name: asText(membership.projectName, ''),
+                projectIdValue: asText(membership.projectIdValue, ''),
+            };
+        })
+        .filter((membership) => membership !== null);
+    projects.sort((left, right) => compareSuggestionNames(
+        {id: left.projectId, name: left.name},
+        {id: right.projectId, name: right.name},
+    ));
+    const activeProject = activeProjectId === null || activeProjectId === undefined
+        ? null
+        : String(activeProjectId);
+    const membership = projects.find((project) => String(project.projectId) === activeProject)
+        ?? projects[0];
+    const reference = membership?.projectIdValue || `Task #${id ?? '?'}`;
+    return `${reference} / ${asText(source.title, '')}`;
+}
+
+async function loadTaskSuggestions(query, {signal}, activeProjectId, excludedTaskIds) {
+    const data = asObject(await get(
+        `${RoutePath.API_PROJECT_TASK_SUGGEST}?q=${encodeURIComponent(query)}`,
+        {signal},
+    ));
+    return asArray(data.tasks)
+        .map((task) => {
+            const source = asObject(task);
+            const id = suggestionId(source.id);
+            return id === null || excludedTaskIds.has(String(id))
+                ? null
+                : {id, label: taskSuggestionLabel(source, activeProjectId)};
+        })
+        .filter((suggestion) => suggestion !== null)
+        .slice(0, 5);
 }
 
 function nonNegativeInteger(value) {
@@ -620,6 +706,7 @@ export function createTaskPanel({
     element.style.overflowAnchor = 'none';
     let currentTask = null;
     let currentEditForm = null;
+    const autoSuggestInstances = new Set();
     let comments = [];
     let commentsElements = null;
     let commentsRequestId = 0;
@@ -721,6 +808,18 @@ export function createTaskPanel({
         finalizeClose(false);
     }
 
+    function registerAutoSuggest(autoSuggest) {
+        autoSuggestInstances.add(autoSuggest);
+        return autoSuggest;
+    }
+
+    function destroyAutoSuggests() {
+        for (const autoSuggest of autoSuggestInstances) {
+            autoSuggest.destroy();
+        }
+        autoSuggestInstances.clear();
+    }
+
     function finalizeClose(notify) {
         if (closed) {
             return;
@@ -738,6 +837,7 @@ export function createTaskPanel({
         idleWaiters.splice(0).forEach((resolve) => resolve());
         eventTarget.removeEventListener('beforeunload', handleBeforeUnload);
         eventTarget.removeEventListener('pagehide', handlePageHide);
+        destroyAutoSuggests();
         element.remove();
         try {
             if (notify) {
@@ -991,6 +1091,7 @@ export function createTaskPanel({
     }
 
     function renderTask(preserved = null) {
+        destroyAutoSuggests();
         const task = currentTask;
         if (task === null) {
             return;
@@ -1848,7 +1949,20 @@ export function createTaskPanel({
         });
         const projectInput = el('input', {
             className: 'field-input',
-            attributes: {type: 'number', name: 'projectId', min: '1', placeholder: 'Project ID'},
+            attributes: {
+                type: 'text',
+                name: 'projectId',
+                placeholder: 'Search projects or enter numeric ID',
+            },
+        });
+        const projectSubmit = el('button', {
+            className: 'button project-task-project-submit',
+            attributes: {type: 'submit'},
+            children: 'Add project',
+        });
+        const projectSuggestContainer = el('div', {
+            className: 'auto-suggest project-task-project-suggest',
+            children: projectInput,
         });
         const addProjectForm = el('form', {
             className: 'project-task-inline-form project-task-project-form',
@@ -1859,28 +1973,37 @@ export function createTaskPanel({
                     attributes: {for: 'project-task-add-project'},
                     children: 'Add to project',
                 }),
-                projectInput,
-                el('button', {
-                    className: 'button project-task-project-submit',
-                    attributes: {type: 'submit'},
-                    children: 'Add project',
-                }),
+                projectSuggestContainer,
+                projectSubmit,
             ],
         });
         projectInput.id = 'project-task-add-project';
-        addProjectForm.addEventListener('submit', (event) => {
-            event.preventDefault();
-            const targetProjectId = positiveInteger(projectInput.value);
-            if (targetProjectId === null) {
-                showMessage(message, 'Enter a valid project ID.');
-                return;
-            }
-            void changeProject(
+        const excludedProjectIds = new Set(
+            task.memberships.map((membership) => String(membership.projectId)),
+        );
+        const projectSuggest = registerAutoSuggest(attachAutoSuggest({
+            input: projectInput,
+            container: projectSuggestContainer,
+            submitButton: projectSubmit,
+            setTimeoutFn,
+            clearTimeoutFn,
+            loadSuggestions: (query, options) => loadProjectSuggestions(
+                query,
+                options,
+                excludedProjectIds,
+            ),
+            onInvalid: () => showMessage(message, 'Enter a valid project ID.'),
+            onSubmit: (targetProjectId) => changeProject(
                 projectApiPath(RoutePath.API_PROJECT_TASK_ADD_PROJECT, {taskId}),
                 {projectId: targetProjectId},
                 'Task added to project.',
                 'The task is already in that project.',
-            );
+            ),
+            onSubmitError: (error) => handleError(error, 'The task could not be added to that project.'),
+        }));
+        addProjectForm.addEventListener('submit', (event) => {
+            event.preventDefault();
+            void projectSuggest.submit();
         });
         return el('section', {
             className: 'project-task-section project-task-projects',
@@ -2024,14 +2147,16 @@ export function createTaskPanel({
     async function changeProject(url, body, successMessage, conflictMessage) {
         try {
             if (!(await flushForMutation()) || closed) {
-                return;
+                return false;
             }
             const data = await postJson(url, body);
             showMessage(message, successMessage, 'success');
             notifyChanged();
             await applyActionTaskResponse(data);
+            return true;
         } catch (error) {
             handleError(error, conflictMessage);
+            return false;
         }
     }
 
@@ -2064,7 +2189,20 @@ export function createTaskPanel({
             });
         const dependencyInput = el('input', {
             className: 'field-input',
-            attributes: {type: 'number', name: 'taskId', min: '1', placeholder: 'Task ID'},
+            attributes: {
+                type: 'text',
+                name: 'taskId',
+                placeholder: 'Search tasks or enter numeric ID',
+            },
+        });
+        const dependencySubmit = el('button', {
+            className: 'button project-task-dependency-submit',
+            attributes: {type: 'submit'},
+            children: 'Add dependency',
+        });
+        const dependencySuggestContainer = el('div', {
+            className: 'auto-suggest project-task-dependency-suggest',
+            children: dependencyInput,
         });
         const addDependencyForm = el('form', {
             className: 'project-task-inline-form project-task-dependency-form',
@@ -2075,28 +2213,40 @@ export function createTaskPanel({
                     attributes: {for: 'project-task-add-dependency'},
                     children: 'Add dependency',
                 }),
-                dependencyInput,
-                el('button', {
-                    className: 'button project-task-dependency-submit',
-                    attributes: {type: 'submit'},
-                    children: 'Add dependency',
-                }),
+                dependencySuggestContainer,
+                dependencySubmit,
             ],
         });
         dependencyInput.id = 'project-task-add-dependency';
-        addDependencyForm.addEventListener('submit', (event) => {
-            event.preventDefault();
-            const dependencyTaskId = positiveInteger(dependencyInput.value);
-            if (dependencyTaskId === null) {
-                showMessage(message, 'Enter a valid task ID.');
-                return;
-            }
-            void changeDependency(
+        const excludedTaskIds = new Set([
+            String(task.id ?? taskId),
+            ...task.dependencies.map((dependency) => String(dependency.taskId)),
+            ...task.dependents.map((dependency) => String(dependency.taskId)),
+        ]);
+        const dependencySuggest = registerAutoSuggest(attachAutoSuggest({
+            input: dependencyInput,
+            container: dependencySuggestContainer,
+            submitButton: dependencySubmit,
+            setTimeoutFn,
+            clearTimeoutFn,
+            loadSuggestions: (query, options) => loadTaskSuggestions(
+                query,
+                options,
+                projectId,
+                excludedTaskIds,
+            ),
+            onInvalid: () => showMessage(message, 'Enter a valid task ID.'),
+            onSubmit: (dependencyTaskId) => changeDependency(
                 projectApiPath(RoutePath.API_PROJECT_TASK_ADD_DEPENDENCY, {taskId}),
                 dependencyTaskId,
                 'Dependency added.',
                 'That dependency already exists.',
-            );
+            ),
+            onSubmitError: (error) => handleError(error, 'The dependency could not be added.'),
+        }));
+        addDependencyForm.addEventListener('submit', (event) => {
+            event.preventDefault();
+            void dependencySuggest.submit();
         });
         const hiddenDependencies = task.hiddenDependencyCount === 0
             ? null
@@ -2257,14 +2407,16 @@ export function createTaskPanel({
     async function changeDependency(url, dependencyTaskId, successMessage, conflictMessage) {
         try {
             if (!(await flushForMutation()) || closed) {
-                return;
+                return false;
             }
             const data = await postJson(url, {dependsOnTaskId: dependencyTaskId});
             showMessage(message, successMessage, 'success');
             notifyChanged();
             await applyActionTaskResponse(data);
+            return true;
         } catch (error) {
             handleError(error, conflictMessage);
+            return false;
         }
     }
 

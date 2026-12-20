@@ -858,11 +858,20 @@ class ProjectControllerTest extends FunctionalTestCase
                 null,
                 $headers,
             );
+            $filteredListResponse = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects',
+                null,
+                ['q' => 'API Key'],
+                $headers,
+            );
         } finally {
             $cookieEmitterProperty->setValue($this->sessionService, $previousCookieEmitter);
         }
         self::assertSame(HttpStatus::OK, $listResponse->getStatus());
         self::assertSame(HttpStatus::CREATED, $createResponse->getStatus());
+        self::assertSame(HttpStatus::OK, $filteredListResponse->getStatus());
+        self::assertCount(1, $this->decode($filteredListResponse)['owned']);
         self::assertTrue($this->decode($createResponse)['isOwner']);
         self::assertSame([], $emittedCookies, 'API key authentication must not emit a session cookie.');
         self::assertSame(PHP_SESSION_NONE, session_status());

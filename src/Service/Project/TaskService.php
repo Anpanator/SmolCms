@@ -45,6 +45,10 @@ use Throwable;
  */
 readonly class TaskService extends EntityService
 {
+    public const int SUGGEST_QUERY_MIN_LENGTH = 3;
+    public const int SUGGEST_QUERY_MAX_LENGTH = 255;
+    public const int SUGGEST_QUERY_LIMIT = 5;
+
     private const int MAX_TITLE_LENGTH = 255;
     private const int MAX_DESCRIPTION_LENGTH = 10000;
     private const int DEFAULT_PER_PAGE = 25;
@@ -589,6 +593,82 @@ readonly class TaskService extends EntityService
             'perPage' => $perPage,
             'total' => $result['total'],
         ];
+    }
+
+    /**
+     * Builds the deliberately narrow autocomplete projection. Matching and
+     * visibility both use visible memberships; hidden memberships are never
+     * used as a Project-ID match or included in the returned labels.
+     *
+     * @return array{tasks: list<array{
+     *     id: int,
+     *     title: string,
+     *     projects: list<array{projectId: int, projectName: string, projectIdValue: string}>
+     * }>}
+     */
+    public function suggest(int $actorId, string $query): array
+    {
+        $query = mb_trim($query);
+        $length = mb_strlen($query);
+        if ($length < self::SUGGEST_QUERY_MIN_LENGTH || $length > self::SUGGEST_QUERY_MAX_LENGTH) {
+            throw new ProjectTaskValidationException(sprintf(
+                'The task suggestion query must contain between %d and %d characters.',
+                self::SUGGEST_QUERY_MIN_LENGTH,
+                self::SUGGEST_QUERY_MAX_LENGTH,
+            ));
+        }
+
+        $visibleProjects = $this->visibleProjectMap($actorId);
+        $tasks = $this->taskEntityService->suggest(
+            array_keys($visibleProjects),
+            $query,
+            self::SUGGEST_QUERY_LIMIT,
+        );
+        if ($tasks === []) {
+            return ['tasks' => []];
+        }
+
+        $projectsByTask = [];
+        $taskIds = array_map($this->requireTaskId(...), $tasks);
+        foreach ($this->projectTaskEntityService->findForTaskIds($taskIds) as $membership) {
+            $projectId = $membership->getProjectId();
+            $project = $visibleProjects[$projectId] ?? null;
+            if ($project === null) {
+                continue;
+            }
+            $projectsByTask[$membership->getTaskId()][] = [
+                'projectId' => $projectId,
+                'projectName' => $project->getName(),
+                'projectIdValue' => $membership->getProjectIdValue(),
+            ];
+        }
+        foreach ($projectsByTask as &$projects) {
+            usort($projects, static function (array $left, array $right): int {
+                $nameComparison = strcmp(
+                    SqlHelper::foldCase($left['projectName']),
+                    SqlHelper::foldCase($right['projectName']),
+                );
+                return $nameComparison !== 0
+                    ? $nameComparison
+                    : $left['projectId'] <=> $right['projectId'];
+            });
+        }
+        unset($projects);
+
+        $result = [];
+        foreach ($tasks as $task) {
+            $taskId = $this->requireTaskId($task);
+            $projects = $projectsByTask[$taskId] ?? [];
+            if ($projects === []) {
+                continue;
+            }
+            $result[] = [
+                'id' => $taskId,
+                'title' => $task->getTitle(),
+                'projects' => $projects,
+            ];
+        }
+        return ['tasks' => $result];
     }
 
     /**

@@ -103,15 +103,16 @@ function networkError() {
  * Perform a request against the backend.
  *
  * @param {string} url
- * @param {{ method?: string, body?: *|FormData, headers?: Record<string, string>, keepalive?: boolean }} [options]
+ * @param {{ method?: string, body?: *|FormData, headers?: Record<string, string>, keepalive?: boolean, signal?: AbortSignal|null }} [options]
  * - JSON objects are serialized and sent with the standard JSON content type.
  * - FormData instances are passed through untouched (multipart handling,
  *   including the multipart boundary, is left to the browser).
  * - `keepalive` is forwarded to fetch for best-effort page-dismissal requests.
+ * - `signal` is forwarded to fetch so suggestion loaders can abort stale work.
  * @returns {Promise<*>} decoded JSON body, raw text for non-JSON bodies, null for empty bodies
  * @throws {ApiError} on non-2xx status and network failure
  */
-export async function request(url, { method = 'GET', body = null, headers = {}, keepalive = false } = {}) {
+export async function request(url, { method = 'GET', body = null, headers = {}, keepalive = false, signal = null } = {}) {
     let payload = null;
     const requestHeaders = addCsrfHeader(method, { ...headers });
 
@@ -129,6 +130,7 @@ export async function request(url, { method = 'GET', body = null, headers = {}, 
             headers: requestHeaders,
             body: payload,
             ...(keepalive ? {keepalive: true} : {}),
+            ...(signal !== null ? {signal} : {}),
         });
     } catch {
         throw networkError();
@@ -155,8 +157,8 @@ export async function request(url, { method = 'GET', body = null, headers = {}, 
     return decoded;
 }
 
-/** GET a JSON resource. */
-export const get = (url) => request(url);
+/** GET a JSON resource, optionally with request options such as an AbortSignal. */
+export const get = (url, options = {}) => request(url, options);
 
 /** POST a JSON body. */
 export const postJson = (url, body) => request(url, { method: 'POST', body });

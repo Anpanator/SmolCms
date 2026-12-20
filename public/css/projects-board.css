@@ -688,6 +688,16 @@
     min-width: 0;
 }
 
+.project-task-inline-form .auto-suggest {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.project-task-inline-form .auto-suggest .field-input {
+    box-sizing: border-box;
+    width: 100%;
+}
+
 .project-task-comment-form {
     flex-direction: column;
     align-items: stretch;

@@ -74,6 +74,34 @@ later state; the task panel and board say the transition is blocked by
 dependencies the viewer cannot see. Only a viewer of both projects can resolve
 it by removing the dependency or adding the blocker to the visible project.
 
+=== Add-project and dependency suggestions
+
+`GET /api/projects` accepts an optional trimmed `q` of 3-100 characters for a
+Unicode-case-folded partial project-name search. Omitting `q` preserves the
+original owned/assigned listing; a query returns at most five visible projects
+across that same shape in deterministic name/ID order. `GET
+/api/projects/tasks/suggest` requires a trimmed `q` of 3-255 characters and
+returns at most five tasks in title/ID order. It matches a partial task title or
+Project ID with literal wildcard handling, but only through projects visible to
+the actor. Its narrow response contains numeric task IDs, titles, and visible
+project label summaries only; hidden memberships are neither searchable nor
+disclosed. Both endpoints retain NOVICE authorization and API-key support
+without creating browser-session state.
+
+The task panel's shared accessible combobox keeps the raw input as its first
+row, debounces requests for 250 ms after three characters, ignores stale
+responses, and supports keyboard, mouse, and listbox ARIA interaction. Choosing
+a suggestion immediately submits its numeric internal ID through the existing
+membership/dependency mutation and refresh path. Raw input remains available:
+only trimmed decimal digits forming a positive safe integer are accepted, with
+leading zeros normalized; displayed names and Project IDs are not mutation IDs.
+Current and already-linked targets are omitted from suggestions. Success clears
+the control and refreshes the task; failure keeps the query/selection for
+correction or retry and shows the existing panel error. Server authorization,
+duplicate/self-link/cycle checks, the last-membership rule, and the panel's
+auto-save, draft, conflict, focus, and navigation behavior remain authoritative
+and unchanged.
+
 Dynamic project fields support text, number, date, select, and checkbox values.
 A task inherits the fields of all projects it belongs to. Field value keys are
 normalized to positive integer field IDs before writing; if raw keys normalize

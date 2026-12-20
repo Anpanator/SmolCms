@@ -118,6 +118,23 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         );
     }
 
+    public function testSuggestionQueryParametersAreDocumented(): void
+    {
+        $spec = $this->generator->generate();
+        $projectParameters = $spec['paths']['/api/projects']['get']['parameters'];
+        $projectQuery = array_column($projectParameters, null, 'name')['q'];
+        self::assertFalse($projectQuery['required']);
+        self::assertSame(3, $projectQuery['schema']['minLength']);
+        self::assertSame(100, $projectQuery['schema']['maxLength']);
+
+        $suggest = $spec['paths']['/api/projects/tasks/suggest']['get'];
+        self::assertSame('taskSuggestAction', $suggest['operationId']);
+        $taskQuery = array_column($suggest['parameters'], null, 'name')['q'];
+        self::assertTrue($taskQuery['required']);
+        self::assertSame(3, $taskQuery['schema']['minLength']);
+        self::assertSame(255, $taskQuery['schema']['maxLength']);
+    }
+
     public function testTaskSearchFieldFilterQueryParameterIsDocumented(): void
     {
         $spec = $this->generator->generate();

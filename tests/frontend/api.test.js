@@ -61,6 +61,20 @@ export async function testKeepaliveIsForwardedToFetch() {
     }
 }
 
+export async function testAbortSignalIsForwardedOnlyWhenProvided() {
+    const fetchMock = mockFetch(() => ({status: 200, body: {tasks: []}}));
+    const restore = useFetch(fetchMock);
+    try {
+        const controller = new AbortController();
+        await get('/api/projects/tasks/suggest?q=abc', {signal: controller.signal});
+        await get('/api/projects/tasks/suggest?q=def');
+        assertEqual(fetchMock.calls[0].options.signal, controller.signal);
+        assertEqual(fetchMock.calls[1].options.signal, undefined);
+    } finally {
+        restore();
+    }
+}
+
 export async function testNon2xxThrowsApiErrorWithStatus() {
     const fetchMock = mockFetch(() => ({ status: 409, body: null }));
     const restore = useFetch(fetchMock);

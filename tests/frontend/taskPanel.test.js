@@ -135,6 +135,10 @@ function inputValue(control, value) {
     control.dispatchEvent(new Event('input', {bubbles: true}));
 }
 
+function keyDown(control, key) {
+    control.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+}
+
 function changeValue(control, value) {
     if (control.type === 'checkbox') {
         control.checked = value;
@@ -874,6 +878,203 @@ export async function testPanelDependencyAndProjectControlsCallTheRightEndpoints
         ));
         assertTrue(call !== undefined, 'adding a project should use the projects endpoint');
         assertEqual(JSON.parse(call.options.body).projectId, 2);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelProjectSuggestionUsesNumericIdExcludesMembershipsAndRefreshes() {
+    const clock = fakeClock();
+    let detail = taskDetail();
+    let detailGets = 0;
+    const mutations = [];
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            detailGets++;
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects') {
+            return {
+                status: 200,
+                body: {
+                    owned: [
+                        {id: 1, name: 'Alpha', taskShort: 'ALP'},
+                        {id: 2, name: 'Beta', taskShort: 'BET'},
+                    ],
+                    assigned: [{id: 3, name: 'Gamma', taskShort: 'GAM'}],
+                },
+            };
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            mutations.push(JSON.parse(options.body));
+            detail = taskDetail();
+            detail.task.memberships.push({
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: 'BET-101',
+                stateId: 11,
+                stateName: 'TODO',
+                states: STATES,
+            });
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const input = panel.element.querySelector('input[name="projectId"]');
+        inputValue(input, 'pro');
+        clock.advance(250);
+        await settle();
+        const options = [...panel.element.querySelectorAll('.project-task-project-suggest [role="option"]')];
+        assertEqual(options.length, 3, 'raw, Beta, and Gamma rows should remain');
+        assertEqual(options[1].textContent, 'Beta (BET)');
+        assertEqual(options[2].textContent, 'Gamma (GAM)');
+        assertTrue(!panel.element.querySelector('.project-task-project-suggest').textContent.includes('Alpha (ALP)'));
+
+        keyDown(input, 'ArrowDown');
+        keyDown(input, 'Enter');
+        await settle();
+        assertDeepEqual(mutations, [{projectId: 2}]);
+        assertEqual(typeof mutations[0].projectId, 'number');
+        assertTrue(panel.element.querySelector('.project-task-membership[data-project-id="2"]') !== null);
+        assertEqual(panel.element.querySelector('input[name="projectId"]').value, '');
+        assertEqual(detailGets, 1, 'the returned detail refreshes without a redundant GET');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelDependencySuggestionPrefersActiveProjectAndExcludesLinkedTasks() {
+    const clock = fakeClock();
+    let detail = taskDetail({
+        dependents: [{taskId: 104, title: 'Already blocking', projects: []}],
+    });
+    let detailGets = 0;
+    const mutations = [];
+    const newTaskProjects = [
+        {projectId: 2, projectName: 'Beta', projectIdValue: 'BET-7'},
+        {projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-9'},
+    ];
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            detailGets++;
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/suggest') {
+            return {
+                status: 200,
+                body: {
+                    tasks: [
+                        {id: 101, title: 'Current task', projects: newTaskProjects},
+                        {id: 102, title: 'Existing dependency', projects: newTaskProjects},
+                        {id: 104, title: 'Existing dependent', projects: newTaskProjects},
+                        {id: 103, title: 'New blocker', projects: newTaskProjects},
+                    ],
+                },
+            };
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            mutations.push(JSON.parse(options.body));
+            detail = taskDetail({
+                dependents: [{taskId: 104, title: 'Already blocking', projects: []}],
+            });
+            detail.task.dependencies.push({
+                taskId: 103,
+                title: 'New blocker',
+                projects: newTaskProjects,
+            });
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const input = panel.element.querySelector('input[name="taskId"]');
+        inputValue(input, 'block');
+        clock.advance(250);
+        await settle();
+        const options = [...panel.element.querySelectorAll('.project-task-dependency-suggest [role="option"]')];
+        assertEqual(options.length, 2, 'current, dependency, and dependent targets are excluded');
+        assertEqual(options[1].textContent, 'ALP-9 / New blocker');
+        assertEqual(options[1].getAttribute('data-suggestion-id'), '103');
+
+        keyDown(input, 'ArrowDown');
+        keyDown(input, 'Enter');
+        await settle();
+        assertDeepEqual(mutations, [{dependsOnTaskId: 103}]);
+        assertEqual(typeof mutations[0].dependsOnTaskId, 'number');
+        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        assertEqual(panel.element.querySelector('input[name="taskId"]').value, '');
+        assertEqual(detailGets, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPanelSuggestionErrorRetainsSelectionForRetryAndShowsPanelError() {
+    const clock = fakeClock();
+    const mutations = [];
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects') {
+            return {
+                status: 200,
+                body: {owned: [{id: 2, name: 'Beta', taskShort: 'BET'}], assigned: []},
+            };
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            mutations.push(JSON.parse(options.body));
+            return {status: 409};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-project-form');
+        const input = form.querySelector('input[name="projectId"]');
+        inputValue(input, 'bet');
+        clock.advance(250);
+        await settle();
+        keyDown(input, 'ArrowDown');
+        keyDown(input, 'Enter');
+        await settle();
+
+        assertDeepEqual(mutations, [{projectId: 2}]);
+        assertEqual(input.value, 'Beta (BET)', 'the selected label remains after an error');
+        assertTrue(form.isConnected, 'an error must not rebuild the panel');
+        assertTrue(form.querySelector('[role="listbox"]').hidden);
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'The task is already in that project.');
+
+        await submitForm(form);
+        assertDeepEqual(mutations, [{projectId: 2}, {projectId: 2}], 'Add retries the retained numeric ID');
+        inputValue(input, 'Beta (BET) edited');
+        await submitForm(form);
+        assertEqual(mutations.length, 2, 'editing clears the selected ID and invalid raw text sends nothing');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Enter a valid project ID.');
     } finally {
         restore();
     }

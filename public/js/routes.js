@@ -82,6 +82,7 @@ export const RoutePath = Object.freeze({
     API_PROJECT_BOARD: '/api/projects/{projectId}/board',
     API_PROJECT_TASKS: '/api/projects/tasks',
     API_PROJECT_TASK_SEARCH: '/api/projects/tasks/search',
+    API_PROJECT_TASK_SUGGEST: '/api/projects/tasks/suggest',
     API_PROJECT_TASK: '/api/projects/tasks/{taskId}',
     API_PROJECT_TASK_UPDATE: '/api/projects/tasks/{taskId}',
     API_PROJECT_TASK_DELETE: '/api/projects/tasks/{taskId}',

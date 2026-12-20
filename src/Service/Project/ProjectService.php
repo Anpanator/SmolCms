@@ -50,6 +50,9 @@ readonly class ProjectService extends EntityService
     public const int FIELD_NAME_MAX_LENGTH = 100;
     public const int FIELD_OPTION_MAX_LENGTH = 100;
     public const int BOARD_QUERY_MAX_LENGTH = 255;
+    public const int LIST_QUERY_MIN_LENGTH = 3;
+    public const int LIST_QUERY_MAX_LENGTH = 100;
+    public const int LIST_QUERY_LIMIT = 5;
     public const int DEFAULT_DONE_LIMIT = 10;
     public const int MAX_DONE_LIMIT = 50;
 
@@ -132,18 +135,57 @@ readonly class ProjectService extends EntityService
     }
 
     /**
+     * Without a query this retains the original owned/assigned listing. A query
+     * selects five projects globally by folded name/ID, then splits those same
+     * rows back into the existing response shape.
+     *
      * @return array{owned: list<array<string, mixed>>, assigned: list<array<string, mixed>>}
      */
-    public function listVisibleProjects(int $actorId): array
+    public function listVisibleProjects(int $actorId, ?string $query = null): array
     {
         $projects = $this->projectAccessService->listVisibleProjects($actorId);
+        if ($query === null) {
+            return [
+                'owned' => $projects['owned']
+                    |> array_map($this->buildSummary(?, $actorId), ?),
+                'assigned' => $projects['assigned']
+                    |> array_map($this->buildSummary(?, $actorId), ?),
+            ];
+        }
 
-        return [
-            'owned' => $projects['owned']
-                |> array_map($this->buildSummary(?, $actorId), ?),
-            'assigned' => $projects['assigned']
-                |> array_map($this->buildSummary(?, $actorId), ?),
-        ];
+        $query = mb_trim($query);
+        $length = mb_strlen($query);
+        if ($length < self::LIST_QUERY_MIN_LENGTH || $length > self::LIST_QUERY_MAX_LENGTH) {
+            throw new BadRequestException(sprintf(
+                'The project search must contain between %d and %d characters.',
+                self::LIST_QUERY_MIN_LENGTH,
+                self::LIST_QUERY_MAX_LENGTH,
+            ));
+        }
+
+        $foldedQuery = SqlHelper::foldCase($query);
+        $matching = [];
+        foreach ([...$projects['owned'], ...$projects['assigned']] as $project) {
+            if (str_contains(SqlHelper::foldCase($project->getName()), $foldedQuery)) {
+                $matching[] = $project;
+            }
+        }
+        usort($matching, static function (ProjectEntity $left, ProjectEntity $right): int {
+            $nameComparison = strcmp(
+                SqlHelper::foldCase($left->getName()),
+                SqlHelper::foldCase($right->getName()),
+            );
+            return $nameComparison !== 0
+                ? $nameComparison
+                : $left->getId() <=> $right->getId();
+        });
+
+        $result = ['owned' => [], 'assigned' => []];
+        foreach (array_slice($matching, 0, self::LIST_QUERY_LIMIT) as $project) {
+            $shape = $project->getOwnerId() === $actorId ? 'owned' : 'assigned';
+            $result[$shape][] = $this->buildSummary($project, $actorId);
+        }
+        return $result;
     }
 
     /**

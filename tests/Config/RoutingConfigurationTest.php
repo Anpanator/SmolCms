@@ -106,6 +106,28 @@ class RoutingConfigurationTest extends SimpleTestCase
         }
     }
 
+    public function testTaskSuggestRoutePrecedesTaskIdAndAllowsApiKeys(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $routeKeys = array_keys($routes);
+        $suggestPosition = array_search(RouteEnum::API_PROJECT_TASK_SUGGEST->name, $routeKeys, true);
+        $taskPosition = array_search(RouteEnum::API_PROJECT_TASK->name, $routeKeys, true);
+        self::assertIsInt($suggestPosition);
+        self::assertIsInt($taskPosition);
+        self::assertTrue($suggestPosition < $taskPosition);
+
+        $route = $routes[RouteEnum::API_PROJECT_TASK_SUGGEST->name];
+        self::assertSame('/api/projects/tasks/suggest', $route->path);
+        self::assertSame(HttpMethod::GET, $route->method);
+        self::assertSame('suggestAction', $route->getHandlerOrDefault());
+        $metadata = new HandlerMetadata();
+        self::assertSame(
+            AccessLevel::NOVICE,
+            $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+        );
+        self::assertTrue($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+    }
+
     public function testThemeRouteIsACookieAuthenticatedPatchEndpoint(): void
     {
         $routes = $this->routingConfiguration->getRoutes();

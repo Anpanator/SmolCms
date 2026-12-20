@@ -16,6 +16,7 @@ use SmolCms\Data\Request\Project\TaskDependencyRequest;
 use SmolCms\Data\Request\Project\TaskProjectRequest;
 use SmolCms\Data\Request\Project\TaskSearchRequest;
 use SmolCms\Data\Request\Project\TaskStateRequest;
+use SmolCms\Data\Request\Project\TaskSuggestRequest;
 use SmolCms\Data\Request\Project\TaskUpdateRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
@@ -73,6 +74,17 @@ readonly class TaskController
             'page' => $request->page,
             'perPage' => $request->perPage,
         ]));
+    }
+
+    #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
+    public function suggestAction(TaskSuggestRequest $request): Response
+    {
+        $actor = $this->requestIdentityService->requireUserData();
+
+        return new JsonResponse($this->taskService->suggest(
+            $actor->id,
+            (string)$request->q,
+        ));
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]

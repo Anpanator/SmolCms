@@ -14,6 +14,7 @@ use SmolCms\Data\Request\Project\ProjectCreateRequest;
 use SmolCms\Data\Request\Project\ProjectFieldCreateRequest;
 use SmolCms\Data\Request\Project\ProjectFieldRemoveRequest;
 use SmolCms\Data\Request\Project\ProjectFieldUpdateRequest;
+use SmolCms\Data\Request\Project\ProjectListRequest;
 use SmolCms\Data\Request\Project\ProjectMemberRequest;
 use SmolCms\Data\Request\Project\ProjectRenameRequest;
 use SmolCms\Data\Request\Project\ProjectStateCreateRequest;
@@ -42,9 +43,12 @@ readonly class ProjectController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function getListAction(EmptyRequest $request): Response
+    public function getListAction(ProjectListRequest $request): Response
     {
-        return new JsonResponse($this->projectService->listVisibleProjects($this->actorId()));
+        return new JsonResponse($this->projectService->listVisibleProjects(
+            $this->actorId(),
+            $request->q,
+        ));
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]

@@ -75,6 +75,53 @@ readonly class TaskEntityService extends EntityService
         ];
     }
 
+    /**
+     * Returns at most $limit distinct visible tasks whose title or a visible
+     * membership's Project ID contains the literal Unicode-case-folded query.
+     *
+     * @param list<int> $visibleProjectIds
+     * @return list<TaskEntity>
+     */
+    public function suggest(array $visibleProjectIds, string $query, int $limit): array
+    {
+        if ($visibleProjectIds === []) {
+            return [];
+        }
+
+        $parameters = ['suggest_query' => SqlHelper::foldCaseLikePattern($query)];
+        $visiblePlaceholders = $this->buildIntegerPlaceholders(
+            'suggest_visible',
+            $visibleProjectIds,
+            $parameters,
+        );
+        $membershipPlaceholders = $this->buildIntegerPlaceholders(
+            'suggest_membership_visible',
+            $visibleProjectIds,
+            $parameters,
+        );
+        $criteria = new QueryCriteria();
+        $criteria->select(TaskEntity::class)
+            ->andWhereRaw(
+                'EXISTS (SELECT 1 FROM project_task pt_suggest_visible'
+                . ' WHERE pt_suggest_visible.task_id = task.id'
+                . ' AND pt_suggest_visible.project_id IN (' . $visiblePlaceholders . '))'
+            )
+            ->andWhereRaw(
+                '(' . SqlHelper::foldCaseSql('task.title') . " LIKE :suggest_query ESCAPE '\\'"
+                . ' OR EXISTS (SELECT 1 FROM project_task pt_suggest_value'
+                . ' WHERE pt_suggest_value.task_id = task.id'
+                . ' AND pt_suggest_value.project_id IN (' . $membershipPlaceholders . ')'
+                . ' AND ' . SqlHelper::foldCaseSql('pt_suggest_value.project_id_value')
+                . " LIKE :suggest_query ESCAPE '\\'))"
+            )
+            ->withParameters($parameters)
+            ->orderByRaw(SqlHelper::foldCaseSql('task.title'), QueryCriteria::ORDER_ASC)
+            ->orderByColumn('id', QueryCriteria::ORDER_ASC)
+            ->maxResults($limit);
+
+        return $this->execute($criteria) ?? [];
+    }
+
     public function deleteById(int $id): bool
     {
         $criteria = new QueryCriteria();

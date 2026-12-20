@@ -490,6 +490,12 @@ class RoutingConfiguration
                 controller: TaskController::class,
                 handler: 'searchAction',
             ),
+            RouteEnum::API_PROJECT_TASK_SUGGEST->name => new Route(
+                path: RouteEnum::API_PROJECT_TASK_SUGGEST->path(),
+                method: HttpMethod::GET,
+                controller: TaskController::class,
+                handler: 'suggestAction',
+            ),
             RouteEnum::API_PROJECT_TASK->name => new Route(
                 path: RouteEnum::API_PROJECT_TASK->path(),
                 method: HttpMethod::GET,

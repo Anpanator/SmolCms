@@ -91,6 +91,7 @@ enum RouteEnum
     case API_PROJECT_BOARD;
     case API_PROJECT_TASKS;
     case API_PROJECT_TASK_SEARCH;
+    case API_PROJECT_TASK_SUGGEST;
     case API_PROJECT_TASK;
     case API_PROJECT_TASK_UPDATE;
     case API_PROJECT_TASK_DELETE;
@@ -187,6 +188,7 @@ enum RouteEnum
             self::API_PROJECT_BOARD => '/api/projects/{projectId}/board',
             self::API_PROJECT_TASKS => '/api/projects/tasks',
             self::API_PROJECT_TASK_SEARCH => '/api/projects/tasks/search',
+            self::API_PROJECT_TASK_SUGGEST => '/api/projects/tasks/suggest',
             self::API_PROJECT_TASK,
             self::API_PROJECT_TASK_UPDATE,
             self::API_PROJECT_TASK_DELETE => '/api/projects/tasks/{taskId}',
