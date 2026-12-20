@@ -44,6 +44,31 @@ const LIGHT_COLOR_VALUES = {
     '--color-warning': '#8a5a00',
 };
 
+const LIGHT_PALETTE_VALUES = {
+    ...LIGHT_COLOR_VALUES,
+    '--color-warning-indicator': '#e68a00',
+    '--color-image-backdrop': '#20201d',
+    '--color-surface-hover': '#d8d2c4',
+};
+
+const DARK_PALETTE_VALUES = {
+    '--color-bg': '#1b1e23',
+    '--color-surface': '#272b31',
+    '--color-surface-alt': '#343941',
+    '--color-border': '#7b8496',
+    '--color-text': '#d8dce3',
+    '--color-muted': '#adb4c0',
+    '--color-accent': '#9dbcf9',
+    '--color-accent-strong': '#b9c9e8',
+    '--color-accent-contrast': '#1b1e23',
+    '--color-danger': '#ff9b93',
+    '--color-success': '#8fd6a4',
+    '--color-warning': '#f2c66d',
+    '--color-warning-indicator': '#f2c66d',
+    '--color-image-backdrop': '#16191d',
+    '--color-surface-hover': '#3d4454',
+};
+
 function findMainStylesheet() {
     for (const sheet of document.styleSheets) {
         if ((sheet.href ?? '').endsWith('/public/css/main.css')) {
@@ -724,6 +749,25 @@ export function testDarkThemeOverridesTheCompleteSemanticPalette() {
         }
         assertNotEqual(readVariable('--shadow'), defaultShadows[0], 'the regular shadow should change in dark mode');
         assertNotEqual(readVariable('--shadow-strong'), defaultShadows[1], 'the strong shadow should change in dark mode');
+    });
+}
+
+export function testSoftenedDarkPaletteValuesAndUnchangedLightValues() {
+    const readPalette = () => Object.fromEntries(
+        Object.keys(LIGHT_PALETTE_VALUES).map((name) => [name, readVariable(name)]),
+    );
+    const defaultColors = withRootTheme(null, readPalette);
+    for (const [variable, expected] of Object.entries(LIGHT_PALETTE_VALUES)) {
+        assertEqual(defaultColors[variable], expected, `${variable} should keep its original light value`);
+    }
+    const lightColors = withRootTheme('light', readPalette);
+    assertDeepEqual(lightColors, defaultColors, 'explicit light mode should preserve the complete original hex palette');
+
+    withRootTheme('dark', () => {
+        const darkColors = readPalette();
+        for (const [variable, expected] of Object.entries(DARK_PALETTE_VALUES)) {
+            assertEqual(darkColors[variable], expected, `${variable} should use the softened dark value`);
+        }
     });
 }
 
