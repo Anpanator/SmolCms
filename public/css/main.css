@@ -229,12 +229,16 @@ h3 {
     font-size: 0.85rem;
 }
 
-/* The account theme menu opens beside its parent and retains the same
-   hover/focus-within behavior as the other navigation submenus. */
+/* The account theme menu retains the same hover/focus-within behavior as
+   the other navigation submenus. This right-aligned fallback is refined by
+   nav.js with measured viewport collision handling when the menu opens. */
 .account-theme-menu > .theme-submenu {
-    top: 0;
-    right: auto;
-    left: 100%;
+    top: 100%;
+    right: 0;
+    left: auto;
+    min-width: min(12rem, calc(100vw - var(--space-4) - var(--space-4)));
+    max-width: calc(100vw - var(--space-4) - var(--space-4));
+    max-height: calc(100vh - var(--space-4) - var(--space-4));
 }
 
 .theme-choice[aria-pressed="true"] {
@@ -242,7 +246,7 @@ h3 {
     color: var(--color-accent-contrast);
 }
 
-.theme-choice:disabled {
+.theme-choice[aria-disabled="true"] {
     cursor: wait;
     opacity: 0.65;
 }

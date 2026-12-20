@@ -46,6 +46,14 @@ function choice(nav, theme) {
     return nav.element.querySelector(`.theme-option--${theme}`);
 }
 
+function focusChoice(nav, theme) {
+    nav.element.querySelector('.account-menu > .nav-submenu-trigger').focus();
+    nav.element.querySelector('.theme-menu-trigger').focus();
+    const button = choice(nav, theme);
+    button.focus();
+    return button;
+}
+
 export function testRootThemeApplicationDefaultsNormalizesAndResets() {
     const root = document.documentElement;
     const snapshot = rootSnapshot(root);
@@ -117,8 +125,15 @@ export async function testThemeSelectorSuccessPendingAndDuplicateProtection(fixt
         assertEqual(light.tagName, 'BUTTON');
         assertEqual(dark.tagName, 'BUTTON');
 
-        dark.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
-        assertTrue(light.disabled && dark.disabled, 'both choices must be disabled while pending');
+        focusChoice(nav, 'dark');
+        dark.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(document.activeElement, dark, 'pending must not blur the focused choice');
+        assertEqual(light.getAttribute('aria-disabled'), 'true');
+        assertEqual(dark.getAttribute('aria-disabled'), 'true');
+        assertFalse(light.disabled || dark.disabled, 'pending choices must remain focusable');
+        assertEqual(getComputedStyle(nav.element.querySelector('.theme-submenu')).visibility, 'visible',
+            'the pending submenu must remain visible for keyboard users');
         light.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
         dark.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
         assertEqual(fetchMock.calls.length, 2, 'only the session load and one PATCH are allowed');
@@ -134,7 +149,10 @@ export async function testThemeSelectorSuccessPendingAndDuplicateProtection(fixt
         assertEqual(root.style.colorScheme, 'dark');
         assertEqual(light.getAttribute('aria-pressed'), 'false');
         assertEqual(dark.getAttribute('aria-pressed'), 'true');
-        assertFalse(light.disabled || dark.disabled, 'choices must be re-enabled after success');
+        assertEqual(document.activeElement, dark, 'success must preserve the focused choice');
+        assertEqual(light.getAttribute('aria-disabled'), 'false');
+        assertEqual(dark.getAttribute('aria-disabled'), 'false');
+        assertEqual(getComputedStyle(nav.element.querySelector('.theme-submenu')).visibility, 'visible');
         assertEqual(nav.element.querySelector('.theme-error').hidden, true);
     } finally {
         nav.destroy();
@@ -145,12 +163,21 @@ export async function testThemeSelectorSuccessPendingAndDuplicateProtection(fixt
 }
 
 export async function testThemeSelectorFailureRetainsSelectionAndShowsInlineError(fixture) {
-    const {nav, session, restoreFetch} = await createThemeNav(fixture, () => ({status: 500, body: null}));
+    const pending = deferred();
+    const {nav, session, restoreFetch} = await createThemeNav(fixture, () => pending.promise);
     const root = document.documentElement;
     const snapshot = rootSnapshot(root);
     try {
         applyTheme('light', root);
-        choice(nav, 'dark').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        const dark = choice(nav, 'dark');
+        focusChoice(nav, 'dark');
+        dark.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(document.activeElement, dark, 'the choice must retain focus while the request is pending');
+        assertFalse(dark.disabled, 'the error-path choice must remain focusable while pending');
+        assertEqual(getComputedStyle(nav.element.querySelector('.theme-submenu')).visibility, 'visible');
+
+        pending.resolve({status: 500, body: null});
         await settle();
 
         assertEqual(session.getTheme(), 'light');
@@ -160,12 +187,59 @@ export async function testThemeSelectorFailureRetainsSelectionAndShowsInlineErro
         const error = nav.element.querySelector('.theme-error');
         assertFalse(error.hidden, 'a failed change must show an inline account-menu error');
         assertTrue(error.textContent.includes('Could not save the theme'));
-        assertFalse(choice(nav, 'light').disabled || choice(nav, 'dark').disabled);
+        assertEqual(document.activeElement, dark, 'the error must not discard keyboard focus');
+        assertEqual(getComputedStyle(nav.element.querySelector('.theme-submenu')).visibility, 'visible',
+            'the inline error must remain visible inside the open submenu');
+        assertEqual(choice(nav, 'light').getAttribute('aria-disabled'), 'false');
+        assertEqual(choice(nav, 'dark').getAttribute('aria-disabled'), 'false');
     } finally {
         nav.destroy();
         setUnauthorizedHandler(null);
         restoreFetch();
         restoreRoot(root, snapshot);
+    }
+}
+
+export async function testThemeSubmenuStaysWithinViewport(fixture) {
+    const {nav, restoreFetch} = await createThemeNav(
+        fixture,
+        () => ({status: 200, body: {theme: 'light'}}),
+        'light',
+        testUser({accessLevel: 600, displayName: 'Administrator'}),
+    );
+    try {
+        for (const item of [...nav.element.querySelectorAll('.nav-list > .nav-item')]) {
+            if (!item.classList.contains('account-menu')) {
+                item.remove();
+            }
+        }
+        nav.element.querySelector('.nav-list').style.justifyContent = 'flex-end';
+        const trigger = nav.element.querySelector('.theme-menu-trigger');
+        nav.element.querySelector('.account-menu > .nav-submenu-trigger').focus();
+        trigger.focus();
+        await settle();
+        const submenu = nav.element.querySelector('.theme-submenu');
+        const viewportWidth = window.innerWidth;
+        const rect = submenu.getBoundingClientRect();
+        assertEqual(getComputedStyle(submenu).visibility, 'visible');
+        assertTrue(rect.left >= 0 && rect.right <= viewportWidth,
+            `theme submenu must fit the viewport: ${JSON.stringify({left: rect.left, right: rect.right, viewportWidth})}`);
+        for (const button of submenu.querySelectorAll('.theme-choice')) {
+            const buttonRect = button.getBoundingClientRect();
+            assertTrue(buttonRect.left >= 0 && buttonRect.right <= viewportWidth,
+                `theme choice must fit the viewport: ${JSON.stringify({left: buttonRect.left, right: buttonRect.right, viewportWidth})}`);
+        }
+
+        nav.element.querySelector('.nav-list').style.justifyContent = 'flex-start';
+        window.dispatchEvent(new Event('resize'));
+        await settle();
+        const resizedRect = submenu.getBoundingClientRect();
+        assertTrue(resizedRect.left >= 0 && resizedRect.right <= viewportWidth,
+            `theme submenu must be repositioned after resize: ${JSON.stringify({left: resizedRect.left, right: resizedRect.right, viewportWidth})}`);
+    } finally {
+        nav.destroy();
+        setUnauthorizedHandler(null);
+        restoreFetch();
     }
 }
 
@@ -177,7 +251,7 @@ export async function testThemeSelectorKeyboardAndLateResponseCannotLeakAcrossUs
     try {
         applyTheme('light', root);
         const dark = choice(nav, 'dark');
-        dark.focus();
+        focusChoice(nav, 'dark');
         dark.dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true, cancelable: true}));
         assertEqual(fetchMock.calls.length, 2, 'Space must activate the focused theme button');
 

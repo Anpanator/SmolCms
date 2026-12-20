@@ -95,17 +95,116 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
     let themePending = false;
     let themeRequestVersion = 0;
     let themeError = '';
+    const ownerDocument = nav.ownerDocument;
+    const ownerWindow = ownerDocument.defaultView ?? window;
+    let viewportListenersInstalled = false;
 
     function currentTheme() {
         return typeof session.getTheme === 'function' ? session.getTheme() : 'light';
     }
+
+    /**
+     * Keep the nested flyout inside the visual viewport. Absolute offsets are
+     * calculated from the menu's current rect so this also works after scroll.
+     */
+    function positionThemeMenu(menu) {
+        const submenu = menu.querySelector('.theme-submenu');
+        if (!submenu || !nav.isConnected) {
+            return;
+        }
+        const margin = 8;
+        const viewportWidth = Math.max(
+            0,
+            ownerDocument.documentElement.clientWidth || ownerWindow.innerWidth,
+        );
+        const viewportHeight = Math.max(
+            0,
+            ownerWindow.innerHeight || ownerDocument.documentElement.clientHeight,
+        );
+        const availableWidth = Math.max(0, viewportWidth - margin * 2);
+        const availableHeight = Math.max(0, viewportHeight - margin * 2);
+        // The min() preserves the normal 12rem width when there is room and
+        // prevents the stylesheet minimum from defeating a narrow clamp.
+        submenu.style.minWidth = `min(12rem, ${availableWidth}px)`;
+        submenu.style.maxWidth = `${availableWidth}px`;
+        submenu.style.maxHeight = `${availableHeight}px`;
+        submenu.style.overflowY = 'auto';
+
+        const menuRect = menu.getBoundingClientRect();
+        const width = submenu.offsetWidth;
+        const height = submenu.offsetHeight;
+        const rightSpace = viewportWidth - menuRect.right - margin;
+        const leftSpace = menuRect.left - margin;
+        const desiredLeft = rightSpace >= width || rightSpace >= leftSpace
+            ? menuRect.right
+            : menuRect.left - width;
+        const maximumLeft = Math.max(margin, viewportWidth - width - margin);
+        const left = Math.min(Math.max(desiredLeft, margin), maximumLeft);
+        const maximumTop = Math.max(margin, viewportHeight - height - margin);
+        const top = Math.min(Math.max(menuRect.top, margin), maximumTop);
+
+        submenu.style.left = `${left - menuRect.left}px`;
+        submenu.style.right = 'auto';
+        submenu.style.top = `${top - menuRect.top}px`;
+    }
+
+    function positionThemeMenus() {
+        if (!nav.isConnected) {
+            return;
+        }
+        for (const menu of nav.querySelectorAll('.account-theme-menu')) {
+            positionThemeMenu(menu);
+        }
+    }
+
+    function positionOpenThemeMenus() {
+        if (!nav.isConnected) {
+            removeViewportListeners();
+            return;
+        }
+        positionThemeMenus();
+    }
+
+    function installViewportListeners() {
+        if (viewportListenersInstalled || !nav.isConnected) {
+            return;
+        }
+        viewportListenersInstalled = true;
+        ownerWindow.addEventListener('resize', positionOpenThemeMenus);
+        ownerWindow.addEventListener('scroll', positionOpenThemeMenus, true);
+    }
+
+    function removeViewportListeners() {
+        if (!viewportListenersInstalled) {
+            return;
+        }
+        viewportListenersInstalled = false;
+        ownerWindow.removeEventListener('resize', positionOpenThemeMenus);
+        ownerWindow.removeEventListener('scroll', positionOpenThemeMenus, true);
+    }
+
+    function handleThemeMenuEvent(event) {
+        const menu = event.target?.closest?.('.account-theme-menu');
+        if (!menu || !nav.contains(menu)) {
+            return;
+        }
+        installViewportListeners();
+        positionThemeMenu(menu);
+    }
+
+    nav.addEventListener('focusin', handleThemeMenuEvent);
+    nav.addEventListener('pointerover', handleThemeMenuEvent);
+    nav.addEventListener('mouseover', handleThemeMenuEvent);
 
     function updateThemeChoices() {
         const selectedTheme = currentTheme();
         for (const button of nav.querySelectorAll('.theme-choice')) {
             const selected = button.dataset.theme === selectedTheme;
             button.setAttribute('aria-pressed', String(selected));
-            button.disabled = themePending;
+            // Keep the choice focusable while its activation is blocked by
+            // selectTheme()'s pending guard. Native disabling blurs the button
+            // and consequently closes the focus-within submenu on keyboard use.
+            button.disabled = false;
             button.setAttribute('aria-disabled', String(themePending));
         }
         const error = nav.querySelector('.theme-error');
@@ -113,6 +212,7 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
             error.textContent = themeError;
             error.hidden = themeError === '';
         }
+        positionThemeMenus();
     }
 
     const unsubscribe = session.subscribe((user, quickTagsEnabled) => {
@@ -288,12 +388,30 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
     }
 
     function render(user) {
+        const activeElement = ownerDocument.activeElement;
+        const restoreThemeChoice = activeElement !== null
+            && nav.contains(activeElement)
+            && activeElement.classList.contains('theme-choice');
+        const focusedTheme = restoreThemeChoice ? activeElement.dataset.theme : null;
+        const restoreThemeTrigger = activeElement !== null
+            && nav.contains(activeElement)
+            && activeElement.classList.contains('theme-menu-trigger');
         const items = sessionItems(user, activePath);
         if (user) {
             items.push(buildAccountDropdown(user));
         }
         list.replaceChildren(...items);
         updateThemeChoices();
+        if (restoreThemeChoice) {
+            for (const button of nav.querySelectorAll('.theme-choice')) {
+                if (button.dataset.theme === focusedTheme) {
+                    button.focus({preventScroll: true});
+                    break;
+                }
+            }
+        } else if (restoreThemeTrigger) {
+            nav.querySelector('.theme-menu-trigger')?.focus({preventScroll: true});
+        }
     }
 
     render(session.getUser());
@@ -307,6 +425,10 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
         destroy() {
             themeRequestVersion++;
             themePending = false;
+            nav.removeEventListener('focusin', handleThemeMenuEvent);
+            nav.removeEventListener('pointerover', handleThemeMenuEvent);
+            nav.removeEventListener('mouseover', handleThemeMenuEvent);
+            removeViewportListeners();
             unsubscribe();
         },
     };
