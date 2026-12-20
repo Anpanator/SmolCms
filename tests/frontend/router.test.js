@@ -3,6 +3,7 @@ import { deferred, muteNavigation, mockFetch, testUser, useFetch, withHistoryStu
 import { createHomeView } from '../../public/js/views/home.js';
 import { createImageView } from '../../public/js/views/image.js';
 import { createTagsView } from '../../public/js/views/tags.js';
+import { createProjectBoardView } from '../../public/js/views/projectBoard.js';
 import { createRouter } from '../../public/js/router.js';
 
 function textView(tag, label) {
@@ -1365,6 +1366,133 @@ export async function testApprovedNavigationClearsSupersededCorrectiveTraversal(
             guards[0].resolve(false);
             guards[1].resolve(false);
             router.stop();
+        }
+    });
+}
+
+export async function testNavigationDuringDeleteRendersDestinationAndDiscardsCloseSync() {
+    await withHistoryStub(async (history) => {
+        const deleteResponse = deferred();
+        const state = {id: 11, name: 'TODO', kind: 'todo', position: 2};
+        const fetchMock = mockFetch((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return {
+                    status: 200,
+                    body: {owned: [{id: 1, name: 'Alpha'}], assigned: []},
+                };
+            }
+            if (path === '/api/projects/1/board') {
+                return {
+                    status: 200,
+                    body: {
+                        project: {id: 1, name: 'Alpha'},
+                        columns: [{
+                            state,
+                            tasks: [{
+                                id: 101,
+                                title: 'Task',
+                                projectIdValue: 'ALP-101',
+                                priority: 5,
+                                created: '2026-12-01T10:00:00Z',
+                            }],
+                            hasMore: false,
+                        }],
+                    },
+                };
+            }
+            if (path === '/api/projects/tasks/101/comments') {
+                return {status: 200, body: {comments: []}};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+                return deleteResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101') {
+                return {
+                    status: 200,
+                    body: {
+                        task: {
+                            id: 101,
+                            title: 'Task',
+                            description: '',
+                            priority: 5,
+                            revision: 1,
+                            created: '2026-12-01T10:00:00Z',
+                            memberships: [{
+                                projectId: 1,
+                                projectName: 'Alpha',
+                                projectIdValue: 'ALP-101',
+                                stateId: 11,
+                                stateName: 'TODO',
+                                states: [state],
+                            }],
+                            availableFields: [],
+                            fieldValues: [],
+                            dependencies: [],
+                            dependents: [],
+                            hiddenDependencyCount: 0,
+                        },
+                    },
+                };
+            }
+            return {status: 204};
+        });
+        const restoreFetch = useFetch(fetchMock);
+        const container = document.createElement('div');
+        document.getElementById('test-fixture').append(container);
+        const router = createRouter({
+            container,
+            routes: {
+                '/projects/board': (context) => createProjectBoardView({
+                    ...context,
+                    query: new URLSearchParams('project=1'),
+                    session: {getUser: () => testUser()},
+                }),
+                '/projects': textView('section', 'projects'),
+            },
+            notFound: textView('section', 'not-found'),
+        });
+        try {
+            router.render('/projects/board?project=1');
+            await settle();
+            const cardButton = container.querySelector(
+                '.project-board-card[data-task-id="101"] .project-board-card-button',
+            );
+            assertTrue(cardButton !== null, 'the board card should render');
+            cardButton.click();
+            await settle();
+            const panel = container.querySelector('.project-task-panel');
+            assertTrue(panel !== null, 'the task panel should open');
+
+            panel.querySelector('.project-task-delete').click();
+            const dialog = document.querySelector('.confirm-dialog');
+            assertTrue(dialog !== null, 'deleting should ask for confirmation');
+            dialog.querySelector('.button--primary').click();
+            await settle();
+            const replacements = history.replace.length;
+            let settled = false;
+            const navigation = Promise.resolve(router.navigate('/projects')).then((result) => {
+                settled = true;
+                return result;
+            });
+            await settle();
+            assertEqual(settled, false, 'the router guard should wait for DELETE');
+
+            deleteResponse.resolve({status: 204});
+            assertEqual(await navigation, '/projects',
+                'navigation started during DELETE must proceed after successful teardown');
+            assertEqual(container.querySelector('[data-view]')?.textContent, 'projects');
+            assertEqual(container.querySelector('.project-board-page'), null);
+            assertEqual(router.getPath(), '/projects');
+            assertEqual(history.push.at(-1).url, '/projects');
+            assertEqual(history.replace.length, replacements,
+                'the approved navigation must discard the old panel close synchronization');
+        } finally {
+            deleteResponse.resolve({status: 500});
+            router.stop();
+            restoreFetch();
+            container.remove();
+            document.querySelectorAll('.modal-backdrop').forEach((modal) => modal.remove());
         }
     });
 }

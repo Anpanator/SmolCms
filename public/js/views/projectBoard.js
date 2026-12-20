@@ -126,7 +126,12 @@ export function createProjectBoardView({
         if (currentPanel === null) {
             return true;
         }
-        return currentPanel.flush({discardAction: () => navigate(target)});
+        const operation = panelActionId;
+        return currentPanel.flush({discardAction: () => navigate(target)}).then((saved) => {
+            // DELETE and other panel actions invalidate navigations that were
+            // already pending when they started, just as they invalidate selections.
+            return saved && operation === panelActionId;
+        });
     }
 
     async function changeBoardSearch(query) {

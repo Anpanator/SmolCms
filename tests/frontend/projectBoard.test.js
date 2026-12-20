@@ -2153,8 +2153,10 @@ export async function testBoardNavigationGuardFlushesAndConfirmedDiscardNavigate
         return {status: 204};
     });
     try {
-        const panel = await openBoardPanel(view, 101);
         assertEqual(navigationGuards.length, 1);
+        assertEqual(navigationGuards[0]('/projects', {source: 'programmatic'}), true,
+            'navigation without a panel should remain synchronous');
+        const panel = await openBoardPanel(view, 101);
         const guard = navigationGuards[0];
         const title = panel.querySelector('input[name="title"]');
         title.value = 'First board navigation draft';
@@ -2650,4 +2652,106 @@ export async function testNewerDeleteInvalidatesOlderPendingTaskSelection() {
             restore();
         }
     });
+}
+
+export async function testBoardNavigationStartedDuringDeleteSucceedsAfterTeardown() {
+    const deleteResponse = deferred();
+    const {view, navigationGuards, navigateCalls, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {syncUrl: () => {}});
+    try {
+        const panel = await openBoardPanel(view, 101);
+        panel.querySelector('.project-task-delete').click();
+        const dialog = document.querySelector('.confirm-dialog');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+
+        let settled = false;
+        const navigation = Promise.resolve(
+            navigationGuards[0]('/projects', {source: 'programmatic'}),
+        ).then((result) => {
+            settled = true;
+            return result;
+        });
+        await settle();
+        assertEqual(settled, false, 'navigation should wait for the pending DELETE');
+
+        deleteResponse.resolve({status: 204});
+        assertEqual(await navigation, true,
+            'navigation started after DELETE begins must proceed after successful teardown');
+        assertEqual(panel.isConnected, false);
+        assertEqual(navigateCalls.length, 0, 'the router retains responsibility for approved navigation');
+    } finally {
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testBoardOlderNavigationStaysCancelledByNewerDelete() {
+    const patchResponse = deferred();
+    const deleteResponse = deferred();
+    const {view, fetchMock, navigationGuards, navigateCalls, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail()};
+        }
+        return {status: 204};
+    }, {project: '1'}, {syncUrl: () => {}});
+    try {
+        const panel = await openBoardPanel(view, 101);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        title.value = 'Older navigation must not beat DELETE';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        await submitForm(form);
+        assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+
+        const navigation = navigationGuards[0]('/projects', {source: 'programmatic'});
+        await settle();
+        panel.querySelector('.project-task-delete').click();
+        const dialog = document.querySelector('.confirm-dialog');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+
+        deleteResponse.resolve({status: 204});
+        patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+            boardContentPatches(fetchMock, 101)[0].options.body,
+        )));
+        assertEqual(await navigation, false,
+            'a newer DELETE must invalidate an older pending navigation');
+        await settle();
+        assertEqual(panel.isConnected, false);
+        assertEqual(navigateCalls.length, 0);
+    } finally {
+        patchResponse.resolve({status: 500});
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
 }

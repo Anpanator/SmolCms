@@ -690,9 +690,11 @@ export async function testSearchNavigationGuardFlushesAndConfirmedDiscardNavigat
         return undefined;
     });
     try {
+        assertEqual(navigationGuards.length, 1);
+        assertEqual(navigationGuards[0]('/projects', {source: 'programmatic'}), true,
+            'navigation without a panel should remain synchronous');
         await submit(view.querySelector('.project-search-filters'));
         const {panel} = await openSearchPanel(view, 42);
-        assertEqual(navigationGuards.length, 1);
         const guard = navigationGuards[0];
         const title = panel.querySelector('input[name="title"]');
         title.value = 'First navigation draft';
@@ -897,6 +899,95 @@ export async function testNewerSearchRowSelectionSurvivesOlderSuccessfulDelete()
         assertEqual(taskGets(fetchMock, 43).length, 1);
         assertTrue(!view.querySelector('.projects-search-panel-slot').hidden);
     } finally {
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testSearchNavigationStartedDuringDeleteSucceedsAfterTeardown() {
+    const deleteResponse = deferred();
+    const {view, navigationGuards, navigateCalls, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const {panel} = await openSearchPanel(view, 42);
+        panel.querySelector('.project-task-delete').click();
+        const dialog = document.querySelector('.confirm-dialog');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+
+        let settled = false;
+        const navigation = Promise.resolve(
+            navigationGuards[0]('/projects', {source: 'programmatic'}),
+        ).then((result) => {
+            settled = true;
+            return result;
+        });
+        await settle();
+        assertEqual(settled, false, 'navigation should wait for the pending DELETE');
+
+        deleteResponse.resolve({status: 204});
+        assertEqual(await navigation, true,
+            'search navigation started after DELETE begins must proceed after teardown');
+        assertEqual(panel.isConnected, false);
+        assertTrue(view.querySelector('.projects-search-panel-slot').hidden);
+        assertEqual(navigateCalls.length, 0);
+    } finally {
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testSearchOlderNavigationStaysCancelledByNewerDelete() {
+    const patchResponse = deferred();
+    const deleteResponse = deferred();
+    const {view, fetchMock, navigationGuards, navigateCalls, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        if (path === '/api/projects/tasks/42' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const {panel} = await openSearchPanel(view, 42);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        title.value = 'Older search navigation must not beat DELETE';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(contentPatches(fetchMock, 42).length, 1);
+
+        const navigation = navigationGuards[0]('/projects', {source: 'programmatic'});
+        await settle();
+        panel.querySelector('.project-task-delete').click();
+        const dialog = document.querySelector('.confirm-dialog');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+
+        deleteResponse.resolve({status: 204});
+        patchResponse.resolve(successfulTaskPatch(42, JSON.parse(
+            contentPatches(fetchMock, 42)[0].options.body,
+        )));
+        assertEqual(await navigation, false,
+            'a newer DELETE must invalidate an older pending search navigation');
+        await settle();
+        assertEqual(panel.isConnected, false);
+        assertTrue(view.querySelector('.projects-search-panel-slot').hidden);
+        assertEqual(navigateCalls.length, 0);
+    } finally {
+        patchResponse.resolve({status: 500});
         deleteResponse.resolve({status: 500});
         restore();
     }

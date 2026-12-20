@@ -635,6 +635,7 @@ export function createTaskPanel({
     let saveFailure = false;
     let conflictBlocked = false;
     let deleteInProgress = false;
+    let deleteSucceeded = false;
     let deleteWaiters = [];
     let saveTimer = null;
     let automaticDueAt = null;
@@ -1679,7 +1680,7 @@ export function createTaskPanel({
             requestImmediateSave();
             await waitForSaveQueueIdle();
             if (closed) {
-                return false;
+                return deleteSucceeded;
             }
             if (deleteInProgress) {
                 continue;
@@ -1691,7 +1692,9 @@ export function createTaskPanel({
                 return true;
             }
         }
-        return false;
+        // Only successful DELETE makes teardown a successful flush. Other
+        // closure during a pending flush must not hide a content failure.
+        return deleteSucceeded;
     }
 
     async function flushForMutation() {
@@ -2931,6 +2934,7 @@ export function createTaskPanel({
             saveFailure = true;
             await request(projectApiPath(RoutePath.API_PROJECT_TASK_DELETE, {taskId}), {method: 'DELETE'});
             notifyChanged();
+            deleteSucceeded = true;
             finalizeClose(true);
         } catch (error) {
             if (!closed) {

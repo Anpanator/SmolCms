@@ -3490,3 +3490,36 @@ export async function testFailedDeleteReconcilesKeepaliveRevisionWithoutDuplicat
         restore();
     }
 }
+
+export async function testFlushSucceedsWhenSuccessfulDeleteTearsDownPanel() {
+    const deleteResponse = deferred();
+    const baseHandler = autoSaveHandler();
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {eventTarget: new EventTarget()},
+    });
+    try {
+        const dialog = openConfirmDialog(panel.element.querySelector('.project-task-delete'));
+        await confirmOpenDialog(dialog);
+        let settled = false;
+        const flushing = panel.flush().then((result) => {
+            settled = true;
+            return result;
+        });
+        await settle();
+        assertEqual(settled, false, 'the flush should wait for the pending DELETE');
+
+        deleteResponse.resolve({status: 204});
+        assertEqual(await flushing, true,
+            'successful DELETE teardown leaves no content that could block a newer navigation');
+        assertEqual(panel.element.isConnected, false);
+    } finally {
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
