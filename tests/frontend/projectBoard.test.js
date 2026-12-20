@@ -1493,6 +1493,70 @@ export async function testOlderDragSyncCannotOverwriteNewerPanelStateResponse() 
     }
 }
 
+export async function testDragDuringInitialPanelLoadReconcilesInvalidatedRead() {
+    const initialRead = deferred();
+    const doneDetail = taskDetail({memberships: [{
+        projectId: 1,
+        projectName: 'Alpha',
+        projectIdValue: 'ALP-101',
+        stateId: 15,
+        stateName: 'Done',
+        states: [
+            {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+            {id: 15, name: 'Done', kind: 'done', position: 5},
+        ],
+    }]});
+    let gets = 0;
+    let statePosts = 0;
+    const {view, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            return gets === 1 ? initialRead.promise : {status: 200, body: doneDetail};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            statePosts++;
+            return {status: 200, body: doneDetail};
+        }
+        return {status: 204};
+    });
+    try {
+        view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-button').click();
+        await settle();
+        const panel = view.querySelector('.project-task-panel');
+        assertTrue(panel !== null, 'the panel should open while its initial detail is pending');
+        assertEqual(gets, 1, 'the initial detail GET should be held');
+
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, doneColumn);
+        await settle();
+        await settle();
+        assertEqual(statePosts, 1, 'the drag should finish while currentTask is still null');
+
+        initialRead.resolve({status: 200, body: doneDetail});
+        await settle();
+        await settle();
+        assertTrue(panel.querySelector('.project-task-edit-form') !== null,
+            'an invalidated initial read must be reconciled instead of leaving the panel stuck at Loading');
+        assertEqual(gets, 2, 'the invalidated initial read should be replaced by a fresh detail read');
+        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done');
+        assertEqual(panel.querySelector('.project-task-state-select').value, '15');
+    } finally {
+        initialRead.resolve({status: 500});
+        restore();
+    }
+}
+
 export async function testDraggingOpenTaskPreservesAConflictBanner() {
     const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;

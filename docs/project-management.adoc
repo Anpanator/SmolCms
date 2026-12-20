@@ -138,8 +138,10 @@ mutations and partial syncs do not. Board drag/drop registers one external
 mutation at action entry and settles that same token when its POST settles.
 Late syncs never receive a newer ID: superseded syncs reconcile complete detail
 instead of cancelling or overwriting newer panel actions, while isolated drags
-retain their no-GET path. Content auto-save itself never rerenders these action
-tables or comments.
+retain their no-GET path. An invalidated initial detail read is always replaced
+through reconciliation, so a drag during startup cannot leave the panel at
+Loading. Content auto-save itself never rerenders these action tables or
+comments.
 
 === Dynamic project fields
 

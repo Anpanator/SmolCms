@@ -1224,6 +1224,12 @@ export function createTaskPanel({
         const supersededReadResult = () => appliedDetailRequestId > currentRequest
             && (operation !== null || (keepState && discardDependencyDraft));
         const finishSupersededRead = async (failed = false) => {
+            if (currentTask === null && !keepState) {
+                // An entry-time mutation can invalidate the initial read before
+                // any form exists. Returning false here would leave the panel
+                // permanently at Loading, so always replace that first read.
+                return await reconcileTask(discardDraft);
+            }
             if (needsReconciliation(operation) && appliedDetailRequestId <= currentRequest) {
                 // Failed mutations and partial syncs do not replace a successful
                 // action's refresh with a complete, fresh detail read.
