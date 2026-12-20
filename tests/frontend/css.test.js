@@ -726,6 +726,152 @@ export function testImageNavigationAndModActionStylesExist() {
     assertTrue(findRule(rules, '.button--danger') !== undefined, 'the delete action should reuse the danger button style');
 }
 
+export function testProjectDisclosureHiddenAndSemanticFocusStyles(fixture) {
+    const rules = collectRules(findMainStylesheet());
+    assertTrue(findRule(rules, '.project-task-project-form[hidden]', 'display:none') !== undefined,
+        'the project form hidden state must override its flex display rule');
+    assertTrue(findRule(rules, '.button.project-task-add-icon', 'color:var(--color-success)') !== undefined,
+        'the Projects plus should reuse the semantic success color');
+    const hover = findRule(rules, '.button.project-task-project-add:hover', 'background:var(--color-surface-hover)');
+    assertTrue(hover !== undefined && hover.selector.includes(':focus-visible'),
+        'the Projects plus needs semantic hover and focus-visible styling');
+    const focus = findRule(rules, '.button.project-task-project-add:focus-visible', 'outline:2px');
+    assertTrue(focus !== undefined && focus.text.includes('var(--color-accent)'),
+        'the Projects plus needs a visible semantic focus outline');
+    assertTrue(findRule(rules, '.button.project-task-project-add:disabled', 'cursor:not-allowed') !== undefined,
+        'the one-way open trigger needs a visible disabled style');
+
+    const section = document.createElement('section');
+    section.className = 'project-task-section project-task-projects';
+    const header = document.createElement('div');
+    header.className = 'project-task-section-header';
+    const title = document.createElement('h3');
+    title.className = 'project-task-section-title';
+    title.textContent = 'Projects';
+    const add = document.createElement('button');
+    add.className = 'button button--link project-task-project-add project-task-add-icon';
+    add.type = 'button';
+    add.textContent = '+';
+    header.append(title, add);
+    const form = document.createElement('form');
+    form.className = 'project-task-inline-form project-task-project-form';
+    const input = document.createElement('input');
+    input.className = 'field-input';
+    const submit = document.createElement('button');
+    submit.className = 'button project-task-project-submit';
+    submit.textContent = 'Add project';
+    const cancel = document.createElement('button');
+    cancel.className = 'button button--link project-task-project-cancel project-task-remove-icon';
+    cancel.type = 'button';
+    cancel.textContent = '−';
+    form.append(input, submit, cancel);
+    section.append(header, form);
+    fixture.append(section);
+    form.hidden = true;
+    add.style.transition = 'none';
+    cancel.style.transition = 'none';
+
+    try {
+        assertEqual(getComputedStyle(form).display, 'none');
+        for (const control of [input, submit, cancel]) {
+            assertEqual(control.getClientRects().length, 0,
+                'hidden project controls must not be visible or focusable');
+        }
+        form.hidden = false;
+        const themeColors = [];
+        for (const theme of ['light', 'dark']) {
+            withRootTheme(theme, () => {
+                add.focus();
+                assertTrue(add.matches(':focus-visible'));
+                const addStyle = getComputedStyle(add);
+                assertEqual(addStyle.color, hexToRgbString(readVariable('--color-success')));
+                assertEqual(addStyle.outlineStyle, 'solid');
+                assertEqual(addStyle.outlineColor, hexToRgbString(readVariable('--color-accent')));
+                cancel.focus();
+                assertTrue(cancel.matches(':focus-visible'));
+                const cancelStyle = getComputedStyle(cancel);
+                assertEqual(cancelStyle.color, hexToRgbString(readVariable('--color-danger')));
+                assertEqual(cancelStyle.outlineColor, hexToRgbString(readVariable('--color-accent')));
+                themeColors.push({success: addStyle.color, danger: cancelStyle.color});
+            });
+        }
+        assertNotEqual(themeColors[0].success, themeColors[1].success,
+            'the green plus should respond to the light/dark semantic palette');
+        assertNotEqual(themeColors[0].danger, themeColors[1].danger,
+            'the local cancel minus should respond to the light/dark semantic palette');
+        add.disabled = true;
+        assertEqual(getComputedStyle(add).cursor, 'not-allowed');
+        assertEqual(getComputedStyle(add).opacity, '0.55');
+    } finally {
+        add.blur();
+        cancel.blur();
+        fixture.replaceChildren();
+    }
+}
+
+export function testProjectDisclosureWrapsWithoutNarrowOverflow(fixture) {
+    const panel = document.createElement('aside');
+    panel.className = 'project-task-panel';
+    panel.style.position = 'static';
+    panel.style.maxHeight = 'none';
+    const section = document.createElement('section');
+    section.className = 'project-task-section project-task-projects';
+    const form = document.createElement('form');
+    form.className = 'project-task-inline-form project-task-project-form';
+    const suggest = document.createElement('div');
+    suggest.className = 'auto-suggest project-task-project-suggest';
+    const input = document.createElement('input');
+    input.className = 'field-input';
+    input.value = 'A very long project query that must remain flexible';
+    const listbox = document.createElement('ul');
+    listbox.className = 'search-suggestions auto-suggest__listbox';
+    const option = document.createElement('li');
+    option.className = 'search-suggestion';
+    option.textContent = 'AnExtremelyLongUnbrokenProjectSuggestionNameThatMustWrap';
+    listbox.append(option);
+    suggest.append(input, listbox);
+    const submit = document.createElement('button');
+    submit.className = 'button project-task-project-submit';
+    submit.textContent = 'Add project';
+    const cancel = document.createElement('button');
+    cancel.className = 'button button--link project-task-project-cancel project-task-remove-icon';
+    cancel.textContent = '−';
+    form.append(suggest, submit, cancel);
+    section.append(form);
+    panel.append(section);
+    fixture.append(panel);
+
+    try {
+        for (const width of [240, 170]) {
+            panel.style.width = `${width}px`;
+            const formStyle = getComputedStyle(form);
+            assertEqual(formStyle.flexWrap, 'wrap');
+            assertEqual(formStyle.minWidth, '0px');
+            const formRect = form.getBoundingClientRect();
+            const suggestRect = suggest.getBoundingClientRect();
+            const submitRect = submit.getBoundingClientRect();
+            assertTrue(submitRect.top >= suggestRect.bottom - 1,
+                `${width}px: the submit control should wrap below the flexible combobox`);
+            for (const control of [suggest, submit, cancel]) {
+                const rect = control.getBoundingClientRect();
+                assertTrue(rect.left >= formRect.left - 1 && rect.right <= formRect.right + 1,
+                    `${width}px: ${control.className} must stay inside the project form`);
+            }
+            const listboxRect = listbox.getBoundingClientRect();
+            assertTrue(listboxRect.left >= suggestRect.left - 1 && listboxRect.right <= suggestRect.right + 1,
+                `${width}px: the suggestion listbox should follow the flexible input width`);
+            assertTrue(form.scrollWidth <= form.clientWidth + 1,
+                `${width}px: the revealed form must not overflow horizontally`);
+            assertTrue(panel.scrollWidth <= panel.clientWidth + 1,
+                `${width}px: the revealed form must not overflow the panel`);
+            assertTrue(document.documentElement.scrollWidth <= window.innerWidth + 1,
+                `${width}px: the revealed form must not overflow the page`);
+        }
+    } finally {
+        fixture.replaceChildren();
+    }
+}
+
 export function testTaskActionsMenuStylesAndObsoleteDangerZoneRemoved() {
     const rules = collectRules(findMainStylesheet());
     const actions = findRule(rules, '.project-task-panel-actions', 'display:flex');

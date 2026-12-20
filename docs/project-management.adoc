@@ -97,9 +97,14 @@ a suggestion immediately submits its numeric internal ID through the existing
 membership/dependency mutation and refresh path. Raw input remains available:
 only trimmed decimal digits forming a positive safe integer are accepted, with
 leading zeros normalized; displayed names and Project IDs are not mutation IDs.
-Current and already-linked targets are omitted from suggestions. Success clears
-the control and refreshes the task; failure keeps the query/selection for
-correction or retry and shows the existing panel error. The dependency draft
+Current and already-linked targets are omitted from suggestions, using the
+latest memberships after every action-owned refresh. Success closes and clears
+the submitted draft and refreshes the task; failure keeps the open
+query/selection for correction or retry and shows the existing panel error.
+Projects uses a one-way green-plus disclosure with an accessible input name and
+no visible field label. Its separate local cancel aborts suggestion work and
+discards only the unsaved draft, without confirmation, content flush, mutation,
+detail read, or board refresh; activation is equally local. The dependency draft
 also supports a Depends On/Blocks relation: Blocks uses the selected task as
 the endpoint task and the current task as `dependsOnTaskId`, then re-reads the
 current task rather than applying the selected task's response. Server
@@ -126,11 +131,17 @@ except for the measured Projects corrections below. Projects name row headings
 match Fields labels, while visible Project IDs match Fields read-only values at
 1rem and wrap without narrow-screen overflow. Projects-only cells and state
 controls use the Fields padding; Dependencies sizing remains independent.
-Projects is a table with separate Project name and Project ID columns, one
-per-project state selector as the sole current-state display, and an accessible
-red minus only when more than one visible membership exists. State changes save
-on change, and Add to project remains directly below the table. A failed
-transition restores the last applied option so the same choice can be retried.
+The Projects header pairs its title with a green plus. The table has separate
+Project name and Project ID columns, one per-project state selector as the sole
+current-state display, and an accessible red minus only when more than one
+visible membership exists. State changes save on change. The add-project form
+stays directly below the table but is hidden and unfocusable until explicit
+pointer or keyboard activation; the open trigger is disabled rather than a
+toggle. The form keeps its Add project submit and adds a local red-minus cancel,
+while the input retains an accessible name without a visible label. Narrow
+layouts wrap the flexible combobox and controls without horizontal overflow. A
+failed transition restores the last applied option so the same choice can be
+retried.
 
 Dependencies and blocked tasks share one five-column, heading-free table:
 relation, 🏷️-prefixed Project-ID link, title, state, and an accessible red minus.
@@ -226,7 +237,16 @@ timer. One request is in flight per panel; newer edits remain dirty and release
 exactly one trailing snapshot of the latest valid form. Explicit flushes may
 bypass the delay, never serialization. State, membership, and dependency
 mutations wait for pending content saves first and do not resume after their
-panel closes or a newer panel action starts.
+panel closes or a newer panel action starts. Unsaved project suggestion text is
+a local relationship draft, never part of the core auto-save/revision queue.
+Content auto-save and board/sidebar refreshes leave that draft, its focus and
+caret, and scroll untouched. Action-owned detail refreshes and reconciliation
+restore the open query/selection and rebuild exclusions from current
+memberships; overlapping mutations defer rendering rather than replacing a
+pending form. Cancel discards only the local draft, success closes it, and
+errors retain it for retry. Task switch, close, and teardown destroy its
+combobox, listeners, and timers under the existing flush and confirmed-discard
+rules, and stale responses are ignored.
 
 Invalid input sends no request and keeps its inline errors. Network and other
 non-409 failures keep the whole draft and wait for another edit or an explicit

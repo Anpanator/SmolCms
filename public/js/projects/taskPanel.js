@@ -664,6 +664,9 @@ export function createTaskPanel({
     const actionsId = nextTaskPanelActionsId++;
     const actionsTriggerId = `project-task-actions-trigger-${actionsId}`;
     const actionsMenuId = `project-task-actions-menu-${actionsId}`;
+    const projectAddButtonId = `project-task-project-add-${actionsId}`;
+    const projectFormId = `project-task-project-form-${actionsId}`;
+    const projectInputId = `project-task-add-project-${actionsId}`;
     const actionsTrigger = el('button', {
         className: 'button project-task-actions-trigger',
         attributes: {
@@ -785,6 +788,7 @@ export function createTaskPanel({
     let currentTask = null;
     let currentEditForm = null;
     let dependencyDraft = null;
+    let projectDraft = null;
     let actionsMenuOpen = false;
     let deleteActivationPending = false;
     let deleteRequestStarted = false;
@@ -959,6 +963,7 @@ export function createTaskPanel({
         eventTarget.removeEventListener('beforeunload', handleBeforeUnload);
         eventTarget.removeEventListener('pagehide', handlePageHide);
         dependencyDraft = null;
+        projectDraft = null;
         renderDeferred = false;
         deferredRenderState = null;
         deferredContentAdvance = false;
@@ -1133,6 +1138,7 @@ export function createTaskPanel({
             draft: currentEditForm?.captureDraft() ?? null,
             conflictVisible: !conflictBanner.hidden,
             dependencyDraft: captureDependencyDraft(),
+            projectDraft: captureProjectDraft(),
         };
     }
 
@@ -1145,6 +1151,20 @@ export function createTaskPanel({
             value: dependencyDraft.input?.value ?? dependencyDraft.value ?? '',
             selected: dependencyDraft.selected ?? null,
         };
+    }
+
+    function captureProjectDraft() {
+        if (projectDraft === null) {
+            return null;
+        }
+        return {
+            value: projectDraft.input?.value ?? projectDraft.value ?? '',
+            selected: projectDraft.selected ?? null,
+        };
+    }
+
+    function hasPendingActionDraft() {
+        return dependencyDraft?.pending === true || projectDraft?.pending === true;
     }
 
     function beginMutation() {
@@ -1204,9 +1224,12 @@ export function createTaskPanel({
             || isSupersededMutation(operation);
     }
 
-    function reconcileTask(discardDraft = null) {
+    function reconcileTask(discardDraft = null, discardProject = null) {
         if (discardDraft !== null) {
             reconciliationDiscards.add(discardDraft);
+        }
+        if (discardProject !== null) {
+            reconciliationDiscards.add(discardProject);
         }
         if (reconciliationPromise === null) {
             reconciliationGeneration++;
@@ -1268,15 +1291,23 @@ export function createTaskPanel({
                 preserved.dependencyDraft = null;
                 preserved.discardDependencyDraft = true;
             }
+            if (projectDraft !== null && reconciliationDiscards.has(projectDraft)) {
+                preserved.projectDraft = null;
+                preserved.discardProjectDraft = true;
+            }
             return applyTask(data, preserved, currentRequest);
         }
         return false;
     }
 
-    async function applyActionTaskResponse(data, {discardDependencyDraft = null, operation = null} = {}) {
+    async function applyActionTaskResponse(data, {
+        discardDependencyDraft = null,
+        discardProjectDraft = null,
+        operation = null,
+    } = {}) {
         const generationAtStart = operation?.reconciliationGeneration ?? reconciliationGeneration;
         if (reconciliationPromise !== null) {
-            return await reconcileTask(discardDependencyDraft);
+            return await reconcileTask(discardDependencyDraft, discardProjectDraft);
         }
         // A content edit may have started while the action was in flight. Drain
         // it before replacing any action-owned sections, then preserve the
@@ -1287,12 +1318,16 @@ export function createTaskPanel({
         if (needsReconciliation(operation, generationAtStart)) {
             // Already-sent responses join the same fresh-read barrier instead
             // of cancelling it with an older direct snapshot.
-            return await reconcileTask(discardDependencyDraft);
+            return await reconcileTask(discardDependencyDraft, discardProjectDraft);
         }
         const preserved = captureEditState();
         if (discardDependencyDraft !== null && dependencyDraft === discardDependencyDraft) {
             preserved.dependencyDraft = null;
             preserved.discardDependencyDraft = true;
+        }
+        if (discardProjectDraft !== null && projectDraft === discardProjectDraft) {
+            preserved.projectDraft = null;
+            preserved.discardProjectDraft = true;
         }
         if (isTaskDetailResponse(data)) {
             // With no reconciliation needed, a direct action response advances
@@ -1300,29 +1335,34 @@ export function createTaskPanel({
             const currentRequest = ++requestId;
             return applyTask(data, preserved, currentRequest);
         }
-        return await loadTask(preserved, {operation, discardDraft: discardDependencyDraft});
+        return await loadTask(preserved, {
+            operation,
+            discardDraft: discardDependencyDraft,
+            discardProject: discardProjectDraft,
+        });
     }
 
-    async function loadTask(preserved = null, {operation = null, discardDraft = null} = {}) {
+    async function loadTask(preserved = null, {operation = null, discardDraft = null, discardProject = null} = {}) {
         if (closed) {
             return false;
         }
         const currentRequest = ++requestId;
         const keepState = preserved !== null && typeof preserved === 'object';
         const discardDependencyDraft = keepState && preserved.discardDependencyDraft === true;
+        const discardProjectDraft = keepState && preserved.discardProjectDraft === true;
         const supersededReadResult = () => appliedDetailRequestId > currentRequest
-            && (operation !== null || (keepState && discardDependencyDraft));
+            && (operation !== null || (keepState && (discardDependencyDraft || discardProjectDraft)));
         const finishSupersededRead = async (failed = false) => {
             if (currentTask === null && !keepState) {
                 // An entry-time mutation can invalidate the initial read before
                 // any form exists. Returning false here would leave the panel
                 // permanently at Loading, so always replace that first read.
-                return await reconcileTask(discardDraft);
+                return await reconcileTask(discardDraft, discardProject);
             }
             if (needsReconciliation(operation) && appliedDetailRequestId <= currentRequest) {
                 // Failed mutations and partial syncs do not replace a successful
                 // action's refresh with a complete, fresh detail read.
-                return await reconcileTask(discardDraft);
+                return await reconcileTask(discardDraft, discardProject);
             }
             return failed ? false : supersededReadResult();
         };
@@ -1352,6 +1392,9 @@ export function createTaskPanel({
                     // A submitted dependency row is intentionally omitted from
                     // the refresh; unrelated unsaved rows are otherwise kept.
                     preserved.dependencyDraft = null;
+                }
+                if (discardProjectDraft) {
+                    preserved.projectDraft = null;
                 }
             }
             if (needsReconciliation(operation)) {
@@ -1387,8 +1430,8 @@ export function createTaskPanel({
                 // core values instead of pairing an old draft with a new token.
                 currentRevision = normalized.revision;
                 preserved = {...preserved, draft: null};
-                if (dependencyDraft?.pending === true) {
-                    // The old controls remain visible until the pending row is
+                if (hasPendingActionDraft()) {
+                    // The old controls remain visible until the pending draft is
                     // finished. Any edit to those stale controls must conflict
                     // rather than write them under the advanced revision.
                     deferredContentAdvance = true;
@@ -1448,11 +1491,11 @@ export function createTaskPanel({
         if (task === null || operationId !== requestId) {
             return;
         }
-        if (dependencyDraft?.pending === true) {
+        if (hasPendingActionDraft()) {
             // Do not replace a disabled draft out from under its own mutation.
             // The submission callback renders the newest captured state once
-            // the request/refresh has finished. An older operation must never
-            // replace a newer deferred snapshot.
+            // every overlapping request/refresh has finished. An older operation
+            // must never replace a newer deferred snapshot.
             renderDeferred = true;
             if (deferredRenderState === null || operationId >= deferredRenderState.operationId) {
                 deferredRenderState = {
@@ -1474,9 +1517,15 @@ export function createTaskPanel({
                 ? preserved.dependencyDraft
                 : captureDependencyDraft())
             : null;
-        // The old row and its combobox are replaced together. The serialized
-        // draft data is restored by createDependenciesSection when appropriate.
+        const restoredProjectDraft = keepState
+            ? (Object.prototype.hasOwnProperty.call(preserved, 'projectDraft')
+                ? preserved.projectDraft
+                : captureProjectDraft())
+            : null;
+        // The old controls and their comboboxes are replaced together. The
+        // serialized draft data is restored by the section factories.
         dependencyDraft = null;
+        projectDraft = null;
         destroyAutoSuggests();
         const editForm = createEditForm(task, draft);
         currentEditForm = editForm;
@@ -1491,7 +1540,7 @@ export function createTaskPanel({
         const commentsWereRendered = commentsSection.isConnected;
         body.replaceChildren(
             editForm.element,
-            createMembershipsSection(task),
+            createMembershipsSection(task, restoredProjectDraft),
             createDependenciesSection(task, restoredDependencyDraft),
             editForm.titleElement,
             editForm.descriptionElement,
@@ -1506,6 +1555,49 @@ export function createTaskPanel({
         }
     }
 
+    function flushDeferredActionRender() {
+        if (!renderDeferred || closed || hasPendingActionDraft()) {
+            return false;
+        }
+        renderDeferred = false;
+        const deferred = deferredRenderState;
+        deferredRenderState = null;
+        const latestEditState = captureEditState();
+        const hadDeferredContentAdvance = deferredContentAdvance;
+        const contentAdvancedWithoutEdits = hadDeferredContentAdvance
+            && deferredContentGeneration === editGeneration;
+        deferredContentAdvance = false;
+        if (hadDeferredContentAdvance && !contentAdvancedWithoutEdits && !conflictBlocked) {
+            showConflict();
+        }
+        const useDeferred = deferred !== null
+            && deferred.operationId === requestId
+            && deferred.preserved !== null
+            && typeof deferred.preserved === 'object'
+            && deferred.generation === editGeneration
+            && deferred.conflictBlocked === conflictBlocked
+            && (deferred.preserved.draft === null
+                || (deferred.revision === currentRevision && deferred.dirty === dirty));
+        // Relationship drafts are always recaptured: opening, cancelling, or
+        // editing one while another mutation finishes must win over an older
+        // deferred snapshot. Content drafts retain the revision safeguards above.
+        const preserved = useDeferred
+            ? {
+                ...deferred.preserved,
+                dependencyDraft: latestEditState.dependencyDraft,
+                projectDraft: latestEditState.projectDraft,
+            }
+            : latestEditState;
+        if (dependencyDraft?.completed === true && dependencyDraft.succeeded === true) {
+            preserved.dependencyDraft = null;
+        }
+        if (projectDraft?.completed === true && projectDraft.succeeded === true) {
+            preserved.projectDraft = null;
+        }
+        renderTask(preserved);
+        return true;
+    }
+
     function captureViewState() {
         const documentedActive = document.activeElement;
         const active = documentedActive instanceof HTMLElement && element.contains(documentedActive)
@@ -1518,7 +1610,9 @@ export function createTaskPanel({
                 direction: active.selectionDirection,
             }
             : null;
-        const restoreDraftAdd = dependencyDraft?.focusAddAfterRefresh === true
+        const restoreProjectAdd = projectDraft?.focusAddAfterRefresh === true
+            && (active === null || (projectDraft.form?.contains(active) ?? false));
+        const restoreDependencyAdd = !restoreProjectAdd && dependencyDraft?.focusAddAfterRefresh === true
             && (active === null || (dependencyDraft.row?.contains(active) ?? false));
         return {
             panelScroll: element.scrollTop,
@@ -1527,9 +1621,11 @@ export function createTaskPanel({
             boardScroll: element.closest('.project-board-layout')
                 ?.querySelector('.project-board-columns')?.scrollLeft ?? null,
             active,
-            activeSelector: restoreDraftAdd
-                ? '.project-task-dependency-add'
-                : (active === null ? null : focusSelector(active)),
+            activeSelector: restoreProjectAdd
+                ? '.project-task-project-add'
+                : (restoreDependencyAdd
+                    ? '.project-task-dependency-add'
+                    : (active === null ? null : focusSelector(active))),
             selection,
         };
     }
@@ -2350,7 +2446,7 @@ export function createTaskPanel({
         }
     }
 
-    function createMembershipsSection(task) {
+    function createMembershipsSection(task, restoredDraft = null) {
         const showRemove = task.memberships.length > 1;
         const rows = task.memberships.map((membership) => createMembership(task, membership, showRemove));
         if (rows.length === 0) {
@@ -2368,12 +2464,32 @@ export function createTaskPanel({
             attributes: {'aria-label': 'Projects'},
             children: el('tbody', {children: rows}),
         });
+        const addButton = el('button', {
+            className: 'button button--link project-task-project-add project-task-add-icon',
+            attributes: {
+                type: 'button',
+                id: projectAddButtonId,
+                'aria-label': 'Add to project',
+                'aria-expanded': 'false',
+                'aria-controls': projectFormId,
+            },
+            children: '+',
+        });
+        const header = el('div', {
+            className: 'project-task-section-header',
+            children: [
+                el('h3', {className: 'project-task-section-title', children: 'Projects'}),
+                addButton,
+            ],
+        });
         const projectInput = el('input', {
             className: 'field-input',
             attributes: {
                 type: 'text',
+                id: projectInputId,
                 name: 'projectId',
                 placeholder: 'Search projects or enter numeric ID',
+                'aria-label': 'Add to project',
             },
         });
         const projectSubmit = el('button', {
@@ -2381,27 +2497,124 @@ export function createTaskPanel({
             attributes: {type: 'submit'},
             children: 'Add project',
         });
+        const projectCancel = el('button', {
+            className: 'button button--link project-task-project-cancel project-task-remove-icon',
+            attributes: {type: 'button', 'aria-label': 'Cancel unsaved project'},
+            children: '−',
+        });
         const projectSuggestContainer = el('div', {
             className: 'auto-suggest project-task-project-suggest',
             children: projectInput,
         });
         const addProjectForm = el('form', {
             className: 'project-task-inline-form project-task-project-form',
-            attributes: {novalidate: 'novalidate'},
-            children: [
-                el('label', {
-                    className: 'field-label',
-                    attributes: {for: 'project-task-add-project'},
-                    children: 'Add to project',
-                }),
-                projectSuggestContainer,
-                projectSubmit,
-            ],
+            attributes: {
+                id: projectFormId,
+                novalidate: 'novalidate',
+                hidden: 'hidden',
+                'aria-busy': 'false',
+            },
+            children: [projectSuggestContainer, projectSubmit, projectCancel],
         });
-        projectInput.id = 'project-task-add-project';
         const excludedProjectIds = new Set(
             task.memberships.map((membership) => String(membership.projectId)),
         );
+        const draft = {
+            value: restoredDraft?.value ?? '',
+            selected: restoredDraft?.selected ?? null,
+            pending: false,
+            completed: false,
+            succeeded: false,
+            input: projectInput,
+            form: addProjectForm,
+            submitButton: projectSubmit,
+            cancelButton: projectCancel,
+            autoSuggest: null,
+            focusControl: null,
+            focusSelection: null,
+            focusAddAfterRefresh: false,
+        };
+        projectInput.value = draft.value;
+
+        function updateAddState() {
+            const open = projectDraft === draft;
+            const deferredSuccess = open && renderDeferred
+                && draft.completed === true && draft.succeeded === true;
+            const disableControls = open && (draft.pending || deferredSuccess);
+            addButton.disabled = open;
+            addButton.setAttribute('aria-expanded', String(open));
+            addProjectForm.hidden = !open;
+            addProjectForm.setAttribute('aria-busy', String(open && draft.pending));
+            for (const control of [projectInput, projectSubmit, projectCancel]) {
+                control.disabled = disableControls;
+            }
+        }
+
+        function setDraftPending(pending) {
+            if (projectDraft !== draft) {
+                return;
+            }
+            draft.pending = pending;
+            updateAddState();
+        }
+
+        function restoreDraftFocus() {
+            if (draft.focusControl?.isConnected !== true) {
+                return;
+            }
+            draft.focusControl.focus({preventScroll: true});
+            if (draft.focusSelection !== null && supportsTextSelection(draft.focusControl)) {
+                draft.focusControl.setSelectionRange(
+                    draft.focusSelection.start,
+                    draft.focusSelection.end,
+                    draft.focusSelection.direction,
+                );
+            }
+        }
+
+        function openProjectDraft() {
+            if (closed) {
+                return;
+            }
+            if (projectDraft !== null) {
+                projectDraft.input?.focus({preventScroll: true});
+                return;
+            }
+            projectSuggest.clear();
+            reconciliationDiscards.delete(draft);
+            draft.value = '';
+            draft.selected = null;
+            draft.pending = false;
+            draft.completed = false;
+            draft.succeeded = false;
+            draft.focusControl = null;
+            draft.focusSelection = null;
+            draft.focusAddAfterRefresh = false;
+            projectDraft = draft;
+            updateAddState();
+            projectInput.focus({preventScroll: true});
+        }
+
+        function cancelProjectDraft() {
+            if (projectDraft !== draft || draft.pending) {
+                return;
+            }
+            projectSuggest.clear();
+            reconciliationDiscards.delete(draft);
+            draft.value = '';
+            draft.selected = null;
+            draft.completed = false;
+            draft.succeeded = false;
+            draft.focusControl = null;
+            draft.focusSelection = null;
+            draft.focusAddAfterRefresh = false;
+            projectDraft = null;
+            updateAddState();
+            if (!closed && addButton.isConnected) {
+                addButton.focus({preventScroll: true});
+            }
+        }
+
         const projectSuggest = registerAutoSuggest(attachAutoSuggest({
             input: projectInput,
             container: projectSuggestContainer,
@@ -2414,26 +2627,102 @@ export function createTaskPanel({
                 excludedProjectIds,
             ),
             onInvalid: () => showMessage(message, 'Enter a valid project ID.'),
-            onSubmit: (targetProjectId) => changeProject(
-                projectApiPath(RoutePath.API_PROJECT_TASK_ADD_PROJECT, {taskId: task.id ?? taskId}),
-                {projectId: targetProjectId},
-                'Task added to project.',
-                'The task is already in that project.',
-            ),
+            onSubmit: async (targetProjectId, rawSuggestion) => {
+                if (projectDraft !== draft || draft.pending || (draft.completed && draft.succeeded)) {
+                    return false;
+                }
+                reconciliationDiscards.delete(draft);
+                draft.selected = rawSuggestion ?? null;
+                draft.value = projectInput.value;
+                draft.focusControl = addProjectForm.contains(document.activeElement)
+                    ? document.activeElement
+                    : null;
+                draft.focusSelection = draft.focusControl !== null && supportsTextSelection(draft.focusControl)
+                    ? {
+                        start: draft.focusControl.selectionStart,
+                        end: draft.focusControl.selectionEnd,
+                        direction: draft.focusControl.selectionDirection,
+                    }
+                    : null;
+                draft.completed = false;
+                draft.succeeded = false;
+                setDraftPending(true);
+                const succeeded = await changeProject(
+                    projectApiPath(RoutePath.API_PROJECT_TASK_ADD_PROJECT, {taskId: task.id ?? taskId}),
+                    {projectId: targetProjectId},
+                    'Task added to project.',
+                    'The task is already in that project.',
+                    {draft},
+                );
+                if (projectDraft === draft && addProjectForm.isConnected) {
+                    draft.completed = true;
+                    draft.succeeded = succeeded;
+                    if (!succeeded) {
+                        draft.focusAddAfterRefresh = false;
+                    }
+                    setDraftPending(false);
+                    if (!succeeded) {
+                        restoreDraftFocus();
+                    }
+                }
+                flushDeferredActionRender();
+                if (succeeded && !renderDeferred && projectDraft === draft && addProjectForm.isConnected) {
+                    projectSuggest.clear();
+                    reconciliationDiscards.delete(draft);
+                    projectDraft = null;
+                    draft.value = '';
+                    draft.selected = null;
+                    updateAddState();
+                    if (draft.focusAddAfterRefresh && addButton.isConnected) {
+                        addButton.focus({preventScroll: true});
+                    }
+                }
+                // A completed request must not be cleared or submitted again
+                // while another relationship mutation still owns the deferred render.
+                return succeeded && !renderDeferred;
+            },
             onSubmitError: (error) => handleError(error, 'The task could not be added to that project.'),
         }));
+        draft.autoSuggest = projectSuggest;
+        if (draft.selected !== null) {
+            projectSuggest.restoreSelection?.(draft.selected, draft.value);
+        }
+        projectInput.addEventListener('input', () => {
+            if (draft.pending || (renderDeferred && draft.completed && draft.succeeded)) {
+                return;
+            }
+            reconciliationDiscards.delete(draft);
+            draft.selected = null;
+            draft.value = projectInput.value;
+            draft.completed = false;
+            draft.succeeded = false;
+        });
+        projectCancel.addEventListener('click', cancelProjectDraft);
         addProjectForm.addEventListener('submit', (event) => {
             event.preventDefault();
-            void projectSuggest.submit();
+            if (projectDraft === draft && !draft.pending && !(draft.completed && draft.succeeded)) {
+                void projectSuggest.submit();
+            }
         });
+        addButton.addEventListener('click', openProjectDraft);
+        addButton.addEventListener('keydown', (event) => {
+            if (event.defaultPrevented || event.isComposing || (event.key !== 'Enter' && event.key !== ' ')) {
+                return;
+            }
+            // Prevent the native click as well, so keyboard activation opens once.
+            event.preventDefault();
+            if (!event.repeat) {
+                openProjectDraft();
+            }
+        });
+        if (restoredDraft !== null && typeof restoredDraft === 'object') {
+            projectDraft = draft;
+        }
+        updateAddState();
         return el('section', {
             className: 'project-task-section project-task-projects',
             attributes: {'data-task-section': 'projects'},
-            children: [
-                el('h3', {className: 'project-task-section-title', children: 'Projects'}),
-                table,
-                addProjectForm,
-            ],
+            children: [header, table, addProjectForm],
         });
     }
 
@@ -2587,7 +2876,7 @@ export function createTaskPanel({
             // The ordinary isolated transition keeps its no-GET, same-form
             // behavior; only overlapping responses need complete reconciliation.
             applyStateSync(currentId, membership.projectId, stateId, data);
-            if (dependencyDraft?.pending === true) {
+            if (hasPendingActionDraft()) {
                 renderTask(captureEditState(), currentRequest);
             }
             succeeded = true;
@@ -2616,7 +2905,7 @@ export function createTaskPanel({
         }
     }
 
-    async function changeProject(url, body, successMessage, conflictMessage) {
+    async function changeProject(url, body, successMessage, conflictMessage, {draft = null} = {}) {
         if (closed) {
             return false;
         }
@@ -2633,7 +2922,13 @@ export function createTaskPanel({
                 showMessage(message, successMessage, 'success');
                 notifyChanged();
             }
-            return await applyActionTaskResponse(data, {operation}) !== false;
+            if (draft !== null && projectDraft === draft) {
+                draft.focusAddAfterRefresh = draft.focusControl !== null;
+            }
+            return await applyActionTaskResponse(data, {
+                discardProjectDraft: draft,
+                operation,
+            }) !== false;
         } catch (error) {
             if (!closed && !isSupersededMutation(operation)) {
                 handleError(error, conflictMessage);
@@ -2715,11 +3010,14 @@ export function createTaskPanel({
         }
 
         function setDraftPending(draft, pending) {
+            const deferredSuccess = dependencyDraft === draft && renderDeferred
+                && draft.completed === true && draft.succeeded === true;
+            const disabled = pending || deferredSuccess;
             draft.pending = pending;
             draft.row?.setAttribute('aria-busy', String(pending));
             for (const control of [draft.relationSelect, draft.input, draft.cancelButton, draft.submitButton]) {
                 if (control !== null && control !== undefined) {
-                    control.disabled = pending;
+                    control.disabled = disabled;
                 }
             }
             updateAddState();
@@ -2860,7 +3158,7 @@ export function createTaskPanel({
                 ),
                 onInvalid: () => showMessage(message, 'Enter a valid task ID.'),
                 onSubmit: async (selectedId, rawSuggestion) => {
-                    if (dependencyDraft !== draft || draft.pending) {
+                    if (dependencyDraft !== draft || draft.pending || (draft.completed && draft.succeeded)) {
                         return false;
                     }
                     draft.selected = rawSuggestion ?? null;
@@ -2876,6 +3174,8 @@ export function createTaskPanel({
                             direction: draft.focusControl.selectionDirection,
                         }
                         : null;
+                    draft.completed = false;
+                    draft.succeeded = false;
                     setDraftPending(draft, true);
                     const currentId = task.id ?? taskId;
                     const endpointId = draft.relation === 'blocks' ? selectedId : currentId;
@@ -2887,10 +3187,14 @@ export function createTaskPanel({
                         'That dependency already exists.',
                         {refreshCurrent: true, draft},
                     );
-                    if (!succeeded && dependencyDraft === draft && draft.row?.isConnected) {
-                        draft.focusAddAfterRefresh = false;
+                    if (dependencyDraft === draft && draft.row?.isConnected) {
+                        draft.completed = true;
+                        draft.succeeded = succeeded;
+                        if (!succeeded) {
+                            draft.focusAddAfterRefresh = false;
+                        }
                         setDraftPending(draft, false);
-                        if (draft.focusControl?.isConnected) {
+                        if (!succeeded && draft.focusControl?.isConnected) {
                             draft.focusControl.focus({preventScroll: true});
                             if (draft.focusSelection !== null && supportsTextSelection(draft.focusControl)) {
                                 draft.focusControl.setSelectionRange(
@@ -2901,54 +3205,31 @@ export function createTaskPanel({
                             }
                         }
                     }
-                    if (renderDeferred && !closed) {
-                        renderDeferred = false;
-                        const deferred = deferredRenderState;
-                        deferredRenderState = null;
-                        if (dependencyDraft === draft) {
-                            setDraftPending(draft, false);
-                        }
-                        const hadDeferredContentAdvance = deferredContentAdvance;
-                        const contentAdvancedWithoutEdits = hadDeferredContentAdvance
-                            && deferredContentGeneration === editGeneration;
-                        deferredContentAdvance = false;
-                        if (hadDeferredContentAdvance && !contentAdvancedWithoutEdits && !conflictBlocked) {
-                            showConflict();
-                        }
-                        const useDeferred = deferred !== null
-                            && deferred.operationId === requestId
-                            && deferred.preserved !== null
-                            && typeof deferred.preserved === 'object'
-                            && deferred.generation === editGeneration
-                            && deferred.conflictBlocked === conflictBlocked
-                            && (deferred.preserved.draft === null
-                                || (deferred.revision === currentRevision && deferred.dirty === dirty));
-                        const preserved = useDeferred
-                            ? deferred.preserved
-                            : captureEditState();
-                        if (succeeded && dependencyDraft === draft) {
-                            preserved.dependencyDraft = null;
-                        }
-                        renderTask(preserved);
-                    }
-                    return succeeded;
+                    flushDeferredActionRender();
+                    // Do not let the combobox clear a consumed submission while
+                    // another pending draft still owns the deferred render.
+                    return succeeded && !renderDeferred;
                 },
                 onSubmitError: (error) => handleError(error, 'The dependency could not be added.'),
             }));
             draft.autoSuggest = autoSuggest;
             dependencyInput.addEventListener('input', () => {
-                if (draft.pending) {
+                if (draft.pending || (renderDeferred && draft.completed && draft.succeeded)) {
                     return;
                 }
                 // Editing a retained suggestion clears both the combobox's
                 // internal ID and the draft's visible Project-ID metadata.
                 draft.selected = null;
                 draft.value = dependencyInput.value;
+                draft.completed = false;
+                draft.succeeded = false;
                 updateDraftProject(draft);
             });
             dependencyForm.addEventListener('submit', (event) => {
                 event.preventDefault();
-                void autoSuggest.submit();
+                if (!draft.pending && !(draft.completed && draft.succeeded)) {
+                    void autoSuggest.submit();
+                }
             });
             if (draft.selected !== null && draft.selected !== undefined) {
                 autoSuggest.restoreSelection?.(draft.selected, draft.value);

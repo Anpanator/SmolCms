@@ -25,6 +25,17 @@ function openTaskActions(panel) {
         'the delete driver should open Task actions first');
 }
 
+function openProjectForm(panel) {
+    const trigger = panel.querySelector('.project-task-project-add');
+    assertTrue(trigger !== null, 'the Projects section should have an add trigger');
+    if (trigger.getAttribute('aria-expanded') !== 'true') {
+        trigger.click();
+    }
+    const form = panel.querySelector('.project-task-project-form');
+    assertTrue(form !== null && !form.hidden, 'the project form should be revealed');
+    return form;
+}
+
 function inputValue(control, value) {
     control.value = value;
     control.dispatchEvent(new Event('input', {bubbles: true}));
@@ -900,7 +911,7 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         dependencyInput.value = '103';
         const relation = dependencyForm.closest('tr').querySelector('.project-task-dependency-relation-select');
         relation.value = 'blocks';
-        const projectInput = panel.querySelector('.project-task-project-form input[name="projectId"]');
+        const projectInput = openProjectForm(panel).querySelector('input[name="projectId"]');
         projectInput.value = 'Unsaved project query';
         const urlCallCount = urlCalls.length;
 
@@ -1286,7 +1297,7 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
         inputValue(dependencyInput, 'draft query');
         clock.advance(250);
         await settle();
-        const projectInput = panel.querySelector('.project-task-project-form input[name="projectId"]');
+        const projectInput = openProjectForm(panel).querySelector('input[name="projectId"]');
         inputValue(projectInput, 'project draft');
         clock.advance(250);
         await settle();
@@ -1392,6 +1403,81 @@ export async function testContentRefreshPreservesNewestScrollFocusAndEveryCompos
     }
 }
 
+export async function testTaskSwitchDropsProjectDraftAndAbortsSuggestionWork() {
+    const clock = controllableAutoSaveClock();
+    const suggestionResponse = deferred();
+    let suggestionGets = 0;
+    let suggestionSignal = null;
+    const detailGets = [];
+    let mounted = null;
+    try {
+        mounted = await mountBoard((url, options = {}) => {
+            const parsed = new URL(url, 'http://localhost');
+            const path = parsed.pathname;
+            if (path === '/api/projects' && parsed.searchParams.has('q')) {
+                suggestionGets++;
+                suggestionSignal = options.signal;
+                return suggestionResponse.promise;
+            }
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            const detailMatch = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
+            if (detailMatch !== null && (options.method ?? 'GET') === 'GET') {
+                const id = Number(detailMatch[1]);
+                detailGets.push(id);
+                const detail = taskDetail({id, title: `Task ${id}`});
+                detail.task.memberships[0].projectIdValue = `ALP-${id}`;
+                return {status: 200, body: detail};
+            }
+            if (/^\/api\/projects\/tasks\/\d+\/comments$/.test(path)) {
+                return {status: 200, body: {comments: []}};
+            }
+            return {status: 204};
+        });
+        const {view} = mounted;
+        const firstPanel = await openBoardPanel(view, 101);
+        const firstForm = openProjectForm(firstPanel);
+        inputValue(firstForm.querySelector('input[name="projectId"]'), 'bet');
+        clock.advance(250);
+        await settle();
+        assertEqual(suggestionGets, 1);
+
+        const secondPanel = await openBoardPanel(view, 102);
+        assertTrue(secondPanel !== firstPanel && !firstPanel.isConnected,
+            'switching tasks should tear down the old panel');
+        assertTrue(suggestionSignal?.aborted === true,
+            'task switch must abort the old panel suggestion lookup');
+        assertEqual(detailGets.join(','), '101,102');
+        const secondForm = secondPanel.querySelector('.project-task-project-form');
+        const secondInput = secondForm.querySelector('input[name="projectId"]');
+        const secondAdd = secondPanel.querySelector('.project-task-project-add');
+        assertTrue(secondForm.hidden, 'the next task must start with Projects collapsed');
+        assertEqual(secondInput.value, '', 'the next task must not inherit the old project query');
+        assertTrue(!secondAdd.disabled);
+        assertEqual(secondAdd.getAttribute('aria-expanded'), 'false');
+
+        suggestionResponse.resolve({
+            status: 200,
+            body: {owned: [{id: 2, name: 'Beta', taskShort: 'BET'}], assigned: []},
+        });
+        clock.advance(250);
+        await settle();
+        assertEqual(suggestionGets, 1, 'stale responses and timers must not query for the new task');
+        assertEqual(view.querySelectorAll('.project-task-panel').length, 1);
+        assertTrue(secondPanel.querySelector('.project-task-project-form').hidden);
+        assertEqual(secondPanel.querySelector('input[name="projectId"]').value, '');
+    } finally {
+        suggestionResponse.resolve({status: 200, body: {owned: [], assigned: []}});
+        await settle();
+        mounted?.restore();
+        clock.restore();
+    }
+}
+
 export async function testContentRefreshPreservesPendingProjectSuggestionId() {
     const clock = controllableAutoSaveClock();
     const patchResponse = deferred();
@@ -1443,7 +1529,7 @@ export async function testContentRefreshPreservesPendingProjectSuggestionId() {
         const panel = await openBoardPanel(view, 101);
         const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
         const projectsSection = panel.querySelector('.project-task-projects');
-        const projectForm = panel.querySelector('.project-task-project-form');
+        const projectForm = openProjectForm(panel);
         const projectInput = projectForm.querySelector('input[name="projectId"]');
         inputValue(panel.querySelector('input[name="title"]'), 'Save with project suggestion');
         clock.advance(5000);

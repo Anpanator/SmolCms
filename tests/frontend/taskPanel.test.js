@@ -161,6 +161,18 @@ function openDependencyDraft(panel) {
     return form;
 }
 
+function openProjectForm(panel) {
+    const root = panel.element ?? panel;
+    const add = root.querySelector('.project-task-project-add');
+    assertTrue(add !== null, 'the Projects section should have an add button');
+    if (add.getAttribute('aria-expanded') !== 'true') {
+        add.click();
+    }
+    const form = root.querySelector('.project-task-project-form');
+    assertTrue(form !== null && !form.hidden, 'the add button should reveal the project form');
+    return form;
+}
+
 function inputValue(control, value) {
     control.value = value;
     control.dispatchEvent(new Event('input', {bubbles: true}));
@@ -1591,7 +1603,7 @@ export async function testPanelDependencyAndProjectControlsCallTheRightEndpoints
         assertTrue(call !== undefined, 'removing a project should use the project remove endpoint');
         assertEqual(JSON.parse(call.options.body).projectId, 1);
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
+        const projectForm = openProjectForm(panel);
         projectForm.querySelector('input[name="projectId"]').value = '2';
         await submitForm(projectForm);
         call = fetchMock.calls.find((item) => (
@@ -1601,6 +1613,172 @@ export async function testPanelDependencyAndProjectControlsCallTheRightEndpoints
         assertEqual(JSON.parse(call.options.body).projectId, 2);
     } finally {
         restore();
+    }
+}
+
+export async function testProjectAddDisclosureKeyboardCancelAndListboxEscape() {
+    const clock = fakeClock();
+    const suggestionResponse = deferred();
+    let suggestionSignal = null;
+    let suggestionGets = 0;
+    let detailGets = 0;
+    let changes = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            detailGets++;
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects' && new URL(url, 'http://localhost').searchParams.has('q')) {
+            suggestionGets++;
+            suggestionSignal = options.signal;
+            return suggestionResponse.promise;
+        }
+        return {status: 204};
+    }, {
+        onChanged: () => {
+            changes++;
+        },
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const section = panel.element.querySelector('.project-task-projects');
+        const header = section.querySelector('.project-task-section-header');
+        const title = header.querySelector('.project-task-section-title');
+        const add = header.querySelector('.project-task-project-add');
+        const table = section.querySelector('.project-task-projects-table');
+        const form = section.querySelector('.project-task-project-form');
+        const input = form.querySelector('input[name="projectId"]');
+        const submit = form.querySelector('.project-task-project-submit');
+        const cancel = form.querySelector('.project-task-project-cancel');
+        const listbox = form.querySelector('[role="listbox"]');
+        assertEqual(title.textContent, 'Projects');
+        assertEqual(add.textContent, '+');
+        assertEqual(add.type, 'button');
+        assertEqual(add.getAttribute('aria-label'), 'Add to project');
+        assertEqual(add.getAttribute('aria-expanded'), 'false');
+        assertEqual(add.getAttribute('aria-controls'), form.id);
+        assertTrue(add.id !== '' && form.id !== '' && input.id !== '');
+        assertTrue(header.nextElementSibling === table && table.nextElementSibling === form,
+            'the Projects table and disclosure form should directly follow their shared header');
+        assertTrue(form.hidden && listbox.hidden, 'the complete project form starts collapsed');
+        assertEqual(styleFor(form).display, 'none', 'the author flex rule must not override hidden');
+        for (const control of [input, submit, cancel, listbox]) {
+            assertEqual(control.getClientRects().length, 0,
+                `${control.className} must not be visible or focusable while collapsed`);
+        }
+        assertEqual(form.querySelector('label'), null, 'the visible Add to project label is removed');
+        assertEqual(input.getAttribute('aria-label'), 'Add to project');
+        assertEqual(input.placeholder, 'Search projects or enter numeric ID');
+        assertEqual(submit.textContent, 'Add project');
+        assertEqual(cancel.type, 'button');
+        assertEqual(cancel.getAttribute('aria-label'), 'Cancel unsaved project');
+
+        const initialCallCount = fetchMock.calls.length;
+        const originalInputFocus = input.focus;
+        let inputFocusOptions = null;
+        input.focus = function (options) {
+            inputFocusOptions = options;
+            return originalInputFocus.call(this, options);
+        };
+        add.click();
+        assertDeepEqual(inputFocusOptions, {preventScroll: true});
+        assertEqual(document.activeElement, input);
+        assertTrue(!form.hidden && add.disabled);
+        assertEqual(add.getAttribute('aria-expanded'), 'true');
+        assertEqual(fetchMock.calls.length, initialCallCount,
+            'activation alone must not flush, query suggestions, mutate, or refresh');
+        input.focus = originalInputFocus;
+
+        inputValue(input, 'beta');
+        assertTrue(!listbox.hidden, 'the raw row should open for a query');
+        let event = keyEvent(input, 'Escape');
+        assertTrue(event.defaultPrevented);
+        assertTrue(listbox.hidden && !form.hidden, 'Escape closes only the suggestion listbox');
+        assertEqual(input.value, 'beta', 'Escape must retain the project draft');
+        inputValue(input, 'beta');
+        event = keyEvent(input, 'Tab');
+        assertTrue(!event.defaultPrevented, 'Tab must retain normal panel focus order');
+        assertTrue(listbox.hidden && !form.hidden, 'Tab closes only the listbox, not the draft');
+
+        inputValue(input, 'beta');
+        clock.advance(250);
+        await settle();
+        assertEqual(suggestionGets, 1);
+        const originalAddFocus = add.focus;
+        let addFocusOptions = null;
+        add.focus = function (options) {
+            addFocusOptions = options;
+            return originalAddFocus.call(this, options);
+        };
+        cancel.click();
+        assertTrue(suggestionSignal?.aborted === true, 'cancel must abort the pending suggestion lookup');
+        assertDeepEqual(addFocusOptions, {preventScroll: true});
+        add.focus = originalAddFocus;
+        assertTrue(form.hidden && listbox.hidden);
+        assertEqual(input.value, '');
+        assertTrue(!add.disabled);
+        assertEqual(add.getAttribute('aria-expanded'), 'false');
+        assertEqual(document.activeElement, add);
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'local cancel needs no confirmation');
+        suggestionResponse.resolve({status: 200, body: {owned: [{id: 2, name: 'Beta', taskShort: 'BET'}], assigned: []}});
+        await settle();
+        assertTrue(form.hidden && listbox.hidden, 'a stale suggestion response must not reopen the draft');
+
+        event = keyEvent(add, 'Enter');
+        assertTrue(event.defaultPrevented && !form.hidden, 'Enter should reveal the form once');
+        assertEqual(document.activeElement, input);
+        inputValue(input, 'draft');
+        add.click();
+        keyEvent(add, 'Enter');
+        assertEqual(input.value, 'draft', 'the one-way trigger must not duplicate or clear an open draft');
+        assertTrue(panel.element.querySelector('.project-task-project-form') === form);
+        cancel.click();
+        event = keyEvent(add, ' ');
+        assertTrue(event.defaultPrevented && !form.hidden, 'Space should reveal the form once');
+        assertEqual(input.value, '', 'a fresh activation starts empty');
+        cancel.click();
+        assertEqual(detailGets, 1, 'open, cancel, and keyboard interactions must not reload detail');
+        assertEqual(changes, 0, 'local disclosure interactions must not refresh the board or sidebar');
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101/projects', 'POST').length, 0);
+    } finally {
+        suggestionResponse.resolve({status: 200, body: {owned: [], assigned: []}});
+        await settle();
+        restore();
+    }
+}
+
+export async function testProjectDisclosureIdsAreUniquePerPanel() {
+    const handler = (url) => {
+        if (new URL(url, 'http://localhost').pathname === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    };
+    const first = await mountPanel(handler);
+    const second = await mountPanel(handler);
+    try {
+        const firstAdd = first.panel.element.querySelector('.project-task-project-add');
+        const secondAdd = second.panel.element.querySelector('.project-task-project-add');
+        const firstForm = first.panel.element.querySelector('.project-task-project-form');
+        const secondForm = second.panel.element.querySelector('.project-task-project-form');
+        assertTrue(firstAdd.id !== secondAdd.id, 'each panel needs a unique trigger ID');
+        assertTrue(firstForm.id !== secondForm.id, 'each panel needs a unique controlled-form ID');
+        assertEqual(firstAdd.getAttribute('aria-controls'), firstForm.id);
+        assertEqual(secondAdd.getAttribute('aria-controls'), secondForm.id);
+        assertTrue(first.panel.element.querySelector('input[name="projectId"]').id
+            !== second.panel.element.querySelector('input[name="projectId"]').id);
+    } finally {
+        second.restore();
+        first.restore();
     }
 }
 
@@ -1650,7 +1828,7 @@ export async function testPanelProjectSuggestionUsesNumericIdExcludesMemberships
         },
     });
     try {
-        const input = panel.element.querySelector('input[name="projectId"]');
+        const input = openProjectForm(panel).querySelector('input[name="projectId"]');
         inputValue(input, 'pro');
         clock.advance(250);
         await settle();
@@ -1789,7 +1967,7 @@ export async function testPanelSuggestionErrorRetainsSelectionForRetryAndShowsPa
         },
     });
     try {
-        const form = panel.element.querySelector('.project-task-project-form');
+        const form = openProjectForm(panel);
         const input = form.querySelector('input[name="projectId"]');
         inputValue(input, 'bet');
         clock.advance(250);
@@ -1811,6 +1989,346 @@ export async function testPanelSuggestionErrorRetainsSelectionForRetryAndShowsPa
         assertEqual(mutations.length, 2, 'editing clears the selected ID and invalid raw text sends nothing');
         assertEqual(panel.element.querySelector('.form-message').textContent, 'Enter a valid project ID.');
     } finally {
+        restore();
+    }
+}
+
+export async function testProjectDraftSurvivesUnrelatedRefreshWithSelectionFocusAndConflict() {
+    const clock = fakeClock();
+    let detail = taskDetail();
+    let detailGets = 0;
+    let suggestionGets = 0;
+    let projectPosts = 0;
+    let dependencyPosts = 0;
+    let changes = 0;
+    const addMembership = (projectId, projectName, projectIdValue) => {
+        if (detail.task.memberships.some((membership) => membership.projectId === projectId)) {
+            return;
+        }
+        detail.task.memberships.push({
+            projectId,
+            projectName,
+            projectIdValue,
+            stateId: 11,
+            stateName: 'TODO',
+            states: STATES,
+        });
+    };
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        const path = parsed.pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            detailGets++;
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return {status: 409};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects' && parsed.searchParams.has('q')) {
+            suggestionGets++;
+            return {
+                status: 200,
+                body: {
+                    owned: [
+                        {id: 2, name: 'Beta', taskShort: 'BET'},
+                        {id: 3, name: 'Gamma', taskShort: 'GAM'},
+                    ],
+                    assigned: [],
+                },
+            };
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            projectPosts++;
+            if (projectPosts === 1) {
+                return {status: 409};
+            }
+            addMembership(2, 'Beta', 'BET-101');
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            dependencyPosts++;
+            addMembership(3, 'Gamma', 'GAM-101');
+            detail.task.dependencies.push({
+                taskId: 103,
+                title: 'New blocker',
+                projectIdValue: 'ALP-103',
+                projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+            });
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    }, {
+        onChanged: () => {
+            changes++;
+        },
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        panel.element.style.maxHeight = '160px';
+        panel.element.style.overflowY = 'auto';
+        const coreForm = panel.element.querySelector('.project-task-edit-form');
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Core conflict draft');
+        await submitForm(coreForm);
+        const conflict = panel.element.querySelector('.project-task-conflict');
+        assertTrue(!conflict.hidden, 'the fixture needs a real suspended core conflict');
+
+        const form = openProjectForm(panel);
+        const input = form.querySelector('input[name="projectId"]');
+        inputValue(input, 'bet');
+        clock.advance(250);
+        await settle();
+        keyDown(input, 'ArrowDown');
+        keyDown(input, 'Enter');
+        await settle();
+        assertEqual(projectPosts, 1);
+        assertEqual(input.value, 'Beta (BET)', 'the failed suggestion remains selected for retry');
+        assertTrue(!form.hidden);
+        const commentInput = panel.element.querySelector('.project-task-comment-form textarea');
+        commentInput.value = 'Keep comment through relationship refreshes';
+
+        const dependencyForm = openDependencyDraft(panel);
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        input.focus({preventScroll: true});
+        input.setSelectionRange(1, 4);
+        panel.element.scrollTop = 80;
+        const expectedScroll = panel.element.scrollTop;
+        assertTrue(expectedScroll > 0);
+        await submitForm(dependencyForm);
+
+        assertEqual(dependencyPosts, 1);
+        assertEqual(detailGets, 1, 'the unrelated action should use its returned detail without a GET');
+        const restoredForm = panel.element.querySelector('.project-task-project-form');
+        const restoredInput = restoredForm.querySelector('input[name="projectId"]');
+        assertTrue(restoredForm !== form && !restoredForm.hidden,
+            'an action-owned refresh may rebuild but must restore the open project draft');
+        assertEqual(restoredInput.value, 'Beta (BET)');
+        assertEqual(document.activeElement, restoredInput, 'project focus should survive the unrelated refresh');
+        assertEqual(restoredInput.selectionStart, 1);
+        assertEqual(restoredInput.selectionEnd, 4);
+        assertEqual(panel.element.scrollTop, expectedScroll);
+        assertEqual(commentInput.value, 'Keep comment through relationship refreshes');
+        assertEqual(panel.element.querySelector('input[name="title"]').value, 'Core conflict draft');
+        assertTrue(!conflict.hidden, 'the unrelated refresh must retain the core conflict banner');
+        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        assertTrue(panel.element.querySelector('.project-task-membership[data-project-id="3"]') !== null);
+
+        await submitForm(restoredForm);
+        assertEqual(projectPosts, 2, 'retry should submit the retained numeric suggestion ID once');
+        assertEqual(changes, 2, 'only the two successful structural actions notify board/sidebar listeners');
+        assertEqual(detailGets, 1, 'neither structural success needs a redundant detail GET');
+        const closedForm = panel.element.querySelector('.project-task-project-form');
+        const closedInput = closedForm.querySelector('input[name="projectId"]');
+        const restoredAdd = panel.element.querySelector('.project-task-project-add');
+        assertTrue(closedForm.hidden && closedInput.value === '');
+        assertTrue(!restoredAdd.disabled);
+        assertEqual(restoredAdd.getAttribute('aria-expanded'), 'false');
+        assertEqual(document.activeElement, restoredAdd,
+            'successful submission should restore focus from the form to its trigger');
+        assertTrue(panel.element.querySelector('.project-task-membership[data-project-id="2"]') !== null);
+        assertEqual(panel.element.querySelector('input[name="title"]').value, 'Core conflict draft');
+        assertTrue(!conflict.hidden);
+        assertEqual(commentInput.value, 'Keep comment through relationship refreshes');
+        assertEqual(panel.element.scrollTop, expectedScroll);
+
+        const freshForm = openProjectForm(panel);
+        const freshInput = freshForm.querySelector('input[name="projectId"]');
+        inputValue(freshInput, 'gam');
+        clock.advance(250);
+        await settle();
+        const options = [...freshForm.querySelectorAll('[role="option"]')];
+        assertEqual(suggestionGets, 2);
+        assertEqual(options.length, 1, 'latest Alpha, Beta, and Gamma memberships must all be excluded');
+        assertEqual(options[0].getAttribute('data-row-kind'), 'raw');
+        assertTrue(!freshForm.textContent.includes('Gamma (GAM)'));
+        freshForm.querySelector('.project-task-project-cancel').click();
+        assertEqual(projectPosts, 2);
+        assertEqual(detailGets, 1);
+        assertEqual(changes, 2);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPendingProjectDraftSurvivesOverlappingRefreshAndErrorRetry() {
+    const projectResponse = deferred();
+    let detail = taskDetail();
+    let projectPosts = 0;
+    let dependencyPosts = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            projectPosts++;
+            if (projectPosts === 1) {
+                return projectResponse.promise;
+            }
+            detail.task.memberships.push({
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: 'BET-101',
+                stateId: 11,
+                stateName: 'TODO',
+                states: STATES,
+            });
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            dependencyPosts++;
+            detail.task.dependencies.push({
+                taskId: 103,
+                title: 'New blocker',
+                projectIdValue: 'ALP-103',
+                projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+            });
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = openProjectForm(panel);
+        const input = form.querySelector('input[name="projectId"]');
+        const cancel = form.querySelector('.project-task-project-cancel');
+        const add = panel.element.querySelector('.project-task-project-add');
+        input.value = '2';
+        input.focus({preventScroll: true});
+        input.setSelectionRange(1, 1);
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(projectPosts, 1);
+        assertTrue(input.disabled && cancel.disabled && add.disabled);
+        assertEqual(form.getAttribute('aria-busy'), 'true');
+        assertEqual(add.getAttribute('aria-expanded'), 'true');
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        keyDown(input, 'Enter');
+        await settle();
+        assertEqual(projectPosts, 1, 'pending guards must prevent duplicate POSTs');
+
+        const dependencyForm = openDependencyDraft(panel);
+        dependencyForm.querySelector('input[name="taskId"]').value = '103';
+        await submitForm(dependencyForm);
+        assertEqual(dependencyPosts, 1);
+        assertTrue(panel.element.querySelector('.project-task-project-form') === form,
+            'an overlapping refresh must not replace the pending project form');
+        assertTrue(input.disabled && cancel.disabled);
+        assertEqual(input.value, '2');
+
+        projectResponse.resolve({status: 500});
+        await settle();
+        const restoredForm = panel.element.querySelector('.project-task-project-form');
+        const restoredInput = restoredForm.querySelector('input[name="projectId"]');
+        const restoredCancel = restoredForm.querySelector('.project-task-project-cancel');
+        assertTrue(restoredForm !== form && !restoredForm.hidden,
+            'the deferred error render should restore the same open draft');
+        assertEqual(restoredInput.value, '2');
+        assertTrue(!restoredInput.disabled && !restoredCancel.disabled,
+            'an error must re-enable correction and retry controls');
+        assertEqual(document.activeElement, restoredInput);
+        assertEqual(restoredInput.selectionStart, 1);
+        assertEqual(projectPosts, 1, 'an error must never automatically repeat the consumed POST');
+        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
+
+        await submitForm(restoredForm);
+        assertEqual(projectPosts, 2, 'only the explicit retry may submit again');
+        const closedForm = panel.element.querySelector('.project-task-project-form');
+        assertTrue(closedForm.hidden);
+        assertEqual(closedForm.querySelector('input[name="projectId"]').value, '');
+        assertTrue(panel.element.querySelector('.project-task-membership[data-project-id="2"]') !== null);
+        assertEqual(document.activeElement, panel.element.querySelector('.project-task-project-add'));
+    } finally {
+        projectResponse.resolve({status: 500});
+        await settle();
+        restore();
+    }
+}
+
+export async function testProjectDraftSurvivesFailedCloseFlushAndTeardownAbortsSuggestions() {
+    const clock = fakeClock();
+    const patchResponse = deferred();
+    const suggestionResponse = deferred();
+    let suggestionSignal = null;
+    let detailGets = 0;
+    let changes = 0;
+    let teardowns = 0;
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        const path = parsed.pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            detailGets++;
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects' && parsed.searchParams.has('q')) {
+            suggestionSignal = options.signal;
+            return suggestionResponse.promise;
+        }
+        return {status: 204};
+    }, {
+        onChanged: () => {
+            changes++;
+        },
+        panelOptions: {
+            onTeardown: () => {
+                teardowns++;
+            },
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = openProjectForm(panel);
+        const input = form.querySelector('input[name="projectId"]');
+        inputValue(input, 'beta');
+        clock.advance(250);
+        await settle();
+        assertTrue(suggestionSignal instanceof AbortSignal);
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Unsaveable core draft');
+        const coreForm = panel.element.querySelector('.project-task-edit-form');
+        coreForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 1);
+
+        const closing = panel.close();
+        patchResponse.resolve({status: 500});
+        assertEqual(await closing, false, 'the failed content flush must keep the panel open');
+        assertTrue(panel.element.isConnected && !form.hidden);
+        assertEqual(input.value, 'beta', 'the local project draft must survive the failed close flush');
+        assertTrue(!panel.element.querySelector('.project-task-close-failure').hidden);
+
+        panel.cancel();
+        assertEqual(teardowns, 1);
+        assertTrue(suggestionSignal.aborted, 'teardown must abort the outstanding suggestion lookup');
+        assertEqual(panel.element.isConnected, false);
+        suggestionResponse.resolve({status: 200, body: {owned: [{id: 2, name: 'Beta', taskShort: 'BET'}], assigned: []}});
+        await settle();
+        assertEqual(panel.element.isConnected, false, 'stale responses must not resurrect a torn-down panel');
+        assertEqual(detailGets, 1);
+        assertEqual(changes, 0);
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101/projects', 'POST').length, 0);
+    } finally {
+        patchResponse.resolve({status: 500});
+        suggestionResponse.resolve({status: 200, body: {owned: [], assigned: []}});
+        await settle();
         restore();
     }
 }
@@ -2739,7 +3257,7 @@ export async function testPanelAddProjectKeepsDraftAndConflictBanner() {
         const banner = panel.element.querySelector('.project-task-conflict');
         assertEqual(banner.hidden, false, 'the stale save should show the conflict banner');
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
+        const projectForm = openProjectForm(panel);
         projectForm.querySelector('input[name="projectId"]').value = '2';
         await submitForm(projectForm);
 
@@ -3801,6 +4319,7 @@ export async function testMembershipRefreshRestoresFocusScrollAndCommentDrafts()
     try {
         panel.element.style.maxHeight = '160px';
         panel.element.style.overflowY = 'auto';
+        const projectForm = openProjectForm(panel);
         const oldForm = panel.element.querySelector('.project-task-edit-form');
         const oldTitle = contentQuery(oldForm, 'input[name="title"]');
         inputValue(oldTitle, 'Action draft');
@@ -3812,7 +4331,6 @@ export async function testMembershipRefreshRestoresFocusScrollAndCommentDrafts()
         const expectedScroll = panel.element.scrollTop;
         assertTrue(expectedScroll > 0);
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
         projectForm.querySelector('input[name="projectId"]').value = '2';
         projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await settle();
@@ -4844,6 +5362,7 @@ export async function testUnrelatedRefreshPreservesDependencyDraftAndCommentComp
     });
     try {
         const dependencyForm = openDependencyDraft(panel);
+        const projectForm = openProjectForm(panel);
         const row = dependencyForm.closest('tr');
         changeValue(row.querySelector('.project-task-dependency-relation-select'), 'blocks');
         const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
@@ -4852,7 +5371,6 @@ export async function testUnrelatedRefreshPreservesDependencyDraftAndCommentComp
         const commentInput = panel.element.querySelector('.project-task-comment-form textarea');
         commentInput.value = 'Keep comment draft';
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
         projectForm.querySelector('input[name="projectId"]').value = '2';
         await submitForm(projectForm);
 
@@ -5016,6 +5534,7 @@ export async function testPendingDependencyDraftIsNotReplacedByAnOverlappingRefr
     const dependencyResponse = deferred();
     let detail = taskDetail();
     let dependencyPosts = 0;
+    let projectPosts = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101' && options.method === 'GET') {
@@ -5025,6 +5544,7 @@ export async function testPendingDependencyDraftIsNotReplacedByAnOverlappingRefr
             return {status: 200, body: {comments: []}};
         }
         if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            projectPosts++;
             detail = withSecondMembership(detail);
             return {status: 200, body: detail};
         }
@@ -5050,9 +5570,15 @@ export async function testPendingDependencyDraftIsNotReplacedByAnOverlappingRefr
         assertTrue(pendingRow.querySelector('input[name="taskId"]').disabled);
         assertTrue(pendingRow.querySelector('.project-task-dependency-state') === pendingBadge);
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
+        const projectForm = openProjectForm(panel);
         projectForm.querySelector('input[name="projectId"]').value = '2';
         await submitForm(projectForm);
+        assertEqual(projectPosts, 1);
+        projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        keyDown(projectForm.querySelector('input[name="projectId"]'), 'Enter');
+        await settle();
+        assertEqual(projectPosts, 1,
+            'a consumed project POST must not repeat while the older dependency is pending');
         assertEqual(panel.element.querySelectorAll('.project-task-dependency-draft').length, 1);
         assertTrue(panel.element.querySelector('.project-task-dependency-draft') === pendingRow,
             'an overlapping refresh must not replace the pending row');
@@ -5063,6 +5589,7 @@ export async function testPendingDependencyDraftIsNotReplacedByAnOverlappingRefr
         dependencyResponse.resolve({status: 200, body: detail});
         await settle();
         assertEqual(dependencyPosts, 1);
+        assertEqual(projectPosts, 1);
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
         assertTrue(panel.element.querySelector('.project-task-membership[data-project-id="2"]') !== null);
         assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
@@ -5113,7 +5640,7 @@ export async function testDeferredCleanAdvanceCannotOverwriteRemoteWithStaleCont
         dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await settle();
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
+        const projectForm = openProjectForm(panel);
         projectForm.querySelector('input[name="projectId"]').value = '2';
         await submitForm(projectForm);
         const staleTitle = panel.element.querySelector('input[name="title"]');
@@ -5238,7 +5765,7 @@ export async function testNewerActionDuringFlushCancelsOlderMutationPost() {
         await settle();
         assertEqual(dependencyPosts, 0, 'the older dependency POST should wait for content');
 
-        const projectForm = panel.element.querySelector('.project-task-project-form');
+        const projectForm = openProjectForm(panel);
         projectForm.querySelector('input[name="projectId"]').value = '2';
         projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await settle();
@@ -5849,6 +6376,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
 
     try {
         openDependencyDraft(panel);
+        openProjectForm(panel);
         changeValue(panel.element.querySelector('.project-task-decision-toggle'), true);
         changeValue(panel.element.querySelector('#project-task-comment-decision-options'), true);
         panel.element.querySelector('[data-comment-id="202"] .project-task-decision-custom-choose').click();

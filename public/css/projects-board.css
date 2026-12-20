@@ -665,6 +665,25 @@
     color: var(--color-danger);
 }
 
+.button.project-task-project-add:hover,
+.button.project-task-project-add:focus-visible,
+.button.project-task-project-cancel:hover,
+.button.project-task-project-cancel:focus-visible {
+    background: var(--color-surface-hover);
+}
+
+.button.project-task-project-add:focus-visible,
+.button.project-task-project-cancel:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.button.project-task-project-add:disabled,
+.button.project-task-project-cancel:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
 .project-task-remove-column {
     width: 2.75rem;
     text-align: center !important;
@@ -885,6 +904,28 @@
 .project-task-inline-form .auto-suggest .field-input {
     box-sizing: border-box;
     width: 100%;
+}
+
+.project-task-project-form {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.project-task-project-form[hidden] {
+    display: none;
+}
+
+.project-task-project-suggest .search-suggestion {
+    overflow-wrap: anywhere;
+}
+
+.project-task-project-form .project-task-project-submit,
+.project-task-project-form .project-task-project-cancel {
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 .project-task-comment-form {
