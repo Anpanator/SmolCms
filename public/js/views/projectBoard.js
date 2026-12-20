@@ -373,6 +373,11 @@ export function createProjectBoardView({
             taskId: parsedTaskId,
             projectId,
             onOpenTask: openRelatedTask,
+            onDeleteStart: () => {
+                if (panel === newPanel) {
+                    panelActionId++;
+                }
+            },
             onClose: () => {
                 if (panel === newPanel) {
                     updateTaskUrl(projectId === null ? null : projectBoardHref(projectId), true);

@@ -641,6 +641,11 @@ export function createProjectSearchView({
         const newPanel = createTaskPanel({
             taskId: task.id,
             projectId: currentFilters?.projectId ?? null,
+            onDeleteStart: () => {
+                if (panel === newPanel) {
+                    panelActionId++;
+                }
+            },
             onClose: () => {
                 if (panel === newPanel && row.isConnected) {
                     row.focus({preventScroll: true});

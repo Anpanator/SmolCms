@@ -510,6 +510,13 @@ function contentPatches(fetchMock, taskId) {
     ));
 }
 
+function taskGets(fetchMock, taskId) {
+    return fetchMock.calls.filter((call) => (
+        new URL(call.url, 'http://localhost').pathname === `/api/projects/tasks/${taskId}`
+        && (call.options.method ?? 'GET') === 'GET'
+    ));
+}
+
 async function confirmCloseDiscard(panel) {
     panel.querySelector('.project-task-close-discard').click();
     const dialog = document.querySelector('.modal-backdrop');
@@ -796,6 +803,101 @@ export async function testSameRowSelectionCancelsPendingSearchPanelClose() {
         assertEqual(document.activeElement, panel);
     } finally {
         patchResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testNewerDeleteInvalidatesOlderPendingSearchRowSelection() {
+    const patchResponse = deferred();
+    const deleteResponse = deferred();
+    const {view, fetchMock, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'PATCH') {
+            return patchResponse.promise;
+        }
+        if (path === '/api/projects/tasks/42' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const {panel} = await openSearchPanel(view, 42);
+        const form = panel.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        title.value = 'Delete wins over the older row selection';
+        title.dispatchEvent(new Event('input', {bubbles: true}));
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(contentPatches(fetchMock, 42).length, 1);
+
+        view.querySelector('.project-search-row[data-task-id="43"]').click();
+        await settle();
+        assertEqual(taskGets(fetchMock, 43).length, 0);
+
+        panel.querySelector('.project-task-delete').click();
+        const dialog = document.querySelector('.confirm-dialog');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+        deleteResponse.resolve({status: 204});
+        await settle();
+        await settle();
+
+        assertEqual(taskGets(fetchMock, 43).length, 0,
+            'the newer DELETE must invalidate the older row selection');
+        assertEqual(view.querySelector('.project-task-panel'), null);
+        assertTrue(view.querySelector('.projects-search-panel-slot').hidden);
+
+        patchResponse.resolve(successfulTaskPatch(42, JSON.parse(
+            contentPatches(fetchMock, 42)[0].options.body,
+        )));
+        await settle();
+        assertEqual(taskGets(fetchMock, 43).length, 0,
+            'the late PATCH must not revive the invalidated row selection');
+        assertEqual(view.querySelector('.project-task-panel'), null);
+    } finally {
+        patchResponse.resolve({status: 500});
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testNewerSearchRowSelectionSurvivesOlderSuccessfulDelete() {
+    const deleteResponse = deferred();
+    const {view, fetchMock, restore} = await createView((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/42' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return undefined;
+    });
+    try {
+        await submit(view.querySelector('.project-search-filters'));
+        const {panel: firstPanel} = await openSearchPanel(view, 42);
+        firstPanel.querySelector('.project-task-delete').click();
+        const dialog = document.querySelector('.confirm-dialog');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+
+        view.querySelector('.project-search-row[data-task-id="43"]').click();
+        await settle();
+        assertEqual(taskGets(fetchMock, 43).length, 0,
+            'the newer row selection should wait for the older DELETE');
+        assertTrue(firstPanel.isConnected);
+
+        deleteResponse.resolve({status: 204});
+        await settle();
+        await settle();
+        const secondPanel = view.querySelector('.project-task-panel');
+        assertTrue(secondPanel !== null && secondPanel !== firstPanel,
+            'the newer row selection must proceed after the older DELETE succeeds');
+        assertEqual(secondPanel.querySelector('input[name="title"]').value, 'Write docs');
+        assertEqual(taskGets(fetchMock, 43).length, 1);
+        assertTrue(!view.querySelector('.projects-search-panel-slot').hidden);
+    } finally {
+        deleteResponse.resolve({status: 500});
         restore();
     }
 }

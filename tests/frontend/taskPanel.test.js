@@ -3356,3 +3356,137 @@ export async function testEditsDuringFailedDeleteAreWarnableAndFlushed() {
         restore();
     }
 }
+
+export async function testFailedDeletePreservesCompletedInflightPatchRevision() {
+    const clock = fakeClock();
+    const patchResponse = deferred();
+    const deleteResponse = deferred();
+    const bodies = [];
+    let rejectConsumedRetry = true;
+    const baseHandler = autoSaveHandler();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            const body = JSON.parse(options.body);
+            bodies.push(body);
+            if (bodies.length === 1) {
+                return patchResponse.promise;
+            }
+            return rejectConsumedRetry ? {status: 409} : successfulPatch(body);
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-edit-form');
+        const title = form.querySelector('input[name="title"]');
+        inputValue(title, 'Saved before DELETE');
+        await submitForm(form);
+        assertEqual(bodies.length, 1);
+        assertEqual(bodies[0].revision, 1);
+
+        const dialog = openConfirmDialog(panel.element.querySelector('.project-task-delete'));
+        await confirmOpenDialog(dialog);
+        assertEqual(pathCalls(fetchMock, '/api/projects/tasks/101', 'DELETE').length, 1);
+
+        patchResponse.resolve(successfulPatch(bodies[0]));
+        await settle();
+        assertEqual(bodies.length, 1, 'DELETE must not release a trailing PATCH while it is pending');
+        deleteResponse.resolve({status: 500});
+        await settle();
+
+        assertEqual(await panel.flush(), true,
+            'a clean completed PATCH must not be retried with its consumed revision');
+        assertEqual(bodies.length, 1);
+        assertTrue(panel.element.querySelector('.project-task-conflict').hidden,
+            'the panel must not manufacture a conflict after its own successful PATCH');
+
+        rejectConsumedRetry = false;
+        inputValue(title, 'Edit after failed DELETE');
+        await submitForm(form);
+        assertEqual(bodies.length, 2);
+        assertEqual(bodies[1].revision, 2,
+            'the next edit must chain from the completed PATCH revision');
+        assertEqual(bodies[1].title, 'Edit after failed DELETE');
+        assertEqual(await panel.flush(), true);
+        assertDeepEqual(bodies.map((body) => body.revision), [1, 2]);
+    } finally {
+        patchResponse.resolve(successfulPatch(bodies[0] ?? {revision: 1}));
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testFailedDeleteReconcilesKeepaliveRevisionWithoutDuplicate() {
+    const clock = fakeClock();
+    const eventTarget = new EventTarget();
+    const patchResponse = deferred();
+    const deleteResponse = deferred();
+    const bodies = [];
+    const requestOptions = [];
+    const baseHandler = autoSaveHandler();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            const body = JSON.parse(options.body);
+            bodies.push(body);
+            requestOptions.push(options);
+            if (bodies.length === 1) {
+                return patchResponse.promise;
+            }
+            return body.revision === 1 ? {status: 409} : successfulPatch(body);
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+            return deleteResponse.promise;
+        }
+        return baseHandler(url, options);
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget,
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        inputValue(title, 'Keepalive before DELETE');
+        eventTarget.dispatchEvent(new Event('pagehide'));
+        assertEqual(bodies.length, 1);
+        assertEqual(bodies[0].revision, 1);
+        assertEqual(requestOptions[0].keepalive, true);
+
+        const dialog = openConfirmDialog(panel.element.querySelector('.project-task-delete'));
+        await confirmOpenDialog(dialog);
+        inputValue(title, 'Typed during pending DELETE');
+        assertEqual(clock.pending, 0, 'DELETE pending should not start a content timer');
+
+        patchResponse.resolve(successfulPatch(bodies[0]));
+        await settle();
+        assertEqual(bodies.length, 1,
+            'the completed keepalive must not be duplicated while DELETE is pending');
+        deleteResponse.resolve({status: 500});
+        await settle();
+
+        assertEqual(await panel.flush(), true);
+        assertEqual(bodies.length, 2);
+        assertDeepEqual(bodies.map((body) => body.revision), [1, 2],
+            'the trailing save must use the keepalive returned revision');
+        assertEqual(bodies[1].title, 'Typed during pending DELETE');
+        assertEqual(requestOptions[1].keepalive, undefined);
+        assertTrue(panel.element.querySelector('.project-task-conflict').hidden);
+    } finally {
+        patchResponse.resolve(successfulPatch(bodies[0] ?? {revision: 1}));
+        deleteResponse.resolve({status: 500});
+        restore();
+    }
+}

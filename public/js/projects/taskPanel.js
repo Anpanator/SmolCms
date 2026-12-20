@@ -500,6 +500,7 @@ function createFieldsTable(task, priorityControl, priorityError, dynamicEntries,
  *   onClose?: () => void,
  *   onTeardown?: () => void,
  *   onChanged?: () => void|Promise<void>,
+ *   onDeleteStart?: () => void,
  *   autoSaveDelayMs?: number,
  *   setTimeoutFn?: (callback: () => void, delay: number) => *,
  *   clearTimeoutFn?: (timerId: *) => void,
@@ -517,6 +518,7 @@ export function createTaskPanel({
     onClose = () => {},
     onTeardown = () => {},
     onChanged = () => {},
+    onDeleteStart = () => {},
     autoSaveDelayMs = TASK_AUTO_SAVE_DELAY_MS,
     setTimeoutFn = (callback, delay) => window.setTimeout(callback, delay),
     clearTimeoutFn = (timerId) => window.clearTimeout(timerId),
@@ -1702,9 +1704,14 @@ export function createTaskPanel({
         return saved || conflictBlocked;
     }
 
-    function invalidateContentWork() {
-        lifecycleId++;
-        saveRequestId++;
+    function invalidateContentWork({preserveInFlight = false} = {}) {
+        // DELETE can overlap a PATCH that already consumed its revision. Keep
+        // that entry current so its response can advance the revision if the
+        // DELETE fails; final teardown still invalidates it unconditionally.
+        if (!preserveInFlight || inFlightSave === null) {
+            lifecycleId++;
+            saveRequestId++;
+        }
         clearSaveTimer();
         pendingSave = null;
         automaticDueAt = null;
@@ -2917,9 +2924,10 @@ export function createTaskPanel({
             if (!(await dialog.result) || closed) {
                 return;
             }
+            onDeleteStart();
             clearMessage(message);
             deleteInProgress = true;
-            invalidateContentWork();
+            invalidateContentWork({preserveInFlight: true});
             saveFailure = true;
             await request(projectApiPath(RoutePath.API_PROJECT_TASK_DELETE, {taskId}), {method: 'DELETE'});
             notifyChanged();

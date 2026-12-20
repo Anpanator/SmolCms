@@ -138,10 +138,12 @@ cannot be marked clean or discarded by an older response.
 Close, task switches, search/reset, and SPA navigation await a successful
 flush. Failure keeps the panel open and offers a separately confirmed discard;
 cancelling a popstate also restores its previous URL. Delete and teardown
-invalidate older timers and queued content work. Flushes wait for a pending
-DELETE; edits made during it stay dirty and are flushed if deletion fails.
-`beforeunload` warns while content
-is dirty, conflicted, or saving. `pagehide` makes only a best-effort `keepalive`
+invalidate older timers, queued content work, and panel selections; selections
+made after DELETE starts still proceed after successful deletion. Flushes wait
+for a pending DELETE, and edits made during it stay dirty and are flushed if
+deletion fails. An in-flight PATCH still reconciles its returned revision so a
+failed DELETE cannot retry a consumed revision. `beforeunload` warns while
+content is dirty, conflicted, or saving. `pagehide` makes only a best-effort `keepalive`
 PATCH for the latest valid snapshot when no request is in flight, and never
 duplicates a PATCH with the same revision. Browser termination cannot be
 guaranteed, so unload saving is not a reliability promise.

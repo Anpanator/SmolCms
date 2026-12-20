@@ -2572,3 +2572,82 @@ export async function testSuccessfulDeleteAllowsNewerTaskSelectionToFinish() {
         }
     });
 }
+
+export async function testNewerDeleteInvalidatesOlderPendingTaskSelection() {
+    await withHistoryStub(async (history) => {
+        const patchResponse = deferred();
+        const deleteResponse = deferred();
+        const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
+            const path = new URL(url, 'http://localhost').pathname;
+            if (path === '/api/projects') {
+                return projectListResponse();
+            }
+            if (path === '/api/projects/1/board') {
+                return {status: 200, body: boardResponse()};
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+                return patchResponse.promise;
+            }
+            if (path === '/api/projects/tasks/101' && options.method === 'DELETE') {
+                return deleteResponse.promise;
+            }
+            const match = path.match(/^\/api\/projects\/tasks\/(\d+)$/);
+            if (match !== null) {
+                const taskId = Number(match[1]);
+                return {
+                    status: 200,
+                    body: taskDetail({
+                        id: taskId,
+                        title: taskId === 101 ? 'Refine the board' : 'Write the tests',
+                    }),
+                };
+            }
+            return {status: 204};
+        });
+        try {
+            const firstPanel = await openBoardPanel(view, 101);
+            const form = firstPanel.querySelector('.project-task-edit-form');
+            const title = form.querySelector('input[name="title"]');
+            title.value = 'Delete wins over the older selection';
+            title.dispatchEvent(new Event('input', {bubbles: true}));
+            await submitForm(form);
+            assertEqual(boardContentPatches(fetchMock, 101).length, 1);
+
+            view.querySelector('.project-board-card[data-task-id="102"] .project-board-card-button').click();
+            await settle();
+            assertEqual(boardTaskGets(fetchMock, 102).length, 0);
+
+            firstPanel.querySelector('.project-task-delete').click();
+            const dialog = document.querySelector('.confirm-dialog');
+            assertTrue(dialog !== null);
+            dialog.querySelector('.button--primary').click();
+            await settle();
+            assertEqual(fetchMock.calls.filter((call) => (
+                new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+                && call.options.method === 'DELETE'
+            )).length, 1);
+
+            deleteResponse.resolve({status: 204});
+            await settle();
+            await settle();
+            assertEqual(boardTaskGets(fetchMock, 102).length, 0,
+                'the newer DELETE must invalidate the older task selection');
+            assertEqual(view.querySelector('.project-task-panel'), null);
+            assertTrue(!view.querySelector('.project-board-layout').classList
+                .contains('project-board-layout--panel-open'));
+            assertTrue(!history.push.some((entry) => entry.url.endsWith('task=102')));
+
+            patchResponse.resolve(successfulBoardPatch(101, JSON.parse(
+                boardContentPatches(fetchMock, 101)[0].options.body,
+            )));
+            await settle();
+            assertEqual(boardTaskGets(fetchMock, 102).length, 0,
+                'the late PATCH must not revive the invalidated selection');
+            assertEqual(view.querySelector('.project-task-panel'), null);
+        } finally {
+            patchResponse.resolve({status: 500});
+            deleteResponse.resolve({status: 500});
+            restore();
+        }
+    });
+}
