@@ -53,7 +53,7 @@ async function createLoadedView(handler = () => undefined, {accessLevel = 500, q
         const response = await handler(url, options);
         return response === undefined ? defaultResponse(url, options) : response;
     });
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const session = createSession();
     await session.load();
     const view = createAuditLogView({
@@ -61,7 +61,14 @@ async function createLoadedView(handler = () => undefined, {accessLevel = 500, q
         query: new URLSearchParams(query),
     });
     await settle();
-    return {view, fetchMock, restore};
+    return {
+        view,
+        fetchMock,
+        restore() {
+            session.dispose();
+            restoreFetch();
+        },
+    };
 }
 
 function defaultResponse(url, options = {}) {

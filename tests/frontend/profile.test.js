@@ -23,10 +23,17 @@ async function createLoggedInSession(
         }
         throw new Error(`unexpected fetch of ${url}`);
     });
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const session = createSession();
     await session.load();
-    return {session, fetchMock, restore};
+    return {
+        session,
+        fetchMock,
+        restore() {
+            session.dispose();
+            restoreFetch();
+        },
+    };
 }
 
 export async function testProfilePrefillsDisplayName() {
@@ -255,7 +262,7 @@ export async function testProfileApiKeyActionIsLockedUntilProfileStateIsKnown() 
         }
         throw new Error(`unexpected fetch of ${url}`);
     });
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const session = createSession();
     await session.load();
     try {
@@ -286,7 +293,8 @@ export async function testProfileApiKeyActionIsLockedUntilProfileStateIsKnown() 
         document.querySelector('.modal-backdrop .modal-cancel').click();
         await settle();
     } finally {
-        restore();
+        session.dispose();
+        restoreFetch();
     }
 }
 
@@ -307,7 +315,7 @@ export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() 
         }
         throw new Error(`unexpected fetch of ${url}`);
     });
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const session = createSession();
     await session.load();
     try {
@@ -342,7 +350,8 @@ export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() 
         await settle();
         assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'cancelling after retry must not send a key request');
     } finally {
-        restore();
+        session.dispose();
+        restoreFetch();
     }
 }
 
@@ -752,8 +761,8 @@ export async function testUnauthorizedProfileUpdateClearsTheSessionWithoutViewNa
 export async function testAnonymousProfileShowsLoginNotice() {
     const fetchMock = mockFetch(() => sessionResponse(null));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         const view = createProfileView({
             session, navigate: () => {
@@ -766,6 +775,7 @@ export async function testAnonymousProfileShowsLoginNotice() {
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'anonymous users have no recent uploads section');
         assertEqual(fetchMock.calls.length, 1, 'anonymous profiles should not fetch the approved count');
     } finally {
+        session.dispose();
         restore();
     }
 }

@@ -76,10 +76,17 @@ views, which map status codes to user-facing messages. Page modules live in
 backend field rules for faster feedback using the limits of the generated
 `validationContract.js` (see <<_validation>>).
 
-The session layer owns authentication failure handling. `api.js` notifies
-`session.js` about a 401, the session clears its cached user and CSRF token
-once, and `main.js` performs the single forced navigation to the login page,
-bypassing unsaved-change guards because the session is no longer authorized.
+The session layer owns authentication failure handling. `api.js` exposes
+`createApiClient()` for an isolated request transport carrying its own CSRF
+token and 401 callback; the named request exports use the shared application
+client. Creating a session claims ownership of its client's authentication
+transport, so a replacement session supersedes the old handler and token. A
+session's `dispose()` releases that ownership only while it is still current,
+and `bootstrap.destroy()` disposes its session so old handlers and tokens
+cannot outlive the application. `api.js` notifies `session.js` about a 401, the
+session clears its cached user and CSRF token once, and `main.js` performs the
+single forced navigation to the login page, bypassing unsaved-change guards
+because the session is no longer authorized.
 Views must not redirect on 401 themselves; they may still show a context-specific
 message before the global navigation replaces them. The global redirect also
 closes every open modal, so a dialog from the abandoned page cannot survive on

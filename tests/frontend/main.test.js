@@ -1,5 +1,6 @@
-import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {setUnauthorizedHandler} from '../../public/js/api.js';
+import {assertEqual, assertFalse, assertRejects, assertTrue, settle} from './assert.js';
+import {get, postJson} from '../../public/js/api.js';
+import {HttpHeader} from '../../public/js/httpConstants.js';
 import {
     bootstrap,
     createUnauthorizedRedirect,
@@ -13,6 +14,7 @@ import {
 } from '../../public/js/main.js';
 import {closeAllModals, createConfirmDialog} from '../../public/js/modal.js';
 import {createRouter} from '../../public/js/router.js';
+import {createSession} from '../../public/js/session.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 import {RoutePath} from '../../public/js/routes.js';
 import {deferred, mockFetch, sessionResponse, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
@@ -230,7 +232,6 @@ export async function testBootstrapGlobal401ClosesUserEditModalAndNavigatesOnce(
             }
         });
     } finally {
-        setUnauthorizedHandler(null);
         closeAllModals();
         restoreFetch();
         appRoot.remove();
@@ -273,7 +274,6 @@ export async function testBootstrapAppliesThemeBeforeFirstRouteAndResetsOnDestro
         if (app !== null) {
             app.destroy();
         }
-        setUnauthorizedHandler(null);
         closeAllModals();
         restoreFetch();
         appRoot.remove();
@@ -329,7 +329,6 @@ export async function testBootstrapClosesModalsOnNavigationPopstateAndDestroy(fi
         if (app !== null) {
             app.destroy();
         }
-        setUnauthorizedHandler(null);
         closeAllModals();
         restoreFetch();
         appRoot.remove();
@@ -386,7 +385,86 @@ export async function testDetachedView401StillNavigatesToLoginOnce(fixture) {
         if (app !== null) {
             app.destroy();
         }
-        setUnauthorizedHandler(null);
+        closeAllModals();
+        restoreFetch();
+        appRoot.remove();
+    }
+}
+
+export async function testBootstrapDestroyClearsTransportAndReplacementIsolatesStaleSession(fixture) {
+    let sessionLoads = 0;
+    const fetchMock = mockFetch((url) => {
+        if (url === RoutePath.API_SESSION) {
+            sessionLoads++;
+            return sessionResponse(
+                testUser({id: sessionLoads}),
+                false,
+                sessionLoads === 1 ? 'first-session-token' : 'second-session-token',
+            );
+        }
+        if (url === '/api/unauthorized') {
+            return {status: 401, body: null};
+        }
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const appRoot = document.createElement('div');
+    appRoot.id = 'app';
+    fixture.append(appRoot);
+    let app = null;
+    try {
+        await withHistoryStub(async (history) => {
+            app = await bootstrap({appRoot, installErrorHandlers: false});
+            const firstSession = app.session;
+            await postJson('/api/probe', {});
+            assertEqual(
+                fetchMock.calls.at(-1).options.headers[HttpHeader.X_CSRF_TOKEN],
+                'first-session-token',
+                'the first app should attach its session token',
+            );
+
+            app.destroy();
+            app = null;
+            await postJson('/api/probe', {});
+            assertEqual(
+                HttpHeader.X_CSRF_TOKEN in fetchMock.calls.at(-1).options.headers,
+                false,
+                'bootstrap.destroy must remove its session CSRF token',
+            );
+            await assertRejects(() => get('/api/unauthorized'));
+            assertEqual(history.push.filter((call) => call.url === RoutePath.LOGIN).length, 0,
+                'bootstrap.destroy must remove its unauthorized handler');
+
+            app = await bootstrap({appRoot, installErrorHandlers: false});
+            app.router.navigate(RoutePath.REGISTER);
+            await settle();
+            await postJson('/api/probe', {});
+            assertEqual(
+                fetchMock.calls.at(-1).options.headers[HttpHeader.X_CSRF_TOKEN],
+                'second-session-token',
+                'the replacement app should attach only its own session token',
+            );
+
+            firstSession.dispose();
+            await postJson('/api/probe', {});
+            assertEqual(
+                fetchMock.calls.at(-1).options.headers[HttpHeader.X_CSRF_TOKEN],
+                'second-session-token',
+                'disposing the stale first session must not clear the replacement token',
+            );
+
+            await assertRejects(() => get('/api/unauthorized'));
+            assertEqual(firstSession.getUser()?.id, 1, 'the stale session must not handle the replacement 401');
+            assertEqual(app.session.getUser(), null, 'the replacement session must clear its own user on 401');
+            assertEqual(app.router.getPath(), RoutePath.LOGIN,
+                'the replacement app must navigate to login for its own 401');
+            assertEqual(history.push.filter((call) => call.url === RoutePath.LOGIN).length, 1,
+                'only the replacement app unauthorized handler should redirect once');
+        });
+    } finally {
+        if (app !== null) {
+            app.destroy();
+        }
         closeAllModals();
         restoreFetch();
         appRoot.remove();
@@ -487,6 +565,7 @@ export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModa
     appRoot.id = 'app';
     fixture.append(appRoot);
     let app = null;
+    let session = null;
     try {
         await withHistoryStub(async (history) => {
             const router = createRouter({
@@ -495,7 +574,7 @@ export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModa
                     [RoutePath.PROJECT_BOARD]: (context) => createProjectBoardView({
                         ...context,
                         query: new URLSearchParams('project=1'),
-                        session: {getUser: () => testUser()},
+                        session,
                     }),
                     [RoutePath.LOGIN]: () => {
                         const node = document.createElement('div');
@@ -506,11 +585,17 @@ export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModa
                 notFound: () => document.createElement('div'),
                 onTeardown: closeAllModals,
             });
-            app = {router, destroy: () => router.stop()};
-            setUnauthorizedHandler(createUnauthorizedRedirect({
-                navigate: (path, options) => router.navigate(path, options),
-                getPath: () => router.getPath(),
-            }));
+            session = createSession({
+                onUnauthorized: createUnauthorizedRedirect({
+                    navigate: (path, options) => router.navigate(path, options),
+                    getPath: () => router.getPath(),
+                }),
+            });
+            await session.load();
+            app = {router, destroy: () => {
+                session.dispose();
+                router.stop();
+            }};
             router.render(`${RoutePath.PROJECT_BOARD}?project=1`);
             await settle();
             const cardButton = appRoot.querySelector(
@@ -537,6 +622,7 @@ export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModa
             patchResponse.resolve({status: 401, body: null});
             await settle();
 
+            assertEqual(session.getUser(), null, 'the global 401 handler must clear the cached session user');
             assertEqual(app.router.getPath(), RoutePath.LOGIN,
                 'global 401 must bypass the failed unsaved-change guard');
             assertEqual(appRoot.querySelector('.project-board-page'), null,
@@ -549,9 +635,10 @@ export async function testGlobal401DuringDirtyPanelFlushForcesLoginAndClosesModa
     } finally {
         if (app !== null) {
             app.destroy();
+        } else {
+            session?.dispose();
         }
         patchResponse.resolve({status: 401, body: null});
-        setUnauthorizedHandler(null);
         closeAllModals();
         restoreFetch();
         appRoot.remove();

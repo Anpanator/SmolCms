@@ -1,4 +1,4 @@
-import {ApiError, get, patchJson, postForm, postFormWithProgress, postJson, request, setCsrfToken, setUnauthorizedHandler} from '../../public/js/api.js';
+import {ApiError, createApiClient, get, patchJson, postForm, postFormWithProgress, postJson, request, setCsrfToken, setUnauthorizedHandler} from '../../public/js/api.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
 import {assertDeepEqual, assertEqual, assertRejects, assertTrue} from './assert.js';
 import {mockFetch, mockXhr, useFetch, useXhr} from './mocks.js';
@@ -324,6 +324,36 @@ export async function testUnauthorizedResponsesNotifyTheSessionLayer() {
         }
     } finally {
         setUnauthorizedHandler(null);
+        restore();
+    }
+}
+
+export async function testApiClientsIsolateTokensAndUnauthorizedHandlers() {
+    const first = createApiClient();
+    const second = createApiClient();
+    const firstUnauthorized = [];
+    const secondUnauthorized = [];
+    first.setCsrfToken('first-token');
+    second.setCsrfToken('second-token');
+    first.setUnauthorizedHandler((url) => firstUnauthorized.push(url));
+    second.setUnauthorizedHandler((url) => secondUnauthorized.push(url));
+    const fetchMock = mockFetch((url) => url === '/api/unauthorized'
+        ? { status: 401, body: null }
+        : { status: 200, body: { ok: true } });
+    const restore = useFetch(fetchMock);
+    try {
+        await first.postJson('/api/first', { value: 1 });
+        await second.postJson('/api/second', { value: 2 });
+        assertEqual(fetchMock.calls[0].options.headers[HttpHeader.X_CSRF_TOKEN], 'first-token');
+        assertEqual(fetchMock.calls[1].options.headers[HttpHeader.X_CSRF_TOKEN], 'second-token');
+
+        await assertRejects(() => first.get('/api/unauthorized'));
+        assertDeepEqual(firstUnauthorized, ['/api/unauthorized']);
+        assertDeepEqual(secondUnauthorized, [], 'the other client must not receive the 401');
+
+        await assertRejects(() => second.get('/api/unauthorized'));
+        assertDeepEqual(secondUnauthorized, ['/api/unauthorized']);
+    } finally {
         restore();
     }
 }

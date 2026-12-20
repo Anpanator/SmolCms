@@ -1,6 +1,7 @@
-import { assertEqual, assertRejects, assertTrue } from './assert.js';
+import { assertDeepEqual, assertEqual, assertRejects, assertTrue } from './assert.js';
 import { mockFetch, sessionResponse, testUser, useFetch } from './mocks.js';
 import { get, postJson } from '../../public/js/api.js';
+import { HttpHeader } from '../../public/js/httpConstants.js';
 import { createSession } from '../../public/js/session.js';
 
 export async function testInitialLoadFetchesAndCachesUser() {
@@ -9,8 +10,8 @@ export async function testInitialLoadFetchesAndCachesUser() {
         return sessionResponse(testUser({ displayName: 'Amy' }));
     });
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         assertTrue(!session.isLoaded(), 'session should not be loaded before load()');
         const user = await session.load();
         assertEqual(user.displayName, 'Amy');
@@ -20,6 +21,7 @@ export async function testInitialLoadFetchesAndCachesUser() {
         assertTrue(session.isLoaded());
         assertEqual(fetchMock.calls.length, 1);
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -27,13 +29,14 @@ export async function testInitialLoadFetchesAndCachesUser() {
 export async function testLoadIsCachedWithoutForce() {
     const fetchMock = mockFetch(() => sessionResponse(testUser()));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         await session.load();
         await session.load();
         assertEqual(fetchMock.calls.length, 1, 'cached load must not refetch');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -41,13 +44,14 @@ export async function testLoadIsCachedWithoutForce() {
 export async function testRefreshRefetches() {
     const fetchMock = mockFetch(() => sessionResponse(testUser()));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         await session.refresh();
         await session.refresh();
         assertEqual(fetchMock.calls.length, 3, 'refresh() must refetch every time');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -61,8 +65,8 @@ export async function testSubscribersAreNotifiedOnLoadAndRefresh() {
     let call = 0;
     const fetchMock = mockFetch(() => sessionResponse(users[call++]));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         const unsubscribe = session.subscribe((user) => seen.push(user?.displayName ?? null));
         await session.load();
         await session.refresh();
@@ -72,6 +76,7 @@ export async function testSubscribersAreNotifiedOnLoadAndRefresh() {
         await session.refresh();
         assertEqual(JSON.stringify(seen), JSON.stringify(['First', 'Second']), 'unsubscribed listeners must not be called');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -79,14 +84,15 @@ export async function testSubscribersAreNotifiedOnLoadAndRefresh() {
 export async function testAnonymousSessionLoadsUserNull() {
     const fetchMock = mockFetch(() => sessionResponse(null));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         const user = await session.load();
         assertEqual(user, null, '{"user":null} should yield a null user');
         assertEqual(session.getUser(), null);
         assertEqual(session.getTheme(), 'light', 'anonymous sessions use the light fallback');
         assertTrue(session.isLoaded());
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -94,13 +100,14 @@ export async function testAnonymousSessionLoadsUserNull() {
 export async function testAnonymousSessionStoresPreSessionCsrfToken() {
     const fetchMock = mockFetch(() => sessionResponse(null, false, 'pre-session-token'));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         assertEqual(session.getUser(), null);
         assertEqual(session.getCsrfToken(), 'pre-session-token',
             'anonymous login and registration must receive a pre-session token');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -108,8 +115,8 @@ export async function testAnonymousSessionStoresPreSessionCsrfToken() {
 export async function testSetUserUpdatesAndNotifies() {
     const fetchMock = mockFetch(() => sessionResponse(null));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         const seen = [];
         const unsubscribe = session.subscribe((user) => seen.push(user));
@@ -120,6 +127,7 @@ export async function testSetUserUpdatesAndNotifies() {
         assertEqual(seen[0]?.displayName, 'Updated');
         unsubscribe();
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -127,8 +135,8 @@ export async function testSetUserUpdatesAndNotifies() {
 export async function testQuickTagsSettingLoadsUpdatesAndResetsForANewSessionUser() {
     const fetchMock = mockFetch(() => sessionResponse(testUser({id: 1}), true));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         assertEqual(session.getQuickTagsEnabled(), true);
 
@@ -145,6 +153,7 @@ export async function testQuickTagsSettingLoadsUpdatesAndResetsForANewSessionUse
         session.setUser(null);
         assertEqual(session.getQuickTagsEnabled(), false, 'logging out must clear the in-memory setting');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -152,11 +161,12 @@ export async function testQuickTagsSettingLoadsUpdatesAndResetsForANewSessionUse
 export async function testAnonymousSessionCannotLoadQuickTagsAsEnabled() {
     const fetchMock = mockFetch(() => sessionResponse(null, true));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         assertEqual(session.getQuickTagsEnabled(), false, 'anonymous sessions must never enable quick tags');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -164,14 +174,15 @@ export async function testAnonymousSessionCannotLoadQuickTagsAsEnabled() {
 export async function testSessionStoresAndClearsTheCsrfToken() {
     const fetchMock = mockFetch(() => sessionResponse(testUser(), false, 'session-csrf-token'));
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         assertEqual(session.getCsrfToken(), 'session-csrf-token');
 
         session.setUser(null);
         assertEqual(session.getCsrfToken(), null, 'logging out must clear the in-memory CSRF token');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -180,8 +191,8 @@ export async function testAnonymousSessionLoadClearsAPreviousCsrfToken() {
     let response = sessionResponse(testUser(), false, 'session-csrf-token');
     const fetchMock = mockFetch(() => response);
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         assertEqual(session.getCsrfToken(), 'session-csrf-token');
 
@@ -189,6 +200,7 @@ export async function testAnonymousSessionLoadClearsAPreviousCsrfToken() {
         await session.refresh();
         assertEqual(session.getCsrfToken(), null, 'an anonymous response must not retain an old token');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -200,8 +212,8 @@ export async function testUnauthorizedResponseClearsTheCachedSession() {
         ? sessionResponse(testUser(), true, 'session-csrf-token', 'dark')
         : {status: 401, body: null});
     const restore = useFetch(fetchMock);
+    const session = createSession({onUnauthorized: (url) => navigations.push(url)});
     try {
-        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
         await session.load();
         assertTrue(session.getUser() !== null, 'session should start authenticated');
         assertEqual(session.getTheme(), 'dark');
@@ -216,6 +228,7 @@ export async function testUnauthorizedResponseClearsTheCachedSession() {
         assertEqual(JSON.stringify(navigations), JSON.stringify(['/api/images']),
             'the global handler should navigate once for the request that invalidated the session');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -227,8 +240,8 @@ export async function testConcurrentUnauthorizedResponsesOnlyRedirectOnce() {
         ? sessionResponse(testUser())
         : {status: 401, body: null});
     const restore = useFetch(fetchMock);
+    const session = createSession({onUnauthorized: (url) => navigations.push(url)});
     try {
-        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
         await session.load();
 
         authenticated = false;
@@ -239,6 +252,7 @@ export async function testConcurrentUnauthorizedResponsesOnlyRedirectOnce() {
         assertEqual(navigations.length, 1, 'later 401s must not compete with the first redirect');
         assertEqual(JSON.stringify(navigations), JSON.stringify(['/api/images']));
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -249,14 +263,15 @@ export async function testAnonymousUnauthorizedResponsesDoNotRedirect() {
         ? sessionResponse(null)
         : {status: 401, body: null});
     const restore = useFetch(fetchMock);
+    const session = createSession({onUnauthorized: (url) => navigations.push(url)});
     try {
-        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
         await session.load();
         await assertRejects(() => get('/api/images'));
 
         assertEqual(session.getUser(), null);
         assertEqual(navigations.length, 0, 'anonymous requests have no stale session to invalidate');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -267,8 +282,8 @@ export async function testRejectedLoginDoesNotClearTheCachedSession() {
         ? {status: 401, body: null}
         : sessionResponse(testUser(), false, 'session-csrf-token'));
     const restore = useFetch(fetchMock);
+    const session = createSession({onUnauthorized: (url) => navigations.push(url)});
     try {
-        const session = createSession({onUnauthorized: (url) => navigations.push(url)});
         await session.load();
         assertTrue(session.getUser() !== null, 'session should start authenticated');
 
@@ -277,6 +292,90 @@ export async function testRejectedLoginDoesNotClearTheCachedSession() {
         assertTrue(session.getUser() !== null, 'a failed login attempt must not log the current user out');
         assertEqual(session.getCsrfToken(), 'session-csrf-token');
         assertEqual(navigations.length, 0, 'a rejected login must not trigger the global redirect');
+    } finally {
+        session.dispose();
+        restore();
+    }
+}
+
+export async function testNewSessionOwnsTransportAndStaleSessionCannotAffectIt() {
+    let sessionCalls = 0;
+    const tokens = ['first-token', 'second-token', 'stale-refresh-token'];
+    const fetchMock = mockFetch((url) => {
+        if (url === '/api/session') {
+            sessionCalls++;
+            return sessionResponse(testUser({ id: sessionCalls }), false, tokens[sessionCalls - 1] ?? 'extra-token');
+        }
+        if (url === '/api/stale') {
+            return { status: 401, body: null };
+        }
+        return { status: 200, body: { ok: true } };
+    });
+    const restore = useFetch(fetchMock);
+    const firstNavigations = [];
+    const secondNavigations = [];
+    const first = createSession({ onUnauthorized: (url) => firstNavigations.push(url) });
+    let second = null;
+    try {
+        await first.load();
+        await postJson('/api/first', {});
+        assertEqual(fetchMock.calls.at(-1).options.headers[HttpHeader.X_CSRF_TOKEN], 'first-token');
+
+        second = createSession({ onUnauthorized: (url) => secondNavigations.push(url) });
+        await second.load();
+        await postJson('/api/second', {});
+        assertEqual(fetchMock.calls.at(-1).options.headers[HttpHeader.X_CSRF_TOKEN], 'second-token');
+
+        first.dispose();
+        first.setUser(null);
+        await first.refresh();
+        await postJson('/api/after-stale-dispose', {});
+        assertEqual(
+            fetchMock.calls.at(-1).options.headers[HttpHeader.X_CSRF_TOKEN],
+            'second-token',
+            'a disposed or superseded session must not clear or replace the current token',
+        );
+
+        await assertRejects(() => get('/api/stale'));
+        assertDeepEqual(firstNavigations, [], 'the stale session handler must not run');
+        assertDeepEqual(secondNavigations, ['/api/stale'], 'the current session handler must own 401 handling');
+        assertEqual(second.getUser(), null, 'the current session should clear its user on 401');
+        assertEqual(second.getCsrfToken(), null, 'the current session should clear its token on 401');
+    } finally {
+        first.dispose();
+        second?.dispose();
+        restore();
+    }
+}
+
+export async function testDisposedSessionClearsSharedTransportState() {
+    const fetchMock = mockFetch((url) => {
+        if (url === '/api/session') {
+            return sessionResponse(testUser(), false, 'session-token');
+        }
+        if (url === '/api/unauthorized') {
+            return { status: 401, body: null };
+        }
+        return { status: 200, body: { ok: true } };
+    });
+    const restore = useFetch(fetchMock);
+    const navigations = [];
+    const session = createSession({ onUnauthorized: (url) => navigations.push(url) });
+    try {
+        await session.load();
+        await postJson('/api/probe', {});
+        assertEqual(fetchMock.calls.at(-1).options.headers[HttpHeader.X_CSRF_TOKEN], 'session-token');
+
+        session.dispose();
+        await postJson('/api/after-dispose', {});
+        assertEqual(
+            HttpHeader.X_CSRF_TOKEN in fetchMock.calls.at(-1).options.headers,
+            false,
+            'dispose must remove the session CSRF token',
+        );
+
+        await assertRejects(() => get('/api/unauthorized'));
+        assertDeepEqual(navigations, [], 'dispose must remove the session unauthorized handler');
     } finally {
         restore();
     }

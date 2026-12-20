@@ -63,7 +63,7 @@ async function createView(handler = () => undefined, detail = defaultDetail()) {
         }
         return {status: 200, body: null};
     });
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const navigateCalls = [];
     const session = createSession({onUnauthorized: () => navigateCalls.push('/login')});
     await session.load();
@@ -72,7 +72,16 @@ async function createView(handler = () => undefined, detail = defaultDetail()) {
         query: new URLSearchParams('project=7'),
     });
     await flush();
-    return {view, fetchMock, navigateCalls, session, restore};
+    return {
+        view,
+        fetchMock,
+        navigateCalls,
+        session,
+        restore() {
+            session.dispose();
+            restoreFetch();
+        },
+    };
 }
 
 function detailCalls(fetchMock) {

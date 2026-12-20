@@ -35,7 +35,7 @@ async function createLoadedView(handler = () => undefined, {accessLevel = 500, q
         const response = await handler(url, options);
         return response === undefined ? defaultResponse(url, options) : response;
     });
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const session = createSession();
     await session.load();
     const navigateCalls = [];
@@ -45,7 +45,15 @@ async function createLoadedView(handler = () => undefined, {accessLevel = 500, q
         query: new URLSearchParams(query),
     });
     await settle();
-    return {view, fetchMock, navigateCalls, restore};
+    return {
+        view,
+        fetchMock,
+        navigateCalls,
+        restore() {
+            session.dispose();
+            restoreFetch();
+        },
+    };
 }
 
 function defaultResponse(url, options = {}) {

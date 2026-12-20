@@ -5,16 +5,17 @@
  * subscribers on every change. Factories only: importing this module has no
  * side effects. The server response, never localStorage, is the source of truth.
  */
-import { get, setCsrfToken, setUnauthorizedHandler } from './api.js';
-import { RoutePath } from './routes.js';
-import { normalizeTheme } from './theme.js';
+import {defaultApi} from './api.js';
+import {RoutePath} from './routes.js';
+import {normalizeTheme} from './theme.js';
 
 const SESSION_URL = RoutePath.API_SESSION;
 
 /**
- * @param {{onUnauthorized?: ((url: string) => void)|null}} [options]
+ * @param {{onUnauthorized?: ((url: string) => void)|null, api?: *}} [options]
  *   `onUnauthorized` owns application-wide navigation after a 401 invalidates
- *   an authenticated session. It is invoked once per stale session.
+ *   an authenticated session. It is invoked once per stale session. `api`
+ *   defaults to the shared application client; injected clients are isolated.
  * @returns {{
  *   load: (options?: { force?: boolean }) => Promise<*>,
  *   refresh: () => Promise<*>,
@@ -27,9 +28,10 @@ const SESSION_URL = RoutePath.API_SESSION;
  *   getCsrfToken: () => string|null,
  *   isLoaded: () => boolean,
  *   subscribe: (listener: (user: *, quickTagsEnabled: boolean, theme: string) => void) => () => void,
+ *   dispose: () => void,
  * }}
  */
-export function createSession({ onUnauthorized = null } = {}) {
+export function createSession({ onUnauthorized = null, api = defaultApi } = {}) {
     let user = null;
     let theme = 'light';
     let quickTagsEnabled = false;
@@ -37,10 +39,11 @@ export function createSession({ onUnauthorized = null } = {}) {
     let loaded = false;
     /** @type {Set<(user: *, quickTagsEnabled: boolean, theme: string) => void>} */
     const subscribers = new Set();
+    const auth = api.acquireAuthOwnership();
 
     function setToken(nextToken) {
         csrfToken = typeof nextToken === 'string' && nextToken !== '' ? nextToken : null;
-        setCsrfToken(csrfToken);
+        auth.setCsrfToken(csrfToken);
     }
 
     function notify() {
@@ -63,7 +66,7 @@ export function createSession({ onUnauthorized = null } = {}) {
         if (loaded && !force) {
             return user;
         }
-        const data = await get(SESSION_URL);
+        const data = await api.get(SESSION_URL);
         const nextUser = data?.user ?? null;
         if (nextUser === null || !sameUser(user, nextUser)) {
             // Clear the old user's state before exposing the new identity. A
@@ -86,7 +89,7 @@ export function createSession({ onUnauthorized = null } = {}) {
     // knows about, then let the application perform the single login redirect.
     // A rejected login attempt is not a stale session, and once the user is
     // cleared later concurrent 401s must not redirect again.
-    setUnauthorizedHandler((url) => {
+    auth.setUnauthorizedHandler((url) => {
         if (user === null || String(url).startsWith(RoutePath.LOGIN)) {
             return;
         }
@@ -127,6 +130,10 @@ export function createSession({ onUnauthorized = null } = {}) {
         subscribe(listener) {
             subscribers.add(listener);
             return () => subscribers.delete(listener);
+        },
+        dispose() {
+            subscribers.clear();
+            auth.dispose();
         },
     };
 }

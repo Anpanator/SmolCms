@@ -1,8 +1,8 @@
 import {assertEqual, assertTrue} from './assert.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
-import {mockFetch, submitForm, useFetch} from './mocks.js';
+import {mockFetch, sessionResponse, submitForm, useFetch} from './mocks.js';
 import {createRegisterView} from '../../public/js/views/register.js';
-import {setCsrfToken} from '../../public/js/api.js';
+import {createSession} from '../../public/js/session.js';
 
 function fillValidRegistration(view) {
     const values = {
@@ -68,19 +68,23 @@ export async function testMismatchedPasswordRepeatShowsError() {
 
 export async function testValidSubmitPostsRegisterAndNavigatesToLogin() {
     const fetchMock = mockFetch((url) => {
+        if (url === '/api/session') {
+            return sessionResponse(null, false, 'pre-session-token');
+        }
         assertEqual(url, '/register', 'should post to /register');
         return { status: 201, body: { created: true } };
     });
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
+        await session.load();
         const navigateCalls = [];
-        setCsrfToken('pre-session-token');
         const view = createRegisterView({ navigate: (path) => navigateCalls.push(path) });
         const values = fillValidRegistration(view);
         await submitForm(view.querySelector('form'));
 
-        assertEqual(fetchMock.calls.length, 1);
-        const { options } = fetchMock.calls[0];
+        assertEqual(fetchMock.calls.length, 2);
+        const { options } = fetchMock.calls[1];
         assertEqual(options.method, 'POST');
         assertEqual(options.headers[HttpHeader.X_CSRF_TOKEN], 'pre-session-token');
         assertEqual(options.headers[HttpHeader.CONTENT_TYPE], HttpContentType.JSON);
@@ -90,7 +94,7 @@ export async function testValidSubmitPostsRegisterAndNavigatesToLogin() {
         assertEqual('email' in body, false, 'register must not send a discarded email field');
         assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/login?registered=1']));
     } finally {
-        setCsrfToken(null);
+        session.dispose();
         restore();
     }
 }

@@ -126,6 +126,7 @@ async function createView(handler = () => undefined, query = '', options = {}) {
             for (const cleanup of cleanups.splice(0).reverse()) {
                 cleanup();
             }
+            session.dispose();
             view.remove();
             restore();
         },

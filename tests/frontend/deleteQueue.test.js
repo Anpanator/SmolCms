@@ -73,6 +73,7 @@ async function createViewWith(accessLevel, handler = () => undefined) {
         navigateCalls,
         session,
         restore() {
+            session.dispose();
             hotkeyHandler.destroy();
             restoreFetch();
         },

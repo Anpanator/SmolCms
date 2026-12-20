@@ -297,6 +297,7 @@ export async function bootstrap({
         headerNav,
         destroy() {
             unsubscribeTheme();
+            session.dispose();
             router.stop();
             headerNav.destroy();
             hotkeyHandler.destroy();

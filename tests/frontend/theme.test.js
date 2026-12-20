@@ -1,5 +1,4 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {setCsrfToken, setUnauthorizedHandler} from '../../public/js/api.js';
 import {createHeaderNav} from '../../public/js/nav.js';
 import {RoutePath} from '../../public/js/routes.js';
 import {createSession} from '../../public/js/session.js';
@@ -36,7 +35,7 @@ async function createThemeNav(fixture, patchHandler, initialTheme = 'light', use
         nav,
         session,
         restoreFetch: () => {
-            setCsrfToken(null);
+            session.dispose();
             restoreFetch();
         },
     };
@@ -88,8 +87,8 @@ export async function testSessionRestoresThemeAndResetsForAnotherUserOrLogout() 
     let responseTheme = 'dark';
     const fetchMock = mockFetch(() => sessionResponse(responseUser, false, 'token', responseTheme));
     const restoreFetch = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         assertEqual(session.getTheme(), 'dark', 'login/session restoration must use the top-level value');
 
@@ -106,8 +105,7 @@ export async function testSessionRestoresThemeAndResetsForAnotherUserOrLogout() 
         session.setTheme('dark');
         assertEqual(session.getTheme(), 'light', 'anonymous sessions cannot retain a dark preference');
     } finally {
-        setCsrfToken(null);
-        setUnauthorizedHandler(null);
+        session.dispose();
         restoreFetch();
     }
 }
@@ -156,7 +154,6 @@ export async function testThemeSelectorSuccessPendingAndDuplicateProtection(fixt
         assertEqual(nav.element.querySelector('.theme-error').hidden, true);
     } finally {
         nav.destroy();
-        setUnauthorizedHandler(null);
         restoreFetch();
         restoreRoot(root, snapshot);
     }
@@ -194,7 +191,6 @@ export async function testThemeSelectorFailureRetainsSelectionAndShowsInlineErro
         assertEqual(choice(nav, 'dark').getAttribute('aria-disabled'), 'false');
     } finally {
         nav.destroy();
-        setUnauthorizedHandler(null);
         restoreFetch();
         restoreRoot(root, snapshot);
     }
@@ -233,7 +229,6 @@ export async function testThemeFocusSurvivesRenderBeforeDelayedError(fixture) {
             'the delayed error must be visible after both renders');
     } finally {
         nav.destroy();
-        setUnauthorizedHandler(null);
         restoreFetch();
         restoreRoot(root, snapshot);
     }
@@ -293,7 +288,6 @@ export async function testThemeSubmenuStaysWithinViewport(fixture) {
             `theme submenu must be repositioned after scroll: ${JSON.stringify({left: scrolledRect.left, right: scrolledRect.right, top: scrolledRect.top, bottom: scrolledRect.bottom})}`);
     } finally {
         nav.destroy();
-        setUnauthorizedHandler(null);
         restoreFetch();
         window.scrollTo(previousScroll.x, previousScroll.y);
         scrollSpacer?.remove();
@@ -393,7 +387,6 @@ export async function testThemeSelectorKeyboardAndLateResponseCannotLeakAcrossUs
         assertFalse(choice(nav, 'light').disabled || choice(nav, 'dark').disabled);
     } finally {
         nav.destroy();
-        setUnauthorizedHandler(null);
         restoreFetch();
         restoreRoot(root, snapshot);
     }

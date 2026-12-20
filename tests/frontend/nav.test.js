@@ -10,10 +10,17 @@ import {createHeaderNav} from '../../public/js/nav.js';
  */
 async function createLoadedSession(handler) {
     const fetchMock = mockFetch(handler);
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const session = createSession();
     await session.load();
-    return { session, fetchMock, restore };
+    return {
+        session,
+        fetchMock,
+        restore() {
+            session.dispose();
+            restoreFetch();
+        },
+    };
 }
 
 export async function testAnonymousNavRendersLoginAndRegister() {

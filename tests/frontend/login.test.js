@@ -13,11 +13,15 @@ function fieldValues(view) {
 
 export function testLoginViewRendersFields() {
     const session = createSession();
-    const view = createLoginView({ session, navigate: () => {} });
-    assertTrue(view.querySelector('input[name="loginName"]') !== null, 'loginName input should exist');
-    assertTrue(view.querySelector('input[name="password"]') !== null, 'password input should exist');
-    assertTrue(view.querySelector('input[type="password"]') !== null, 'password should be masked');
-    assertTrue(view.querySelector('button[type="submit"]') !== null, 'submit button should exist');
+    try {
+        const view = createLoginView({ session, navigate: () => {} });
+        assertTrue(view.querySelector('input[name="loginName"]') !== null, 'loginName input should exist');
+        assertTrue(view.querySelector('input[name="password"]') !== null, 'password input should exist');
+        assertTrue(view.querySelector('input[type="password"]') !== null, 'password should be masked');
+        assertTrue(view.querySelector('button[type="submit"]') !== null, 'submit button should exist');
+    } finally {
+        session.dispose();
+    }
 }
 
 export async function testInvalidInputShowsErrorsWithoutFetching() {
@@ -25,8 +29,9 @@ export async function testInvalidInputShowsErrorsWithoutFetching() {
         throw new Error('fetch must not be called for invalid input');
     });
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const view = createLoginView({ session: createSession(), navigate: () => {} });
+        const view = createLoginView({ session, navigate: () => {} });
         const inputs = fieldValues(view);
         inputs.loginName.value = '';
         inputs.password.value = 'short';
@@ -36,6 +41,7 @@ export async function testInvalidInputShowsErrorsWithoutFetching() {
         assertEqual(errors.length, 2, 'both fields should show validation errors');
         assertEqual(fetchMock.calls.length, 0, 'fetch must not be called');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -60,8 +66,8 @@ export async function testValidSubmitPostsLoginAndNavigatesHome() {
         throw new Error(`unexpected url ${url}`);
     });
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
-        const session = createSession();
         await session.load();
         const navigateCalls = [];
         const view = createLoginView({ session, navigate: (path) => navigateCalls.push(path) });
@@ -81,6 +87,7 @@ export async function testValidSubmitPostsLoginAndNavigatesHome() {
         assertEqual(session.getTheme(), 'dark', 'the refreshed login session must restore the saved theme');
         assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/']), 'should navigate home after login');
     } finally {
+        session.dispose();
         restore();
     }
 }
@@ -93,9 +100,10 @@ export async function testFailedLoginShowsErrorMessage() {
         return sessionResponse(null);
     });
     const restore = useFetch(fetchMock);
+    const session = createSession();
     try {
         const navigateCalls = [];
-        const view = createLoginView({ session: createSession(), navigate: (path) => navigateCalls.push(path) });
+        const view = createLoginView({ session, navigate: (path) => navigateCalls.push(path) });
         const inputs = fieldValues(view);
         inputs.loginName.value = 'amy';
         inputs.password.value = 'long-enough-pass';
@@ -107,15 +115,17 @@ export async function testFailedLoginShowsErrorMessage() {
             'a rejected login should name the credential failure');
         assertEqual(navigateCalls.length, 0, 'failed login must not navigate');
     } finally {
+        session.dispose();
         restore();
     }
 }
 
 export async function testRegisteredNoticeIsShownAfterRedirect() {
     const restore = useFetch(() => sessionResponse(null));
+    const session = createSession();
     try {
         const view = createLoginView({
-            session: createSession(),
+            session,
             navigate: () => {},
             query: new URLSearchParams('registered=1'),
         });
@@ -123,6 +133,7 @@ export async function testRegisteredNoticeIsShownAfterRedirect() {
         assertTrue(notice !== null, 'success notice should render');
         assertTrue(notice.textContent.includes('Registration successful'), 'notice should mention registration');
     } finally {
+        session.dispose();
         restore();
     }
 }
