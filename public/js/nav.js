@@ -112,6 +112,9 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
         if (!submenu || !nav.isConnected) {
             return;
         }
+        // Override the fixed no-JS fallback before applying measured offsets.
+        submenu.style.position = 'absolute';
+        submenu.style.inset = 'auto';
         const margin = 8;
         const viewportWidth = Math.max(
             0,
@@ -152,6 +155,7 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
         if (!nav.isConnected) {
             return;
         }
+        installViewportListeners();
         for (const menu of nav.querySelectorAll('.account-theme-menu')) {
             positionThemeMenu(menu);
         }
@@ -171,7 +175,7 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
         }
         viewportListenersInstalled = true;
         ownerWindow.addEventListener('resize', positionOpenThemeMenus);
-        ownerWindow.addEventListener('scroll', positionOpenThemeMenus, true);
+        ownerDocument.addEventListener('scroll', positionOpenThemeMenus, true);
     }
 
     function removeViewportListeners() {
@@ -180,7 +184,7 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
         }
         viewportListenersInstalled = false;
         ownerWindow.removeEventListener('resize', positionOpenThemeMenus);
-        ownerWindow.removeEventListener('scroll', positionOpenThemeMenus, true);
+        ownerDocument.removeEventListener('scroll', positionOpenThemeMenus, true);
     }
 
     function handleThemeMenuEvent(event) {
@@ -402,15 +406,22 @@ export function createHeaderNav({ session, navigate, root = document.documentEle
         }
         list.replaceChildren(...items);
         updateThemeChoices();
-        if (restoreThemeChoice) {
-            for (const button of nav.querySelectorAll('.theme-choice')) {
-                if (button.dataset.theme === focusedTheme) {
-                    button.focus({preventScroll: true});
-                    break;
+        if ((restoreThemeChoice || restoreThemeTrigger) && nav.isConnected) {
+            // A replacement submenu is visibility:hidden until its ancestor
+            // has focus. Reopen the account and Theme levels in order before
+            // focusing the choice; focusing the hidden replacement directly is
+            // refused by Chromium and leaves the error submenu closed.
+            nav.querySelector('.account-menu > .nav-submenu-trigger')?.focus({preventScroll: true});
+            const themeTrigger = nav.querySelector('.theme-menu-trigger');
+            themeTrigger?.focus({preventScroll: true});
+            if (restoreThemeChoice) {
+                for (const button of nav.querySelectorAll('.theme-choice')) {
+                    if (button.dataset.theme === focusedTheme) {
+                        button.focus({preventScroll: true});
+                        break;
+                    }
                 }
             }
-        } else if (restoreThemeTrigger) {
-            nav.querySelector('.theme-menu-trigger')?.focus({preventScroll: true});
         }
     }
 

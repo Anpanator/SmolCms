@@ -18,8 +18,10 @@ The account menu exposes **Theme → Light / Dark** as keyboard-accessible
 buttons with pressed-state and pending/error feedback. Pending choices use
 `aria-disabled` rather than native disabling so keyboard focus and the
 focus-within error submenu remain intact; the nested flyout is clamped to the
-viewport and repositioned after resize or scroll. `theme.js` applies the
-selected value to the root `data-theme` and `color-scheme`; `session.js` keeps
+viewport and repositioned after resize or scroll. A fixed, vertically scrollable
+CSS fallback also keeps it within narrow or short viewports when JS positioning
+is unavailable. `theme.js` applies the selected value to the root `data-theme`
+and `color-scheme`; `session.js` keeps
 only the validated server-delivered value, never a localStorage preference.
 Bootstrap applies it after `session.load()` and before the first route, then
 follows changes and clears the previous user's state on logout, a 401, or a

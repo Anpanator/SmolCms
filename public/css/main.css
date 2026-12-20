@@ -230,15 +230,26 @@ h3 {
 }
 
 /* The account theme menu retains the same hover/focus-within behavior as
-   the other navigation submenus. This right-aligned fallback is refined by
-   nav.js with measured viewport collision handling when the menu opens. */
-.account-theme-menu > .theme-submenu {
-    top: 100%;
-    right: 0;
-    left: auto;
-    min-width: min(12rem, calc(100vw - var(--space-4) - var(--space-4)));
-    max-width: calc(100vw - var(--space-4) - var(--space-4));
+   the other navigation submenus. A fixed, scrollable fallback works without
+   JS; nav.js replaces it with measured absolute offsets when the menu opens. */
+.nav-item.account-menu.has-submenu:hover > .account-submenu,
+.nav-item.account-menu.has-submenu:focus-within > .account-submenu {
+    transform: none;
+    transition: none;
+}
+
+.nav-item.account-theme-menu.has-submenu > .theme-submenu {
+    position: fixed;
+    transform: none;
+    top: var(--space-4);
+    right: var(--space-4);
+    bottom: auto;
+    left: var(--space-4);
+    width: auto;
+    min-width: 0;
+    max-width: none;
     max-height: calc(100vh - var(--space-4) - var(--space-4));
+    overflow-y: auto;
 }
 
 .theme-choice[aria-pressed="true"] {

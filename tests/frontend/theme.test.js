@@ -200,6 +200,45 @@ export async function testThemeSelectorFailureRetainsSelectionAndShowsInlineErro
     }
 }
 
+export async function testThemeFocusSurvivesRenderBeforeDelayedError(fixture) {
+    const pending = deferred();
+    const {nav, session, restoreFetch} = await createThemeNav(fixture, () => pending.promise);
+    const root = document.documentElement;
+    const snapshot = rootSnapshot(root);
+    try {
+        applyTheme('light', root);
+        const dark = focusChoice(nav, 'dark');
+        dark.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+        await settle();
+
+        session.setQuickTagsEnabled(true);
+        await settle();
+        let currentDark = choice(nav, 'dark');
+        assertEqual(document.activeElement, currentDark,
+            'a same-user render must restore focus through the visible menu path');
+        assertEqual(getComputedStyle(nav.element.querySelector('.theme-submenu')).visibility, 'visible');
+
+        nav.setActive('/');
+        await settle();
+        currentDark = choice(nav, 'dark');
+        assertEqual(document.activeElement, currentDark, 'setActive must preserve the focused choice');
+        assertEqual(getComputedStyle(nav.element.querySelector('.theme-submenu')).visibility, 'visible');
+
+        pending.resolve({status: 500, body: null});
+        await settle();
+        currentDark = choice(nav, 'dark');
+        assertEqual(document.activeElement, currentDark, 'the delayed error must retain restored focus');
+        assertFalse(nav.element.querySelector('.theme-error').hidden);
+        assertEqual(getComputedStyle(nav.element.querySelector('.theme-submenu')).visibility, 'visible',
+            'the delayed error must be visible after both renders');
+    } finally {
+        nav.destroy();
+        setUnauthorizedHandler(null);
+        restoreFetch();
+        restoreRoot(root, snapshot);
+    }
+}
+
 export async function testThemeSubmenuStaysWithinViewport(fixture) {
     const {nav, restoreFetch} = await createThemeNav(
         fixture,
@@ -207,6 +246,8 @@ export async function testThemeSubmenuStaysWithinViewport(fixture) {
         'light',
         testUser({accessLevel: 600, displayName: 'Administrator'}),
     );
+    const previousScroll = {x: window.scrollX, y: window.scrollY};
+    let scrollSpacer = null;
     try {
         for (const item of [...nav.element.querySelectorAll('.nav-list > .nav-item')]) {
             if (!item.classList.contains('account-menu')) {
@@ -236,10 +277,96 @@ export async function testThemeSubmenuStaysWithinViewport(fixture) {
         const resizedRect = submenu.getBoundingClientRect();
         assertTrue(resizedRect.left >= 0 && resizedRect.right <= viewportWidth,
             `theme submenu must be repositioned after resize: ${JSON.stringify({left: resizedRect.left, right: resizedRect.right, viewportWidth})}`);
+
+        scrollSpacer = document.createElement('div');
+        scrollSpacer.style.height = `${window.innerHeight * 3}px`;
+        fixture.append(scrollSpacer);
+        window.scrollTo(0, 200);
+        // Virtual-time Chromium can update scrollY without delivering the
+        // native event before dump-dom; exercise the same handler explicitly.
+        document.dispatchEvent(new Event('scroll'));
+        await settle();
+        assertTrue(window.scrollY > 0, 'the scroll regression requires a scrollable page');
+        const scrolledRect = submenu.getBoundingClientRect();
+        assertTrue(scrolledRect.left >= 0 && scrolledRect.right <= viewportWidth
+            && scrolledRect.top >= 0 && scrolledRect.bottom <= window.innerHeight,
+            `theme submenu must be repositioned after scroll: ${JSON.stringify({left: scrolledRect.left, right: scrolledRect.right, top: scrolledRect.top, bottom: scrolledRect.bottom})}`);
     } finally {
         nav.destroy();
         setUnauthorizedHandler(null);
         restoreFetch();
+        window.scrollTo(previousScroll.x, previousScroll.y);
+        scrollSpacer?.remove();
+    }
+}
+
+export async function testThemeCssFallbackFitsNarrowShortViewport(fixture) {
+    const frame = document.createElement('iframe');
+    frame.style.width = '375px';
+    frame.style.height = '180px';
+    frame.style.border = '0';
+    const longError = 'Could not save the theme. Please try again. '.repeat(12);
+    frame.srcdoc = `<!DOCTYPE html>
+        <html><head><link rel="stylesheet" href="../../public/css/main.css"></head>
+        <body>
+        <ul class="nav-list" style="justify-content:flex-end">
+        <li class="nav-item has-submenu account-menu">
+        <button class="nav-link nav-submenu-trigger" type="button">Administrator</button>
+        <ul class="submenu account-submenu">
+        <li class="nav-item has-submenu account-theme-menu">
+        <button class="nav-link nav-submenu-trigger theme-menu-trigger" type="button">Theme</button>
+        <ul class="submenu theme-submenu">
+        <li class="submenu-item"><button class="nav-link theme-choice theme-option--light" type="button">Light</button></li>
+        <li class="submenu-item"><button class="nav-link theme-choice theme-option--dark" type="button">Dark</button></li>
+        <li class="submenu-item theme-error" role="alert">${longError}</li>
+        </ul>
+        </li>
+        </ul>
+        </li>
+        </ul>
+        </body></html>`;
+    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+    fixture.append(frame);
+    try {
+        await loaded;
+        const doc = frame.contentDocument;
+        const view = frame.contentWindow;
+        assertTrue(doc !== null && view !== null);
+        doc.querySelector('.account-menu > .nav-submenu-trigger').focus();
+        doc.querySelector('.theme-menu-trigger').focus();
+        await settle();
+        const submenu = doc.querySelector('.theme-submenu');
+        const rect = submenu.getBoundingClientRect();
+        assertEqual(view.innerWidth, 375);
+        assertEqual(view.innerHeight, 180);
+        assertTrue(rect.left >= 0 && rect.right <= view.innerWidth,
+            `fallback must fit narrow width: ${JSON.stringify({left: rect.left, right: rect.right})}`);
+        assertTrue(rect.top >= 0 && rect.bottom <= view.innerHeight,
+            `fallback must fit short height: ${JSON.stringify({top: rect.top, bottom: rect.bottom})}`);
+        assertEqual(view.getComputedStyle(submenu).overflowY, 'auto',
+            'fallback must scroll long inline errors');
+        assertTrue(submenu.scrollHeight > submenu.clientHeight,
+            'the long error must exercise the fallback scroll area');
+        submenu.scrollTop = submenu.scrollHeight;
+        assertTrue(submenu.scrollTop > 0, 'the fallback error must be scrollable');
+        for (const button of submenu.querySelectorAll('.theme-choice')) {
+            const buttonRect = button.getBoundingClientRect();
+            assertTrue(buttonRect.left >= 0 && buttonRect.right <= view.innerWidth,
+                `fallback choice must fit narrow width: ${JSON.stringify({left: buttonRect.left, right: buttonRect.right})}`);
+        }
+
+        frame.style.width = '320px';
+        frame.style.height = '140px';
+        view.dispatchEvent(new Event('resize'));
+        await settle();
+        const resizedRect = submenu.getBoundingClientRect();
+        assertEqual(view.innerWidth, 320);
+        assertEqual(view.innerHeight, 140);
+        assertTrue(resizedRect.left >= 0 && resizedRect.right <= view.innerWidth
+            && resizedRect.top >= 0 && resizedRect.bottom <= view.innerHeight,
+            `fallback must adapt after resize: ${JSON.stringify({left: resizedRect.left, right: resizedRect.right, top: resizedRect.top, bottom: resizedRect.bottom})}`);
+    } finally {
+        frame.remove();
     }
 }
 
