@@ -794,6 +794,22 @@
     min-width: 0;
 }
 
+.project-task-dependency-state {
+    display: block;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 0 var(--space-1);
+    padding: 0.1rem 0.35rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface-alt);
+    color: color-mix(in srgb, var(--color-muted) 96%, var(--color-text));
+    font-size: 0.75rem;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
 .project-task-dependency-form {
     display: flex;
     flex-wrap: wrap;

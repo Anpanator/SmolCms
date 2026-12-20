@@ -522,8 +522,8 @@ class TaskControllerTest extends FunctionalTestCase
         ]);
         $sharedBlocker = $this->createTaskViaApi('Shared blocker', [$visibleProjectId, $hiddenProjectId], [
             'initialStates' => [
-                $visibleProjectId => IdTestUtils::requireId($visible['states']['Done']->getId()),
-                $hiddenProjectId => IdTestUtils::requireId($hidden['states']['Done']->getId()),
+                $visibleProjectId => IdTestUtils::requireId($visible['states']['WIP']->getId()),
+                $hiddenProjectId => IdTestUtils::requireId($hidden['states']['Rejected']->getId()),
             ],
         ]);
         $sourceId = IdTestUtils::requireId($source['id']);
@@ -549,6 +549,19 @@ class TaskControllerTest extends FunctionalTestCase
             array_column($ownerBeforeBody['dependencies'], 'id'),
         );
         self::assertSame(0, $ownerBeforeBody['hiddenDependencyCount']);
+        $ownerDependencies = array_column($ownerBeforeBody['dependencies'], null, 'id');
+        $ownerSharedMemberships = array_column(
+            $ownerDependencies[$sharedBlockerId]['projects'],
+            null,
+            'projectId',
+        );
+        self::assertCount(2, $ownerSharedMemberships);
+        $ownerVisibleMembership = $ownerSharedMemberships[$visibleProjectId];
+        $ownerHiddenMembership = $ownerSharedMemberships[$hiddenProjectId];
+        self::assertSame('WIP', $ownerVisibleMembership['stateName']);
+        self::assertSame('Rejected', $ownerHiddenMembership['stateName']);
+        self::assertNotSame($ownerVisibleMembership['stateId'], $ownerHiddenMembership['stateId']);
+        $hiddenBlockerProject = $ownerDependencies[$hiddenBlockerId]['projects'][0];
 
         $this->loginUser($memberLogin, 'Dependency Member');
         self::assertSame(
@@ -566,6 +579,34 @@ class TaskControllerTest extends FunctionalTestCase
         self::assertSame(1, $memberBeforeBody['hiddenDependencyCount']);
         self::assertStringNotContainsString('Hidden blocker secret', (string)$memberBefore->getContent());
         self::assertStringNotContainsString('Hidden description secret', (string)$memberBefore->getContent());
+        self::assertStringNotContainsString($hidden['project']->getName(), (string)$memberBefore->getContent());
+        self::assertStringNotContainsString($hidden['project']->getSlug(), (string)$memberBefore->getContent());
+        self::assertStringNotContainsString(
+            $hiddenBlockerProject['projectIdValue'],
+            (string)$memberBefore->getContent(),
+        );
+
+        $memberSharedBlocker = $memberBeforeBody['dependencies'][0];
+        self::assertSame($sharedBlockerId, $memberSharedBlocker['id']);
+        self::assertCount(1, $memberSharedBlocker['projects']);
+        $memberVisibleMembership = $memberSharedBlocker['projects'][0];
+        self::assertSame($visibleProjectId, $memberVisibleMembership['projectId']);
+        self::assertSame($ownerVisibleMembership['projectIdValue'], $memberVisibleMembership['projectIdValue']);
+        self::assertSame($ownerVisibleMembership['stateId'], $memberVisibleMembership['stateId']);
+        self::assertSame('WIP', $memberVisibleMembership['stateName']);
+        self::assertSame('wip', $memberVisibleMembership['stateKind']);
+        $encodedMemberSharedBlocker = json_encode($memberSharedBlocker, JSON_THROW_ON_ERROR);
+        foreach ([
+            $ownerHiddenMembership['projectName'],
+            $ownerHiddenMembership['slug'],
+            $ownerHiddenMembership['projectIdValue'],
+            $ownerHiddenMembership['stateName'],
+            $ownerHiddenMembership['stateKind'],
+            '"projectId":' . $hiddenProjectId,
+            '"stateId":' . $ownerHiddenMembership['stateId'],
+        ] as $hiddenValue) {
+            self::assertStringNotContainsString($hiddenValue, $encodedMemberSharedBlocker);
+        }
 
         $wipStateId = IdTestUtils::requireId($visible['states']['WIP']->getId());
         self::assertSame(

@@ -513,6 +513,34 @@ function dependencyTitle(dependency) {
     return dependency.title || `Task #${dependency.taskId}`;
 }
 
+function createDependencyStateBadge(dependency, direction = 'dependsOn', draft = false) {
+    if (draft) {
+        return el('span', {
+            className: 'project-task-dependency-state project-task-dependency-state--unavailable',
+            attributes: {role: 'note', 'aria-label': 'Dependency state unavailable until saved'},
+            children: 'State: —',
+        });
+    }
+    const reference = dependency.projectIdValue === ''
+        ? `Task #${dependency.taskId}`
+        : dependency.projectIdValue;
+    const hasProject = dependency.projectId !== undefined
+        && dependency.projectId !== null
+        && dependency.projectIdValue !== '';
+    const stateName = hasProject && dependency.stateName.trim() !== '' ? dependency.stateName : '';
+    const accessibleState = stateName === '' ? 'state unavailable' : stateName;
+    const unavailableProject = dependency.projectIdValue === '' ? ' (Project ID unavailable)' : '';
+    const directionLabel = direction === 'blocks' ? 'Blocked task' : 'Dependency';
+    return el('span', {
+        className: `project-task-dependency-state${stateName === '' ? ' project-task-dependency-state--unavailable' : ''}`,
+        attributes: {
+            role: 'note',
+            'aria-label': `${directionLabel} state for ${reference}${unavailableProject}: ${accessibleState}`,
+        },
+        children: `State: ${stateName === '' ? '—' : stateName}`,
+    });
+}
+
 function membershipForProject(task, projectId) {
     const target = projectId === null || projectId === undefined ? null : String(projectId);
     return task.memberships.find((membership) => String(membership.projectId) === target)
@@ -2773,6 +2801,7 @@ export function createTaskPanel({
                     el('td', {
                         className: 'project-task-dependency-title',
                         children: [
+                            createDependencyStateBadge(null, draft.relation, true),
                             el('label', {
                                 className: 'project-task-sr-only',
                                 attributes: {for: dependencyInput.id},
@@ -2983,7 +3012,10 @@ export function createTaskPanel({
         const projectIdLink = dependency.projectIdValue === ''
             ? null
             : relatedTaskLink(dependency, `🏷️ ${dependency.projectIdValue}`, 'project-task-dependency-link');
-        const titleContent = dependencyTitle(dependency);
+        const titleContent = el('span', {
+            className: 'project-task-dependency-title-text',
+            children: dependencyTitle(dependency),
+        });
         return el('tr', {
             className: `project-task-dependency${blocked ? ' project-task-dependent' : ''}`,
             attributes: {
@@ -3011,7 +3043,10 @@ export function createTaskPanel({
                 }),
                 el('td', {
                     className: 'project-task-dependency-title',
-                    children: titleContent,
+                    children: [
+                        createDependencyStateBadge(dependency, direction),
+                        titleContent,
+                    ],
                 }),
                 el('td', {
                     className: 'project-task-dependency-actions project-task-remove-column',

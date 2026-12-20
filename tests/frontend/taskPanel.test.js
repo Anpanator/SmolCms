@@ -204,6 +204,27 @@ function assertSoleStateDisplay(row, stateId, stateName) {
         'the selected option should be the sole visible current-state value');
 }
 
+function assertDependencyStateBadge(row, visibleText, accessibleName) {
+    assertTrue(row !== null, 'the dependency row should exist');
+    const badges = row.querySelectorAll('.project-task-dependency-state');
+    assertEqual(badges.length, 1, 'each related-task row should have exactly one state badge');
+    const badge = badges[0];
+    assertEqual(badge.textContent, visibleText);
+    assertEqual(badge.getAttribute('role'), 'note');
+    assertEqual(badge.getAttribute('aria-label'), accessibleName);
+    assertTrue(row.children[2].firstElementChild === badge,
+        'the state badge should be the first content in the existing title cell');
+    return badge;
+}
+
+function assertDraftStatePlaceholder(row) {
+    return assertDependencyStateBadge(
+        row,
+        'State: —',
+        'Dependency state unavailable until saved',
+    );
+}
+
 function styleFor(element) {
     return element.ownerDocument.defaultView.getComputedStyle(element);
 }
@@ -259,6 +280,7 @@ function assertDependencyContentColumns(table) {
     const tableWidth = widthOf(rows[0]);
     const actionWidth = widthOf(rows[0].children[3]);
     for (const row of rows) {
+        assertEqual(row.children.length, 4, 'dependency rows must retain exactly four cells');
         const rowRelationWidth = widthOf(row.children[0]);
         const rowProjectWidth = widthOf(row.children[1]);
         const rowActionWidth = widthOf(row.children[3]);
@@ -576,7 +598,11 @@ export async function testPanelRendersCoreDetailsAndDynamicFields() {
         assertTrue(dependencyLink !== null, 'the Project ID should be the task link');
         assertEqual(dependencyLink.textContent, '🏷️ ALP-2');
         assertEqual(dependencyLink.getAttribute('href'), '/projects/board?project=2&task=102');
-        assertEqual(dependencyRow.querySelector('.project-task-dependency-title').textContent, 'Blocker');
+        assertEqual(
+            dependencyRow.querySelector('.project-task-dependency-title-text').textContent,
+            'Blocker',
+        );
+        assertDependencyStateBadge(dependencyRow, 'State: WIP', 'Dependency state for ALP-2: WIP');
         assertEqual(dependencyRow.querySelector('.project-task-dependency-title a'), null);
         const remove = dependencyRow.querySelector('.project-task-dependency-remove');
         assertEqual(remove.textContent, '−');
@@ -974,10 +1000,12 @@ export async function testHostileTaskAndCommentValuesRenderAsText() {
     const hostileAuthor = '<img src=x onerror="window.__hostileTask = 1"> Alice';
     const hostileBody = '<script>window.__hostileTask = 1</script> & "quoted" <b>bold</b>';
     const hostileDependency = '<script>window.__hostileTask = 1</script> dependency';
+    const hostileState = '<img src=x onerror="window.__hostileTask = 1"> state & "quoted"';
     const detail = taskDetail();
     detail.task.title = hostileTitle;
     detail.task.description = hostileDescription;
     detail.task.dependencies[0].title = hostileDependency;
+    detail.task.dependencies[0].projects[0].stateName = hostileState;
     const {panel, restore} = await mountPanel((url) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101/comments') {
@@ -991,12 +1019,18 @@ export async function testHostileTaskAndCommentValuesRenderAsText() {
     try {
         assertEqual(panel.element.querySelector('input[name="title"]').value, hostileTitle);
         assertEqual(panel.element.querySelector('textarea[name="description"]').value, hostileDescription);
+        const dependencyRow = panel.element.querySelector('.project-task-dependency[data-task-id="102"]');
         assertEqual(
-            panel.element.querySelector('.project-task-dependency-title').textContent,
+            dependencyRow.querySelector('.project-task-dependency-title-text').textContent,
             hostileDependency,
         );
+        assertDependencyStateBadge(
+            dependencyRow,
+            `State: ${hostileState}`,
+            `Dependency state for ALP-2: ${hostileState}`,
+        );
         assertEqual(
-            panel.element.querySelector('.project-task-dependency-title a'),
+            dependencyRow.querySelector('.project-task-dependency-title a'),
             null,
             'a hostile dependency title must stay inert text',
         );
@@ -1048,6 +1082,9 @@ export async function testDependencyLinkPrefersTheActiveProject() {
             row.querySelector('.project-task-dependency-link').getAttribute('href'),
             '/projects/board?project=1&task=104',
         );
+        assertDependencyStateBadge(row, 'State: TODO', 'Dependency state for ALP-4: TODO');
+        assertTrue(!row.textContent.includes('State: Done'),
+            'the inactive membership state must not render beside the active Project ID');
         assertTrue(row.children[0].textContent.includes('⏳'));
         assertTrue(row.children[0].textContent.includes('Depends On'));
     } finally {
@@ -1060,14 +1097,24 @@ export async function testDependencyLinkFallsBackToTheLinkedProject() {
         taskId: 106,
         title: 'Other project blocker',
         projectIdValue: 'BET-6',
-        projects: [{
-            projectId: 2,
-            projectName: 'Beta',
-            projectIdValue: 'BET-6',
-            stateId: 22,
-            stateName: 'QA',
-            stateKind: 'custom',
-        }],
+        projects: [
+            {
+                projectId: 2,
+                projectName: 'Beta',
+                projectIdValue: 'BET-6',
+                stateId: 22,
+                stateName: 'QA',
+                stateKind: 'custom',
+            },
+            {
+                projectId: 3,
+                projectName: 'Gamma',
+                projectIdValue: 'GAM-6',
+                stateId: 23,
+                stateName: 'Done',
+                stateKind: 'done',
+            },
+        ],
     }];
     const {panel, restore} = await mountPanel(() => ({
         status: 200,
@@ -1080,6 +1127,9 @@ export async function testDependencyLinkFallsBackToTheLinkedProject() {
             row.querySelector('.project-task-dependency-link').getAttribute('href'),
             '/projects/board?project=2&task=106',
         );
+        assertDependencyStateBadge(row, 'State: QA', 'Dependency state for BET-6: QA');
+        assertTrue(!row.textContent.includes('State: Done'),
+            'the first-visible fallback must not render a later membership state');
         assertEqual(row.children.length, 4);
         assertTrue(row.children[0].textContent.includes('⏳'));
     } finally {
@@ -1093,7 +1143,17 @@ export async function testDependencyUnknownProjectRendersPlaceholders() {
             taskId: 107,
             title: 'Missing state',
             projectIdValue: 'ALP-7',
-            projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-7'}],
+            projects: [
+                {projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-7'},
+                {
+                    projectId: 2,
+                    projectName: 'Beta',
+                    projectIdValue: 'BET-7',
+                    stateId: 15,
+                    stateName: 'Done',
+                    stateKind: 'done',
+                },
+            ],
         },
         {taskId: 108, title: 'No project', projects: []},
     ];
@@ -1105,6 +1165,13 @@ export async function testDependencyUnknownProjectRendersPlaceholders() {
         const missingState = panel.element.querySelector('.project-task-dependency[data-task-id="107"]');
         assertEqual(missingState.querySelector('.project-task-dependency-project').textContent, '🏷️ ALP-7');
         assertTrue(missingState.querySelector('.project-task-dependency-link') !== null);
+        assertDependencyStateBadge(
+            missingState,
+            'State: —',
+            'Dependency state for ALP-7: state unavailable',
+        );
+        assertTrue(!missingState.textContent.includes('State: Done'),
+            'a missing active-membership state must not fall back to another project state');
         assertEqual(missingState.children.length, 4);
 
         const noProject = panel.element.querySelector('.project-task-dependency[data-task-id="108"]');
@@ -1114,7 +1181,12 @@ export async function testDependencyUnknownProjectRendersPlaceholders() {
             null,
             'a missing Project ID must not render an empty anchor',
         );
-        assertEqual(noProject.querySelector('.project-task-dependency-title').textContent, 'No project');
+        assertEqual(noProject.querySelector('.project-task-dependency-title-text').textContent, 'No project');
+        assertDependencyStateBadge(
+            noProject,
+            'State: —',
+            'Dependency state for Task #108 (Project ID unavailable): state unavailable',
+        );
         assertEqual(noProject.children.length, 4);
     } finally {
         restore();
@@ -1131,8 +1203,11 @@ export async function testDependenciesEmptyStateAndSingleDraftRow() {
         assertTrue(section.querySelector('.project-task-dependencies-table') !== null);
         assertEqual(section.querySelector('.project-task-empty').textContent, 'No dependencies.');
         assertEqual(section.querySelector('.project-task-dependency-form'), null);
+        const requestCount = fetchMock.calls.length;
         const form = openDependencyDraft(panel);
         const row = form.closest('tr');
+        assertDraftStatePlaceholder(row);
+        assertEqual(fetchMock.calls.length, requestCount, 'a blank draft must not fetch related-task state');
         assertEqual(row.children.length, 4);
         assertEqual(row.querySelector('.project-task-dependency-relation-select').value, 'dependsOn');
         assertEqual(row.querySelector('.project-task-dependency-relation-select').getAttribute('aria-label'), 'Dependency relation');
@@ -1147,6 +1222,7 @@ export async function testDependenciesEmptyStateAndSingleDraftRow() {
         await settle();
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
         assertEqual(document.querySelector('.modal-backdrop'), null, 'cancel is local and needs no confirmation');
+        assertEqual(fetchMock.calls.length, requestCount, 'opening and cancelling a draft must remain local');
         assertEqual(fetchMock.calls.filter((call) => call.options.method === 'POST').length, 0);
     } finally {
         restore();
@@ -1158,7 +1234,14 @@ export async function testDependentsRenderAsLinksAndTaskLinksUseTheCallback() {
         taskId: 103,
         title: 'Blocked task',
         projectIdValue: 'ALP-3',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-3'}],
+        projects: [{
+            projectId: 1,
+            projectName: 'Alpha',
+            projectIdValue: 'ALP-3',
+            stateId: 15,
+            stateName: 'Done',
+            stateKind: 'done',
+        }],
     }];
     const opened = [];
     const {panel, restore} = await mountPanel((url) => {
@@ -1181,6 +1264,12 @@ export async function testDependentsRenderAsLinksAndTaskLinksUseTheCallback() {
         assertTrue(item.textContent.includes('Blocked task'));
         assertTrue(item.children[0].textContent.includes('⛔'));
         assertTrue(item.children[0].textContent.includes('Blocks'));
+        assertDependencyStateBadge(item, 'State: Done', 'Blocked task state for ALP-3: Done');
+        assertDependencyStateBadge(
+            section.querySelector('.project-task-dependency[data-task-id="102"]'),
+            'State: WIP',
+            'Dependency state for ALP-2: WIP',
+        );
         assertEqual(item.querySelector('.project-task-dependency-remove').getAttribute('data-relation'), 'blocks');
         assertEqual(item.querySelector('.project-task-dependency-title a'), null,
             'the title cell stays text; the Project ID is the task link');
@@ -1537,6 +1626,10 @@ export async function testPanelDependencySuggestionPrefersActiveProjectAndExclud
         {projectId: 2, projectName: 'Beta', projectIdValue: 'BET-7'},
         {projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-9'},
     ];
+    const newTaskDetailProjects = [
+        {...newTaskProjects[0], stateId: 15, stateName: 'Done', stateKind: 'done'},
+        {...newTaskProjects[1], stateId: 12, stateName: 'WIP', stateKind: 'wip'},
+    ];
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101' && options.method === 'GET') {
@@ -1564,7 +1657,7 @@ export async function testPanelDependencySuggestionPrefersActiveProjectAndExclud
             detail.task.dependencies.push({
                 taskId: 103,
                 title: 'New blocker',
-                projects: newTaskProjects,
+                projects: newTaskDetailProjects,
             });
             return {status: 200, body: detail};
         }
@@ -1578,7 +1671,8 @@ export async function testPanelDependencySuggestionPrefersActiveProjectAndExclud
         },
     });
     try {
-        openDependencyDraft(panel);
+        const draftForm = openDependencyDraft(panel);
+        assertDraftStatePlaceholder(draftForm.closest('tr'));
         const input = panel.element.querySelector('input[name="taskId"]');
         inputValue(input, 'block');
         clock.advance(250);
@@ -1587,13 +1681,20 @@ export async function testPanelDependencySuggestionPrefersActiveProjectAndExclud
         assertEqual(options.length, 2, 'current, dependency, and dependent targets are excluded');
         assertEqual(options[1].textContent, 'ALP-9 / New blocker');
         assertEqual(options[1].getAttribute('data-suggestion-id'), '103');
+        assertDraftStatePlaceholder(draftForm.closest('tr'));
+        assertEqual(detailGets, 1, 'suggestions must not fetch full related-task state');
 
         keyDown(input, 'ArrowDown');
+        assertDraftStatePlaceholder(draftForm.closest('tr'));
         keyDown(input, 'Enter');
         await settle();
         assertDeepEqual(mutations, [{dependsOnTaskId: 103}]);
         assertEqual(typeof mutations[0].dependsOnTaskId, 'number');
-        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        const addedRow = panel.element.querySelector('.project-task-dependency[data-task-id="103"]');
+        assertTrue(addedRow !== null);
+        assertDependencyStateBadge(addedRow, 'State: WIP', 'Dependency state for ALP-9: WIP');
+        assertTrue(!addedRow.textContent.includes('State: Done'),
+            'the successful detail must render only the displayed Project ID membership state');
         assertEqual(panel.element.querySelector('input[name="taskId"]'), null,
             'a successful dependency submission closes its draft row');
         assertEqual(detailGets, 1, 'the current detail response refreshes without a redundant GET');
@@ -3509,6 +3610,7 @@ export async function testContentSavePreservesScrollFocusSelectionAndCommentDraf
         const commentSection = panelElement.querySelector('.project-task-comment-section');
         const projectsSection = panelElement.querySelector('.project-task-projects');
         const dependenciesSection = panelElement.querySelector('.project-task-dependency-section');
+        const dependencyBadge = dependenciesSection.querySelector('.project-task-dependency-state');
         const commentInput = commentSection.querySelector('.project-task-comment-form textarea[name="body"]');
         commentInput.value = 'Unsent comment body';
         const decisionToggle = commentSection.querySelector('.project-task-decision-toggle');
@@ -3566,6 +3668,9 @@ export async function testContentSavePreservesScrollFocusSelectionAndCommentDraf
             'content success should not rebuild the Projects table');
         assertTrue(panelElement.querySelector('.project-task-dependency-section') === dependenciesSection,
             'content success should not rebuild the Dependencies table');
+        assertTrue(dependenciesSection.querySelector('.project-task-dependency-state') === dependencyBadge,
+            'content auto-save should not rerender the related-state badge');
+        assertEqual(dependencyBadge.textContent, 'State: WIP');
         assertEqual(commentCalls(fetchMock, 'GET').length, commentGets,
             'content success should not reload comments');
         assertEqual(commentInput.value, 'Unsent comment body');
@@ -4452,7 +4557,14 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
                 dependents: [{
                     taskId: 103,
                     title: 'New blocked task',
-                    projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+                    projects: [{
+                        projectId: 1,
+                        projectName: 'Alpha',
+                        projectIdValue: 'ALP-103',
+                        stateId: 15,
+                        stateName: 'Done',
+                        stateKind: 'done',
+                    }],
                 }],
             });
             return mutation.promise;
@@ -4469,7 +4581,9 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
     try {
         const form = openDependencyDraft(panel);
         const row = form.closest('tr');
+        assertDraftStatePlaceholder(row);
         changeValue(row.querySelector('.project-task-dependency-relation-select'), 'blocks');
+        assertDraftStatePlaceholder(row);
         const input = form.querySelector('input[name="taskId"]');
         inputValue(input, 'new');
         clock.advance(250);
@@ -4487,13 +4601,18 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
         assertTrue(row.querySelector('.project-task-dependency-cancel').disabled);
         assertTrue(row.querySelector('.project-task-dependency-submit').disabled);
         assertEqual(row.querySelector('.project-task-dependency-draft-project').textContent, '🏷️ ALP-103');
+        assertDraftStatePlaceholder(row);
+        assertEqual(gets, 1, 'a suggestion-selected pending draft must not fetch state');
 
         mutation.resolve({status: 200, body: selectedResponse});
         await settle();
         assertEqual(gets, 2, 'Blocks must refresh the current task rather than apply the selected response');
         assertEqual(panel.element.querySelector('input[name="title"]').value, 'Ship the board');
-        assertTrue(panel.element.querySelector('.project-task-dependent[data-task-id="103"]') !== null);
+        const addedRow = panel.element.querySelector('.project-task-dependent[data-task-id="103"]');
+        assertTrue(addedRow !== null);
+        assertDependencyStateBadge(addedRow, 'State: Done', 'Blocked task state for ALP-103: Done');
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
+        assertEqual(gets, 2, 'Blocks success needs only its established current-task refresh');
     } finally {
         mutation.resolve({status: 500});
         restore();
@@ -4572,6 +4691,7 @@ export async function testDependencyRawIdErrorKeepsDraftAndDoesNotRefresh() {
     });
     try {
         const form = openDependencyDraft(panel);
+        assertDraftStatePlaceholder(form.closest('tr'));
         const input = form.querySelector('input[name="taskId"]');
         input.value = '00103';
         const submit = form.querySelector('.project-task-dependency-submit');
@@ -4584,11 +4704,14 @@ export async function testDependencyRawIdErrorKeepsDraftAndDoesNotRefresh() {
         assertEqual(input.value, '00103');
         assertTrue(!input.disabled);
         assertTrue(!form.closest('tr').querySelector('.project-task-dependency-relation-select').disabled);
+        assertDraftStatePlaceholder(form.closest('tr'));
         assertEqual(panel.element.querySelector('.form-message').textContent, 'That dependency already exists.');
 
         inputValue(input, 'not-a-number');
         await submitForm(form);
         assertEqual(posts.length, 1, 'invalid raw input must not send another mutation');
+        assertDraftStatePlaceholder(form.closest('tr'));
+        assertEqual(gets, 1, 'raw and failed drafts must not issue a related-task detail GET');
         assertEqual(panel.element.querySelector('.form-message').textContent, 'Enter a valid task ID.');
     } finally {
         restore();
@@ -4687,18 +4810,94 @@ export async function testUnrelatedRefreshPreservesDependencyDraftAndCommentComp
     }
 }
 
+export async function testActionDetailRefreshUpdatesStateBadgeAndPreservesDraftFocusScrollComments() {
+    let detail = taskDetail();
+    let detailGets = 0;
+    let commentGets = 0;
+    let projectPosts = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            detailGets++;
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            commentGets++;
+            return {status: 200, body: {comments: [taskComment()]}};
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            projectPosts++;
+            detail = withSecondMembership(taskDetail());
+            detail.task.dependencies[0].projects[0].stateId = 15;
+            detail.task.dependencies[0].projects[0].stateName = 'Done';
+            detail.task.dependencies[0].projects[0].stateKind = 'done';
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        panel.element.style.maxHeight = '160px';
+        panel.element.style.overflowY = 'auto';
+        assertDependencyStateBadge(
+            panel.element.querySelector('.project-task-dependency[data-task-id="102"]'),
+            'State: WIP',
+            'Dependency state for ALP-2: WIP',
+        );
+
+        const dependencyForm = openDependencyDraft(panel);
+        const dependencyRow = dependencyForm.closest('tr');
+        changeValue(dependencyRow.querySelector('.project-task-dependency-relation-select'), 'blocks');
+        const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
+        inputValue(dependencyInput, 'draft query');
+        dependencyInput.focus({preventScroll: true});
+        const commentInput = panel.element.querySelector('.project-task-comment-form textarea');
+        commentInput.value = 'Keep comment draft';
+        panel.element.scrollTop = 70;
+        const expectedScroll = panel.element.scrollTop;
+        assertTrue(expectedScroll > 0, 'the action-refresh fixture needs a real panel scroll position');
+
+        const projectForm = panel.element.querySelector('.project-task-project-form');
+        projectForm.querySelector('input[name="projectId"]').value = '2';
+        await submitForm(projectForm);
+
+        assertEqual(projectPosts, 1);
+        assertEqual(detailGets, 1, 'the complete action response must refresh state without a redundant GET');
+        assertEqual(commentGets, 1, 'the action response must not reload comments');
+        assertDependencyStateBadge(
+            panel.element.querySelector('.project-task-dependency[data-task-id="102"]'),
+            'State: Done',
+            'Dependency state for ALP-2: Done',
+        );
+        const restoredRow = panel.element.querySelector('.project-task-dependency-draft');
+        assertTrue(restoredRow !== null);
+        assertDraftStatePlaceholder(restoredRow);
+        assertEqual(restoredRow.querySelector('.project-task-dependency-relation-select').value, 'blocks');
+        const restoredInput = restoredRow.querySelector('input[name="taskId"]');
+        assertEqual(restoredInput.value, 'draft query');
+        assertEqual(document.activeElement, restoredInput, 'the action refresh should restore dependency-draft focus');
+        assertEqual(panel.element.querySelector('.project-task-comment-form textarea').value, 'Keep comment draft');
+        assertEqual(panel.element.scrollTop, expectedScroll, 'the action refresh should preserve panel scroll');
+    } finally {
+        restore();
+    }
+}
+
 export async function testDependencySuggestionErrorRetainsSelectionAndClearsMetadataOnEdit() {
     const clock = fakeClock();
     const posts = [];
+    let detailGets = 0;
+    let suggestionGets = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101' && options.method === 'GET') {
+            detailGets++;
             return {status: 200, body: taskDetail()};
         }
         if (path === '/api/projects/tasks/101/comments') {
             return {status: 200, body: {comments: []}};
         }
         if (path === '/api/projects/tasks/suggest') {
+            suggestionGets++;
             return {
                 status: 200,
                 body: {tasks: [{
@@ -4723,6 +4922,7 @@ export async function testDependencySuggestionErrorRetainsSelectionAndClearsMeta
     });
     try {
         const form = openDependencyDraft(panel);
+        assertDraftStatePlaceholder(form.closest('tr'));
         const input = form.querySelector('input[name="taskId"]');
         inputValue(input, 'new');
         clock.advance(250);
@@ -4733,13 +4933,19 @@ export async function testDependencySuggestionErrorRetainsSelectionAndClearsMeta
         assertDeepEqual(posts, [{dependsOnTaskId: 103}]);
         assertEqual(input.value, 'ALP-103 / New blocker');
         assertEqual(form.closest('tr').querySelector('.project-task-dependency-draft-project').textContent, '🏷️ ALP-103');
+        assertDraftStatePlaceholder(form.closest('tr'));
         assertTrue(form.isConnected);
+        assertEqual(detailGets, 1, 'a failed suggestion draft must not fetch related-task state');
         await submitForm(form);
         assertDeepEqual(posts, [{dependsOnTaskId: 103}, {dependsOnTaskId: 103}],
             'the retained suggestion should retry its numeric ID exactly once');
+        assertDraftStatePlaceholder(form.closest('tr'));
 
         inputValue(input, 'edited query');
         assertEqual(form.closest('tr').querySelector('.project-task-dependency-draft-project').textContent, '—');
+        assertDraftStatePlaceholder(form.closest('tr'));
+        assertEqual(detailGets, 1, 'editing a suggestion must not fetch or retain stale state');
+        assertEqual(suggestionGets, 1, 'editing and retrying must not issue another suggestion request');
         await submitForm(form);
         assertEqual(posts.length, 2, 'editing a retained suggestion must clear its internal ID');
         assertEqual(panel.element.querySelector('.form-message').textContent, 'Enter a valid task ID.');
@@ -4778,11 +4984,13 @@ export async function testPendingDependencyDraftIsNotReplacedByAnOverlappingRefr
     try {
         const dependencyForm = openDependencyDraft(panel);
         const pendingRow = dependencyForm.closest('tr');
+        const pendingBadge = assertDraftStatePlaceholder(pendingRow);
         dependencyForm.querySelector('input[name="taskId"]').value = '103';
         dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await settle();
         assertEqual(dependencyPosts, 1);
         assertTrue(pendingRow.querySelector('input[name="taskId"]').disabled);
+        assertTrue(pendingRow.querySelector('.project-task-dependency-state') === pendingBadge);
 
         const projectForm = panel.element.querySelector('.project-task-project-form');
         projectForm.querySelector('input[name="projectId"]').value = '2';
@@ -4791,6 +4999,8 @@ export async function testPendingDependencyDraftIsNotReplacedByAnOverlappingRefr
         assertTrue(panel.element.querySelector('.project-task-dependency-draft') === pendingRow,
             'an overlapping refresh must not replace the pending row');
         assertTrue(pendingRow.querySelector('input[name="taskId"]').disabled);
+        assertTrue(pendingRow.querySelector('.project-task-dependency-state') === pendingBadge);
+        assertDraftStatePlaceholder(pendingRow);
 
         dependencyResponse.resolve({status: 200, body: detail});
         await settle();
@@ -5189,10 +5399,21 @@ export async function testDirectSnapshotCannotCancelNewerReconciliationRead() {
     const added = {
         taskId: 103,
         title: 'New blocker',
-        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+        projects: [{
+            projectId: 1,
+            projectName: 'Alpha',
+            projectIdValue: 'ALP-103',
+            stateId: 11,
+            stateName: 'TODO',
+            stateKind: 'todo',
+        }],
+    };
+    const finalAdded = {
+        ...added,
+        projects: [{...added.projects[0], stateId: 15, stateName: 'Done', stateKind: 'done'}],
     };
     const olderSnapshot = taskDetail({dependencies: [initial.task.dependencies[0], added]});
-    const final = taskDetail({dependencies: [added]});
+    const final = taskDetail({dependencies: [finalAdded]});
     let gets = 0;
     const {panel, restore} = await mountPanel((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -5238,7 +5459,15 @@ export async function testDirectSnapshotCannotCancelNewerReconciliationRead() {
         await settle();
         assertEqual(panel.element.querySelector('.project-task-dependency[data-task-id="102"]'), null,
             'an older direct snapshot must not cancel the fresher reconciliation read');
-        assertTrue(panel.element.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        const reconciledRow = panel.element.querySelector('.project-task-dependency[data-task-id="103"]');
+        assertTrue(reconciledRow !== null);
+        assertDependencyStateBadge(
+            reconciledRow,
+            'State: Done',
+            'Dependency state for ALP-103: Done',
+        );
+        assertTrue(!reconciledRow.textContent.includes('State: TODO'),
+            'the older direct snapshot must not restore its stale related-state badge');
         assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
     } finally {
         removeResponse.resolve({status: 500});
@@ -5515,6 +5744,10 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
     const detail = withSecondMembership(taskDetail());
     detail.task.memberships[0].projectIdValue = 'WWWWWWWW-1';
     detail.task.memberships[1].projectIdValue = 'WWWWWWWWWW-1';
+    detail.task.dependencies[0].title = 'A long related-task title that must wrap without sizing the other columns '.repeat(4);
+    detail.task.dependencies[0].projectIdValue = 'WWWWWWWW-2';
+    detail.task.dependencies[0].projects[0].projectIdValue = 'WWWWWWWW-2';
+    detail.task.dependencies[0].projects[0].stateName = 'A long dependency state name that must wrap safely '.repeat(3);
     const decided = optionsDecision({
         status: 'decided',
         canDecide: false,
@@ -5621,6 +5854,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
                     cells: [...row.children].map(metric),
                 })),
                 draftControls: draft === null ? [] : [...draft.querySelectorAll('select, input, button')].map(metric),
+                stateBadges: [...table.querySelectorAll('.project-task-dependency-state')].map(metric),
                 panelOverflow: root.scrollWidth - root.clientWidth,
                 rootOverflow: root.ownerDocument.documentElement.scrollWidth
                     - root.ownerDocument.defaultView.innerWidth,
@@ -5707,7 +5941,29 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
                         `${label}: Projects-only cell padding must be 0.2rem 0.45rem`);
                 }
             }
-            assertDependencyContentColumns(root.querySelector('.project-task-dependencies-table'));
+            const dependencyTable = root.querySelector('.project-task-dependencies-table');
+            assertDependencyContentColumns(dependencyTable);
+            for (const badge of dependencyTable.querySelectorAll('.project-task-dependency-state')) {
+                const titleCell = badge.closest('.project-task-dependency-title');
+                const badgeRect = badge.getBoundingClientRect();
+                const cellRect = titleCell.getBoundingClientRect();
+                assertTrue(badgeRect.left >= cellRect.left - 1 && badgeRect.right <= cellRect.right + 1,
+                    `${label}: state badges must stay inside the existing title cell`);
+                assertTrue(badge.scrollWidth <= badge.clientWidth + 1,
+                    `${label}: long state names must not overflow their badge`);
+                assertEqual(styleFor(badge).overflowWrap, 'anywhere',
+                    `${label}: state badges must wrap long names`);
+            }
+            const existingTitle = dependencyTable.querySelector(
+                '.project-task-dependency:not(.project-task-dependency-draft) .project-task-dependency-title-text',
+            );
+            assertTrue(textLineCount(existingTitle) > 1,
+                `${label}: the long related-task title should wrap in the remaining title space`);
+            const existingBadge = dependencyTable.querySelector(
+                '.project-task-dependency:not(.project-task-dependency-draft) .project-task-dependency-state',
+            );
+            assertTrue(textLineCount(existingBadge) > 1,
+                `${label}: the long state name should wrap inside its own badge`);
 
             if (label.startsWith('mobile')) {
                 const panelRect = root.getBoundingClientRect();

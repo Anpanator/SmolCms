@@ -826,7 +826,20 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
                 return patchResponse.promise;
             }
             if (path === '/api/projects/tasks/101') {
-                return {status: 200, body: taskDetail()};
+                return {status: 200, body: taskDetail({
+                    dependencies: [{
+                        taskId: 102,
+                        title: 'Existing blocker',
+                        projects: [{
+                            projectId: 1,
+                            projectName: 'Alpha',
+                            projectIdValue: 'ALP-102',
+                            stateId: 12,
+                            stateName: 'WIP',
+                            stateKind: 'wip',
+                        }],
+                    }],
+                })};
             }
             if (path === '/api/projects/tasks/101/comments') {
                 return {status: 200, body: {comments: []}};
@@ -840,6 +853,11 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         search.value = 'ALP';
         await submitForm(view.querySelector('.projects-sidebar-search'));
         const panel = await openBoardPanel(view, 101);
+        const dependencyBadge = panel.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-state',
+        );
+        assertEqual(dependencyBadge.textContent, 'State: WIP');
+        assertEqual(dependencyBadge.getAttribute('aria-label'), 'Dependency state for ALP-102: WIP');
         const columns = view.querySelector('.project-board-columns');
         const originalCard = view.querySelector('.project-board-card[data-task-id="101"]');
         const originalColumn = originalCard.closest('.project-board-column');
@@ -863,6 +881,9 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         commentInput.value = 'Unsent comment during board refresh';
         panel.querySelector('.project-task-dependency-add').click();
         const dependencyForm = panel.querySelector('.project-task-dependency-form');
+        const draftStateBadge = dependencyForm.closest('tr').querySelector('.project-task-dependency-state');
+        assertEqual(draftStateBadge.textContent, 'State: —');
+        assertEqual(draftStateBadge.getAttribute('aria-label'), 'Dependency state unavailable until saved');
         const dependencyInput = dependencyForm.querySelector('input[name="taskId"]');
         dependencyInput.value = '103';
         const relation = dependencyForm.closest('tr').querySelector('.project-task-dependency-relation-select');
@@ -1014,6 +1035,13 @@ export async function testContentAutoSaveKeepsLastGoodBoardMountedDuringAuthorit
         assertEqual(title.selectionEnd, 8);
         assertEqual(commentInput.value, 'Unsent comment during board refresh');
         assertTrue(panel.querySelector('.project-task-dependency-form') === dependencyForm);
+        assertTrue(panel.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-state',
+        ) === dependencyBadge, 'board/sidebar refreshes must not rerender the existing state badge');
+        assertEqual(dependencyBadge.textContent, 'State: WIP');
+        assertTrue(dependencyForm.closest('tr').querySelector('.project-task-dependency-state') === draftStateBadge,
+            'board/sidebar refreshes must not rerender the draft placeholder');
+        assertEqual(draftStateBadge.textContent, 'State: —');
         assertEqual(dependencyInput.value, '103');
         assertEqual(relation.value, 'blocks');
         assertEqual(projectInput.value, 'Unsaved project query');

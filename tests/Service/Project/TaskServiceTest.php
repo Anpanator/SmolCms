@@ -460,6 +460,101 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame([$second['id']], array_column($readded['dependencies'], 'id'));
     }
 
+    public function testRelatedTaskSerializationIncludesDistinctMembershipStatesAndLaterReads(): void
+    {
+        $owner = $this->createUserFixture('task-related-state-owner', 'Task Test User');
+        $first = $this->createProjectFixture($owner->getId(), 'RSA', name: 'Related state Alpha');
+        $second = $this->createProjectFixture($owner->getId(), 'RSB', name: 'Related state Beta');
+        $firstProjectId = IdTestUtils::requireId($first['project']->getId());
+        $secondProjectId = IdTestUtils::requireId($second['project']->getId());
+        $current = $this->taskService->createTask(
+            $owner->getId(),
+            'Current task',
+            '',
+            5,
+            [$firstProjectId, $secondProjectId],
+        );
+        $related = $this->taskService->createTask(
+            $owner->getId(),
+            'Related task',
+            '',
+            5,
+            [$firstProjectId, $secondProjectId],
+        );
+        $currentId = IdTestUtils::requireId($current['id']);
+        $relatedId = IdTestUtils::requireId($related['id']);
+        $this->taskService->addDependency($owner->getId(), $currentId, $relatedId);
+
+        $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $relatedId,
+            IdTestUtils::requireId($first['states']['Done']->getId()),
+        );
+        $this->taskService->updateState(
+            $owner->getId(),
+            $firstProjectId,
+            $currentId,
+            IdTestUtils::requireId($first['states']['WIP']->getId()),
+        );
+
+        $assertMemberships = static function (array $relatedTask, array $expectedStates): void {
+            $projects = array_column($relatedTask['projects'], null, 'projectId');
+            self::assertCount(count($expectedStates), $projects);
+            foreach ($expectedStates as $projectId => [$stateId, $stateName, $stateKind]) {
+                self::assertArrayHasKey($projectId, $projects);
+                $membership = $projects[$projectId];
+                self::assertSame($projectId, $membership['projectId']);
+                self::assertNotSame('', $membership['projectIdValue']);
+                self::assertSame($stateId, $membership['stateId']);
+                self::assertSame($stateName, $membership['stateName']);
+                self::assertSame($stateKind, $membership['stateKind']);
+            }
+        };
+
+        $currentDetail = $this->taskService->getTask($owner->getId(), $currentId);
+        self::assertNotNull($currentDetail);
+        self::assertSame([$relatedId], array_column($currentDetail['dependencies'], 'id'));
+        $assertMemberships($currentDetail['dependencies'][0], [
+            $firstProjectId => [IdTestUtils::requireId($first['states']['Done']->getId()), 'Done', 'done'],
+            $secondProjectId => [IdTestUtils::requireId($second['states']['TODO']->getId()), 'TODO', 'todo'],
+        ]);
+
+        $relatedDetail = $this->taskService->getTask($owner->getId(), $relatedId);
+        self::assertNotNull($relatedDetail);
+        self::assertSame([$currentId], array_column($relatedDetail['dependents'], 'id'));
+        $assertMemberships($relatedDetail['dependents'][0], [
+            $firstProjectId => [IdTestUtils::requireId($first['states']['WIP']->getId()), 'WIP', 'wip'],
+            $secondProjectId => [IdTestUtils::requireId($second['states']['TODO']->getId()), 'TODO', 'todo'],
+        ]);
+
+        $this->taskService->updateState(
+            $owner->getId(),
+            $secondProjectId,
+            $relatedId,
+            IdTestUtils::requireId($second['states']['Done']->getId()),
+        );
+        $this->taskService->updateState(
+            $owner->getId(),
+            $secondProjectId,
+            $currentId,
+            IdTestUtils::requireId($second['states']['QA']->getId()),
+        );
+
+        $laterCurrentDetail = $this->taskService->getTask($owner->getId(), $currentId);
+        self::assertNotNull($laterCurrentDetail);
+        $assertMemberships($laterCurrentDetail['dependencies'][0], [
+            $firstProjectId => [IdTestUtils::requireId($first['states']['Done']->getId()), 'Done', 'done'],
+            $secondProjectId => [IdTestUtils::requireId($second['states']['Done']->getId()), 'Done', 'done'],
+        ]);
+        $laterRelatedDetail = $this->taskService->getTask($owner->getId(), $relatedId);
+        self::assertNotNull($laterRelatedDetail);
+        $assertMemberships($laterRelatedDetail['dependents'][0], [
+            $firstProjectId => [IdTestUtils::requireId($first['states']['WIP']->getId()), 'WIP', 'wip'],
+            $secondProjectId => [IdTestUtils::requireId($second['states']['QA']->getId()), 'QA', 'custom'],
+        ]);
+    }
+
     public function testStateTransitionRequiresDoneDependenciesInSameProjectAndAllowsBackwards(): void
     {
         $owner = $this->createUserFixture('task-state-owner', 'Task Test User');

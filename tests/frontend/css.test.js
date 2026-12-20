@@ -1087,6 +1087,56 @@ export function testThemeNoticesAndConflictBannerKeepContrast(fixture) {
     }
 }
 
+export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixture) {
+    const badge = document.createElement('span');
+    badge.className = 'project-task-dependency-state';
+    badge.textContent = 'State: WIP';
+    const expectedForeground = document.createElement('span');
+    expectedForeground.style.color = 'color-mix(in srgb, var(--color-muted) 96%, var(--color-text))';
+    fixture.append(badge, expectedForeground);
+
+    try {
+        const rule = findRule(
+            collectRules(findMainStylesheet()),
+            '.project-task-dependency-state',
+            'background:var(--color-surface-alt)',
+        );
+        assertTrue(rule !== undefined, 'the dependency state badge needs a semantic surface-alt background');
+        for (const declaration of [
+            'var(--color-muted)',
+            'var(--color-text)',
+            'var(--color-border)',
+            'border-radius:var(--radius)',
+            'max-width:100%',
+            'overflow-wrap:anywhere',
+        ]) {
+            assertTrue(rule.text.includes(declaration), `the dependency state badge should retain ${declaration}`);
+        }
+        for (const kindColor of ['--color-danger', '--color-success', '--color-warning', '--color-accent']) {
+            assertTrue(!rule.text.includes(kindColor),
+                `the neutral dependency state badge must not depend on ${kindColor}`);
+        }
+
+        for (const theme of [null, 'light', 'dark']) {
+            withRootTheme(theme, () => {
+                const label = theme ?? 'default';
+                const style = getComputedStyle(badge);
+                assertEqual(style.color, getComputedStyle(expectedForeground).color,
+                    `${label}: the badge should use contrast-safe semantic muted text`);
+                assertEqual(style.backgroundColor, hexToRgbString(readVariable('--color-surface-alt')),
+                    `${label}: the badge should use the semantic alternate surface`);
+                assertEqual(style.borderTopColor, hexToRgbString(readVariable('--color-border')),
+                    `${label}: the badge should use the semantic border color`);
+                assertContrast(style.color, style.backgroundColor, 4.5, `${label} dependency state badge`);
+                assertEqual(style.display, 'block', `${label}: the badge should occupy its own line`);
+                assertEqual(style.overflowWrap, 'anywhere', `${label}: long state names should wrap`);
+            });
+        }
+    } finally {
+        fixture.replaceChildren();
+    }
+}
+
 export function testThemeTextAndFocusContrast(fixture) {
     const form = document.createElement('form');
     form.className = 'form';
