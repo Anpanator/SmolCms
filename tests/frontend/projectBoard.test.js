@@ -1185,6 +1185,124 @@ export async function testDraggingTheOpenTaskUpdatesOnlyItsStateAndPreservesTheD
     }
 }
 
+export async function testBoardDragSyncRestartsOlderPanelReconciliation() {
+    const removeResponse = deferred();
+    const addResponse = deferred();
+    const olderRead = deferred();
+    const freshRead = deferred();
+    const blocker = {
+        taskId: 102,
+        title: 'Blocker',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-102'}],
+    };
+    const added = {
+        taskId: 103,
+        title: 'Added blocker',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const initial = taskDetail({dependencies: [blocker]});
+    const olderSnapshot = taskDetail({dependencies: [blocker, added]});
+    const removed = taskDetail({dependencies: [added]});
+    const doneDetail = taskDetail({
+        dependencies: [added],
+        memberships: [{
+            projectId: 1,
+            projectName: 'Alpha',
+            projectIdValue: 'ALP-101',
+            stateId: 15,
+            stateName: 'Done',
+            states: [
+                {id: 11, name: 'Refinement', kind: 'custom', position: 1},
+                {id: 15, name: 'Done', kind: 'done', position: 5},
+            ],
+        }],
+    });
+    const boardAfterDrag = boardResponse();
+    boardAfterDrag.columns[0].tasks = [];
+    boardAfterDrag.columns[2].tasks = [card(101, 'Refine the board', 'ALP-101'), ...boardAfterDrag.columns[2].tasks];
+    let dragCommitted = false;
+    let gets = 0;
+    const {view, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: dragCommitted ? boardAfterDrag : boardResponse()};
+        }
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            if (gets === 1) {
+                return {status: 200, body: initial};
+            }
+            return gets === 2 ? olderRead.promise : freshRead.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/dependencies/remove' && options.method === 'POST') {
+            return removeResponse.promise;
+        }
+        if (path === '/api/projects/tasks/101/dependencies' && options.method === 'POST') {
+            return addResponse.promise;
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            dragCommitted = true;
+            return {status: 200, body: doneDetail};
+        }
+        return {status: 204};
+    });
+    try {
+        const panel = await openBoardPanel(view, 101);
+        const remove = panel.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+        );
+        remove.click();
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.modal-actions .button--primary').click();
+        await settle();
+
+        panel.querySelector('.project-task-dependency-add').click();
+        const form = panel.querySelector('.project-task-dependency-form');
+        form.querySelector('input[name="taskId"]').value = '103';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        removeResponse.resolve({status: 200, body: removed});
+        await settle();
+        addResponse.resolve({status: 200, body: olderSnapshot});
+        await settle();
+        assertEqual(gets, 2, 'the shared reconciliation read should be pending before the drag');
+
+        const card = view.querySelector('.project-board-card[data-task-id="101"]');
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        dragCardToColumn(card, doneColumn);
+        await settle();
+        await settle();
+        assertTrue(dragCommitted, 'the real board drag should complete its state POST');
+        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done',
+            'the real board sync should apply Done before the older read is released');
+
+        olderRead.resolve({status: 200, body: removed});
+        await settle();
+        assertEqual(gets, 3,
+            'the external board sync must invalidate and restart the older panel read');
+        freshRead.resolve({status: 200, body: doneDetail});
+        await settle();
+        assertEqual(panel.querySelector('.project-task-state-name').textContent, 'Done',
+            'the older pre-drag read must not overwrite the board drag state');
+        assertEqual(panel.querySelector('.project-task-state-select').value, '15');
+        assertTrue(panel.querySelector('.project-task-dependency[data-task-id="103"]') !== null);
+        assertEqual(panel.querySelector('.project-task-dependency-draft'), null);
+    } finally {
+        removeResponse.resolve({status: 500});
+        addResponse.resolve({status: 500});
+        olderRead.resolve({status: 500});
+        freshRead.resolve({status: 500});
+        restore();
+    }
+}
+
 export async function testDraggingOpenTaskPreservesAConflictBanner() {
     const {view, fetchMock, restore} = await mountBoard((url, options = {}) => {
         const path = new URL(url, 'http://localhost').pathname;

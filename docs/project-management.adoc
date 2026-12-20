@@ -132,8 +132,11 @@ Mutations are sequenced from action start, including while content flushes are
 pending. Superseded responses join a shared reconciliation barrier that waits
 for already-sent mutations and then rereads the complete detail; a new mutation
 during that read restarts it. Late GETs, direct snapshots, and partial state
-syncs cannot cancel the barrier or restore stale relationship rows.
-Content auto-save itself never rerenders these action tables or comments.
+syncs cannot cancel the barrier or restore stale relationship rows. Only a
+newer complete detail suppresses a successful action's fresh read; failed
+mutations and partial syncs do not. Board drag/drop syncs register as settled
+external mutations and restart older reads. Content auto-save itself never
+rerenders these action tables or comments.
 
 === Dynamic project fields
 

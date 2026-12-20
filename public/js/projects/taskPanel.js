@@ -732,7 +732,7 @@ export function createTaskPanel({
     let closed = false;
     let conflictBusy = false;
     let requestId = 0;
-    let appliedRequestId = 0;
+    let appliedDetailRequestId = 0;
     let mutationId = 0;
     let reconciliationGeneration = 0;
     let reconciliationPromise = null;
@@ -955,7 +955,7 @@ export function createTaskPanel({
         setConflictBusy(false);
     }
 
-    function syncState(taskIdToSync, projectIdToSync, stateId, responseData = null) {
+    function syncState(taskIdToSync, projectIdToSync, stateId, responseData = null, external = true) {
         if (closed || currentTask === null || String(currentTask.id) !== String(taskIdToSync)) {
             return;
         }
@@ -964,6 +964,13 @@ export function createTaskPanel({
         );
         if (membership === undefined) {
             return;
+        }
+        if (external) {
+            // Board drag/drop completes outside the panel. Register that settled
+            // mutation so older reads restart and older responses reconcile
+            // instead of overwriting the external state sync.
+            const operation = beginMutation();
+            settleMutation(operation);
         }
 
         let state = membership.states.find((entry) => String(entry.id) === String(stateId));
@@ -1171,18 +1178,26 @@ export function createTaskPanel({
             const currentRequest = ++requestId;
             return applyTask(data, preserved, currentRequest);
         }
-        return await loadTask(preserved, {operation});
+        return await loadTask(preserved, {operation, discardDraft: discardDependencyDraft});
     }
 
-    async function loadTask(preserved = null, {operation = null} = {}) {
+    async function loadTask(preserved = null, {operation = null, discardDraft = null} = {}) {
         if (closed) {
             return false;
         }
         const currentRequest = ++requestId;
         const keepState = preserved !== null && typeof preserved === 'object';
         const discardDependencyDraft = keepState && preserved.discardDependencyDraft === true;
-        const supersededReadResult = () => appliedRequestId > currentRequest
-            && keepState && discardDependencyDraft;
+        const supersededReadResult = () => appliedDetailRequestId > currentRequest
+            && (operation !== null || (keepState && discardDependencyDraft));
+        const finishSupersededRead = async (failed = false) => {
+            if (needsReconciliation(operation) && appliedDetailRequestId <= currentRequest) {
+                // Failed mutations and partial syncs do not replace a successful
+                // action's refresh with a complete, fresh detail read.
+                return await reconcileTask(discardDraft);
+            }
+            return failed ? false : supersededReadResult();
+        };
         if (!keepState) {
             hideConflict();
             showStatus('Loading task…');
@@ -1193,10 +1208,7 @@ export function createTaskPanel({
                 return false;
             }
             if (currentRequest !== requestId) {
-                // The mutation POST already succeeded. If a newer action has
-                // supplied the current detail, its refresh supersedes this GET
-                // rather than turning the successful mutation into an error.
-                return supersededReadResult();
+                return await finishSupersededRead();
             }
             if (keepState) {
                 // The action fallback started with an older snapshot. Drain and
@@ -1205,7 +1217,7 @@ export function createTaskPanel({
                     return false;
                 }
                 if (currentRequest !== requestId) {
-                    return supersededReadResult();
+                    return await finishSupersededRead();
                 }
                 preserved = captureEditState();
                 if (discardDependencyDraft) {
@@ -1214,13 +1226,16 @@ export function createTaskPanel({
                     preserved.dependencyDraft = null;
                 }
             }
-            if (isSupersededMutation(operation)) {
-                return keepState && discardDependencyDraft;
+            if (needsReconciliation(operation)) {
+                return await finishSupersededRead();
             }
             return applyTask(data, keepState ? preserved : null, currentRequest);
         } catch (error) {
-            if (closed || currentRequest !== requestId || !element.isConnected) {
+            if (closed || !element.isConnected) {
                 return false;
+            }
+            if (currentRequest !== requestId) {
+                return await finishSupersededRead(true);
             }
             if (handleError(error) && !keepState) {
                 showStatus('Could not load this task.');
@@ -1271,7 +1286,7 @@ export function createTaskPanel({
             normalized.fieldValues = previousTask.fieldValues;
         }
         currentTask = normalized;
-        appliedRequestId = operationId;
+        appliedDetailRequestId = operationId;
         const membership = membershipForProject(currentTask, projectId);
         title.textContent = membership?.projectIdValue
             ? `Task ${membership.projectIdValue}`
@@ -2453,8 +2468,7 @@ export function createTaskPanel({
             }
             // The ordinary isolated transition keeps its no-GET, same-form
             // behavior; only overlapping responses need complete reconciliation.
-            syncState(currentId, membership.projectId, stateId, data);
-            appliedRequestId = currentRequest;
+            syncState(currentId, membership.projectId, stateId, data, false);
             if (dependencyDraft?.pending === true) {
                 renderTask(captureEditState(), currentRequest);
             }
@@ -3040,7 +3054,7 @@ export function createTaskPanel({
                     preserved.dependencyDraft = null;
                     preserved.discardDependencyDraft = true;
                 }
-                return await loadTask(preserved, {operation}) !== false;
+                return await loadTask(preserved, {operation, discardDraft: draft}) !== false;
             }
             return await applyActionTaskResponse(data, {operation}) !== false;
         } catch (error) {

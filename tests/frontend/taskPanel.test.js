@@ -4553,6 +4553,69 @@ export async function testOlderDirectResponseCannotOverwriteNewerMutationWhileDr
     }
 }
 
+export async function testNewerFailedMutationDoesNotStrandSuccessfulBlocksRefresh() {
+    const blocksGet = deferred();
+    const reconciliationRead = deferred();
+    const blocked = {
+        taskId: 103,
+        title: 'Blocked by current task',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const initial = taskDetail();
+    const latest = taskDetail({dependents: [blocked]});
+    const selectedResponse = taskDetail();
+    selectedResponse.task.id = 103;
+    let gets = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            if (gets === 1) {
+                return {status: 200, body: initial};
+            }
+            return gets === 2 ? blocksGet.promise : reconciliationRead.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/103/dependencies' && options.method === 'POST') {
+            return {status: 200, body: selectedResponse};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            return {status: 409};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = openDependencyDraft(panel);
+        changeValue(form.closest('tr').querySelector('.project-task-dependency-relation-select'), 'blocks');
+        form.querySelector('input[name="taskId"]').value = '103';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(gets, 2, 'the successful Blocks POST should be holding its current-task GET');
+
+        const select = panel.element.querySelector('.project-task-state-select');
+        changeValue(select, '12');
+        await settle();
+        assertEqual(select.value, '11', 'the newer failed state action should restore its applied value');
+
+        blocksGet.resolve({status: 200, body: latest});
+        await settle();
+        assertEqual(gets, 3,
+            'a newer failed mutation must not strand the already-successful Blocks refresh');
+        reconciliationRead.resolve({status: 200, body: latest});
+        await settle();
+        assertTrue(panel.element.querySelector('.project-task-dependent[data-task-id="103"]') !== null,
+            'the fresh detail should render the dependent created by Blocks');
+        assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null,
+            'the successful Blocks draft should finish after reconciliation');
+    } finally {
+        blocksGet.resolve({status: 500});
+        reconciliationRead.resolve({status: 500});
+        restore();
+    }
+}
+
 export async function testDirectSnapshotCannotCancelNewerReconciliationRead() {
     const removeResponse = deferred();
     const addResponse = deferred();
