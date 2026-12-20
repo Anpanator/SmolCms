@@ -29,6 +29,7 @@
     --color-image-backdrop: #20201d;
     --color-modal-backdrop: rgb(0 0 0 / 55%);
     --color-danger-hover: color-mix(in srgb, var(--color-danger) 80%, black);
+    --color-surface-hover: #d8d2c4;
 
     --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --font-serif: Georgia, serif;
@@ -69,6 +70,7 @@
     --color-image-backdrop: #0d0f12;
     --color-modal-backdrop: rgb(0 0 0 / 70%);
     --color-danger-hover: color-mix(in srgb, var(--color-danger) 80%, black);
+    --color-surface-hover: #3d4454;
 
     --shadow: 0 1px 3px rgb(0 0 0 / 45%);
     --shadow-strong: 0 4px 12px rgb(0 0 0 / 60%);
@@ -472,7 +474,7 @@ h3 {
 
 .search-box-reset:hover,
 .search-box-reset:focus-visible {
-    background: var(--color-border);
+    background: var(--color-surface-hover);
 }
 
 .tag-view {
@@ -1996,7 +1998,7 @@ h3 {
 
 .modal-cancel:hover,
 .modal-cancel:focus-visible {
-    background: var(--color-border);
+    background: var(--color-surface-hover);
 }
 
 /* ------------------------------------------------------------------ */

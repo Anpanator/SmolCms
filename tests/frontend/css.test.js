@@ -26,6 +26,7 @@ const COMPONENT_COLOR_VARIABLES = [
     '--color-image-backdrop',
     '--color-modal-backdrop',
     '--color-danger-hover',
+    '--color-surface-hover',
 ];
 
 const LIGHT_COLOR_VALUES = {
@@ -952,9 +953,55 @@ export function testThemeTextAndFocusContrast(fixture) {
     const originalDangerHover = document.createElement('div');
     originalDangerHover.style.background = 'color-mix(in srgb, var(--color-danger) 80%, black)';
 
-    fixture.append(form, sidebar, link, primary, danger, primaryHover, dangerHover, originalDangerHover);
+    const searchReset = document.createElement('button');
+    searchReset.className = 'button search-box-reset';
+    searchReset.textContent = 'Reset';
+    const modalCancel = document.createElement('button');
+    modalCancel.className = 'button modal-cancel';
+    modalCancel.textContent = 'Cancel';
+    searchReset.style.transition = 'none';
+    modalCancel.style.transition = 'none';
+
+    // Hover and focus share a rule. These probes apply its semantic background;
+    // native focus-visible styling is exercised separately below.
+    const searchResetHover = document.createElement('div');
+    searchResetHover.className = 'search-box-reset';
+    searchResetHover.style.background = 'var(--color-surface-hover)';
+    const modalCancelHover = document.createElement('div');
+    modalCancelHover.className = 'modal-cancel';
+    modalCancelHover.style.background = 'var(--color-surface-hover)';
+
+    const reviewedControls = [
+        ['search reset', searchReset, searchResetHover],
+        ['modal cancel', modalCancel, modalCancelHover],
+    ];
+
+    fixture.append(form, sidebar, link, primary, danger, primaryHover, dangerHover, originalDangerHover,
+        searchReset, modalCancel, searchResetHover, modalCancelHover);
+
+    function assertReviewedControlContrast(theme, state, element) {
+        const label = theme ?? 'default';
+        const style = getComputedStyle(element);
+        assertContrast(style.color, style.backgroundColor, 4.5, `${label} ${state} text`);
+        assertEqual(style.color, hexToRgbString(readVariable('--color-text')),
+            `${label} ${state} should use the semantic text color`);
+        assertEqual(style.backgroundColor, hexToRgbString(readVariable('--color-surface-hover')),
+            `${label} ${state} should use the semantic hover surface`);
+        if (theme !== 'dark') {
+            assertEqual(style.backgroundColor, hexToRgbString('#d8d2c4'),
+                `${label} ${state} should preserve the original light background`);
+        }
+    }
 
     try {
+        const rules = collectRules(findMainStylesheet());
+        for (const selector of ['.search-box-reset:hover', '.modal-cancel:hover']) {
+            const rule = findRule(rules, selector, 'background:var(--color-surface-hover)');
+            assertTrue(rule !== undefined, `${selector} should use the semantic hover surface`);
+            assertTrue(rule.selector.includes(':focus-visible'),
+                `${selector} should share its background with the focus-visible state`);
+        }
+
         for (const theme of [null, 'light', 'dark']) {
             withRootTheme(theme, () => {
                 const label = theme ?? 'default';
@@ -976,6 +1023,10 @@ export function testThemeTextAndFocusContrast(fixture) {
                     getComputedStyle(originalDangerHover).backgroundColor,
                     `${label} danger hover should retain its intended color mix`);
 
+                for (const [name, , hoverProbe] of reviewedControls) {
+                    assertReviewedControlContrast(theme, `${name} hover`, hoverProbe);
+                }
+
                 input.focus();
                 const focusedStyle = getComputedStyle(input);
                 assertEqual(focusedStyle.outlineStyle, 'solid', `${label} input should have a focus indicator`);
@@ -985,10 +1036,19 @@ export function testThemeTextAndFocusContrast(fixture) {
                     3, `${label} focus against the surrounding surface`);
                 assertContrast(focusedStyle.outlineColor, inputStyle.backgroundColor,
                     3, `${label} focus against the input surface`);
+
+                for (const [name, control] of reviewedControls) {
+                    control.focus();
+                    assertTrue(control.matches(':focus-visible'),
+                        `${label} ${name} should receive focus-visible styling`);
+                    assertReviewedControlContrast(theme, `${name} focus`, control);
+                }
             });
         }
     } finally {
-        input.blur();
+        for (const control of [input, searchReset, modalCancel]) {
+            control.blur();
+        }
         fixture.replaceChildren();
     }
 }
