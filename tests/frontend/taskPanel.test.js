@@ -5908,3 +5908,126 @@ export async function testDependencyDraftAndLongTitlesFitNarrowViewport() {
         restore();
     }
 }
+
+export async function testDependencyWideProjectIdsWrapInRealNarrowBoardLayout() {
+    const longTitle = 'Long dependency title with enough words to wrap across several lines '.repeat(5);
+    const detail = taskDetail({
+        dependencies: [{
+            taskId: 102,
+            title: longTitle,
+            projectIdValue: 'ALP-102',
+            projects: [{projectId: 2, projectName: 'Beta', projectIdValue: 'ALP-102'}],
+        }],
+        dependents: [],
+    });
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: detail};
+    });
+    let frame = null;
+    try {
+        openDependencyDraft(panel);
+        const layout = document.createElement('div');
+        layout.className = 'layout project-board-layout project-board-layout--panel-open';
+        const sidebar = document.createElement('aside');
+        sidebar.className = 'projects-sidebar';
+        sidebar.textContent = 'Sidebar';
+        const content = document.createElement('main');
+        content.className = 'project-board-content';
+        content.textContent = 'Board';
+        layout.append(sidebar, content, panel.element);
+        document.getElementById('test-fixture').append(layout);
+
+        frame = document.createElement('iframe');
+        frame.style.width = '320px';
+        frame.style.height = '800px';
+        frame.style.border = '0';
+        frame.scrolling = 'no';
+        frame.srcdoc = `<!DOCTYPE html>
+            <html><head><link rel="stylesheet" href="../../public/css/main.css">
+            <style>html, body { margin: 0; padding: 0; }</style></head><body></body></html>`;
+        const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, {once: true}));
+        document.getElementById('test-fixture').append(frame);
+        await loaded;
+        const doc = frame.contentDocument;
+        const view = frame.contentWindow;
+        assertTrue(doc !== null && view !== null);
+        const narrowLayout = doc.importNode(layout, true);
+        doc.body.append(narrowLayout);
+        const narrowPanel = narrowLayout.querySelector('.project-task-panel');
+        const table = narrowPanel.querySelector('.project-task-dependencies-table');
+        const link = narrowPanel.querySelector('.project-task-dependency-link');
+        const draftProject = narrowPanel.querySelector('.project-task-dependency-draft-project span');
+        assertEqual(view.innerWidth, 320);
+        assertEqual(draftProject.textContent, '—', 'the review fixture needs a blank unsaved draft');
+
+        const metrics = [];
+        for (const theme of ['light', 'dark']) {
+            doc.documentElement.dataset.theme = theme;
+            for (const projectId of ['WWWWWWWW-1', 'WWWWWWWWWW-1']) {
+                link.textContent = `🏷️ ${projectId}`;
+                draftProject.textContent = '—';
+                const panelRect = narrowPanel.getBoundingClientRect();
+                const tableRect = table.getBoundingClientRect();
+                metrics.push({
+                    theme,
+                    projectId,
+                    rootOverflow: doc.documentElement.scrollWidth - view.innerWidth,
+                    panelOverflow: narrowPanel.scrollWidth - narrowPanel.clientWidth,
+                    tableWidth: tableRect.width,
+                    tableRight: tableRect.right,
+                    panelRight: panelRect.right,
+                    tableInside: tableRect.left >= panelRect.left - 1
+                        && tableRect.right <= panelRect.right + 1,
+                });
+            }
+        }
+        const overflows = metrics.filter((metric) => metric.rootOverflow > 1
+            || metric.panelOverflow > 1 || !metric.tableInside);
+        assertDeepEqual(overflows, [],
+            `wide valid Project IDs must not overflow the real narrow board: ${JSON.stringify(metrics)}`);
+
+        const rootFontSize = Number.parseFloat(view.getComputedStyle(doc.documentElement).fontSize);
+        const expectedSize = (rem) => `${Number((rootFontSize * rem).toFixed(4))}px`;
+        for (const theme of ['light', 'dark']) {
+            doc.documentElement.dataset.theme = theme;
+            for (const projectId of ['WWWWWWWW-1', 'WWWWWWWWWW-1']) {
+                link.textContent = `🏷️ ${projectId}`;
+                draftProject.textContent = '—';
+                const contentColumns = assertDependencyContentColumns(table);
+                for (const row of contentColumns.rows) {
+                    assertTrue(widthOf(row.children[2]) > 0,
+                        `${theme} ${projectId}: the title/draft column should retain positive space`);
+                }
+                const draftRect = narrowPanel.querySelector(
+                    '.project-task-dependency-draft .project-task-dependency-title',
+                ).getBoundingClientRect();
+                for (const control of narrowPanel.querySelectorAll(
+                    '.project-task-dependency-draft .project-task-dependency-form .field-input, '
+                    + '.project-task-dependency-draft .project-task-dependency-submit',
+                )) {
+                    const rect = control.getBoundingClientRect();
+                    assertTrue(rect.left >= draftRect.left - 1 && rect.right <= draftRect.right + 1,
+                        `${theme} ${projectId}: draft controls must remain inside the title cell`);
+                }
+            }
+            for (const [selector, rem] of [
+                ['.project-task-title-section .field-label', 0.9],
+                ['.project-task-title-section input', 1],
+                ['.project-task-description-section .field-label', 0.9],
+                ['.project-task-description-section textarea', 1],
+                ['.project-task-comment-form > .field-label', 0.9],
+                ['.project-task-comment-input', 1],
+            ]) {
+                assertEqual(styleFor(narrowPanel.querySelector(selector)).fontSize, expectedSize(rem),
+                    `${theme}: post-Dependencies ${selector} must retain its db7aeb7 size`);
+            }
+        }
+    } finally {
+        frame?.remove();
+        restore();
+    }
+}

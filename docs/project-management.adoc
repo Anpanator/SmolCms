@@ -132,8 +132,8 @@ can be retried.
 Dependencies and blocked tasks share one four-column, heading-free table:
 relation, 🏷️-prefixed Project-ID link, title, and an accessible red minus.
 The relation and Project ID columns stay content-sized, while long titles wrap
-in the remaining space, including in the unsaved draft row and in narrow panels
-or on narrow screens.
+in the remaining space, including in the unsaved draft row. Narrow panels also
+wrap unbroken Project IDs without horizontal overflow on narrow screens.
 Current dependencies precede blocked tasks in API order, with ⏳/Depends On and
 ⛔/Blocks relation text for assistive technology. Hidden related tasks remain
 undisclosed and retain their explanation. The green plus opens at most one
