@@ -762,7 +762,8 @@ export async function testPanelShowsBlockedStateTransitions() {
         return {status: 200, body: taskDetail()};
     });
     try {
-        changeValue(panel.element.querySelector('.project-task-state-select'), '12');
+        const select = panel.element.querySelector('.project-task-state-select');
+        changeValue(select, '12');
         await settle();
 
         assertEqual(stateCalls(fetchMock).length, 1);
@@ -773,6 +774,13 @@ export async function testPanelShowsBlockedStateTransitions() {
             'a blocked transition should explain the dependency gate',
         );
         assertTrue(message.classList.contains('form-message--error'));
+        assertEqual(select.value, '11', 'a failed POST must restore the applied state');
+        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'TODO');
+
+        changeValue(select, '12');
+        await settle();
+        assertEqual(stateCalls(fetchMock).length, 2, 'the restored select must allow the same transition to be retried');
+        assertEqual(select.value, '11', 'a repeated failure must restore the applied state again');
     } finally {
         restore();
     }
@@ -4296,6 +4304,116 @@ export async function testDeferredCleanAdvanceCannotOverwriteRemoteWithStaleCont
             'the completed dependency should render after the deferred refresh');
     } finally {
         dependencyResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testOlderBlocksGetCannotResurrectNewerRemovedDependency() {
+    const blocksGet = deferred();
+    const blocked = {
+        taskId: 103,
+        title: 'Blocked by current task',
+        projects: [{projectId: 1, projectName: 'Alpha', projectIdValue: 'ALP-103'}],
+    };
+    const initial = taskDetail();
+    const stale = taskDetail({dependents: [blocked]});
+    const newer = taskDetail({dependencies: [], dependents: [blocked]});
+    const selectedResponse = taskDetail();
+    selectedResponse.task.id = 103;
+    let gets = 0;
+    let removalBody = null;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            gets++;
+            return gets === 1 ? {status: 200, body: initial} : blocksGet.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/103/dependencies' && options.method === 'POST') {
+            return {status: 200, body: selectedResponse};
+        }
+        if (path === '/api/projects/tasks/101/dependencies/remove' && options.method === 'POST') {
+            removalBody = JSON.parse(options.body);
+            return {status: 200, body: newer};
+        }
+        return {status: 204};
+    });
+    try {
+        const form = openDependencyDraft(panel);
+        changeValue(form.closest('tr').querySelector('.project-task-dependency-relation-select'), 'blocks');
+        form.querySelector('input[name="taskId"]').value = '103';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(gets, 2, 'the Blocks add should be holding its current-task GET');
+
+        const remove = panel.element.querySelector(
+            '.project-task-dependency[data-task-id="102"] .project-task-dependency-remove',
+        );
+        await confirmOpenDialog(openConfirmDialog(remove));
+        assertDeepEqual(removalBody, {dependsOnTaskId: 102});
+
+        blocksGet.resolve({status: 200, body: stale});
+        await settle();
+        assertEqual(panel.element.querySelector('.project-task-dependency[data-task-id="102"]'), null,
+            'the older GET must not resurrect the row removed by the newer action');
+        assertTrue(panel.element.querySelector('.project-task-dependent[data-task-id="103"]') !== null,
+            'the newer action state must remain rendered');
+        assertEqual(panel.element.querySelector('.project-task-dependency-draft'), null);
+    } finally {
+        blocksGet.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRetries() {
+    const clock = fakeClock();
+    let patches = 0;
+    let statePosts = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: taskDetail()};
+        }
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            patches++;
+            return patches === 1 ? {status: 500} : successfulPatch(JSON.parse(options.body));
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/1/tasks/101/state' && options.method === 'POST') {
+            statePosts++;
+            return {status: 200, body: taskDetail({stateId: 12, stateName: 'WIP'})};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        inputValue(panel.element.querySelector('input[name="title"]'), 'Draft before state change');
+        const select = panel.element.querySelector('.project-task-state-select');
+        changeValue(select, '12');
+        await settle();
+        assertEqual(patches, 1);
+        assertEqual(statePosts, 0, 'a failed content flush must prevent the state POST');
+        assertEqual(select.value, '11', 'a failed content flush must restore the applied state');
+        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'TODO');
+        assertTrue(!select.disabled);
+
+        changeValue(select, '12');
+        await settle();
+        assertEqual(patches, 2, 'the next attempt should retry the failed content flush');
+        assertEqual(statePosts, 1);
+        assertEqual(select.value, '12');
+        assertEqual(panel.element.querySelector('.project-task-state-name').textContent, 'WIP');
+    } finally {
         restore();
     }
 }

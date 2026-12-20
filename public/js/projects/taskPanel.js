@@ -732,6 +732,7 @@ export function createTaskPanel({
     let closed = false;
     let conflictBusy = false;
     let requestId = 0;
+    let appliedRequestId = 0;
 
     // Content saves have one queue per panel. A generation identifies the
     // newest edit, while the revision is the server's optimistic-lock token.
@@ -1030,8 +1031,11 @@ export function createTaskPanel({
             preserved.discardDependencyDraft = true;
         }
         if (isTaskDetailResponse(data)) {
-            applyTask(data, preserved);
-            return true;
+            // A direct action response is newer than every detail GET that is
+            // still in flight. Advance the generation before applying it so a
+            // late GET cannot restore an older action-owned table.
+            const currentRequest = ++requestId;
+            return applyTask(data, preserved, currentRequest);
         }
         return await loadTask(preserved);
     }
@@ -1049,15 +1053,25 @@ export function createTaskPanel({
         }
         try {
             const data = await get(projectApiPath(RoutePath.API_PROJECT_TASK, {taskId}));
-            if (closed || currentRequest !== requestId || !element.isConnected) {
+            if (closed || !element.isConnected) {
                 return false;
+            }
+            if (currentRequest !== requestId) {
+                // The mutation POST already succeeded. If a newer action has
+                // supplied the current detail, its refresh supersedes this GET
+                // rather than turning the successful mutation into an error.
+                return keepState && preserved.discardDependencyDraft === true
+                    && appliedRequestId > currentRequest;
             }
             if (keepState) {
                 // The action fallback started with an older snapshot. Drain and
                 // recapture edits made while its GET was pending before rendering.
-                if (!(await flushForMutation())
-                    || closed || currentRequest !== requestId || !element.isConnected) {
+                if (!(await flushForMutation()) || closed || !element.isConnected) {
                     return false;
+                }
+                if (currentRequest !== requestId) {
+                    return preserved.discardDependencyDraft === true
+                        && appliedRequestId > currentRequest;
                 }
                 preserved = captureEditState();
                 if (discardDependencyDraft) {
@@ -1066,8 +1080,7 @@ export function createTaskPanel({
                     preserved.dependencyDraft = null;
                 }
             }
-            applyTask(data, keepState ? preserved : null);
-            return true;
+            return applyTask(data, keepState ? preserved : null, currentRequest);
         } catch (error) {
             if (closed || currentRequest !== requestId || !element.isConnected) {
                 return false;
@@ -1079,7 +1092,10 @@ export function createTaskPanel({
         }
     }
 
-    function applyTask(data, preserved = null) {
+    function applyTask(data, preserved = null, operationId = requestId) {
+        if (closed || operationId !== requestId) {
+            return false;
+        }
         const keepState = preserved !== null && typeof preserved === 'object';
         const previousTask = currentTask;
         const normalized = normalizeTaskDetail(data, projectId);
@@ -1118,14 +1134,16 @@ export function createTaskPanel({
             normalized.fieldValues = previousTask.fieldValues;
         }
         currentTask = normalized;
+        appliedRequestId = operationId;
         const membership = membershipForProject(currentTask, projectId);
         title.textContent = membership?.projectIdValue
             ? `Task ${membership.projectIdValue}`
             : 'Task';
-        renderTask(preserved);
+        renderTask(preserved, operationId);
         if (conflictWithNewerRevision) {
             showConflict();
         }
+        return true;
     }
 
     function resetContentState(revision) {
@@ -1147,23 +1165,27 @@ export function createTaskPanel({
         idleWaiters.splice(0).forEach((resolve) => resolve());
     }
 
-    function renderTask(preserved = null) {
+    function renderTask(preserved = null, operationId = requestId) {
         const task = currentTask;
-        if (task === null) {
+        if (task === null || operationId !== requestId) {
             return;
         }
         if (dependencyDraft?.pending === true) {
             // Do not replace a disabled draft out from under its own mutation.
             // The submission callback renders the newest captured state once
-            // the request/refresh has finished.
+            // the request/refresh has finished. An older operation must never
+            // replace a newer deferred snapshot.
             renderDeferred = true;
-            deferredRenderState = {
-                preserved,
-                generation: editGeneration,
-                revision: currentRevision,
-                dirty,
-                conflictBlocked,
-            };
+            if (deferredRenderState === null || operationId >= deferredRenderState.operationId) {
+                deferredRenderState = {
+                    operationId,
+                    preserved,
+                    generation: editGeneration,
+                    revision: currentRevision,
+                    dirty,
+                    conflictBlocked,
+                };
+            }
             return;
         }
         const keepState = preserved !== null && typeof preserved === 'object';
@@ -2251,6 +2273,7 @@ export function createTaskPanel({
         if (button.disabled) {
             return;
         }
+        let succeeded = false;
         button.disabled = true;
         try {
             if (!(await flushForMutation()) || closed) {
@@ -2267,6 +2290,7 @@ export function createTaskPanel({
             showMessage(message, 'Task state updated.', 'success');
             notifyChanged();
             syncState(currentId, membership.projectId, stateId, data);
+            succeeded = true;
         } catch (error) {
             handleError(
                 error,
@@ -2276,6 +2300,11 @@ export function createTaskPanel({
             );
         } finally {
             if (button.isConnected) {
+                if (!succeeded) {
+                    // Restore the persisted value so selecting the same state
+                    // again emits a change and retries the failed transition.
+                    button.value = String(membership.stateId ?? '');
+                }
                 button.disabled = false;
             }
         }
@@ -2567,6 +2596,7 @@ export function createTaskPanel({
                             showConflict();
                         }
                         const useDeferred = deferred !== null
+                            && deferred.operationId === requestId
                             && deferred.preserved !== null
                             && typeof deferred.preserved === 'object'
                             && deferred.generation === editGeneration

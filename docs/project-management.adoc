@@ -115,7 +115,8 @@ zone. Content controls use separate valid forms; project and dependency
 controls cannot submit the core edit form accidentally. Projects is a table
 with the per-project state selector and an accessible red minus only when more
 than one visible membership exists. State changes save on change, and Add to
-project remains directly below the table.
+project remains directly below the table. A failed transition restores the
+last applied option so the same choice can be retried.
 
 Dependencies and blocked tasks share one four-column, heading-free table:
 relation, 🏷️-prefixed Project-ID link, title, and an accessible red minus.
@@ -127,6 +128,8 @@ or placeholder, and a local cancel minus. Suggestion or valid raw-ID submission
 is immediate, disables that row while pending, and flushes pending content
 first. Success refreshes the current detail while preserving content drafts,
 conflicts, comments, focus, and scroll; errors retain the draft for retry.
+Action responses and detail GETs are generation-ordered so a late refresh
+cannot restore stale relationship rows or replace a newer deferred render.
 Content auto-save itself never rerenders these action tables or comments.
 
 === Dynamic project fields
