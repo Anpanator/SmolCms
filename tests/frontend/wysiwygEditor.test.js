@@ -92,6 +92,19 @@ function placeCaretInText(root, needle, position = 'end', occurrence = 0) {
     return range;
 }
 
+function placeCaretAtOffset(root, needle, offsetWithinNeedle, occurrence = 0) {
+    focusEditable(root);
+    const {node, index} = findTextNode(root, needle, occurrence);
+    const range = document.createRange();
+    range.setStart(node, index + offsetWithinNeedle);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    return range;
+}
+
 function placeCaretInBlock(block, offset = 0) {
     focusEditable(block);
     const range = document.createRange();
@@ -498,25 +511,57 @@ export function testToolbarSitsAboveTheEditFieldAlignedRight(fixture) {
     assertTrue(editor.surface.parentElement === editor.element);
     const toolbarRect = toolbar.getBoundingClientRect();
     const surfaceRect = editor.surface.getBoundingClientRect();
+    const wrapperRect = editor.element.getBoundingClientRect();
     assertTrue(toolbarRect.height > 0 && surfaceRect.height > 0, 'the toolbar and surface should be laid out');
     assertTrue(toolbarRect.bottom <= surfaceRect.top + 0.5,
         `the toolbar must sit outside/above the edit field (toolbar bottom ${toolbarRect.bottom}, surface top ${surfaceRect.top})`);
     assertTrue(Math.abs(toolbarRect.right - surfaceRect.right) <= 1,
         'the toolbar right edge should align with the edit field right edge');
+    assertTrue(Math.abs(wrapperRect.height - surfaceRect.height) <= 1,
+        'the overlaid toolbar must not add flow height around the edit field');
     const rules = collectRules(findMainStylesheet());
-    const editorRule = findRule(rules, '.wysiwyg-editor', 'display:flex');
-    assertTrue(editorRule !== undefined && editorRule.text.includes('flex-direction:column'),
-        'the editor wrapper should stack the toolbar above the edit field');
-    const toolbarRule = findRule(rules, '.wysiwyg-toolbar', 'justify-content:flex-end');
-    assertTrue(toolbarRule !== undefined, 'toolbar buttons should align to the right edge');
-    assertFalse(toolbarRule.text.includes('position:absolute'),
-        'the toolbar must not be overlaid inside the edit field');
+    const editorRule = findRule(rules, '.wysiwyg-editor', 'position:relative');
+    assertTrue(editorRule !== undefined, 'the editor wrapper should anchor the overlay toolbar');
+    const toolbarRule = findRule(rules, '.wysiwyg-toolbar', 'position:absolute');
+    assertTrue(toolbarRule !== undefined, 'the toolbar should be overlaid out of normal flow');
+    assertTrue(toolbarRule.text.includes('justify-content:flex-end'),
+        'toolbar buttons should align to the right edge');
+    assertTrue(toolbarRule.text.includes('translatey(-100%)'),
+        'the toolbar should sit above the edit field without displacing it');
     assertTrue(findRule(rules, '.wysiwyg-toolbar-button') !== undefined,
         'toolbar buttons should have dedicated styling');
     assertTrue(findRule(rules, '.wysiwyg-surface') !== undefined,
         'the unified edit field should have dedicated styling');
     assertTrue(findRule(rules, '.wysiwyg-preview') === undefined,
         'preview styles should be removed');
+}
+
+export function testToolbarOverlayDoesNotDisplaceFieldLabel(fixture) {
+    const field = document.createElement('div');
+    field.className = 'field';
+    const label = document.createElement('label');
+    label.className = 'field-label';
+    label.setAttribute('for', 'field-flow-test');
+    label.textContent = 'Field title';
+    const control = document.createElement('textarea');
+    control.id = 'field-flow-test';
+    control.value = 'text';
+    const errorElement = document.createElement('p');
+    errorElement.className = 'field-error';
+    errorElement.hidden = true;
+    field.append(label, control, errorElement);
+    fixture.append(field);
+    const before = label.getBoundingClientRect();
+    const editor = attachWysiwygEditor(control);
+    const after = label.getBoundingClientRect();
+    assertTrue(Math.abs(before.top - after.top) <= 0.5 && Math.abs(before.height - after.height) <= 0.5,
+        'attaching the editor must not displace the field label/title');
+    const surfaceRect = editor.surface.getBoundingClientRect();
+    const wrapperRect = editor.element.getBoundingClientRect();
+    assertTrue(Math.abs(wrapperRect.height - surfaceRect.height) <= 1,
+        'the overlay toolbar must not add height to normal element flow');
+    assertTrue(editor.toolbar.getBoundingClientRect().bottom <= surfaceRect.top + 0.5,
+        'the overlaid toolbar must remain outside the edit field');
 }
 
 export function testBoldButtonWrapsMarkedTextAndAppliesFormattingImmediately(fixture) {
@@ -583,6 +628,41 @@ export function testInlineToolbarButtonsReconstructMarkdownTokens(fixture) {
         assertEqual(control.value, raw, `${command} should produce the matching markdown token`);
         assertTrue(editor.surface.querySelector(selector) !== null, `${command} should render immediately`);
     }
+}
+
+export function testActiveFormattingButtonHighlightsAndEscapeDisablesIt(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '**bold** _italic_');
+    const boldButton = editor.element.querySelector('[data-wysiwyg-command="bold"]');
+    const italicButton = editor.element.querySelector('[data-wysiwyg-command="italic"]');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    selectText(editor.surface, 'bold');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'true',
+        'the bold button should be highlighted when bold formatting is active');
+    assertTrue(boldButton.classList.contains('wysiwyg-toolbar-button--active'));
+    assertEqual(italicButton.getAttribute('aria-pressed'), 'false');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, 'bold _italic_');
+    assertEqual(editor.surface.querySelector('strong'), null);
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    assertFalse(boldButton.classList.contains('wysiwyg-toolbar-button--active'));
+
+    placeCaretInText(editor.surface, 'italic');
+    assertEqual(italicButton.getAttribute('aria-pressed'), 'true',
+        'the italic button should highlight for a caret inside italic text');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, 'bold italic');
+    assertEqual(editor.surface.querySelector('em'), null);
+    assertEqual(italicButton.getAttribute('aria-pressed'), 'false');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    clickCommand(editor, 'bold');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'true',
+        'toggling bold at a collapsed caret should highlight the active formatting');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    assertEqual(editor.surface.querySelector('strong'), null);
+    assertEqual(control.value, '');
 }
 
 export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
@@ -743,6 +823,52 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     assertEqual(editor.surface.textContent.split('one').length - 1, 1,
         'list item code conversion must not duplicate content');
     assertEqual(control.value, '```\none\n```\n\n');
+
+    editor.setValue('- hello world');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- hello\n\n> world\n\n',
+        'partial list-item quote must preserve the unselected before content');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'world');
+
+    editor.setValue('- hello world');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- hello\n\n```\nworld\n```\n\n',
+        'partial list-item code conversion must preserve the unselected before content');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'world');
+
+    editor.setValue('- one\n- two');
+    selectAcross(editor.surface, 'ne', 'tw');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- o\n\n> ne\n> tw\n\n- o',
+        'multi-item list selection must preserve both boundary fragments');
+    assertEqual([...editor.surface.querySelectorAll('ul > li')].map((li) => li.textContent).join('|'), 'o|o');
+
+    editor.setValue('- one\n\ntwo');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n> two\n\n',
+        'list-plus-paragraph selection must convert both blocks without duplicating');
+    assertEqual(editor.surface.querySelector('ul'), null);
+    assertEqual(editor.surface.textContent.split('two').length - 1, 1);
+
+    editor.setValue('one\n\n- two');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n> two\n\n',
+        'paragraph-plus-list selection must remove the emptied ancestor list');
+    assertEqual(editor.surface.querySelector('ul'), null);
+    assertEqual(editor.surface.textContent.split('two').length - 1, 1);
+
+    editor.setValue('- one\n\n- two');
+    selectAcross(editor.surface, 'ne', 'tw');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- o\n\n> ne\n> tw\n\n- o',
+        'selection across separate lists must preserve boundary fragments and order');
+    assertEqual(editor.surface.querySelectorAll('ul').length, 2);
 }
 
 export function testLabelsFocusSurfaceAndValidationStateMirrors(fixture) {
@@ -873,6 +999,26 @@ export function testTextSubstitutionsTurnArrowsAndCreateHorizontalRules(fixture)
     assertEqual(editor.surface.children[0].tagName, 'HR');
     assertEqual(editor.surface.children[1].tagName, 'P');
     assertEqual(control.value, '---\n\n');
+
+    editor.setValue('abc');
+    placeCaretInText(editor.surface, 'abc', 'start');
+    insertSurfaceText(editor, '---');
+    assertEqual(control.value, '---\n\nabc', 'a rule at the start must preserve following text');
+    assertEqual(editor.surface.querySelector('hr.wysiwyg-hr')?.nextElementSibling?.textContent, 'abc');
+    assertEqual(editor.surface.textContent.includes('abc'), true);
+
+    editor.setValue('abcd');
+    placeCaretAtOffset(editor.surface, 'abcd', 2);
+    insertSurfaceText(editor, '---');
+    assertEqual(control.value, 'ab\n\n---\n\ncd', 'a rule in the middle must split the paragraph');
+    assertEqual(editor.surface.children[0].textContent, 'ab');
+    assertEqual(editor.surface.children[1].tagName, 'HR');
+    assertEqual(editor.surface.children[2].textContent, 'cd');
+
+    editor.setValue('abc');
+    placeCaretInText(editor.surface, 'abc');
+    insertSurfaceText(editor, '---');
+    assertEqual(control.value, 'abc\n\n---\n\n', 'a rule at the end must preserve preceding text');
 
     editor.setValue('code');
     selectText(editor.surface, 'code');
@@ -1229,18 +1375,21 @@ export async function testTaskPanelRendersDeeplyNestedBlockquotesWithoutBreaking
 
 export function testWysiwygStylesDefineEditorSurfaceToolbarAndMonospaceCode() {
     const rules = collectRules(findMainStylesheet());
-    const editorRule = findRule(rules, '.wysiwyg-editor', 'display:flex');
-    assertTrue(editorRule !== undefined && editorRule.text.includes('flex-direction:column'),
-        'the editor wrapper should stack the toolbar above the surface');
+    assertTrue(findRule(rules, '.wysiwyg-editor', 'position:relative') !== undefined,
+        'the editor wrapper should anchor the overlay toolbar');
     assertTrue(findRule(rules, '.wysiwyg-source', 'position:absolute') !== undefined,
         'the original control should be hidden while keeping form value semantics');
     assertTrue(findRule(rules, '.wysiwyg-surface', 'min-height:') !== undefined,
         'the unified edit field should style the editable surface');
-    const toolbarRule = findRule(rules, '.wysiwyg-toolbar', 'justify-content:flex-end');
+    const toolbarRule = findRule(rules, '.wysiwyg-toolbar', 'position:absolute');
     assertTrue(toolbarRule !== undefined,
+        'the toolbar should be overlaid out of normal flow above the edit field');
+    assertTrue(toolbarRule.text.includes('justify-content:flex-end'),
         'the toolbar should align buttons to the right edge');
-    assertFalse(toolbarRule.text.includes('position:absolute'),
-        'the toolbar should sit above/outside the edit field, not inside it');
+    assertTrue(toolbarRule.text.includes('translatey(-100%)'),
+        'the toolbar should sit above the surface without adding layout height');
+    assertTrue(findRule(rules, '.wysiwyg-toolbar-button[aria-pressed="true"]', 'background:') !== undefined,
+        'the active formatting button should be highlighted');
     assertTrue(findRule(rules, '.wysiwyg-hr') !== undefined,
         'horizontal rules should be styled');
     const codeRule = findRule(rules, '.wysiwyg-code-block', 'font-family:');
