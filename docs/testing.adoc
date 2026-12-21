@@ -99,6 +99,12 @@ and stylesheet. Clipboard checks grant clipboard permissions for the `file://`
 origin on the browser session and keep the page target focused; drag/drop feeds
 the intercepted move DragData (mask 16) back through `Input.dispatchDragEvent`.
 
+`NetworkFailureTest` serves the real shell and assets through the
+`FixtureAppServer` loopback fixture and uses CDP
+`Network.emulateNetworkConditions` offline and `Network.setBlockedURLs`
+failures to verify user-facing error messages and retry/reload recovery; it
+does not change the default runner.
+
 Build fixtures through entity services and the shared helpers
 (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
 `FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL tests
