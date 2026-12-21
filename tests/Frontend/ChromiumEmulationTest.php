@@ -46,29 +46,47 @@ final class ChromiumEmulationTest extends SimpleTestCase
         };
     };
     const fixture = document.getElementById('test-fixture');
-    const item = document.createElement('li');
-    item.className = 'nav-item has-submenu';
-    const trigger = document.createElement('button');
-    trigger.className = 'nav-link nav-submenu-trigger';
-    trigger.type = 'button';
-    trigger.textContent = 'Theme';
-    const submenu = document.createElement('ul');
-    submenu.className = 'submenu';
-    const entry = document.createElement('li');
-    entry.className = 'submenu-item';
-    entry.textContent = 'Dark';
-    submenu.append(entry);
-    item.append(trigger, submenu);
-    fixture.replaceChildren(item);
-    trigger.focus();
+    const accountMenu = document.createElement('li');
+    accountMenu.className = 'nav-item has-submenu account-menu';
+    const accountTrigger = document.createElement('button');
+    accountTrigger.className = 'nav-link nav-submenu-trigger';
+    accountTrigger.type = 'button';
+    accountTrigger.textContent = 'Administrator';
+    const accountSubmenu = document.createElement('ul');
+    accountSubmenu.className = 'submenu account-submenu';
+    const themeMenu = document.createElement('li');
+    themeMenu.className = 'nav-item has-submenu account-theme-menu';
+    const themeTrigger = document.createElement('button');
+    themeTrigger.className = 'nav-link nav-submenu-trigger theme-menu-trigger';
+    themeTrigger.type = 'button';
+    themeTrigger.textContent = 'Theme';
+    const themeSubmenu = document.createElement('ul');
+    themeSubmenu.className = 'submenu theme-submenu';
+    for (const theme of ['light', 'dark']) {
+        const item = document.createElement('li');
+        item.className = 'submenu-item';
+        const choice = document.createElement('button');
+        choice.className = 'nav-link theme-choice theme-option theme-option--' + theme;
+        choice.type = 'button';
+        choice.textContent = theme === 'light' ? 'Light' : 'Dark';
+        item.append(choice);
+        themeSubmenu.append(item);
+    }
+    themeMenu.append(themeTrigger, themeSubmenu);
+    accountSubmenu.append(themeMenu);
+    accountMenu.append(accountTrigger, accountSubmenu);
+    fixture.replaceChildren(accountMenu);
+    accountTrigger.focus();
+    themeTrigger.focus();
     await new Promise((resolve) => setTimeout(resolve, 200));
-    const submenuStyle = getComputedStyle(submenu);
-    const submenuSnapshot = {
-        visibility: submenuStyle.visibility,
-        opacity: submenuStyle.opacity,
-        focused: document.activeElement === trigger,
+    const themeSubmenuStyle = getComputedStyle(themeSubmenu);
+    const themeSubmenuSnapshot = {
+        visibility: themeSubmenuStyle.visibility,
+        opacity: themeSubmenuStyle.opacity,
+        position: themeSubmenuStyle.position,
+        focused: document.activeElement === themeTrigger,
     };
-    item.remove();
+    accountMenu.remove();
     return {
         media: {
             dark: matchMedia('(prefers-color-scheme: dark)').matches,
@@ -78,7 +96,7 @@ final class ChromiumEmulationTest extends SimpleTestCase
         },
         light: snapshot('light'),
         dark: snapshot('dark'),
-        submenu: submenuSnapshot,
+        themeSubmenu: themeSubmenuSnapshot,
     };
 })()
 JS);
@@ -91,9 +109,9 @@ JS);
             self::assertSame(self::themeSnapshot('light', '#f4f1ea', 'rgb(244, 241, 234)'), $result['light']);
             self::assertSame(self::themeSnapshot('dark', '#1b1e23', 'rgb(27, 30, 35)'), $result['dark']);
             self::assertSame(
-                ['visibility' => 'visible', 'opacity' => '1', 'focused' => true],
-                $result['submenu'],
-                'The theme submenu must stay usable under emulated dark and reduced-motion preferences.',
+                ['visibility' => 'visible', 'opacity' => '1', 'position' => 'fixed', 'focused' => true],
+                $result['themeSubmenu'],
+                'The account theme submenu must stay usable under emulated dark and reduced-motion preferences.',
             );
 
             $page->sendCommand('Emulation.setEmulatedMedia', [
@@ -254,6 +272,7 @@ JS;
         fixture.replaceChildren(list.element);
         return {
             locale: Intl.DateTimeFormat().resolvedOptions().locale,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             date: new Intl.DateTimeFormat().format(new Date('2026-10-12T12:00:00Z')),
             order: [...list.element.querySelectorAll('.tags-link')].map((link) => link.textContent),
         };
@@ -268,6 +287,7 @@ JS, [
         $browser = ChromiumBrowser::launch();
         try {
             $page = self::openFixture($browser);
+            $page->sendCommand('Emulation.setTimezoneOverride', ['timezoneId' => 'UTC']);
             foreach ([
                 'en-US' => ['order' => ['a', 'ä', 'z'], 'date' => '10/12/2026'],
                 'sv-SE' => ['order' => ['a', 'z', 'ä'], 'date' => '2026-10-12'],
@@ -277,6 +297,7 @@ JS, [
 
                 self::assertIsArray($result);
                 self::assertSame($locale, $result['locale']);
+                self::assertSame('UTC', $result['timeZone']);
                 self::assertSame($expected['date'], $result['date']);
                 self::assertSame($expected['order'], $result['order']);
             }
