@@ -180,6 +180,19 @@ function selectRangeAcross(root, startNeedle, startOffset, endNeedle, endOffset)
     return range;
 }
 
+function selectTextOffsets(root, needle, startOffset, endOffset) {
+    focusEditable(root);
+    const {node, index} = findTextNode(root, needle);
+    const range = document.createRange();
+    range.setStart(node, index + startOffset);
+    range.setEnd(node, index + endOffset);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    return range;
+}
+
 function pasteIntoEditor(editor, text) {
     editor.surface.focus();
     const event = new Event('paste', {bubbles: true, cancelable: true});
@@ -2062,6 +2075,261 @@ export function testModifiedDeleteAndBackspacePerformWordDeletion(fixture) {
     assertEqual(editor.surface.querySelector('li')?.textContent, 'two');
 }
 
+export function testInlineFormattingTrimsSelectionWhitespaceForRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello world');
+    selectTextOffsets(editor.surface, 'hello world', 5, 11);
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, 'hello **world**');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'world');
+
+    editor.setValue('hello world');
+    selectTextOffsets(editor.surface, 'hello world', 0, 6);
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '**hello** world');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'hello');
+
+    editor.setValue('abc de');
+    selectTextOffsets(editor.surface, 'abc de', 3, 4);
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, 'abc de');
+    assertEqual(editor.surface.querySelector('strong'), null);
+
+    for (const [command, expectedRaw, selector] of [
+        ['italic', 'hello *world*', 'em'],
+        ['underline', 'hello __world__', 'u'],
+        ['strikethrough', 'hello ~~world~~', 's'],
+        ['spoiler', 'hello ||world||', '.wysiwyg-spoiler'],
+    ]) {
+        editor.setValue('hello world');
+        selectTextOffsets(editor.surface, 'hello world', 5, 11);
+        clickCommand(editor, command);
+        assertEqual(control.value, expectedRaw);
+        editor.setValue(control.value);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, 'world');
+    }
+}
+
+export function testUnderscoreFormatsRoundTripInWordContexts(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'abcde');
+    selectTextOffsets(editor.surface, 'abcde', 2, 3);
+    clickCommand(editor, 'underline');
+    assertEqual(control.value, 'ab__c__de');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('u')?.textContent, 'c');
+
+    editor.setValue('hello _world_ text');
+    const beforeSpace = findTextNode(editor.surface, 'hello ');
+    const beforeRange = document.createRange();
+    beforeRange.setStart(beforeSpace.node, beforeSpace.index + 5);
+    beforeRange.setEnd(beforeSpace.node, beforeSpace.index + 6);
+    const beforeSelection = window.getSelection();
+    beforeSelection.removeAllRanges();
+    beforeSelection.addRange(beforeRange);
+    editor.surface.focus();
+    document.execCommand('delete');
+    const afterSpace = findTextNode(editor.surface, ' text');
+    const afterRange = document.createRange();
+    afterRange.setStart(afterSpace.node, afterSpace.index);
+    afterRange.setEnd(afterSpace.node, afterSpace.index + 1);
+    const afterSelection = window.getSelection();
+    afterSelection.removeAllRanges();
+    afterSelection.addRange(afterRange);
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, 'hello*world*text',
+        'italic inside words must switch to an unambiguous marker');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'world');
+    assertEqual(editor.surface.textContent, 'helloworldtext');
+}
+
+export function testAdjacentIdenticalInlineFormatsMergeOnDelete(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    for (const [raw, expected, selector] of [
+        ['__a__ x __b__', '__ab__', 'u'],
+        ['~~a~~ x ~~b~~', '~~ab~~', 's'],
+        ['||a|| x ||b||', '||ab||', '.wysiwyg-spoiler'],
+        ['_a_ x _b_', '_ab_', 'em'],
+        ['`a` x `b`', '`ab`', 'code.wysiwyg-inline-code'],
+    ]) {
+        editor.setValue(raw);
+        selectText(editor.surface, ' x ');
+        editor.surface.focus();
+        document.execCommand('delete');
+        assertEqual(control.value, expected);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, 'ab');
+        editor.setValue(control.value);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, 'ab');
+    }
+}
+
+export function testInlineFormattingInsideInlineCodeIsIgnored(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '`ab`');
+    selectTextOffsets(editor.surface, 'ab', 1, 2);
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '`ab`');
+    assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
+    assertEqual(editor.surface.querySelector('strong'), null);
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('strong'), null);
+}
+
+export function testTypingAtStartAfterInlineFormatStaysPlain(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    for (const [raw, needle, expected, selector] of [
+        ['hello **world** tail', ' tail', 'hello **world**X tail', 'strong'],
+        ['**bold**text', 'text', '**bold**Xtext', 'strong'],
+        ['hello *world* tail', ' tail', 'hello *world*X tail', 'em'],
+        ['hello __world__ tail', ' tail', 'hello __world__X tail', 'u'],
+        ['hello ~~world~~ tail', ' tail', 'hello ~~world~~X tail', 's'],
+        ['hello ||world|| tail', ' tail', 'hello ||world||X tail', '.wysiwyg-spoiler'],
+        ['hello `world` tail', ' tail', 'hello `world`X tail', 'code.wysiwyg-inline-code'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'start');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expected);
+        assertEqual(editor.surface.querySelector(selector)?.textContent,
+            raw.includes('bold') ? 'bold' : 'world');
+    }
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big**');
+    pressKey(editor.surface, 'ArrowRight');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hello **big**Xworld',
+        'typing after ArrowRight at a live markdown boundary must stay plain');
+}
+
+export function testCtrlDeleteAtLiveSentinelLeavesVisibleCaret(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big**');
+    pressKey(editor.surface, 'Delete', {ctrlKey: true});
+    assertEqual(control.value, 'hello **big**');
+    const range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'Ctrl+Delete at a live sentinel must leave a visible caret');
+}
+
+export function testMaxlengthSevenRejectsIncompleteMarkdownTokenAtomically(fixture) {
+    const control = document.createElement('textarea');
+    control.setAttribute('maxlength', '7');
+    control.value = '';
+    fixture.append(control);
+    const editor = attachWysiwygEditor(control);
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '**bold**');
+        assertEqual(control.value, '**bold*');
+        assertEqual(editor.surface.textContent, '**bold*');
+        assertEqual(editor.surface.querySelector('strong'), null);
+        editor.setValue(control.value);
+        assertEqual(editor.surface.textContent, '**bold*');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '**bold*');
+        assertEqual(editor.surface.textContent, '**bold*');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testPasteAfterClearingAndEscapeArrowsStayConsistent(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    editor.setValue('abc');
+    selectText(editor.surface, 'abc');
+    editor.surface.focus();
+    document.execCommand('delete');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, 'X');
+    assertEqual(editor.surface.querySelector('p')?.textContent, 'X');
+
+    editor.setValue('- abc');
+    selectText(editor.surface, 'abc');
+    editor.surface.focus();
+    document.execCommand('delete');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '- X');
+    assertEqual(editor.surface.querySelector('li')?.textContent, 'X');
+
+    editor.setValue('**bold**');
+    placeCaretInText(editor.surface, 'bold');
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, '->');
+    assertEqual(control.value, '**bold**→');
+    assertEqual(editor.surface.textContent, 'bold→',
+        'arrow substitution must update the visible DOM as well as the raw value');
+}
+
+export function testBlockPasteInsideCodeAndHeadingUsesCaretPosition(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    editor.setValue('```\nabc\n```');
+    placeCaretAtOffset(editor.surface, 'abc', 1);
+    pasteIntoEditor(editor, 'X\n\nY');
+    assertEqual(control.value, '```\naX\n\nYbc\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'aX\n\nYbc');
+
+    editor.setValue('# Head');
+    placeCaretAtOffset(editor.surface, 'Head', 2);
+    pasteIntoEditor(editor, 'a\n\nb');
+    assertEqual(control.value, '# He\n\na\n\nb\n\n# ad');
+    assertEqual([...editor.surface.querySelectorAll('.wysiwyg-heading')]
+        .map((node) => node.textContent).join('|'), 'He|ad');
+}
+
+export function testEscapeInBlockquoteAndCodeReusesTrailingParagraph(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    for (const [raw, needle, expected] of [
+        ['> quote', 'quote', '> quote\n\nX'],
+        ['```\nquote\n```', 'quote', '```\nquote\n```\n\nX'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle);
+        pressKey(editor.surface, 'Escape');
+        assertEqual([...editor.surface.children].filter((node) => node.tagName === 'P').length, 1,
+            'Escape at a block end must reuse the existing trailing editable paragraph');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expected);
+    }
+}
+
+export function testNestedListBlockCommandKeepsDocumentOrderForParentSelection(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'one', 'nested');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n> nested\n\n- two');
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'one', 'nested');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '```\none\nnested\n```\n\n- two');
+
+    editor.setValue('- one\n  - nested a\n  - nested b\n- two');
+    selectAcross(editor.surface, 'one', 'nested');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n> nested\n\n- \n  - a\n  - nested b\n- two');
+}
+
+export function testLiveUnderscoreTokensFormatBeforeExistingWord(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '_it_ ');
+    assertEqual(control.value, '_it_ world');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'it');
+    assertEqual(editor.surface.textContent, 'it world');
+
+    editor.setValue('world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '__u__ ');
+    assertEqual(control.value, '__u__ world');
+    assertEqual(editor.surface.querySelector('u')?.textContent, 'u');
+    assertEqual(editor.surface.textContent, 'u world');
+}
+
 export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', 'before selected after');
     selectText(editor.surface, 'selected');
@@ -2361,8 +2629,8 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     editor.setValue('- one\n  - nested\n- two');
     selectAcross(editor.surface, 'one', 'nested');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- two\n\n> one\n> nested\n\n',
-        'a parent-plus-nested selection must convert each selected content block once');
+    assertEqual(control.value, '> one\n> nested\n\n- two',
+        'a parent-plus-nested selection must convert in place before following list items');
     assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
     assertEqual(editor.surface.querySelector('blockquote ul'), null);
     assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'onenested');
@@ -2370,7 +2638,7 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     editor.setValue('- one\n  - nested\n- two');
     selectAcross(editor.surface, 'one', 'nested');
     clickCommand(editor, 'code-block');
-    assertEqual(control.value, '- two\n\n```\none\nnested\n```\n\n');
+    assertEqual(control.value, '```\none\nnested\n```\n\n- two');
     assertEqual(editor.surface.querySelector('pre code')?.textContent, 'one\nnested');
 
     editor.setValue('- one\n  - nested\n- two');
@@ -3044,6 +3312,66 @@ export async function testPreservedTaskPanelRefreshRestoresSurfaceFocusAndSelect
         assertEqual(window.getSelection().toString(), 'beta',
             'a preserved refresh should restore the surface selection');
         assertTrue(newSurface.textContent.includes('Alpha beta gamma'));
+    } finally {
+        restore();
+    }
+}
+
+export async function testPreservedTaskPanelRefreshRestoresBlockAwareCaret(fixture) {
+    let detail = taskDetail({description: 'first\n\nsecond'});
+    const {panel, restore} = await mountPanel(fixture, (url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            detail = taskDetail({
+                description: detail.description,
+                projects: [
+                    ...detail.projects,
+                    taskProject({
+                        projectId: 2,
+                        projectName: 'Beta',
+                        slug: 'beta',
+                        projectIdValue: 'BET-101',
+                        stateId: 21,
+                        stateName: 'TODO',
+                        stateKind: 'todo',
+                        position: 2,
+                        states: [{id: 21, name: 'TODO', kind: 'todo', position: 2}],
+                    }),
+                ],
+            });
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        const oldSurface = panel.element.querySelector('.project-task-description-field .wysiwyg-surface');
+        assertTrue(oldSurface !== null);
+        const addProject = panel.element.querySelector('.project-task-project-add');
+        if (addProject.getAttribute('aria-expanded') !== 'true') {
+            addProject.click();
+        }
+        const projectForm = panel.element.querySelector('.project-task-project-form');
+        assertTrue(projectForm !== null && !projectForm.hidden);
+        placeCaretInText(oldSurface, 'second', 'start');
+        projectForm.querySelector('input[name="projectId"]').value = '2';
+        projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        const newSurface = panel.element.querySelector('.project-task-description-field .wysiwyg-surface');
+        assertTrue(newSurface !== null && newSurface !== oldSurface);
+        assertEqual(document.activeElement, newSurface);
+        const range = window.getSelection().getRangeAt(0);
+        assertEqual(range.startContainer.nodeValue, 'second',
+            'preserved refresh must restore the caret into the second paragraph');
+        assertEqual(range.startOffset, 0);
+        insertSurfaceText({surface: newSurface}, 'X');
+        const description = panel.element.querySelector('textarea[name="description"]');
+        assertEqual(description.value, 'first\n\nXsecond');
     } finally {
         restore();
     }

@@ -140,6 +140,37 @@ export function createLifecycleController(ctx) {
         pendingDiscardAction = null;
     }
 
+    function contentEditableNodePath(surface, node) {
+        if (node === surface) {
+            return [];
+        }
+        const path = [];
+        let current = node;
+        while (current !== null && current !== surface) {
+            const parent = current.parentNode;
+            if (parent === null) {
+                return null;
+            }
+            path.unshift([...parent.childNodes].indexOf(current));
+            current = parent;
+        }
+        return current === surface ? path : null;
+    }
+
+    function resolveContentEditablePath(surface, path) {
+        if (!Array.isArray(path)) {
+            return null;
+        }
+        let current = surface;
+        for (const index of path) {
+            if (!(current instanceof Node) || index < 0 || index >= current.childNodes.length) {
+                return null;
+            }
+            current = current.childNodes[index];
+        }
+        return current;
+    }
+
     function captureContentEditableSelection(surface) {
         const selection = window.getSelection();
         if (selection === null || selection.rangeCount === 0) {
@@ -160,6 +191,10 @@ export function createLifecycleController(ctx) {
             kind: 'contenteditable',
             start: startRange.toString().length,
             end: endRange.toString().length,
+            startPath: contentEditableNodePath(surface, range.startContainer),
+            startOffset: range.startOffset,
+            endPath: contentEditableNodePath(surface, range.endContainer),
+            endOffset: range.endOffset,
             direction: selection.direction ?? 'none',
         };
     }
@@ -180,18 +215,33 @@ export function createLifecycleController(ctx) {
                 return {node: surface, offset: 0};
             }
             for (const entry of textNodes) {
-                if (target <= entry.end) {
+                if (target < entry.end) {
                     return {
                         node: entry.node,
                         offset: Math.max(0, Math.min(entry.node.nodeValue.length, target - entry.start)),
                     };
                 }
+                if (target === entry.end) {
+                    return {node: entry.node, offset: entry.node.nodeValue.length};
+                }
             }
             const last = textNodes[textNodes.length - 1];
             return {node: last.node, offset: last.node.nodeValue.length};
         };
-        const start = locate(selection.start);
-        const end = locate(selection.end);
+        const locatePath = (path, offset) => {
+            const node = resolveContentEditablePath(surface, path);
+            if (!(node instanceof Node) || (!surface.contains(node) && node !== surface)) {
+                return null;
+            }
+            const maxOffset = node.nodeType === Node.TEXT_NODE
+                ? (node.nodeValue?.length ?? 0)
+                : node.childNodes.length;
+            return {node, offset: Math.max(0, Math.min(maxOffset, Number(offset) || 0))};
+        };
+        const start = locatePath(selection.startPath, selection.startOffset)
+            ?? locate(selection.start);
+        const end = locatePath(selection.endPath, selection.endOffset)
+            ?? locate(selection.end);
         const range = document.createRange();
         range.setStart(start.node, start.offset);
         range.setEnd(end.node, end.offset);
