@@ -6713,6 +6713,7 @@ export function attachWysiwygEditor(control, options = {}) {
             return block.tagName === 'LI' || closestList(block, surface) !== null ? 'block' : null;
         }
         if (isSimpleInlineParagraph(block) && isListElement(previous)
+            && block.parentNode === previous.parentNode
             && mergeParagraphIntoPreviousList(block, previous)) {
             return 'handled';
         }

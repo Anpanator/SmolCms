@@ -6830,6 +6830,44 @@ export function testBackspaceAfterListAndInEmptyListItems(fixture) {
     assertHeightParity('deleting an empty nested list item');
 }
 
+export function testBackspaceAfterListDoesNotCrossBlockquoteBoundaries(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+
+    for (const [raw, quoteText] of [
+        ['- item\n\n> quote', 'quote'],
+        ['- item\n\n> > deep', 'deep'],
+    ]) {
+        editor.setValue(raw);
+        const valueBefore = control.value;
+        const serializedBefore = editor.serialize();
+        placeCaretInText(editor.surface, quoteText, 'start');
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, valueBefore,
+            'Backspace at the start of a blockquote paragraph after a list must preserve both blocks');
+        assertEqual(editor.serialize(), serializedBefore);
+        assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'item',
+            'the list item after a guarded blockquote Backspace must stay intact');
+        assertEqual(editor.surface.querySelector('blockquote')?.textContent, quoteText,
+            'the blockquote text after a guarded list Backspace must stay inside the quote');
+        assertEqual(editor.surface.querySelectorAll('blockquote p').length, 1,
+            'the blockquote paragraph must stay in its blockquote');
+        assertEqual([...editor.surface.children].filter((child) => child.tagName === 'P').length, 1,
+            'only the editable trailing paragraph may remain after the blockquote');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            'blocked blockquote boundary Backspace must keep a visible caret');
+    }
+
+    editor.setValue('> - item\n>\n> after');
+    placeCaretInText(editor.surface, 'after', 'start');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '> - itemafter\n\n',
+        'Backspace must still merge a same-level paragraph after a list inside a blockquote');
+    assertEqual(editor.serialize(), '> - itemafter\n\n');
+    assertEqual(editor.surface.querySelector('blockquote ul > li')?.textContent, 'itemafter');
+    assertEqual(editor.surface.querySelectorAll('blockquote p').length, 0);
+}
+
 export function testWysiwygStylesDefineEditorSurfaceToolbarAndMonospaceCode() {
     const rules = collectRules(findMainStylesheet());
     assertTrue(findRule(rules, '.wysiwyg-editor', 'position:relative') !== undefined,

@@ -128,10 +128,11 @@ create multiple newlines that round-trip through raw markdown. The list button
 moves marked text into a new line as the first list item. Inside lists, Enter
 at the end adds an item, Shift+Enter inserts a line break in the same item, and
 Enter on an empty item removes it and returns to normal paragraph editing.
-Backspace at the start of a paragraph after a list merges the paragraph into
-the last item, and Backspace in an empty list item deletes the item and moves
-to the previous item (or the next item for an empty first item, leaving list
-mode when it was the only item). Generated block quotes and code blocks are
+Backspace at the start of a same-level paragraph after a list merges the
+paragraph into the last item without crossing blockquote boundaries, and
+Backspace in an empty list item deletes the item and moves to the previous
+item (or the next item for an empty first item, leaving list mode when it was
+the only item). Generated block quotes and code blocks are
 followed by an editable newline/paragraph so the caret can leave them with
 arrow keys or a click. Typing substitutes `<-`, `<->`, and `->` with arrow
 symbols and turns `---` into a horizontal rule; substitutions do not run
