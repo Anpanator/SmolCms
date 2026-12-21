@@ -14,7 +14,7 @@ import {
     inlineVisibleText,
     isCleanInline,
     parseDocument,
-    parseInline,
+    parseInlineSource,
     renderDocumentFragment,
     serializeDocument,
     serializeInline,
@@ -678,7 +678,7 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
                 url: direct.node.url,
                 children: inner.inline,
             };
-            const parsed = parseInline(serializeInline(updated));
+            const parsed = parseInlineSource(serializeInline(updated));
             return {
                 inline: parsed,
                 caretOffset: direct.nodeStart + inner.caretOffset,
@@ -692,7 +692,7 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
                 + direct.node.text.slice(relativeEnd);
             const updated = [...inline];
             updated[direct.index] = {type: 'code', text: nextText};
-            const parsed = parseInline(serializeInline(updated));
+            const parsed = parseInlineSource(serializeInline(updated));
             return {
                 inline: parsed,
                 caretOffset: direct.nodeStart + relativeStart + text.length,
@@ -733,7 +733,7 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
         const replacement = {...wrapperTarget.node, children: inner.inline};
         delete replacement.source;
         updated[wrapperTarget.index] = replacement;
-        const parsed = parseInline(serializeInline(updated));
+        const parsed = parseInlineSource(serializeInline(updated));
         return {
             inline: parsed,
             caretOffset: wrapperTarget.nodeStart + inner.caretOffset,
@@ -759,7 +759,7 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
     const combined = mergeAdjacentInline([...slice.before, ...inserted, ...slice.after]);
     const source = serializeInline(combined);
     const sourceOffsetEnd = nodeEndSourceOffset(combined, contentNode);
-    const parsed = parseInline(source);
+    const parsed = parseInlineSource(source);
     const caretOffset = sourceOffsetToVisibleOffset(parsed, sourceOffsetEnd);
     return {inline: parsed, caretOffset};
 }
@@ -785,9 +785,14 @@ function inlineNodesCoveredByCommand(nodes, command) {
         return false;
     }
     const targetType = INLINE_COMMAND_TYPES[command];
+    let hasContent = false;
     const stack = [...nodes];
     while (stack.length > 0) {
         const node = stack.pop();
+        if (node.type === 'break') {
+            continue;
+        }
+        hasContent = true;
         if (node.type === targetType) {
             continue;
         }
@@ -797,7 +802,7 @@ function inlineNodesCoveredByCommand(nodes, command) {
         }
         return false;
     }
-    return true;
+    return hasContent;
 }
 
 function removeCommandFromNodes(nodes, command) {
@@ -854,22 +859,57 @@ function applyInlineCommandToInline(inline, start, end, command) {
         return {inline, changed: false, selectionStart: start, selectionEnd: end};
     }
     const active = inlineNodesCoveredByCommand(slice.selected, command);
+    const segments = [];
+    let current = [];
+    const flush = () => {
+        if (current.length > 0) {
+            segments.push({type: 'content', nodes: current});
+            current = [];
+        }
+    };
+    for (const node of slice.selected) {
+        if (node.type === 'break') {
+            flush();
+            segments.push({type: 'break', node});
+        } else {
+            current.push(node);
+        }
+    }
+    flush();
     let replacement;
     if (command === 'inline-code') {
         if (active) {
             replacement = removeCommandFromNodes(slice.selected, command);
         } else {
-            const text = inlineVisibleText(slice.selected);
-            replacement = text === '' ? [] : [{type: 'code', text}];
+            replacement = [];
+            for (const segment of segments) {
+                if (segment.type === 'break') {
+                    replacement.push(segment.node);
+                    continue;
+                }
+                const text = inlineVisibleText(segment.nodes);
+                if (text !== '') {
+                    replacement.push({type: 'code', text});
+                }
+            }
         }
     } else if (active) {
         replacement = removeCommandFromNodes(slice.selected, command);
     } else {
-        replacement = [{
-            type: INLINE_COMMAND_TYPES[command],
-            marker: INLINE_FORMAT_MARKERS[command],
-            children: slice.selected,
-        }];
+        const wrapperType = INLINE_COMMAND_TYPES[command];
+        const marker = INLINE_FORMAT_MARKERS[command];
+        replacement = [];
+        for (const segment of segments) {
+            if (segment.type === 'break') {
+                replacement.push(segment.node);
+                continue;
+            }
+            replacement.push({
+                type: wrapperType,
+                marker,
+                children: segment.nodes,
+            });
+        }
     }
     const nextInline = mergeAdjacentInline([...slice.before, ...replacement, ...slice.after]);
     return {
@@ -1004,6 +1044,70 @@ function ensureTrailingParagraphAfter(documentModel, topIndex, targetBlocks = do
 }
 
 
+function applyLiveTypingBlockConversion(doc, path, caretOffset, value) {
+    const leaf = locateLeaf(doc, path);
+    if (leaf === null || leaf.kind !== 'inline' || leaf.item !== undefined
+        || leaf.block.type !== 'paragraph') {
+        return null;
+    }
+    const inline = leaf.node.inline ?? [];
+    if (value.endsWith('-') && caretOffset >= 3) {
+        const text = inlineVisibleText(inline);
+        if (text.slice(caretOffset - 3, caretOffset) === '---') {
+            const wrappers = activeWrappersAtSelection(inline, caretOffset, caretOffset, true);
+            if (wrappers.some((wrapper) => wrapper.type === 'code')) {
+                return null;
+            }
+            const slice = sliceInline(inline, caretOffset - 3, caretOffset);
+            const original = leaf.block;
+            const basePath = path.slice(0, -1);
+            const replacement = [];
+            if (inlineVisibleLength(slice.before) > 0) {
+                const before = createEmptyParagraph();
+                before.inline = slice.before;
+                if (original.gapBefore !== undefined) {
+                    before.gapBefore = original.gapBefore;
+                }
+                replacement.push(before);
+            }
+            const hr = {type: 'hr', leading: '', trailing: ''};
+            hr.gapBefore = replacement.length === 0
+                ? (original.gapBefore ?? '\n\n')
+                : '\n\n';
+            replacement.push(hr);
+            const after = createEmptyParagraph();
+            after.inline = slice.after;
+            after.gapBefore = '\n\n';
+            replacement.push(after);
+            deleteSourcesAlongPath(doc, path);
+            leaf.blocks.splice(leaf.blockIndex, 1, ...replacement);
+            const afterIndex = leaf.blockIndex + replacement.length - 1;
+            return selectionAtLeaf([...basePath, afterIndex], 0);
+        }
+    }
+    if (value.endsWith('`')) {
+        const raw = serializeInline(inline);
+        const parsed = parseDocument(raw);
+        if (parsed.blocks.length === 1 && parsed.blocks[0].type === 'codeBlock') {
+            const codeBlock = parsed.blocks[0];
+            const original = leaf.block;
+            const basePath = path.slice(0, -1);
+            codeBlock.singleLine = false;
+            codeBlock.fence = codeBlock.fence ?? '```';
+            codeBlock.fenceLength = codeBlock.fenceLength ?? 3;
+            codeBlock.gapBefore = original.gapBefore ?? '\n\n';
+            delete codeBlock.source;
+            const trailing = createEmptyParagraph();
+            trailing.gapBefore = '\n\n';
+            deleteSourcesAlongPath(doc, path);
+            leaf.blocks.splice(leaf.blockIndex, 1, codeBlock, trailing);
+            return selectionAtLeaf([...basePath, leaf.blockIndex + 1], 0);
+        }
+    }
+    return null;
+}
+
+
 /* ------------------------------------------------------------------ */
 /* Core typing/enter/delete transitions                                */
 /* ------------------------------------------------------------------ */
@@ -1054,6 +1158,15 @@ export function insertText(state, text) {
         pendingInline: state.pendingInline ?? [],
     });
     setLeafInline(nextDoc, ordered.start.path, result.inline);
+    const liveSelection = applyLiveTypingBlockConversion(
+        nextDoc,
+        ordered.start.path,
+        result.caretOffset,
+        value,
+    );
+    if (liveSelection !== null) {
+        return commitState(state, nextDoc, liveSelection);
+    }
     const nextSelection = selectionAtLeaf(ordered.start.path, result.caretOffset);
     return commitState(state, nextDoc, nextSelection);
 }

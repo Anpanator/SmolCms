@@ -1222,3 +1222,226 @@ export function testEditedSingleLineCodeBlocksRemainRoundTrippable() {
     assertEqual(reparsed.blocks[0].language, '');
     assertEqual(reparsed.blocks[0].content, 'a\n');
 }
+
+export function testDirtyLineStartsEscapeBulletsIndentationAndFences() {
+    let state = stateAt('- one', [0, 'items', 0], 3);
+    state = insertLineBreak(state);
+    state = insertText(state, '* two');
+    assertEqual(serializeDocument(state.document), '- one\n  \\* two');
+    let reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].items.length, 1);
+    assertEqual(reparsed.blocks[0].items[0].children.length, 0);
+
+    state = stateAt('one', [0], 3);
+    state = insertLineBreak(state);
+    state = insertText(state, '    - two');
+    assertEqual(serializeDocument(state.document), 'one\n    \\- two');
+    reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].type, 'paragraph');
+
+    state = stateAt('', [0], 0);
+    state = insertText(state, '*');
+    state = insertText(state, ' ');
+    assertEqual(serializeDocument(state.document), '\\* ');
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks[0].type, 'paragraph');
+
+    state = stateAt('one', [0], 3);
+    state = insertLineBreak(state);
+    state = insertText(state, '```');
+    state = insertLineBreak(state);
+    state = insertText(state, 'b');
+    state = insertLineBreak(state);
+    state = insertText(state, '```');
+    assertEqual(serializeDocument(state.document), 'one\n\\```\nb\n\\```');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+    reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].type, 'paragraph');
+}
+
+export function testLiveTypingConversionsForRuleAndFences() {
+    let state = stateAt('', [0], 0);
+    for (const character of '---') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '---\n\n');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'hr,paragraph');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'after');
+    assertEqual(serializeDocument(state.document), '---\n\nafter');
+
+    state = stateAt('abcd', [0], 2);
+    for (const character of '---') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), 'ab\n\n---\n\ncd');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'paragraph,hr,paragraph');
+    assertEqual(state.selection.anchor.path.join(','), '2');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('', [0], 0);
+    for (const character of '```') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '\\```');
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+    state = insertLineBreak(state);
+    for (const character of 'code') {
+        state = insertText(state, character);
+    }
+    state = insertLineBreak(state);
+    for (const character of '```') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '```\ncode\n```\n\n');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'codeBlock,paragraph');
+    assertEqual(state.document.blocks[0].content, 'code');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('', [0], 0);
+    for (const character of '```code```') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '```\ncode\n```\n\n');
+    assertEqual(state.document.blocks[0].type, 'codeBlock');
+    assertEqual(state.document.blocks[0].content, 'code');
+    assertEqual(state.document.blocks[1].type, 'paragraph');
+
+    state = stateAt('`code`', [0], 2);
+    for (const character of '---') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '`co---de`');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+}
+
+export function testTypingPreservesLoadedSoftAndHardBreakNodes() {
+    const hardSource = 'line one' + '\\' + '\n' + 'line two';
+    let state = stateAt(hardSource, [0], 3);
+    assertEqual(state.document.blocks[0].inline[1].type, 'break');
+    assertEqual(state.document.blocks[0].inline[1].kind, 'hard');
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'linXe one' + '\\' + '\n' + 'line two');
+    let breaks = state.document.blocks[0].inline.filter((node) => node.type === 'break');
+    assertEqual(breaks.length, 1);
+    assertEqual(breaks[0].kind, 'hard');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('br[data-wysiwyg-break="hard"]') !== null, true);
+    assertFalse(rendered.textContent.includes('\\'));
+
+    const hardList = '- line one' + '\\' + '\n  line two';
+    let listState = stateAt(hardList, [0, 'items', 0], 3);
+    assertEqual(listState.document.blocks[0].items[0].inline[1].type, 'break');
+    assertEqual(listState.document.blocks[0].items[0].inline[1].kind, 'hard');
+    listState = insertText(listState, 'X');
+    assertEqual(
+        serializeDocument(listState.document),
+        '- linXe one' + '\\' + '\n  line two',
+    );
+    breaks = listState.document.blocks[0].items[0].inline
+        .filter((node) => node.type === 'break');
+    assertEqual(breaks.length, 1);
+    assertEqual(breaks[0].kind, 'hard');
+    rendered = document.createElement('div');
+    rendered.append(render(listState.document));
+    assertEqual(rendered.querySelector('li br[data-wysiwyg-break="hard"]') !== null, true);
+
+    let softState = stateAt('a\nb', [0], 0);
+    assertEqual(softState.document.blocks[0].inline[1].type, 'break');
+    assertEqual(softState.document.blocks[0].inline[1].kind, 'soft');
+    softState = insertText(softState, 'X');
+    assertEqual(serializeDocument(softState.document), 'Xa\nb');
+    const softBreaks = softState.document.blocks[0].inline
+        .filter((node) => node.type === 'break');
+    assertEqual(softBreaks.length, 1);
+    assertEqual(softBreaks[0].kind, 'soft');
+    rendered = document.createElement('div');
+    rendered.append(render(softState.document));
+    assertEqual(rendered.querySelector('br[data-wysiwyg-break="soft"]') !== null, true);
+
+    let shifted = stateAt('hello', [0], 5);
+    shifted = insertLineBreak(shifted);
+    shifted = insertText(shifted, ' world');
+    shifted = insertText(shifted, 'X');
+    assertEqual(serializeDocument(shifted.document), 'hello\n worldX');
+    assertEqual(
+        shifted.document.blocks[0].inline.some((node) => node.type === 'break' && node.kind === 'soft'),
+        true,
+    );
+}
+
+export function testInlineFormattingAcrossLineBreaksRoundTrips() {
+    let state = stateAt('ab', [0], 1);
+    state = insertLineBreak(state);
+    state = {
+        ...state,
+        selection: createSelection(createAnchor([0], 0), createAnchor([0], 3)),
+    };
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), '**a**\n**b**');
+    let reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(reparsed.blocks.length, 1);
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(
+        [...rendered.querySelectorAll('strong')].map((node) => node.textContent).join('|'),
+        'a|b',
+    );
+    assertFalse(rendered.textContent.includes('**'));
+    assertEqual(rendered.querySelector('br[data-wysiwyg-break="soft"]') !== null, true);
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), 'a\nb');
+
+    const hardSource = 'a' + '\\' + '\n' + 'b';
+    let hard = stateAt(hardSource, [0], 0, [0], 3);
+    hard = applyCommand(hard, 'bold');
+    assertEqual(serializeDocument(hard.document), '**a**' + '\\' + '\n' + '**b**');
+    reparsed = parseDocument(serializeDocument(hard.document));
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].inline.some((node) => node.type === 'break' && node.kind === 'hard'), true);
+    rendered = document.createElement('div');
+    rendered.append(render(hard.document));
+    assertEqual(
+        [...rendered.querySelectorAll('strong')].map((node) => node.textContent).join('|'),
+        'a|b',
+    );
+    assertFalse(rendered.textContent.includes('**'));
+    assertEqual(rendered.querySelector('br[data-wysiwyg-break="hard"]') !== null, true);
+
+    state = stateAt('ab', [0], 1);
+    state = insertLineBreak(state);
+    state = {
+        ...state,
+        selection: createSelection(createAnchor([0], 0), createAnchor([0], 3)),
+    };
+    state = applyCommand(state, 'inline-code');
+    assertEqual(serializeDocument(state.document), '`a`\n`b`');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(
+        [...rendered.querySelectorAll('code.wysiwyg-inline-code')]
+            .map((node) => node.textContent).join('|'),
+        'a|b',
+    );
+    assertFalse(rendered.textContent.includes('`'));
+
+    hard = stateAt(hardSource, [0], 0, [0], 3);
+    hard = applyCommand(hard, 'inline-code');
+    assertEqual(serializeDocument(hard.document), '`a`' + '\\' + '\n' + '`b`');
+    rendered = document.createElement('div');
+    rendered.append(render(hard.document));
+    assertEqual(
+        [...rendered.querySelectorAll('code.wysiwyg-inline-code')]
+            .map((node) => node.textContent).join('|'),
+        'a|b',
+    );
+    assertFalse(rendered.textContent.includes('`'));
+}

@@ -173,8 +173,11 @@ unrelated blocks and inline lexemes intact. That includes whitespace-only or
 empty block quotes and CR/CRLF/LF line endings, while canonical code spans
 choose delimiters and optional space padding that preserve leading/trailing
 backticks, edited single-line code blocks fall back to a safe multiline fence
-when content becomes multi-line or backtick-edged, and dirty list-item
-continuation lines escape block markers so soft breaks stay text. Structural
+when content becomes multi-line or backtick-edged, and dirty paragraph and
+list-item continuation lines escape every parsed block marker (headings,
+subtext, quote markers, ordered and bullet lists, horizontal rules, and code
+fences) at any indentation so soft breaks stay text. Edited inline wrappers
+and code spans serialize per line across soft and hard breaks. Structural
 block edits use canonical `\n\n` separators; a single trailing newline is kept
 as the document suffix rather than becoming an extra paragraph.
 
@@ -192,7 +195,12 @@ or WeakMap source metadata keyed by DOM text nodes.
 The controller applies typing, live markdown, Enter/Shift+Enter,
 Backspace/Delete boundaries, toolbar commands across nested lists and
 multi-block selections, Escape active inline/block format state, model-level
-undo/redo, and IME composition as model transactions. Typing inside inline
+undo/redo, and IME composition as model transactions. Typing preserves loaded
+soft/hard break nodes and applies live block conversions: `---` becomes a
+horizontal rule outside code, and a closing triple-backtick fence turns the
+surrounded paragraph text into a fenced code block followed by an editable
+paragraph. Inline toolbar formatting splits at soft/hard breaks so each line
+serializes as valid markdown. Typing inside inline
 code or link containers keeps the text in those nodes, pending inline-code
 formatting inserts a code node, and active formatting reports code/link
 contexts. Nested list toolbar toggling, item merges, empty-item removal,

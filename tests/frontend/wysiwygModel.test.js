@@ -415,4 +415,136 @@ export function testEditedSingleLineCodeBlocksAndListContinuationsSerializeSafel
     assertEqual(reparsedList.blocks[0].items.length, 1);
     assertEqual(reparsedList.blocks[0].items[0].children.length, 0);
     assertEqual(inlineVisibleText(reparsedList.blocks[0].items[0].inline), 'one\n- two');
+
+    const dottedListDocument = parseDocument('- one');
+    dottedListDocument.blocks[0].items[0].inline = [
+        {type: 'text', text: 'one'},
+        {type: 'break', kind: 'soft', source: '\n'},
+        {type: 'text', text: '* two'},
+    ];
+    delete dottedListDocument.blocks[0].source;
+    const dottedSerialized = serialize(dottedListDocument);
+    assertEqual(dottedSerialized, '- one\n  \\* two');
+    assertEqual(
+        inlineVisibleText(parseDocument(dottedSerialized).blocks[0].items[0].inline),
+        'one\n* two',
+    );
+
+    const paragraphDocument = parseDocument('one');
+    paragraphDocument.blocks[0].inline = [
+        {type: 'text', text: 'one'},
+        {type: 'break', kind: 'soft', source: '\n'},
+        {type: 'text', text: '    - two'},
+    ];
+    delete paragraphDocument.blocks[0].source;
+    const paragraphSerialized = serialize(paragraphDocument);
+    assertEqual(paragraphSerialized, 'one\n    \\- two');
+    const reparsedParagraph = parseDocument(paragraphSerialized);
+    assertEqual(reparsedParagraph.blocks.length, 1);
+    assertEqual(reparsedParagraph.blocks[0].type, 'paragraph');
+    assertEqual(inlineVisibleText(reparsedParagraph.blocks[0].inline), 'one\n    - two');
+
+    const fenceDocument = parseDocument('one');
+    fenceDocument.blocks[0].inline = [
+        {type: 'text', text: 'one'},
+        {type: 'break', kind: 'soft', source: '\n'},
+        {type: 'text', text: '```'},
+        {type: 'break', kind: 'soft', source: '\n'},
+        {type: 'text', text: 'b'},
+        {type: 'break', kind: 'soft', source: '\n'},
+        {type: 'text', text: '```'},
+    ];
+    delete fenceDocument.blocks[0].source;
+    const fenceSerialized = serialize(fenceDocument);
+    assertEqual(fenceSerialized, 'one\n\\`\\`\\`\nb\n\\`\\`\\`');
+    const reparsedFence = parseDocument(fenceSerialized);
+    assertEqual(reparsedFence.blocks.length, 1);
+    assertEqual(reparsedFence.blocks[0].type, 'paragraph');
+    assertEqual(inlineVisibleText(reparsedFence.blocks[0].inline), 'one\n```\nb\n```');
+
+    const starParagraph = parseDocument('');
+    starParagraph.blocks[0].inline = [{type: 'text', text: '* '}];
+    delete starParagraph.blocks[0].source;
+    assertEqual(serialize(starParagraph), '\\* ');
+    assertEqual(parseDocument(serialize(starParagraph)).blocks[0].type, 'paragraph');
+}
+
+export function testDirtyMarkersInListContinuationsAndWrappedBackslashBreaks() {
+    for (const marker of ['* two', '+ two', '1. two', '  2. two', '    - two',
+        '# head', '> quote', '-# note', '---', '```']) {
+        const documentModel = parseDocument('- one');
+        documentModel.blocks[0].items[0].inline = [
+            {type: 'text', text: 'one'},
+            {type: 'break', kind: 'soft', source: '\n'},
+            {type: 'text', text: marker},
+        ];
+        delete documentModel.blocks[0].source;
+        const serialized = serialize(documentModel);
+        const reparsed = parseDocument(serialized);
+        assertEqual(reparsed.blocks.length, 1);
+        assertEqual(reparsed.blocks[0].type, 'list');
+        assertEqual(reparsed.blocks[0].items.length, 1);
+        assertEqual(reparsed.blocks[0].items[0].children.length, 0);
+        assertEqual(inlineVisibleText(reparsed.blocks[0].items[0].inline), `one\n${marker}`);
+    }
+
+    const softSlash = [{
+        type: 'strong',
+        marker: '**',
+        children: [
+            {type: 'text', text: 'a\\'},
+            {type: 'break', kind: 'soft', source: '\n'},
+            {type: 'text', text: 'b'},
+        ],
+    }];
+    assertEqual(serializeInline(softSlash), '**a\\\\**\n**b**');
+    const reparsedSoft = parseDocument(serializeInline(softSlash));
+    assertEqual(inlineVisibleText(reparsedSoft.blocks[0].inline), 'a\\\nb');
+
+    const hardSlash = [{
+        type: 'strong',
+        marker: '**',
+        children: [
+            {type: 'text', text: 'a\\'},
+            {type: 'break', kind: 'hard', source: '\\\n'},
+            {type: 'text', text: 'b'},
+        ],
+    }];
+    assertEqual(serializeInline(hardSlash), '**a\\\\**\\\n**b**');
+    const reparsedHard = parseDocument(serializeInline(hardSlash));
+    assertEqual(reparsedHard.blocks[0].inline[1].kind, 'hard');
+    assertEqual(inlineVisibleText(reparsedHard.blocks[0].inline), 'a\\\nb');
+}
+
+export function testDirtyInlineWrappersAndCodeSplitAcrossLineBreaks() {
+    const wrapped = [{
+        type: 'strong',
+        marker: '**',
+        children: [
+            {type: 'text', text: 'a'},
+            {type: 'break', kind: 'soft', source: '\n'},
+            {type: 'text', text: 'b'},
+        ],
+    }];
+    assertEqual(serializeInline(wrapped), '**a**\n**b**');
+    const reparsedWrapped = parseDocument(serializeInline(wrapped));
+    assertEqual(reparsedWrapped.blocks.length, 1);
+    assertEqual(inlineVisibleText(reparsedWrapped.blocks[0].inline), 'a\nb');
+
+    const hardWrapped = [{
+        type: 'strong',
+        marker: '**',
+        children: [
+            {type: 'text', text: 'a'},
+            {type: 'break', kind: 'hard', source: '\\\n'},
+            {type: 'text', text: 'b'},
+        ],
+    }];
+    const hardSerialized = serializeInline(hardWrapped);
+    assertEqual(hardSerialized, '**a**\\\n**b**');
+    const reparsedHard = parseDocument(hardSerialized);
+    assertEqual(reparsedHard.blocks.length, 1);
+    assertEqual(reparsedHard.blocks[0].inline[1].kind, 'hard');
+
+    assertEqual(serializeInline([{type: 'code', text: 'a\nb'}]), '`a`\n`b`');
 }

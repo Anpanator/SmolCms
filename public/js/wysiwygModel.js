@@ -604,8 +604,15 @@ function serializeInlineNode(node) {
             return escapeInlineText(node.text);
         case 'break':
             return node.kind === 'hard' ? '\\\n' : '\n';
-        case 'code':
-            return serializeCodeSpan(node.text);
+        case 'code': {
+            const text = String(node.text ?? '');
+            if (!text.includes('\n')) {
+                return serializeCodeSpan(text);
+            }
+            return text.split('\n')
+                .map((line) => (line === '' ? '' : serializeCodeSpan(line)))
+                .join('\n');
+        }
         case 'link': {
             const label = serializeInline(node.children ?? []);
             return `[${label}](${node.url})`;
@@ -616,7 +623,25 @@ function serializeInlineNode(node) {
         case 'strike':
         case 'spoiler': {
             const marker = node.marker ?? defaultMarkerForType(node.type);
-            return `${marker}${serializeInline(node.children ?? [])}${marker}`;
+            const inner = serializeInline(node.children ?? []);
+            if (!inner.includes('\n')) {
+                return `${marker}${inner}${marker}`;
+            }
+            const lines = inner.split('\n');
+            return lines.map((line, index) => {
+                const isLast = index === lines.length - 1;
+                let content = line;
+                let trailingHard = false;
+                if (!isLast && trailingBackslashCount(content) % 2 === 1) {
+                    content = content.slice(0, -1);
+                    trailingHard = true;
+                }
+                if (content === '') {
+                    return trailingHard ? '\\' : '';
+                }
+                const wrapped = `${marker}${content}${marker}`;
+                return trailingHard ? `${wrapped}\\` : wrapped;
+            }).join('\n');
         }
         default:
             return '';
@@ -645,14 +670,21 @@ export function serializeInline(nodes) {
 }
 
 function escapeLineStart(line) {
-    const match = /^( {0,3})(#{1,3} +|>|-# +|[-+] +|---\s*$)/.exec(line);
-    if (match !== null) {
-        const rest = line.slice(match[1].length);
-        return `${match[1]}\\${rest}`;
-    }
-    const ordered = /^( {0,3})(\d+)\.( +)/.exec(line);
+    const ordered = /^( *)(\d+)\.( +)/.exec(line);
     if (ordered !== null) {
         return `${ordered[1]}${ordered[2]}\\.${ordered[3]}${line.slice(ordered[0].length)}`;
+    }
+    const bullet = /^( *)([-+*])( +)/.exec(line);
+    if (bullet !== null) {
+        return `${bullet[1]}\\${line.slice(bullet[1].length)}`;
+    }
+    const rule = /^( *)(---)([ \t]*)$/.exec(line);
+    if (rule !== null) {
+        return `${rule[1]}\\${line.slice(rule[1].length)}`;
+    }
+    const block = /^( *)(#{1,3} +|-# +|>|`{3,})/.exec(line);
+    if (block !== null) {
+        return `${block[1]}\\${line.slice(block[1].length)}`;
     }
     return line;
 }
@@ -948,6 +980,10 @@ function parseInlineLines(lines) {
         }
     }
     return nodes;
+}
+
+export function parseInlineSource(source) {
+    return parseInlineLines(String(source ?? '').split('\n'));
 }
 
 function parseFenceAt(lines, start) {
