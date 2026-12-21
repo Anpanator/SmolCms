@@ -1059,6 +1059,162 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
         'lo world|foo');
 }
 
+export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - nested\n\ntwo');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n\n> nested\n> two\n\n',
+        'nested item plus paragraph quote must stay outside the list');
+    assertEqual(editor.surface.querySelector('li blockquote, li > blockquote, li p'), null);
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'nestedtwo');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('- one\n  - nested\n\ntwo');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n\n```\nnested\ntwo\n```\n\n');
+    assertEqual(editor.surface.querySelector('li pre'), null);
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'nested\ntwo');
+
+    editor.setValue('- one\n  - nested\n\ntwo');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- one\n\n1. nested\n2. two',
+        'nested item plus paragraph ordered-list must create a valid list outside the outer list');
+    assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
+    assertEqual([...editor.surface.querySelectorAll('ol > li')].map((li) => li.textContent).join('|'),
+        'nested|two');
+
+    editor.setValue('- one\n  - hello world\n\ntwo three');
+    selectAcross(editor.surface, 'world', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n  - hello\n\n> world\n> two\n\nthree',
+        'partial nested and paragraph boundaries must be preserved in order');
+    assertEqual(editor.surface.querySelector('li blockquote, li > blockquote'), null);
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'worldtwo');
+    assertEqual(editor.surface.querySelector('blockquote')?.nextElementSibling?.textContent, 'three');
+
+    editor.setValue('- one\n  - hello world\n\ntwo three');
+    selectAcross(editor.surface, 'world', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n  - hello\n\n```\nworld\ntwo\n```\n\nthree');
+    assertEqual(editor.surface.querySelector('li pre'), null);
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'world\ntwo');
+
+    editor.setValue('- one\n  - hello world\n\ntwo three');
+    selectAcross(editor.surface, 'world', 'two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- one\n  - hello\n\n1. world\n2. two\n\nthree');
+    assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- \n  - nested\n\n> one\n> two\n\n',
+        'paragraph plus nested-list quote must preserve the unselected nested item');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('li blockquote, li > blockquote'), null);
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- \n  - nested\n\n```\none\ntwo\n```\n\n');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('li pre'), null);
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- \n  - nested\n\n1. one\n2. two');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
+}
+
+export function testTypingMarkdownAfterEditingInsideEscapedLiteral(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'a \\*literal\\* b');
+    assertEqual(editor.surface.textContent, 'a *literal* b');
+    assertEqual(editor.surface.querySelector('em'), null);
+    placeCaretAtOffset(editor.surface, '*literal*', 1);
+    insertSurfaceText(editor, 'X');
+    assertEqual(control.value, 'a \\*Xliteral\\* b',
+        'editing inside an escaped token must keep the literal escaped');
+    assertEqual(editor.surface.textContent, 'a *Xliteral* b');
+
+    placeCaretInText(editor.surface, 'b');
+    typeCharacters(editor, ' **bold**');
+    assertEqual(control.value, 'a \\*Xliteral\\* b **bold**',
+        'typing markup after an edited escaped token must preserve its escapes');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.querySelector('em'), null,
+        'the edited escaped token must stay literal');
+    assertEqual(editor.surface.textContent, 'a *Xliteral* b bold');
+}
+
+export function testHorizontalRuleTypingPreservesListOrderAndNestedInlineOrder(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- abcd\n- two');
+    placeCaretInText(editor.surface, 'abcd', 'start');
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '---\n\nabcd\n\n- two',
+        'typing --- at the start of a list item must keep abcd before the sibling item');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'HR|P|UL');
+    assertEqual(editor.surface.querySelector('p')?.textContent, 'abcd');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'two');
+
+    editor.setValue('- abcd\n- two');
+    placeCaretAtOffset(editor.surface, 'abcd', 2);
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '- ab\n\n---\n\ncd\n\n- two',
+        'typing --- in the middle of a list item must keep cd before the sibling item');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'UL|HR|P|UL');
+    assertEqual(editor.surface.children[0].querySelector('li')?.textContent, 'ab');
+    assertEqual(editor.surface.children[2].textContent, 'cd');
+    assertEqual(editor.surface.children[3].querySelector('li')?.textContent, 'two');
+
+    editor.setValue('- abcd\n- two');
+    placeCaretInText(editor.surface, 'abcd');
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '- abcd\n\n---\n\n- two',
+        'typing --- at the end of a list item must keep the rule before the sibling item');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'UL|HR|P|UL');
+    assertEqual(editor.surface.children[0].querySelector('li')?.textContent, 'abcd');
+    assertEqual(editor.surface.children[3].querySelector('li')?.textContent, 'two');
+
+    editor.setValue('- item\n  - nested');
+    placeCaretInText(editor.surface, 'item');
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '- item\n  - nested\n\n---\n\n',
+        'typing --- at the end of a nested-list item must keep the rule after the list');
+    const item = editor.surface.querySelector('ul > li');
+    assertEqual(item?.firstChild?.nodeType, Node.TEXT_NODE);
+    assertEqual(item?.firstChild?.textContent, 'item',
+        'list-item inline text must stay before the nested list');
+    assertEqual(item?.querySelector('ul > li')?.textContent, 'nested');
+
+    editor.setValue('- item\n  - nested');
+    placeCaretInText(editor.surface, 'item', 'start');
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '---\n\n- item\n  - nested',
+        'typing --- at the start of a nested-list item must keep item before nested');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'HR|P|UL');
+    const startedItem = editor.surface.querySelector('ul > li');
+    assertEqual(startedItem?.firstChild?.nodeType, Node.TEXT_NODE);
+    assertEqual(startedItem?.firstChild?.textContent, 'item');
+    assertEqual(startedItem?.querySelector('ul > li')?.textContent, 'nested');
+
+    editor.setValue('- item\n  - nested');
+    placeCaretAtOffset(editor.surface, 'item', 2);
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '- it\n  - nested\n\n---\n\nem',
+        'typing --- in the middle of a nested-list item must split text around the rule');
+    const middleItem = editor.surface.querySelector('ul > li');
+    assertEqual(middleItem?.firstChild?.nodeType, Node.TEXT_NODE);
+    assertEqual(middleItem?.firstChild?.textContent, 'it');
+    assertEqual(middleItem?.querySelector('ul > li')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('hr.wysiwyg-hr')?.nextElementSibling?.textContent, 'em');
+}
+
 export function testTypingMarkdownInNestedListsAndPreservingEscapedLiterals(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '- item\n  - nested');
     placeCaretInText(editor.surface, 'item');
