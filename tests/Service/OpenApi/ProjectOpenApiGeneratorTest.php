@@ -177,7 +177,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
                 'nullable' => true,
                 'minLength' => 1,
                 'maxLength' => TaskCommentService::MAX_BODY_LENGTH,
-                'description' => 'Comment text.',
+                'description' => 'Comment text. Supports Discord-style Markdown.',
             ],
             $schema['properties']['body'],
         );
@@ -342,6 +342,38 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         self::assertSame(
             'Maximum priority filter (1 is highest, 10 is lowest).',
             $byName['priorityMax']['schema']['description'],
+        );
+    }
+
+    public function testMarkdownSupportIsDocumentedForTaskDescriptionsAndComments(): void
+    {
+        $spec = $this->generator->generate();
+        $schemas = $spec['components']['schemas'];
+        $taskDescription = 'Task description. Supports Discord-style Markdown.';
+        $commentText = 'Comment text. Supports Discord-style Markdown.';
+
+        self::assertSame($taskDescription, $schemas['TaskCreateRequest']['properties']['description']['description']);
+        self::assertSame($taskDescription, $schemas['TaskUpdateRequest']['properties']['description']['description']);
+        self::assertSame($commentText, $schemas['TaskCommentRequest']['properties']['body']['description']);
+        self::assertSame($commentText, $schemas['TaskCommentUpdateRequest']['properties']['body']['description']);
+
+        $markdownFields = [];
+        foreach ($schemas as $schemaName => $schema) {
+            foreach ($schema['properties'] as $propertyName => $property) {
+                if (str_contains($property['description'] ?? '', 'Markdown')) {
+                    $markdownFields[] = $schemaName . '.' . $propertyName;
+                }
+            }
+        }
+        sort($markdownFields);
+        self::assertSame(
+            [
+                'TaskCommentRequest.body',
+                'TaskCommentUpdateRequest.body',
+                'TaskCreateRequest.description',
+                'TaskUpdateRequest.description',
+            ],
+            $markdownFields,
         );
     }
 

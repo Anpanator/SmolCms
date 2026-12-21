@@ -7,6 +7,8 @@ accept an API key. It describes the credential itself, the request conventions
 shared by those endpoints, and the upload endpoint in detail, including
 request-field and error tables. Project and task endpoints also accept API keys;
 their generated OpenAPI reference is served at `/public/openapi/projects.json`.
+The generated reference marks the fields that accept Discord-style Markdown:
+task descriptions and comment bodies.
 Architecture notes live in the other `docs/*.adoc` files; this file is not
 included by `README.adoc` and is meant to be read on its own.
 

@@ -24,6 +24,7 @@ readonly class TaskCreateRequest extends ValidatedRequest
         public ?int $priority,
         #[ValidateNotNull]
         public ?array $projectIds,
+        #[OpenApiProperty(description: 'Task description. Supports Discord-style Markdown.')]
         #[ValidateStringSize(maxLength: 10000)]
         public ?string $description = null,
         public ?array $dependencyIds = null,

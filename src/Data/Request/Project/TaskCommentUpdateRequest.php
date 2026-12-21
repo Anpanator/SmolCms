@@ -15,7 +15,7 @@ readonly class TaskCommentUpdateRequest extends ValidatedRequest
 {
     public function __construct(
         Request $rawRequest,
-        #[OpenApiProperty(description: 'Comment text.')]
+        #[OpenApiProperty(description: 'Comment text. Supports Discord-style Markdown.')]
         #[ValidateNotNull]
         #[ValidateStringSize(minLength: 1, maxLength: TaskCommentService::MAX_BODY_LENGTH, trim: true)]
         public ?string $body,

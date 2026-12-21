@@ -21,6 +21,7 @@ readonly class TaskUpdateRequest extends ValidatedRequest
         public ?int $revision,
         #[ValidateStringSize(maxLength: 255, trim: true)]
         public ?string $title = null,
+        #[OpenApiProperty(description: 'Task description. Supports Discord-style Markdown.')]
         #[ValidateStringSize(maxLength: 10000)]
         public ?string $description = null,
         #[ValidateRange(min: 1, max: 10)]
