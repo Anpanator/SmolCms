@@ -171,14 +171,16 @@ nodes and deterministic canonical markdown for edited or newly created nodes,
 so unchanged input round-trips byte-for-byte and editing one part leaves
 unrelated blocks and inline lexemes intact. That includes whitespace-only or
 empty block quotes and CR/CRLF/LF line endings, while canonical code spans
-choose the smallest delimiter run absent from their content with optional
-space padding, so leading/trailing backticks round-trip and double-backtick
-spans stay inline code even at the start of a block line; edited single-line
-code blocks fall back to a safe multiline fence when content becomes
-multi-line or backtick-edged, and dirty paragraph and list-item continuation
-lines escape every parsed block marker (headings, subtext, quote markers,
-ordered and bullet lists, horizontal rules, and code fences) at any
-indentation so soft breaks stay text. Canonical code spans keep backslashes
+choose the smallest delimiter run absent from their content with space
+padding, so leading/trailing backticks round-trip; when that delimiter is
+three or more backticks, padding and parser disambiguation keep a line-start
+span inline instead of letting it collide with code-fence syntax. Edited
+single-line code blocks fall back to a safe multiline fence when content
+becomes multi-line, backtick-edged, or starts with a space, and dirty
+paragraph and list-item continuation lines escape parsed block markers
+(headings, subtext, quote markers, ordered and bullet lists, horizontal rules,
+and code fences) at any indentation, except standalone canonical inline-code
+span lines, so soft breaks stay text. Canonical code spans keep backslashes
 literal (including before the closing delimiter), adjacent code nodes merge,
 and dirty literal text escapes boundary-sensitive delimiters, backslashes, and
 arrow syntax (`\->`, `<\->`) so literal arrows reparse as text instead of
@@ -188,11 +190,14 @@ context-valid markers (`_` emphasis only where it can open), split per line
 across soft and hard breaks, and canonicalize mixed/nested formatting so
 reparsed markdown renders equivalently to the model. Dirty empty paragraph
 blocks use doubled canonical newline gaps so empty child blocks inside
-quotes survive reparsing. Structural block edits use canonical `\n\n`
-separators whenever a single newline cannot unambiguously separate the
-adjacent block kinds (such as consecutive paragraphs or same-kind adjacent
-lists); a single trailing newline is kept as the document suffix rather than
-becoming an extra paragraph.
+quotes survive reparsing, and dirty multiline `>>>` quotes append the newline
+needed to preserve trailing empty child blocks. Untouched indented root-list
+transitions keep single newlines (including CR/CRLF) when decreasing
+indentation or changed list orderedness keeps the boundary unambiguous;
+structural block edits use canonical `\n\n` separators only where a single
+newline cannot separate the adjacent block kinds (such as consecutive
+paragraphs or same-depth same-kind lists). A single trailing newline is kept
+as the document suffix rather than becoming an extra paragraph.
 
 `render(model)` builds the documented Discord-style subset directly with DOM
 nodes and existing CSS classes, never `innerHTML`. Raw HTML stays text, only
@@ -212,30 +217,36 @@ undo/redo, and IME composition as model transactions. Every edited, split,
 merged, or deletion-affected inline leaf is re-serialized and reparsed, with
 split/deletion seams dirtying boundary text, so context-sensitive escaping of
 intraword underscores, delimiter boundaries, backslashes, literal arrows, and
-wrapper whitespace stays faithful to the serialized markdown; split list items
-also canonicalize leading marker-spacing whitespace. Whitespace-only edited
-paragraphs normalize to empty paragraphs, and documents without editable
-leaves (such as a horizontal-rule-only value) synthesize a trailing editable
-paragraph so the caret, selection mapping, typing, Enter, Backspace, and
-commands remain usable. Shift+Enter at a paragraph or list-item boundary
-records a pending line break until surrounding text or a paste makes it
-internal, so no orphaned leading/trailing break nodes are stored in the
-document; inserting or pasting a break beside an existing break splits the
-paragraph along the resulting blank line instead of leaving consecutive break
-nodes, and boundary breaks are trimmed consistently. Typing preserves loaded
-soft/hard break nodes and applies live block conversions: `---` becomes a
-horizontal rule outside code, and a closing triple-backtick fence turns the
-surrounded paragraph text into a fenced code block followed by an editable
-paragraph; live block conversion and boundary editing trim orphaned soft/hard
-break nodes at block boundaries so rendered DOM, model, and serialized
-markdown remain equivalent. Inline toolbar formatting removes and replaces
-existing same-command wrappers instead of nesting them, splits at soft/hard
-breaks so each line serializes as valid parseable markdown, and keeps mixed
-formatted/plain selections round-tripping between the model and raw markdown.
-Multi-line heading conversions split into a heading plus following paragraphs
-instead of creating multi-line headings, and the horizontal-rule command
-honours ordered single- and multi-block selections in either direction while
-trimming boundary breaks and canonicalizing leftover leaves.
+wrapper whitespace stays faithful to the serialized markdown. Heading, subtext,
+and list-item edits canonicalize inline leading spaces that marker-spacing
+parsing would otherwise consume, and split list items canonicalize leading
+marker-spacing whitespace. Whitespace-only edited lines are removed with their
+unused break, whitespace-only document suffixes are stripped, and whitespace-
+only edited paragraphs normalize to empty paragraphs so reparsed
+continuations cannot reattach spaces. Documents without editable leaves (such
+as a horizontal-rule-only value) synthesize a trailing editable paragraph in
+`createEditorState` and after every committed paste or cross-block deletion so
+the caret, selection mapping, typing, Enter, Backspace, and commands remain
+usable. Shift+Enter at a paragraph or list-item boundary records a pending line
+break until surrounding text or a paste makes it internal, so no orphaned
+leading/trailing break nodes are stored in the document; inserting or pasting a
+break beside an existing break splits the paragraph along the resulting blank
+line instead of leaving consecutive break nodes, and boundary breaks are
+trimmed consistently. Typing preserves loaded soft/hard break nodes and
+applies live block conversions: `---` becomes a horizontal rule outside code,
+and a closing triple-backtick fence turns the surrounded paragraph text into a
+fenced code block followed by an editable paragraph; live block conversion and
+boundary editing trim orphaned soft/hard break nodes at block boundaries so
+rendered DOM, model, and serialized markdown remain equivalent. Inline toolbar
+formatting removes and replaces existing same-command wrappers instead of
+nesting them, splits at soft/hard breaks so each line serializes as valid
+parseable markdown, and keeps mixed formatted/plain selections round-tripping
+between the model and raw markdown. Multi-line heading and subtext content
+from toolbar conversions or cross-block edits split into a heading/subtext
+plus following paragraphs instead of creating multi-line heading or subtext
+blocks, and the horizontal-rule command honours ordered single- and
+multi-block selections in either direction while trimming boundary breaks and
+canonicalizing leftover leaves.
 Typing inside inline
 code or link containers keeps the text in those nodes, pending inline-code
 formatting inserts a code node, and active formatting reports code/link

@@ -290,17 +290,90 @@ function canonicalizeListItemInline(item, inline) {
     return parseInlineSource(serializeInline(inline));
 }
 
+function canonicalizeHeadingLikeInline(block, inline) {
+    const candidate = {...block, inline};
+    delete candidate.source;
+    const raw = serializeDocument({
+        type: 'document',
+        blocks: [candidate],
+        prefix: '',
+        suffix: '',
+    });
+    const parsed = parseDocument(raw);
+    if (parsed.blocks.length >= 1 && parsed.blocks[0].type === block.type) {
+        return parsed.blocks[0].inline ?? [];
+    }
+    return parseInlineSource(serializeInline(inline));
+}
+
+function isWhitespaceOnlyInlineLine(line) {
+    const text = inlineVisibleText(line);
+    return text !== '' && text.trim() === '';
+}
+
+function normalizeWhitespaceOnlyInlineLines(inline) {
+    if (!inline.some((node) => node.type === 'break')) {
+        return inline;
+    }
+    const lines = [[]];
+    const breaks = [];
+    for (const node of inline) {
+        if (node.type === 'break') {
+            breaks.push(node);
+            lines.push([]);
+        } else {
+            lines[lines.length - 1].push(node);
+        }
+    }
+    const kept = [];
+    for (let index = 0; index < lines.length; index++) {
+        if (!isWhitespaceOnlyInlineLine(lines[index])) {
+            kept.push({index, line: lines[index]});
+        }
+    }
+    if (kept.length === lines.length) {
+        return inline;
+    }
+    if (kept.length === 0) {
+        return [];
+    }
+    const result = [];
+    for (let index = 0; index < kept.length; index++) {
+        if (index > 0) {
+            const breakNode = breaks[kept[index - 1].index]
+                ?? breaks[kept[index].index - 1];
+            if (breakNode !== undefined) {
+                result.push(breakNode);
+            }
+        }
+        result.push(...kept[index].line);
+    }
+    return result;
+}
+
 function setLeafInline(doc, path, inline) {
     const leaf = locateLeaf(doc, path);
     if (leaf === null || leaf.kind !== 'inline') {
         return false;
     }
     let normalized = trimBlockBoundaryBreaks(Array.isArray(inline) ? [...inline] : []);
+    normalized = normalizeWhitespaceOnlyInlineLines(normalized);
+    normalized = trimBlockBoundaryBreaks(normalized);
     const visible = inlineVisibleText(normalized);
     if (visible !== '' && visible.trim() === '') {
         normalized = [];
     }
-    leaf.node.inline = parseInlineSource(serializeInline(normalized));
+    if (leaf.item !== undefined) {
+        leaf.node.inline = canonicalizeListItemInline(leaf.item, normalized);
+    } else if (leaf.node.type === 'heading' || leaf.node.type === 'subtext') {
+        if (normalized.some((node) => node.type === 'break')) {
+            leaf.node.inline = parseInlineSource(serializeInline(normalized));
+        } else {
+            leaf.node.inline = canonicalizeHeadingLikeInline(leaf.node, normalized);
+        }
+    } else {
+        leaf.node.inline = parseInlineSource(serializeInline(normalized));
+    }
     deleteSourcesAlongPath(doc, path);
     return true;
 }
@@ -313,8 +386,36 @@ function canonicalizeDirtyInlineLeaves(doc) {
                 continue;
             }
             const path = [...prefix, index];
-            if (block.type === 'paragraph' || block.type === 'heading'
-                || block.type === 'subtext') {
+            if (block.type === 'heading' || block.type === 'subtext') {
+                const trimmed = trimBlockBoundaryBreaks(block.inline ?? []);
+                if (trimmed.some((node) => node.type === 'break')) {
+                    const lines = splitInlineIntoLines(trimmed);
+                    if (lines.length > 1) {
+                        const first = {...block, inline: lines[0]};
+                        delete first.source;
+                        const additions = [];
+                        for (let lineIndex = 1; lineIndex < lines.length; lineIndex++) {
+                            const paragraph = createEmptyParagraph();
+                            paragraph.inline = lines[lineIndex];
+                            paragraph.gapBefore = '\n\n';
+                            additions.push(paragraph);
+                        }
+                        deleteSourcesAlongPath(doc, path);
+                        blocks.splice(index, 1, first, ...additions);
+                        setLeafInline(doc, [...prefix, index], first.inline ?? []);
+                        for (let addition = 0; addition < additions.length; addition++) {
+                            setLeafInline(
+                                doc,
+                                [...prefix, index + 1 + addition],
+                                additions[addition].inline ?? [],
+                            );
+                        }
+                        index += additions.length;
+                        continue;
+                    }
+                }
+                setLeafInline(doc, path, trimmed);
+            } else if (block.type === 'paragraph') {
                 setLeafInline(doc, path, block.inline ?? []);
             } else if (block.type === 'list') {
                 visitList(block, path);
@@ -338,6 +439,12 @@ function canonicalizeDirtyInlineLeaves(doc) {
         }
     };
     visitBlocks(doc.blocks ?? [], []);
+}
+
+function canonicalizeDocumentWhitespaceSuffix(doc) {
+    if (typeof doc.suffix === 'string' && doc.suffix !== '') {
+        doc.suffix = doc.suffix.replace(/[^\S\r\n]+/g, '');
+    }
 }
 
 function setCodeContent(doc, path, content) {
@@ -439,6 +546,8 @@ function snapshotOf(state) {
 }
 
 function commitState(state, nextDocument, nextSelection, extras = {}) {
+    ensureEditableLeaf(nextDocument);
+    canonicalizeDocumentWhitespaceSuffix(nextDocument);
     canonicalizeDirtyInlineLeaves(nextDocument);
     const previousRaw = serializeStateDocument(state);
     const nextRaw = serializeDocument(nextDocument);
@@ -2445,27 +2554,33 @@ function deleteCrossTopLevelBlocks(doc, ordered, startLeaf, endLeaf) {
             ),
         };
     }
-    const prefix = takeBlocksBefore(blocks, ordered.start.path, ordered.start.offset);
-    const suffix = takeBlocksAfter(blocks, ordered.end.path, ordered.end.offset);
+    const prefixBlocks = takeBlocksBefore(blocks, ordered.start.path, ordered.start.offset);
+    const suffixBlocks = takeBlocksAfter(blocks, ordered.end.path, ordered.end.offset);
     const originalGap = blocks[startBlockIndex]?.gapBefore ?? '\n\n';
-    const replacement = [...prefix, ...suffix];
-    if (replacement.length === 0) {
+    const earlier = blocks.slice(0, startBlockIndex);
+    const later = blocks.slice(endBlockIndex + 1);
+    const prefixPart = prefixBlocks.slice(startBlockIndex);
+    const suffixPart = suffixBlocks.slice(
+        0,
+        Math.max(0, suffixBlocks.length - later.length),
+    );
+    const boundaryIndex = startBlockIndex + prefixPart.length;
+    const nextBlocks = [...earlier, ...prefixPart, ...suffixPart, ...later];
+    if (nextBlocks.length === 0) {
         const paragraph = createEmptyParagraph();
         paragraph.gapBefore = originalGap;
-        blocks.splice(startBlockIndex, endBlockIndex - startBlockIndex + 1, paragraph);
-        return {selection: selectionAtLeaf([startBlockIndex], 0)};
+        blocks.splice(0, blocks.length, paragraph);
+        return {selection: selectionAtLeaf([0], 0)};
     }
-    replacement.forEach((block, index) => {
-        if (index === 0) {
-            block.gapBefore = originalGap;
-        } else {
-            block.gapBefore = '\n\n';
-        }
-    });
-    blocks.splice(startBlockIndex, endBlockIndex - startBlockIndex + 1, ...replacement);
-    if (prefix.length > 0) {
-        const lastBlockIndex = startBlockIndex + prefix.length - 1;
-        const lastPath = lastLeafPathInBlock(replacement[prefix.length - 1], [lastBlockIndex]);
+    if (boundaryIndex < nextBlocks.length) {
+        nextBlocks[boundaryIndex].gapBefore = prefixPart.length > 0 ? '\n\n' : originalGap;
+    }
+    blocks.splice(0, blocks.length, ...nextBlocks);
+    const lastPrefixIndex = prefixPart.length > 0
+        ? startBlockIndex + prefixPart.length - 1
+        : startBlockIndex - 1;
+    if (lastPrefixIndex >= 0 && lastPrefixIndex < blocks.length) {
+        const lastPath = lastLeafPathInBlock(blocks[lastPrefixIndex], [lastPrefixIndex]);
         if (lastPath !== null) {
             const lastLeaf = locateLeaf(doc, lastPath.path);
             const endOffset = lastLeaf?.kind === 'code'
@@ -2474,11 +2589,18 @@ function deleteCrossTopLevelBlocks(doc, ordered, startLeaf, endLeaf) {
             return {selection: selectionAtLeaf(lastPath.path, endOffset)};
         }
     }
-    const firstPath = firstLeafPathInBlock(replacement[0], [startBlockIndex]);
-    if (firstPath !== null) {
-        return {selection: selectionAtLeaf(firstPath.path, 0)};
+    for (let index = boundaryIndex; index < blocks.length; index++) {
+        const firstPath = firstLeafPathInBlock(blocks[index], [index]);
+        if (firstPath !== null) {
+            return {selection: selectionAtLeaf(firstPath.path, 0)};
+        }
     }
-    return {selection: selectionAtLeaf([startBlockIndex], 0)};
+    return {
+        selection: selectionAtLeaf(
+            [Math.min(boundaryIndex, Math.max(0, blocks.length - 1))],
+            0,
+        ),
+    };
 }
 
 function firstLeafPathInBlock(block, blockPath) {
@@ -2887,23 +3009,33 @@ function deleteCrossInBlocksRecursive(
     if (startIndex > endIndex) {
         return null;
     }
-    const prefix = takeBlocksBefore(blocks, startRel, startOffset);
-    const suffix = takeBlocksAfter(blocks, endRel, endOffset);
+    const prefixBlocks = takeBlocksBefore(blocks, startRel, startOffset);
+    const suffixBlocks = takeBlocksAfter(blocks, endRel, endOffset);
     const originalGap = blocks[startIndex]?.gapBefore ?? '\n\n';
-    const replacement = [...prefix, ...suffix];
-    if (replacement.length === 0) {
+    const earlier = blocks.slice(0, startIndex);
+    const later = blocks.slice(endIndex + 1);
+    const prefixPart = prefixBlocks.slice(startIndex);
+    const suffixPart = suffixBlocks.slice(
+        0,
+        Math.max(0, suffixBlocks.length - later.length),
+    );
+    const boundaryIndex = startIndex + prefixPart.length;
+    const nextBlocks = [...earlier, ...prefixPart, ...suffixPart, ...later];
+    if (nextBlocks.length === 0) {
         const paragraph = createEmptyParagraph();
         paragraph.gapBefore = originalGap;
-        blocks.splice(startIndex, endIndex - startIndex + 1, paragraph);
-        return {path: [...containerPrefix, startIndex], offset: 0};
+        blocks.splice(0, blocks.length, paragraph);
+        return {path: [...containerPrefix, 0], offset: 0};
     }
-    replacement.forEach((block, index) => {
-        block.gapBefore = index === 0 ? originalGap : '\n\n';
-    });
-    blocks.splice(startIndex, endIndex - startIndex + 1, ...replacement);
-    if (prefix.length > 0) {
-        const lastBlockIndex = prefix.length - 1;
-        const lastRel = lastLeafPathInBlock(replacement[lastBlockIndex], [lastBlockIndex]);
+    if (boundaryIndex < nextBlocks.length) {
+        nextBlocks[boundaryIndex].gapBefore = prefixPart.length > 0 ? '\n\n' : originalGap;
+    }
+    blocks.splice(0, blocks.length, ...nextBlocks);
+    const lastPrefixIndex = prefixPart.length > 0
+        ? startIndex + prefixPart.length - 1
+        : startIndex - 1;
+    if (lastPrefixIndex >= 0 && lastPrefixIndex < blocks.length) {
+        const lastRel = lastLeafPathInBlock(blocks[lastPrefixIndex], [lastPrefixIndex]);
         if (lastRel !== null) {
             const absolutePath = [...containerPrefix, ...lastRel.path];
             const leaf = locateLeaf(doc, absolutePath);
@@ -2913,11 +3045,16 @@ function deleteCrossInBlocksRecursive(
             return {path: absolutePath, offset: end};
         }
     }
-    const firstRel = firstLeafPathInBlock(replacement[0], [0]);
-    if (firstRel !== null) {
-        return {path: [...containerPrefix, ...firstRel.path], offset: 0};
+    for (let index = boundaryIndex; index < blocks.length; index++) {
+        const firstRel = firstLeafPathInBlock(blocks[index], [index]);
+        if (firstRel !== null) {
+            return {path: [...containerPrefix, ...firstRel.path], offset: 0};
+        }
     }
-    return {path: [...containerPrefix, startIndex], offset: 0};
+    return {
+        path: [...containerPrefix, Math.min(boundaryIndex, Math.max(0, blocks.length - 1))],
+        offset: 0,
+    };
 }
 
 function deleteCrossLeavesSameTopBlock(doc, ordered, startLeaf, endLeaf) {

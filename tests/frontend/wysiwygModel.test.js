@@ -674,3 +674,107 @@ export function testBoundaryEscapingAdjacentCodeSpansAndArrowText() {
         assertEqual(reparsed.blocks[0].inline[0].text, content);
     }
 }
+
+
+export function testIndentedListTransitionsAndMultilineCodeRoundTripUntouched() {
+    for (const source of [
+        ' 1. item\n2. item',
+        ' - item\n- item',
+        '  - item\r\n- item',
+    ]) {
+        assertEqual(serialize(parseDocument(source)), source);
+        assertEqual(serialize(parseDocument(serialize(parseDocument(source)))), source);
+    }
+
+    for (const content of ['`a``', '``a`', 'a`b``c']) {
+        const raw = serializeCodeSpan(content);
+        const documentModel = parseDocument(raw);
+        assertEqual(documentModel.blocks.length, 1);
+        assertEqual(documentModel.blocks[0].type, 'paragraph');
+        assertEqual(documentModel.blocks[0].inline.length, 1);
+        assertEqual(documentModel.blocks[0].inline[0].type, 'code');
+        assertEqual(documentModel.blocks[0].inline[0].text, content);
+    }
+
+    const multilineParagraph = serializeDocument({
+        type: 'document',
+        blocks: [{
+            type: 'paragraph',
+            inline: [
+                {type: 'text', text: 'line'},
+                {type: 'break', kind: 'soft', source: '\n'},
+                {type: 'code', text: '`a``'},
+            ],
+        }],
+        prefix: '',
+        suffix: '',
+    });
+    const reparsed = parseDocument(multilineParagraph);
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].type, 'paragraph');
+    assertEqual(inlineVisibleText(reparsed.blocks[0].inline), 'line\n`a``');
+
+    const indentedCode = serializeDocument({
+        type: 'document',
+        blocks: [{
+            type: 'paragraph',
+            inline: [
+                {type: 'text', text: '  '},
+                {type: 'code', text: '`a``'},
+            ],
+        }],
+        prefix: '',
+        suffix: '',
+    });
+    const indentedReparsed = parseDocument(indentedCode);
+    assertEqual(indentedReparsed.blocks.length, 1);
+    assertEqual(indentedReparsed.blocks[0].type, 'paragraph');
+    assertEqual(inlineVisibleText(indentedReparsed.blocks[0].inline), '  `a``');
+}
+
+export function testDirtyMultilineQuoteTrailingEmptyChildrenRoundTrip() {
+    for (const oneLine of ['a', '---', '```\ncode\n```']) {
+        const children = oneLine === '---'
+            ? [{type: 'hr'}, {type: 'paragraph', inline: [], gapBefore: '\n\n'}]
+            : oneLine.startsWith('```')
+                ? [
+                    {
+                        type: 'codeBlock',
+                        singleLine: false,
+                        fence: '```',
+                        fenceLength: 3,
+                        language: '',
+                        content: 'code',
+                        contentLineCount: 1,
+                    },
+                    {type: 'paragraph', inline: [], gapBefore: '\n\n'},
+                ]
+                : [
+                    {type: 'paragraph', inline: [{type: 'text', text: oneLine}]},
+                    {type: 'paragraph', inline: [], gapBefore: '\n\n'},
+                ];
+        const documentModel = {
+            type: 'document',
+            blocks: [{
+                type: 'blockquote',
+                kind: 'multiline',
+                leading: '',
+                markerPrefix: '>>> ',
+                contentDoc: {
+                    type: 'document',
+                    blocks: children,
+                    prefix: '',
+                    suffix: '',
+                },
+            }],
+            prefix: '',
+            suffix: '',
+        };
+        const serialized = serializeDocument(documentModel);
+        const reparsed = parseDocument(serialized);
+        assertEqual(reparsed.blocks.length, 1);
+        assertEqual(reparsed.blocks[0].type, 'blockquote');
+        assertEqual(reparsed.blocks[0].contentDoc.blocks.length, 2);
+        assertEqual(serializeDocument(reparsed), serialized);
+    }
+}

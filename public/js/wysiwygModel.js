@@ -584,10 +584,10 @@ export function serializeCodeSpan(content) {
         fenceLength++;
     }
     const fence = '`'.repeat(fenceLength);
-    const needsPadding = clean.trim() !== '' && (
+    const needsPadding = fenceLength >= 3 || (clean.trim() !== '' && (
         clean.startsWith(' ') || clean.endsWith(' ')
         || clean.startsWith('`') || clean.endsWith('`')
-    );
+    ));
     const body = needsPadding ? ` ${clean} ` : clean;
     return `${fence}${body}${fence}`;
 }
@@ -1095,7 +1095,20 @@ export function serializeInline(nodes) {
     return serializeInlineSequence(nodes).text;
 }
 
+function isStandaloneInlineCodeSpanLine(line) {
+    const opening = /^( *)(`{3,}) /.exec(line);
+    if (opening === null) {
+        return false;
+    }
+    const fence = opening[2];
+    return line.length > opening[1].length + fence.length * 2 + 1
+        && line.endsWith(` ${fence}`);
+}
+
 function escapeLineStart(line) {
+    if (isStandaloneInlineCodeSpanLine(line)) {
+        return line;
+    }
     const ordered = /^( *)(\d+)\.( +)/.exec(line);
     if (ordered !== null) {
         return `${ordered[1]}${ordered[2]}\\.${ordered[3]}${line.slice(ordered[0].length)}`;
@@ -1422,6 +1435,9 @@ function parseFenceAt(lines, start) {
             run++;
         }
         if (run >= fenceLength && rest.slice(close + run).trim() === '') {
+            if (rest.startsWith(' ')) {
+                return null;
+            }
             const content = rest.slice(0, close);
             return {
                 block: {
@@ -2122,7 +2138,8 @@ function serializeCodeBlock(block) {
     const leading = block.leading ?? '';
     if (block.singleLine && content !== '' && !content.includes('\n')
         && (block.language ?? '') === ''
-        && !content.startsWith('`') && !content.endsWith('`')) {
+        && !content.startsWith('`') && !content.endsWith('`')
+        && !content.startsWith(' ')) {
         return `${leading}${fence}${content}${fence}`;
     }
     const language = block.language ?? '';
@@ -2140,7 +2157,8 @@ function serializeCodeBlock(block) {
 function serializeBlockquote(block) {
     const inner = serializeDocument(block.contentDoc);
     if (block.kind === 'multiline') {
-        return `${block.leading ?? ''}>>> ${inner}`;
+        const quotedInner = inner.endsWith('\n') ? `${inner}\n` : inner;
+        return `${block.leading ?? ''}>>> ${quotedInner}`;
     }
     const lines = inner.split('\n').map((line) => (line === '' ? '>' : `> ${line}`));
     return `${block.leading ?? ''}${lines.join('\n')}`;
@@ -2153,12 +2171,23 @@ function isDirtyEmptyParagraphBlock(block) {
         && !isCleanBlock(block);
 }
 
+function rootListIndentLength(list) {
+    const indent = list.items?.[0]?.indent;
+    return typeof indent === 'string' ? indent.length : 0;
+}
+
 function singleNewlineSeparatesBlocks(previous, block) {
     if (previous.type === 'paragraph' && block.type === 'paragraph') {
         return false;
     }
     if (previous.type === 'list' && block.type === 'list') {
-        return Boolean(previous.ordered) !== Boolean(block.ordered);
+        const previousIndent = rootListIndentLength(previous);
+        const nextIndent = rootListIndentLength(block);
+        if (nextIndent < previousIndent) {
+            return true;
+        }
+        return nextIndent === previousIndent
+            && Boolean(previous.ordered) !== Boolean(block.ordered);
     }
     return true;
 }
