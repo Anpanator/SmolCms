@@ -40,7 +40,12 @@ The fast `runner.html` path covers synthetic events only. For trusted input,
 evaluation, console/runtime events, or browser automation from PHPUnit, use the
 test-only `ChromiumBrowser` helper in `tests/TestUtils/Chromium/` (see
 `docs/testing.adoc` for usage and cleanup); do not add another browser
-automation framework.
+automation framework. Targeted suites load dedicated fixture pages from
+`fixtures/`; for example `fixtures/trustedInput.html` backs
+`tests/Frontend/TrustedInputTest.php` (trusted WYSIWYG typing, selection and
+clipboard; hotkeys and modals; board drag/drop; file selection; and
+mouse/wheel/touch/focus interactions) without joining the `runner.html` module
+list.
 
 The helper uses `--remote-debugging-pipe`. When working with raw CDP directly
 or extending the helper, keep these verified headless Chromium behaviours in

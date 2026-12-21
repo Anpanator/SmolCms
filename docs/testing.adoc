@@ -91,6 +91,14 @@ while structural metrics catch regressions:
 Update the constants and these documented baselines together when the
 representative page intentionally changes.
 
+`TrustedInputTest` uses the helper on
+`tests/frontend/fixtures/trustedInput.html` for targeted trusted-input checks
+(WYSIWYG typing, selection and clipboard; hotkeys and modals; board drag/drop;
+file selection; mouse, wheel, touch and focus) against the real frontend modules
+and stylesheet. Clipboard checks grant clipboard permissions for the `file://`
+origin on the browser session and keep the page target focused; drag/drop feeds
+the intercepted move DragData (mask 16) back through `Input.dispatchDragEvent`.
+
 Build fixtures through entity services and the shared helpers
 (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
 `FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL tests

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SmolCms CDP trusted-input fixture</title>
+    <link rel="stylesheet" href="../../../public/css/main.css">
+</head>
+<body>
+    <main id="fixture" style="padding: 4rem 1rem 1rem;"></main>
+    <script type="module">
+        import {attachWysiwygEditor, getWysiwygEditor, renderMarkdown} from '../../../public/js/wysiwygEditor.js';
+        import {createHotkeyHandler, registerViewHotkeys, HOTKEY_KEYS} from '../../../public/js/hotkeys.js';
+        import {createModal, createConfirmDialog, closeAllModals} from '../../../public/js/modal.js';
+        import {createProjectBoard, normalizeBoardData} from '../../../public/js/projects/board.js';
+        import {createUploadView} from '../../../public/js/views/upload.js';
+        import {createImageViewer} from '../../../public/js/imageViewer.js';
+        import {settle} from '../assert.js';
+        import {attachHotkeyHandler, mockXhr, useXhr} from '../mocks.js';
+
+        window.__cdpModules = {
+            attachWysiwygEditor,
+            getWysiwygEditor,
+            renderMarkdown,
+            createHotkeyHandler,
+            registerViewHotkeys,
+            HOTKEY_KEYS,
+            createModal,
+            createConfirmDialog,
+            closeAllModals,
+            createProjectBoard,
+            normalizeBoardData,
+            createUploadView,
+            createImageViewer,
+            attachHotkeyHandler,
+            mockXhr,
+            settle,
+            useXhr,
+            fixture: document.getElementById('fixture'),
+        };
+        window.__cdpFixtureReady = true;
+    </script>
+</body>
+</html>

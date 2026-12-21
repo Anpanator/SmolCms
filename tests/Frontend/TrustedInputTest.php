@@ -1,0 +1,1337 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Frontend;
+
+use InvalidArgumentException;
+use RuntimeException;
+use SmolCms\TestUtils\Chromium\CdpPage;
+use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\FileSystemTestUtils;
+use SmolCms\TestUtils\SimpleTestCase;
+
+use function array_column;
+use function bin2hex;
+use function ctype_alpha;
+use function ctype_digit;
+use function file_put_contents;
+use function getenv;
+use function getmypid;
+use function in_array;
+use function is_dir;
+use function microtime;
+use function mkdir;
+use function ord;
+use function random_bytes;
+use function rtrim;
+use function sprintf;
+use function str_repeat;
+use function str_split;
+use function strtoupper;
+use function usleep;
+
+/**
+ * Targeted trusted-input coverage through the CDP helper.
+ *
+ * The fast runner.html suite remains the default frontend test path; these
+ * tests load the same public modules and CSS in a local fixture page and send
+ * real Chromium input events for paths synthetic DOM events cannot exercise.
+ */
+final class TrustedInputTest extends SimpleTestCase
+{
+    private const array WINDOW_ARGUMENTS = ['--window-size=1280,900'];
+    private const string FIXTURE_PATH = '/tests/frontend/fixtures/trustedInput.html';
+
+    public function testWysiwygTrustedTypingSelectionAndClipboard(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const control = document.createElement('textarea');
+    modules.fixture.append(control);
+    const editor = modules.attachWysiwygEditor(control);
+    window.__typedEditor = {control, editor, events: []};
+    for (const type of ['keydown', 'beforeinput', 'input']) {
+        editor.surface.addEventListener(type, (event) => {
+            window.__typedEditor.events.push({
+                type,
+                trusted: event.isTrusted,
+                key: event.key ?? null,
+                inputType: event.inputType ?? null,
+            });
+        });
+    }
+})();
+JS);
+
+            $center = self::elementCenter($page, 'window.__typedEditor.editor.surface');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::assertTrue(
+                $page->evaluate('document.activeElement === window.__typedEditor.editor.surface'),
+                'A trusted click must focus the WYSIWYG surface.',
+            );
+
+            self::typeText($page, '**bold** plain');
+            $typed = $page->evaluate(<<<'JS'
+({
+    value: window.__typedEditor.control.value,
+    text: window.__typedEditor.editor.surface.textContent.replaceAll('\u200b', ''),
+    strong: window.__typedEditor.editor.surface.querySelector('strong')?.textContent ?? null,
+    events: window.__typedEditor.events,
+})
+JS);
+            self::assertIsArray($typed);
+            self::assertSame('**bold** plain', $typed['value']);
+            self::assertSame('bold plain', $typed['text']);
+            self::assertSame('bold', $typed['strong']);
+            $eventTypes = self::trustedEventTypes($typed['events'], 'WYSIWYG typing');
+            self::assertContains('keydown', $eventTypes);
+            self::assertContains('beforeinput', $eventTypes);
+            self::assertContains('input', $eventTypes);
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const createEditor = (value) => {
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        return {control, editor: modules.attachWysiwygEditor(control)};
+    };
+    window.__clipboard = {
+        source: createEditor('alpha beta'),
+        target: createEditor('start '),
+        markdown: createEditor(''),
+        pastes: [],
+        modifierKeys: [],
+    };
+    document.addEventListener('keydown', (event) => {
+        if (event.ctrlKey && ['a', 'c', 'v'].includes(event.key)) {
+            window.__clipboard.modifierKeys.push({key: event.key, trusted: event.isTrusted});
+        }
+    }, true);
+    document.addEventListener('paste', (event) => {
+        window.__clipboard.pastes.push({
+            trusted: event.isTrusted,
+            text: event.clipboardData?.getData('text/plain') ?? null,
+        });
+    }, true);
+})();
+JS);
+
+            $sourceCenter = self::elementCenter($page, 'window.__clipboard.source.editor.surface');
+            self::clickAt($page, $sourceCenter['x'], $sourceCenter['y']);
+            self::assertTrue(
+                $page->evaluate('document.activeElement === window.__clipboard.source.editor.surface'),
+            );
+            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
+            self::assertSame('alpha beta', $page->evaluate('window.getSelection().toString()'));
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            self::assertSame('alpha beta', $page->evaluate('navigator.clipboard.readText()'));
+
+            $targetCenter = self::elementCenter($page, 'window.__clipboard.target.editor.surface');
+            self::clickAt($page, $targetCenter['x'], $targetCenter['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::assertSame(
+                'start alpha beta',
+                $page->evaluate('window.__clipboard.target.control.value'),
+                'Ctrl+V must paste the real copied clipboard text into the editor.',
+            );
+            self::assertSame(
+                'start alpha beta',
+                $page->evaluate(
+                    'window.__clipboard.target.editor.surface.textContent.replaceAll("\u200b", "")',
+                ),
+            );
+
+            $page->evaluate('navigator.clipboard.writeText("**pasted** text")');
+            $markdownCenter = self::elementCenter($page, 'window.__clipboard.markdown.editor.surface');
+            self::clickAt($page, $markdownCenter['x'], $markdownCenter['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            $markdownPaste = $page->evaluate(<<<'JS'
+({
+    value: window.__clipboard.markdown.control.value,
+    strong: window.__clipboard.markdown.editor.surface.querySelector('strong')?.textContent ?? null,
+    pastes: window.__clipboard.pastes,
+    modifierKeys: window.__clipboard.modifierKeys,
+})
+JS);
+            self::assertIsArray($markdownPaste);
+            self::assertSame('**pasted** text', $markdownPaste['value']);
+            self::assertSame('pasted', $markdownPaste['strong']);
+            self::assertSame(
+                [
+                    ['trusted' => true, 'text' => 'alpha beta'],
+                    ['trusted' => true, 'text' => '**pasted** text'],
+                ],
+                $markdownPaste['pastes'],
+                'Clipboard paste events must be trusted and carry the real clipboard text.',
+            );
+            $modifierKeys = $markdownPaste['modifierKeys'];
+            self::assertIsArray($modifierKeys);
+            self::assertSame(['a', 'c', 'v', 'v'], array_column($modifierKeys, 'key'));
+            foreach ($modifierKeys as $modifierKey) {
+                self::assertTrue($modifierKey['trusted'], 'Ctrl keyboard shortcuts must be trusted.');
+            }
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testWysiwygTrustedEscapeListHeadingAndEnter(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__mountWysiwyg = (value) => {
+        window.__editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__editor = editor;
+        window.__control = control;
+        window.__events = [];
+        for (const type of ['keydown', 'beforeinput', 'input']) {
+            editor.surface.addEventListener(type, (event) => {
+                window.__events.push({
+                    type,
+                    trusted: event.isTrusted,
+                    key: event.key ?? null,
+                    inputType: event.inputType ?? null,
+                });
+            });
+        }
+        return true;
+    };
+})();
+JS);
+
+            $page->evaluate('window.__mountWysiwyg("**bold** _italic_")');
+            $bold = self::rangeCenter($page, 'window.__editor.surface.querySelector("strong")');
+            self::clickAt($page, $bold['x'], $bold['y'], 1);
+            self::clickAt($page, $bold['x'], $bold['y'], 2);
+            $selected = $page->evaluate(<<<'JS'
+({
+    selection: window.getSelection().toString(),
+    active: document.activeElement === window.__editor.surface,
+    pressed: window.__editor.element.querySelector('[data-wysiwyg-command="bold"]').getAttribute('aria-pressed'),
+})
+JS);
+            self::assertIsArray($selected);
+            self::assertSame('bold', $selected['selection']);
+            self::assertTrue($selected['active']);
+            self::assertSame('true', $selected['pressed']);
+
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $afterEscape = $page->evaluate(<<<'JS'
+({
+    selection: window.getSelection().toString(),
+    value: window.__control.value,
+    pressed: window.__editor.element.querySelector('[data-wysiwyg-command="bold"]').getAttribute('aria-pressed'),
+    events: window.__events,
+})
+JS);
+            self::assertIsArray($afterEscape);
+            self::assertSame('bold', $afterEscape['selection']);
+            self::assertSame('**bold** _italic_', $afterEscape['value']);
+            self::assertSame('false', $afterEscape['pressed']);
+            $escapeEvents = self::trustedEventTypes($afterEscape['events'], 'WYSIWYG Escape');
+            self::assertContains('keydown', $escapeEvents);
+
+            self::typeText($page, 'new');
+            self::assertSame(
+                'new _italic_',
+                $page->evaluate('window.__control.value'),
+                'Typing after a trusted Escape must replace the selection without formatting.',
+            );
+            self::assertNull($page->evaluate('window.__editor.surface.querySelector("strong")'));
+
+            $page->evaluate('window.__mountWysiwyg("")');
+            $emptyCenter = self::elementCenter($page, 'window.__editor.surface');
+            self::clickAt($page, $emptyCenter['x'], $emptyCenter['y']);
+            self::typeText($page, 'Title');
+            $headingButton = self::elementCenter(
+                $page,
+                'window.__editor.element.querySelector("[data-wysiwyg-command=\"heading\"]")',
+            );
+            self::clickAt($page, $headingButton['x'], $headingButton['y']);
+            $headingState = $page->evaluate(<<<'JS'
+({
+    active: document.activeElement === window.__editor.surface,
+    value: window.__control.value,
+    pressed: window.__editor.element.querySelector('[data-wysiwyg-command="heading"]').getAttribute('aria-pressed'),
+    headingText: window.__editor.surface.querySelector('.wysiwyg-heading')?.textContent ?? null,
+    role: window.__editor.surface.querySelector('.wysiwyg-heading')?.getAttribute('role') ?? null,
+    level: window.__editor.surface.querySelector('.wysiwyg-heading')?.getAttribute('aria-level') ?? null,
+})
+JS);
+            self::assertIsArray($headingState);
+            self::assertTrue($headingState['active'], 'Toolbar mousedown must preserve editor focus.');
+            self::assertSame('# Title', $headingState['value']);
+            self::assertSame('true', $headingState['pressed']);
+            self::assertSame('Title', $headingState['headingText']);
+            self::assertSame('heading', $headingState['role']);
+            self::assertSame('1', $headingState['level']);
+
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'Body');
+            $headingEnter = $page->evaluate(<<<'JS'
+({
+    value: window.__control.value,
+    blocks: [...window.__editor.surface.children].map((block) => ({
+        tag: block.tagName,
+        text: block.textContent,
+        heading: block.classList.contains('wysiwyg-heading'),
+    })),
+})
+JS);
+            self::assertIsArray($headingEnter);
+            self::assertSame("# Title\n\nBody", $headingEnter['value']);
+            self::assertSame(
+                [
+                    ['tag' => 'P', 'text' => 'Title', 'heading' => true],
+                    ['tag' => 'P', 'text' => 'Body', 'heading' => false],
+                ],
+                $headingEnter['blocks'],
+            );
+
+            $page->evaluate('window.__mountWysiwyg("# Title")');
+            $heading = self::elementCenter($page, 'window.__editor.surface.querySelector(".wysiwyg-heading")');
+            self::clickAt($page, $heading['x'], $heading['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::assertSame(
+                'true',
+                $page->evaluate('window.__editor.element.querySelector("[data-wysiwyg-command=\"heading\"]").getAttribute("aria-pressed")'),
+            );
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::assertSame(
+                'false',
+                $page->evaluate('window.__editor.element.querySelector("[data-wysiwyg-command=\"heading\"]").getAttribute("aria-pressed")'),
+            );
+            self::typeText($page, 'plain');
+            $headingEscape = $page->evaluate(<<<'JS'
+({
+    value: window.__control.value,
+    headingText: window.__editor.surface.querySelector('.wysiwyg-heading')?.textContent ?? null,
+    paragraphText: window.__editor.surface.querySelector('.wysiwyg-paragraph:not(.wysiwyg-heading)')?.textContent ?? null,
+})
+JS);
+            self::assertIsArray($headingEscape);
+            self::assertSame("# Title\n\nplain", $headingEscape['value']);
+            self::assertSame('Title', $headingEscape['headingText']);
+            self::assertSame('plain', $headingEscape['paragraphText']);
+
+            $page->evaluate('window.__mountWysiwyg("- first")');
+            $listItem = self::elementCenter($page, 'window.__editor.surface.querySelector("li")');
+            self::clickAt($page, $listItem['x'], $listItem['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'second');
+            $listState = $page->evaluate(<<<'JS'
+({
+    value: window.__control.value,
+    items: [...window.__editor.surface.querySelectorAll('li')].map((item) => item.textContent),
+    allTrusted: window.__events.every((event) => event.trusted),
+})
+JS);
+            self::assertIsArray($listState);
+            self::assertSame("- first\n- second", $listState['value']);
+            self::assertSame(['first', 'second'], $listState['items']);
+            self::assertTrue($listState['allTrusted'], 'List Enter typing events must be trusted.');
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testHotkeysAndModalsUseTrustedKeyboardAndFocus(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const container = document.createElement('div');
+    const header = document.createElement('header');
+    const outside = document.createElement('button');
+    outside.id = 'outside-hotkey';
+    outside.textContent = 'Outside';
+    header.append(outside);
+    const active = document.createElement('section');
+    const input = document.createElement('input');
+    input.value = 'abc';
+    active.append(input);
+    container.append(header, active);
+    modules.fixture.append(container);
+    window.__hotkeys = {calls: [], raw: [], inputEvents: []};
+    modules.registerViewHotkeys(active, {
+        ArrowRight(event) {
+            window.__hotkeys.calls.push({key: 'ArrowRight', trusted: event.isTrusted});
+            event.preventDefault();
+        },
+        Enter(event) {
+            window.__hotkeys.calls.push({key: 'Enter', trusted: event.isTrusted});
+            event.preventDefault();
+        },
+    });
+    window.__hotkeys.handler = modules.createHotkeyHandler(container, () => active);
+    document.addEventListener('keydown', (event) => {
+        window.__hotkeys.raw.push({
+            key: event.key,
+            trusted: event.isTrusted,
+            prevented: event.defaultPrevented,
+        });
+    }, false);
+    input.addEventListener('keydown', (event) => {
+        window.__hotkeys.inputEvents.push({
+            key: event.key,
+            trusted: event.isTrusted,
+            prevented: event.defaultPrevented,
+        });
+    }, false);
+})();
+JS);
+
+            $outside = self::elementCenter($page, 'document.getElementById("outside-hotkey")');
+            self::clickAt($page, $outside['x'], $outside['y']);
+            self::assertSame('outside-hotkey', $page->evaluate('document.activeElement.id'));
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            $outsideState = $page->evaluate('({calls: window.__hotkeys.calls, raw: window.__hotkeys.raw})');
+            self::assertIsArray($outsideState);
+            self::assertSame([['key' => 'ArrowRight', 'trusted' => true]], $outsideState['calls']);
+            self::assertSame(
+                [['key' => 'ArrowRight', 'trusted' => true, 'prevented' => true]],
+                $outsideState['raw'],
+            );
+
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39, 8);
+            self::assertCount(1, $page->evaluate('window.__hotkeys.calls'));
+            self::assertCount(2, $page->evaluate('window.__hotkeys.raw'));
+            self::assertFalse(
+                $page->evaluate('window.__hotkeys.raw[1].prevented'),
+                'Shifted shortcuts must not invoke or consume the view hotkey.',
+            );
+
+            $page->evaluate('window.__hotkeys.raw = []; window.__hotkeys.inputEvents = [];');
+            $input = self::elementCenter($page, 'document.querySelector("section input")');
+            self::clickAt($page, $input['x'], $input['y']);
+            self::assertSame('INPUT', $page->evaluate('document.activeElement.tagName'));
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $inputState = $page->evaluate(<<<'JS'
+({
+    value: document.querySelector('section input').value,
+    calls: window.__hotkeys.calls,
+    raw: window.__hotkeys.raw,
+    inputEvents: window.__hotkeys.inputEvents,
+})
+JS);
+            self::assertIsArray($inputState);
+            self::assertSame('abc', $inputState['value']);
+            self::assertCount(1, $inputState['calls'], 'Editable targets must not trigger page hotkeys.');
+            self::assertSame([], $inputState['raw'], 'Editable key events must not bubble to page listeners.');
+            self::assertSame(
+                [
+                    ['key' => 'ArrowLeft', 'trusted' => true, 'prevented' => false],
+                    ['key' => 'Enter', 'trusted' => true, 'prevented' => false],
+                ],
+                $inputState['inputEvents'],
+            );
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const opener = document.createElement('button');
+    opener.id = 'modal-opener';
+    opener.textContent = 'Open dialog';
+    modules.fixture.append(opener);
+    window.__modal = {result: undefined, dialog: null};
+    opener.addEventListener('click', () => {
+        const dialog = modules.createConfirmDialog({
+            message: 'Confirm?',
+            confirmLabel: 'Delete',
+            cancelLabel: 'Keep',
+        });
+        window.__modal.dialog = dialog;
+        window.__modal.result = undefined;
+        dialog.result.then((value) => {
+            window.__modal.result = value;
+        });
+    });
+})();
+JS);
+            $opener = self::elementCenter($page, 'document.getElementById("modal-opener")');
+            self::clickAt($page, $opener['x'], $opener['y']);
+            $openState = $page->evaluate(<<<'JS'
+({
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    focusedDialog: document.activeElement === window.__modal.dialog.element,
+    activeClass: document.activeElement.className,
+})
+JS);
+            self::assertIsArray($openState);
+            self::assertTrue($openState['hasModal']);
+            self::assertTrue($openState['focusedDialog']);
+            self::assertSame('modal-backdrop', $openState['activeClass']);
+
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            self::assertCount(1, $page->evaluate('window.__hotkeys.calls'), 'Hotkeys must pause while a modal is open.');
+
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::waitForCondition($page, 'window.__modal.result !== undefined', 'confirm dialog Enter result');
+            $confirmed = $page->evaluate(<<<'JS'
+({
+    result: window.__modal.result,
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    activeId: document.activeElement.id,
+})
+JS);
+            self::assertIsArray($confirmed);
+            self::assertTrue($confirmed['result']);
+            self::assertFalse($confirmed['hasModal']);
+            self::assertSame('modal-opener', $confirmed['activeId']);
+
+            self::clickAt($page, $opener['x'], $opener['y']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::waitForCondition($page, 'window.__modal.result !== undefined', 'confirm dialog Escape result');
+            $cancelled = $page->evaluate(<<<'JS'
+({
+    result: window.__modal.result,
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    activeId: document.activeElement.id,
+})
+JS);
+            self::assertIsArray($cancelled);
+            self::assertFalse($cancelled['result']);
+            self::assertFalse($cancelled['hasModal']);
+            self::assertSame('modal-opener', $cancelled['activeId']);
+
+            self::clickAt($page, $opener['x'], $opener['y']);
+            self::pressKey($page, 'Tab', 'Tab', 9);
+            $cancelFocus = $page->evaluate(<<<'JS'
+({
+    activeClass: document.activeElement.className,
+    activeText: document.activeElement.textContent,
+})
+JS);
+            self::assertIsArray($cancelFocus);
+            self::assertSame('button modal-cancel', $cancelFocus['activeClass']);
+            self::assertSame('Keep', $cancelFocus['activeText']);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::waitForCondition($page, 'window.__modal.result !== undefined', 'confirm dialog cancel button result');
+            $cancelEnter = $page->evaluate(<<<'JS'
+({
+    result: window.__modal.result,
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    activeId: document.activeElement.id,
+})
+JS);
+            self::assertIsArray($cancelEnter);
+            self::assertFalse($cancelEnter['result']);
+            self::assertFalse($cancelEnter['hasModal']);
+            self::assertSame('modal-opener', $cancelEnter['activeId']);
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testProjectBoardTrustedDragAndDrop(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__boardState = {moves: [], opened: [], drags: []};
+    const board = modules.createProjectBoard({
+        onMoveTask: (taskId, stateId) => {
+            window.__boardState.moves.push({taskId, stateId});
+            return true;
+        },
+        onOpenTask: (taskId) => {
+            window.__boardState.opened.push(taskId);
+        },
+    });
+    window.__board = board;
+    modules.fixture.append(board.element);
+    board.render({
+        columns: [
+            {
+                state: {id: 11, name: 'TODO', kind: 'todo', position: 2},
+                tasks: [{id: 101, title: 'Card 101', projectIdValue: 'ALP-101', stateId: 11}],
+                hasMore: false,
+            },
+            {
+                state: {id: 12, name: 'WIP', kind: 'wip', position: 3},
+                tasks: [],
+                hasMore: false,
+            },
+        ],
+    });
+    for (const type of ['dragstart', 'dragenter', 'dragover', 'drop', 'dragend']) {
+        board.element.addEventListener(type, (event) => {
+            window.__boardState.drags.push({
+                type,
+                trusted: event.isTrusted,
+                effectAllowed: event.dataTransfer?.effectAllowed ?? null,
+                dropEffect: event.dataTransfer?.dropEffect ?? null,
+                text: event.dataTransfer?.getData('text/plain') ?? null,
+            });
+        });
+    }
+})();
+JS);
+
+            $card = self::elementCenter($page, 'document.querySelector(".project-board-card[data-task-id=\"101\"]")');
+            $target = self::elementCenter($page, 'document.querySelector(".project-board-column[data-state-id=\"12\"]")');
+            $page->browser()->clearEvents();
+            $page->sendCommand('Input.setInterceptDrags', ['enabled' => true]);
+            try {
+                $page->sendCommand('Input.dispatchMouseEvent', [
+                    'type' => 'mouseMoved',
+                    'x' => $card['x'],
+                    'y' => $card['y'],
+                ]);
+                $page->sendCommand('Input.dispatchMouseEvent', [
+                    'type' => 'mousePressed',
+                    'x' => $card['x'],
+                    'y' => $card['y'],
+                    'button' => 'left',
+                    'buttons' => 1,
+                    'clickCount' => 1,
+                ]);
+                for ($step = 1; $step <= 5; $step++) {
+                    $page->sendCommand('Input.dispatchMouseEvent', [
+                        'type' => 'mouseMoved',
+                        'x' => $card['x'] + $step * 6,
+                        'y' => $card['y'] + $step * 4,
+                        'button' => 'left',
+                        'buttons' => 1,
+                    ]);
+                }
+
+                $intercepted = $page->waitForEvent('Input.dragIntercepted', null, 5.0);
+                $dragData = $intercepted['params']['data'] ?? null;
+                self::assertIsArray($dragData);
+                self::assertSame(16, $dragData['dragOperationsMask'] ?? null, 'Move drag mask must be 16 for effectAllowed move.');
+                self::assertSame(
+                    [['mimeType' => 'text/plain', 'data' => '101']],
+                    $dragData['items'] ?? null,
+                );
+
+                foreach (['dragEnter', 'dragOver'] as $type) {
+                    $page->sendCommand('Input.dispatchDragEvent', [
+                        'type' => $type,
+                        'x' => $target['x'],
+                        'y' => $target['y'],
+                        'data' => $dragData,
+                    ]);
+                }
+                $dragOverState = $page->evaluate(<<<'JS'
+({
+    dragging: document.querySelectorAll('.project-board-card--dragging').length,
+    dragOver: document.querySelectorAll('.project-board-column--drag-over').length,
+})
+JS);
+                self::assertIsArray($dragOverState);
+                self::assertSame(1, $dragOverState['dragging']);
+                self::assertSame(1, $dragOverState['dragOver']);
+
+                $page->sendCommand('Input.dispatchDragEvent', [
+                    'type' => 'drop',
+                    'x' => $target['x'],
+                    'y' => $target['y'],
+                    'data' => $dragData,
+                ]);
+                $page->sendCommand('Input.dispatchMouseEvent', [
+                    'type' => 'mouseReleased',
+                    'x' => $target['x'],
+                    'y' => $target['y'],
+                    'button' => 'left',
+                    'buttons' => 0,
+                    'clickCount' => 1,
+                ]);
+                self::waitForCondition(
+                    $page,
+                    'window.__boardState.moves.length === 1 && window.__board.isBusy() === false '
+                    . '&& document.querySelectorAll(".project-board-card--dragging").length === 0 '
+                    . '&& document.querySelectorAll(".project-board-column--drag-over").length === 0',
+                    'board drop move completion',
+                );
+                $state = $page->evaluate('({moves: window.__boardState.moves, opened: window.__boardState.opened, drags: window.__boardState.drags})');
+                self::assertIsArray($state);
+                self::assertSame([['taskId' => '101', 'stateId' => '12']], $state['moves']);
+                self::assertSame([], $state['opened']);
+                $dragEvents = $state['drags'];
+                self::assertIsArray($dragEvents);
+                self::assertNotEmpty($dragEvents);
+                $byType = [];
+                foreach ($dragEvents as $dragEvent) {
+                    self::assertTrue($dragEvent['trusted'], 'Drag events must be trusted.');
+                    $byType[$dragEvent['type']][] = $dragEvent;
+                }
+                foreach (['dragstart', 'dragenter', 'dragover', 'drop', 'dragend'] as $type) {
+                    self::assertNotEmpty($byType[$type] ?? [], sprintf('Missing trusted %s event.', $type));
+                }
+                self::assertSame('move', $byType['dragstart'][0]['effectAllowed']);
+                self::assertSame('101', $byType['dragstart'][0]['text']);
+                self::assertSame('move', $byType['dragover'][0]['dropEffect']);
+                self::assertSame('move', $byType['drop'][0]['dropEffect']);
+            } finally {
+                $page->sendCommand('Input.setInterceptDrags', ['enabled' => false]);
+            }
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testUploadTrustedFileSelectionAndFileChooser(): void
+    {
+        $scratch = self::createScratchDirectory();
+        $catPath = $scratch . '/cat.png';
+        $dogPath = $scratch . '/dog.png';
+        $browser = null;
+        try {
+            self::assertSame(17, file_put_contents($catPath, str_repeat('A', 17)));
+            self::assertSame(29, file_put_contents($dogPath, str_repeat('B', 29)));
+            $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+            $page = self::launchFixturePage($browser);
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const xhr = modules.mockXhr(() => ({status: 201, body: null}));
+    const restore = modules.useXhr(xhr);
+    const view = modules.createUploadView({navigate: () => {}});
+    modules.fixture.append(view);
+    const input = view.querySelector('input[name="image[]"]');
+    const events = [];
+    for (const type of ['input', 'change']) {
+        input.addEventListener(type, (event) => {
+            events.push({
+                type,
+                trusted: event.isTrusted,
+                names: [...event.target.files].map((file) => file.name),
+            });
+        });
+    }
+    window.__upload = {view, input, events, xhr, restore};
+})();
+JS);
+            $document = $page->sendCommand('DOM.getDocument');
+            $documentRoot = $document['root'] ?? null;
+            self::assertIsArray($documentRoot);
+            $nodeId = $page->sendCommand('DOM.querySelector', [
+                'nodeId' => $documentRoot['nodeId'],
+                'selector' => 'input[name="image[]"]',
+            ])['nodeId'] ?? null;
+            self::assertIsInt($nodeId);
+            $page->sendCommand('DOM.setFileInputFiles', [
+                'nodeId' => $nodeId,
+                'files' => [$catPath, $dogPath],
+            ]);
+            $selected = $page->evaluate(<<<'JS'
+({
+    files: [...window.__upload.input.files].map((file) => ({
+        name: file.name,
+        size: file.size,
+        type: file.type,
+    })),
+    value: window.__upload.input.value,
+    events: window.__upload.events,
+})
+JS);
+            self::assertIsArray($selected);
+            self::assertSame(
+                [
+                    ['name' => 'cat.png', 'size' => 17, 'type' => 'image/png'],
+                    ['name' => 'dog.png', 'size' => 29, 'type' => 'image/png'],
+                ],
+                $selected['files'],
+            );
+            self::assertIsString($selected['value']);
+            self::assertStringContainsString('cat.png', $selected['value']);
+            self::assertSame(
+                [
+                    ['type' => 'input', 'trusted' => true, 'names' => ['cat.png', 'dog.png']],
+                    ['type' => 'change', 'trusted' => true, 'names' => ['cat.png', 'dog.png']],
+                ],
+                $selected['events'],
+            );
+
+            $submit = self::elementCenter($page, 'window.__upload.view.querySelector("button[type=submit]")');
+            self::clickAt($page, $submit['x'], $submit['y']);
+            self::waitForCondition(
+                $page,
+                'window.__upload.xhr.calls.length === 2 && window.__upload.input.files.length === 0 '
+                . '&& window.__upload.view.querySelector(".form-message--success").hidden === false',
+                'upload completion after trusted submit click',
+            );
+            $uploaded = $page->evaluate(<<<'JS'
+({
+    calls: window.__upload.xhr.calls.map((call) => ({
+        method: call.method,
+        url: call.url,
+        names: call.body.getAll('image[]').map((file) => file.name),
+    })),
+    success: window.__upload.view.querySelector('.form-message--success').textContent,
+    errorsHidden: window.__upload.view.querySelector('.upload-errors').hidden,
+})
+JS);
+            self::assertIsArray($uploaded);
+            self::assertSame(
+                [
+                    ['method' => 'POST', 'url' => '/upload-image', 'names' => ['cat.png']],
+                    ['method' => 'POST', 'url' => '/upload-image', 'names' => ['dog.png']],
+                ],
+                $uploaded['calls'],
+            );
+            self::assertSame('2 images uploaded successfully.', $uploaded['success']);
+            self::assertTrue($uploaded['errorsHidden']);
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const view = modules.createUploadView({navigate: () => {}});
+    modules.fixture.append(view);
+    const input = view.querySelector('input[name="image[]"]');
+    const events = [];
+    for (const type of ['input', 'change']) {
+        input.addEventListener(type, (event) => {
+            events.push({
+                type,
+                trusted: event.isTrusted,
+                names: [...event.target.files].map((file) => file.name),
+            });
+        });
+    }
+    window.__chooserUpload = {view, input, events};
+})();
+JS);
+            $page->sendCommand('Page.setInterceptFileChooserDialog', ['enabled' => true]);
+            try {
+                $page->browser()->clearEvents();
+                $inputCenter = self::elementCenter($page, 'window.__chooserUpload.input');
+                self::clickAt($page, $inputCenter['x'], $inputCenter['y']);
+                $chooser = $page->waitForEvent('Page.fileChooserOpened', null, 5.0);
+                $chooserParams = $chooser['params'];
+                self::assertSame('selectMultiple', $chooserParams['mode'] ?? null);
+                $backendNodeId = $chooserParams['backendNodeId'] ?? null;
+                self::assertIsInt($backendNodeId);
+                $page->sendCommand('DOM.setFileInputFiles', [
+                    'files' => [$dogPath],
+                    'backendNodeId' => $backendNodeId,
+                ]);
+            } finally {
+                $page->sendCommand('Page.setInterceptFileChooserDialog', ['enabled' => false]);
+            }
+            $chooserState = $page->evaluate(<<<'JS'
+({
+    files: [...window.__chooserUpload.input.files].map((file) => ({
+        name: file.name,
+        size: file.size,
+        type: file.type,
+    })),
+    events: window.__chooserUpload.events,
+})
+JS);
+            self::assertIsArray($chooserState);
+            self::assertSame(
+                [['name' => 'dog.png', 'size' => 29, 'type' => 'image/png']],
+                $chooserState['files'],
+            );
+            self::assertSame(
+                [
+                    ['type' => 'input', 'trusted' => true, 'names' => ['dog.png']],
+                    ['type' => 'change', 'trusted' => true, 'names' => ['dog.png']],
+                ],
+                $chooserState['events'],
+            );
+        } finally {
+            $browser?->close();
+            if (is_dir($scratch)) {
+                FileSystemTestUtils::removeDirectoryRecursive($scratch);
+            }
+        }
+    }
+
+    public function testImageViewerTrustedMouseWheelTouchAndFocus(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $geometry = $page->evaluate(<<<'JS'
+(async () => {
+    const modules = window.__cdpModules;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1200">'
+        + '<rect width="1600" height="1200" fill="#4a6da7"/></svg>';
+    const src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+    const viewer = modules.createImageViewer({
+        image: {
+            id: 7,
+            uploadDate: '2026-10-19 10:30:00',
+            uploader: 'Upload User',
+            width: 1600,
+            height: 1200,
+            format: 'WEBP',
+            fileSize: 1234567,
+            sampleSrc: src,
+            downloadSrc: src,
+        },
+    });
+    viewer.element.style.width = '400px';
+    viewer.element.style.height = '300px';
+    modules.fixture.append(viewer.element);
+    const image = viewer.element.querySelector('.review-image');
+    window.__viewer = {viewer, image, events: []};
+    for (const type of ['click', 'pointerdown', 'pointermove', 'pointerup', 'keydown']) {
+        image.addEventListener(type, (event) => {
+            window.__viewer.events.push({
+                type,
+                trusted: event.isTrusted,
+                prevented: event.defaultPrevented,
+            });
+        });
+    }
+    await new Promise((resolve, reject) => {
+        if (image.complete && image.naturalWidth > 0) {
+            resolve();
+            return;
+        }
+        image.addEventListener('load', resolve, {once: true});
+        image.addEventListener('error', () => reject(new Error('Image fixture failed to load.')), {once: true});
+    });
+    const imageRect = image.getBoundingClientRect();
+    const frameRect = viewer.element.getBoundingClientRect();
+    return {
+        image: {
+            x: imageRect.left + imageRect.width / 2,
+            y: imageRect.top + imageRect.height / 2,
+        },
+        frame: {
+            x: frameRect.left + frameRect.width / 2,
+            y: frameRect.top + frameRect.height / 2,
+        },
+    };
+})()
+JS);
+            self::assertIsArray($geometry);
+            $imagePoint = self::pointFromEvaluation($geometry['image'] ?? null, 'image center');
+            $framePoint = self::pointFromEvaluation($geometry['frame'] ?? null, 'frame center');
+
+            self::clickAt($page, $imagePoint['x'], $imagePoint['y']);
+            $enlarged = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    pressed: window.__viewer.image.getAttribute('aria-pressed'),
+    focused: document.activeElement === window.__viewer.image,
+    scrollWidth: window.__viewer.viewer.element.scrollWidth,
+    scrollHeight: window.__viewer.viewer.element.scrollHeight,
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($enlarged);
+            self::assertTrue($enlarged['fullSize']);
+            self::assertSame('true', $enlarged['pressed']);
+            self::assertTrue($enlarged['focused']);
+            self::assertSame(1600, $enlarged['scrollWidth']);
+            self::assertSame(1200, $enlarged['scrollHeight']);
+            self::assertSame(
+                ['pointerdown', 'pointerup', 'click'],
+                self::eventTypeSet($enlarged['events']),
+            );
+
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseWheel',
+                'x' => $framePoint['x'],
+                'y' => $framePoint['y'],
+                'deltaX' => 70,
+                'deltaY' => 90,
+            ]);
+            self::waitForCondition(
+                $page,
+                'window.__viewer.viewer.element.scrollLeft === 70 && window.__viewer.viewer.element.scrollTop === 90',
+                'wheel scrolling the enlarged image frame',
+            );
+
+            $start = $page->evaluate('({left: window.__viewer.viewer.element.scrollLeft, top: window.__viewer.viewer.element.scrollTop})');
+            self::assertIsArray($start);
+            $page->evaluate('window.__viewer.events = []');
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseMoved',
+                'x' => $framePoint['x'],
+                'y' => $framePoint['y'],
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mousePressed',
+                'x' => $framePoint['x'],
+                'y' => $framePoint['y'],
+                'button' => 'left',
+                'buttons' => 1,
+                'clickCount' => 1,
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseMoved',
+                'x' => $framePoint['x'] - 40,
+                'y' => $framePoint['y'] - 30,
+                'button' => 'left',
+                'buttons' => 1,
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseMoved',
+                'x' => $framePoint['x'] - 60,
+                'y' => $framePoint['y'] - 40,
+                'button' => 'left',
+                'buttons' => 1,
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseReleased',
+                'x' => $framePoint['x'] - 60,
+                'y' => $framePoint['y'] - 40,
+                'button' => 'left',
+                'buttons' => 0,
+                'clickCount' => 1,
+            ]);
+            $expectedLeft = (float) $start['left'] + 60;
+            $expectedTop = (float) $start['top'] + 40;
+            self::waitForCondition(
+                $page,
+                sprintf(
+                    'window.__viewer.viewer.element.scrollLeft === %F && window.__viewer.viewer.element.scrollTop === %F '
+                    . '&& window.__viewer.viewer.element.classList.contains("review-image-frame--panning") === false',
+                    $expectedLeft,
+                    $expectedTop,
+                ),
+                'mouse drag panning the enlarged image',
+            );
+            $dragged = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($dragged);
+            self::assertTrue($dragged['fullSize'], 'Panning must suppress the trailing click toggle.');
+            $dragEvents = self::trustedEventTypes($dragged['events'], 'image pan drag');
+            self::assertContains('pointerdown', $dragEvents);
+            self::assertContains('pointermove', $dragEvents);
+            self::assertContains('pointerup', $dragEvents);
+
+            $page->evaluate('window.__viewer.events = []; window.__viewer.viewer.element.scrollLeft = 200; window.__viewer.viewer.element.scrollTop = 150;');
+            $page->sendCommand('Emulation.setTouchEmulationEnabled', ['enabled' => true, 'maxTouchPoints' => 1]);
+            try {
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchStart',
+                    'touchPoints' => [[
+                        'x' => $framePoint['x'],
+                        'y' => $framePoint['y'],
+                        'id' => 1,
+                        'radiusX' => 1,
+                        'radiusY' => 1,
+                        'force' => 1,
+                    ]],
+                ]);
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchMove',
+                    'touchPoints' => [[
+                        'x' => $framePoint['x'] - 25,
+                        'y' => $framePoint['y'] - 20,
+                        'id' => 1,
+                        'radiusX' => 1,
+                        'radiusY' => 1,
+                        'force' => 1,
+                    ]],
+                ]);
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchMove',
+                    'touchPoints' => [[
+                        'x' => $framePoint['x'] - 50,
+                        'y' => $framePoint['y'] - 40,
+                        'id' => 1,
+                        'radiusX' => 1,
+                        'radiusY' => 1,
+                        'force' => 1,
+                    ]],
+                ]);
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchEnd',
+                    'touchPoints' => [],
+                ]);
+            } finally {
+                $page->sendCommand('Emulation.setTouchEmulationEnabled', ['enabled' => false]);
+            }
+            self::waitForCondition(
+                $page,
+                'window.__viewer.viewer.element.scrollLeft === 250 && window.__viewer.viewer.element.scrollTop === 190 '
+                . '&& window.__viewer.viewer.element.classList.contains("review-image-frame--panning") === false',
+                'touch panning the enlarged image',
+            );
+            $touched = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    focused: document.activeElement === window.__viewer.image,
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($touched);
+            self::assertTrue($touched['fullSize']);
+            self::assertTrue($touched['focused']);
+            $touchEvents = self::trustedEventTypes($touched['events'], 'image touch pan');
+            self::assertContains('pointerdown', $touchEvents);
+            self::assertContains('pointermove', $touchEvents);
+            self::assertContains('pointerup', $touchEvents);
+
+            $page->evaluate('window.__viewer.events = []');
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $shrunk = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    pressed: window.__viewer.image.getAttribute('aria-pressed'),
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($shrunk);
+            self::assertFalse($shrunk['fullSize']);
+            self::assertSame('false', $shrunk['pressed']);
+            $keyEvents = $shrunk['events'];
+            self::assertIsArray($keyEvents);
+            self::assertNotEmpty($keyEvents);
+            self::assertSame('keydown', $keyEvents[0]['type']);
+            self::assertTrue($keyEvents[0]['trusted']);
+            self::assertTrue($keyEvents[0]['prevented']);
+        } finally {
+            $browser->close();
+        }
+    }
+
+    private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
+    {
+        if ($grantClipboard) {
+            $browser->sendCommand('Browser.grantPermissions', [
+                'permissions' => ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+                'origin' => 'file://',
+            ]);
+        }
+        $page = $browser->createPage();
+        $page->sendCommand('Page.bringToFront');
+        $page->sendCommand('Emulation.setFocusEmulationEnabled', ['enabled' => true]);
+        $page->navigate('file://' . ROOT_DIR . self::FIXTURE_PATH);
+        self::assertTrue(
+            $page->evaluate('window.__cdpFixtureReady === true'),
+            'The CDP fixture page did not load its frontend modules.',
+        );
+        self::assertTrue($page->evaluate('document.hasFocus() === true'), 'The CDP fixture target must be focused.');
+        return $page;
+    }
+
+    /** @return array{x: float, y: float} */
+    private static function elementCenter(CdpPage $page, string $elementExpression): array
+    {
+        $center = $page->evaluate(
+            '(() => { const element = ' . $elementExpression . '; '
+            . 'if (!(element instanceof Element)) { throw new Error("Element not found."); } '
+            . 'const rect = element.getBoundingClientRect(); '
+            . 'return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()',
+        );
+        return self::pointFromEvaluation($center, $elementExpression);
+    }
+
+    /** @return array{x: float, y: float} */
+    private static function rangeCenter(CdpPage $page, string $elementExpression): array
+    {
+        $center = $page->evaluate(
+            '(() => { const element = ' . $elementExpression . '; '
+            . 'if (!(element instanceof Element)) { throw new Error("Element not found."); } '
+            . 'const range = document.createRange(); range.selectNodeContents(element); '
+            . 'const rect = range.getBoundingClientRect(); '
+            . 'return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()',
+        );
+        return self::pointFromEvaluation($center, $elementExpression);
+    }
+
+    /** @return array{x: float, y: float} */
+    private static function pointFromEvaluation(mixed $point, string $description): array
+    {
+        self::assertIsArray($point, 'Expected a point for ' . $description);
+        self::assertIsNumeric($point['x'] ?? null, 'Expected an x coordinate for ' . $description);
+        self::assertIsNumeric($point['y'] ?? null, 'Expected a y coordinate for ' . $description);
+        return ['x' => (float) $point['x'], 'y' => (float) $point['y']];
+    }
+
+    private static function clickAt(CdpPage $page, float $x, float $y, int $clickCount = 1): void
+    {
+        $page->sendCommand('Input.dispatchMouseEvent', [
+            'type' => 'mousePressed',
+            'x' => $x,
+            'y' => $y,
+            'button' => 'left',
+            'clickCount' => $clickCount,
+        ]);
+        $page->sendCommand('Input.dispatchMouseEvent', [
+            'type' => 'mouseReleased',
+            'x' => $x,
+            'y' => $y,
+            'button' => 'left',
+            'clickCount' => $clickCount,
+        ]);
+    }
+
+    /** @param list<string> $commands */
+    private static function pressKey(
+        CdpPage $page,
+        string $key,
+        string $code,
+        int $virtualKeyCode,
+        int $modifiers = 0,
+        ?string $text = null,
+        array $commands = [],
+    ): void {
+        self::dispatchKey(
+            $page,
+            $text === null ? 'rawKeyDown' : 'keyDown',
+            $key,
+            $code,
+            $virtualKeyCode,
+            $modifiers,
+            $text,
+            $commands,
+        );
+        self::dispatchKey($page, 'keyUp', $key, $code, $virtualKeyCode, $modifiers, null, []);
+    }
+
+    /** @param list<string> $commands */
+    private static function dispatchKey(
+        CdpPage $page,
+        string $type,
+        string $key,
+        string $code,
+        int $virtualKeyCode,
+        int $modifiers,
+        ?string $text,
+        array $commands,
+    ): void {
+        $params = [
+            'type' => $type,
+            'key' => $key,
+            'code' => $code,
+            'windowsVirtualKeyCode' => $virtualKeyCode,
+            'nativeVirtualKeyCode' => $virtualKeyCode,
+            'modifiers' => $modifiers,
+        ];
+        if ($text !== null) {
+            $params['text'] = $text;
+            $params['unmodifiedText'] = $text;
+        }
+        if ($commands !== []) {
+            $params['commands'] = $commands;
+        }
+        $page->sendCommand('Input.dispatchKeyEvent', $params);
+    }
+
+    private static function typeText(CdpPage $page, string $text): void
+    {
+        foreach (str_split($text) as $character) {
+            [$key, $code, $virtualKeyCode] = self::characterKey($character);
+            self::pressKey($page, $key, $code, $virtualKeyCode, 0, $character);
+        }
+    }
+
+    /** @return array{string, string, int} */
+    private static function characterKey(string $character): array
+    {
+        return match (true) {
+            ctype_alpha($character) => [
+                $character,
+                'Key' . strtoupper($character),
+                ord(strtoupper($character)),
+            ],
+            ctype_digit($character) => [$character, 'Digit' . $character, ord($character)],
+            $character === ' ' => [' ', 'Space', 32],
+            $character === '*' => ['*', 'Digit8', 56],
+            default => throw new InvalidArgumentException('Unsupported trusted typing character: ' . $character),
+        };
+    }
+
+    private static function waitForCondition(
+        CdpPage $page,
+        string $expression,
+        string $description,
+        float $timeout = 3.0,
+    ): void {
+        $deadline = microtime(true) + $timeout;
+        do {
+            if ($page->evaluate($expression)) {
+                return;
+            }
+            usleep(10000);
+        } while (microtime(true) < $deadline);
+        self::fail('Timed out waiting for ' . $description . '; condition: ' . $expression);
+    }
+
+    /**
+     * @param mixed $events
+     * @return list<string>
+     */
+    private static function trustedEventTypes(mixed $events, string $context): array
+    {
+        self::assertIsArray($events, $context . ' events must be an array.');
+        $types = [];
+        foreach ($events as $event) {
+            self::assertIsArray($event, $context . ' event must be an array.');
+            self::assertTrue($event['trusted'] ?? false, $context . ' events must be trusted.');
+            $type = $event['type'] ?? null;
+            self::assertIsString($type, $context . ' event must have a type.');
+            $types[] = $type;
+        }
+        return $types;
+    }
+
+    /**
+     * @param mixed $events
+     * @return list<string>
+     */
+    private static function eventTypeSet(mixed $events): array
+    {
+        self::assertIsArray($events);
+        $types = [];
+        foreach ($events as $event) {
+            self::assertIsArray($event);
+            self::assertTrue($event['trusted'] ?? false);
+            $type = $event['type'] ?? null;
+            self::assertIsString($type);
+            if (!in_array($type, $types, true)) {
+                $types[] = $type;
+            }
+        }
+        return $types;
+    }
+
+    private static function createScratchDirectory(): string
+    {
+        $home = getenv('HOME');
+        self::assertIsString($home);
+        self::assertNotSame('', $home);
+        $scratchRoot = rtrim($home, '/') . '/tmp';
+        if (!is_dir($scratchRoot) && !mkdir($scratchRoot, 0777, true) && !is_dir($scratchRoot)) {
+            throw new RuntimeException('Could not create the CDP scratch root: ' . $scratchRoot);
+        }
+        $directory = $scratchRoot . '/smc-172-cdp-' . getmypid() . '-' . bin2hex(random_bytes(8));
+        if (!mkdir($directory, 0700)) {
+            throw new RuntimeException('Could not create the CDP scratch directory: ' . $directory);
+        }
+        return $directory;
+    }
+}
