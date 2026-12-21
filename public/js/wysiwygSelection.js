@@ -349,6 +349,9 @@ function findPairByPath(root, doc, path) {
 
 export function modelPointToDom(root, doc, anchor) {
     const clamped = normalizeAnchor(doc, anchor);
+    if (collectModelLeaves(doc).length === 0) {
+        return {node: root, offset: 0};
+    }
     const pair = findPairByPath(root, doc, clamped.path);
     if (pair === null) {
         throw new RangeError('The model anchor does not have a rendered DOM leaf.');
@@ -430,6 +433,9 @@ export function domPointToModel(root, doc, node, offset) {
             }
             const lastPair = allPairs[allPairs.length - 1];
             return createAnchor(lastPair.model.path, lastPair.model.length);
+        }
+        if (collectModelLeaves(doc).length === 0) {
+            return createAnchor(normalizeAnchor(doc, createAnchor([0], 0)).path, 0);
         }
         throw new RangeError('The DOM point is not inside a rendered leaf.');
     }

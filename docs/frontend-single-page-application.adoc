@@ -171,24 +171,28 @@ nodes and deterministic canonical markdown for edited or newly created nodes,
 so unchanged input round-trips byte-for-byte and editing one part leaves
 unrelated blocks and inline lexemes intact. That includes whitespace-only or
 empty block quotes and CR/CRLF/LF line endings, while canonical code spans
-choose delimiters and optional space padding that preserve leading/trailing
-backticks, edited single-line code blocks fall back to a safe multiline fence
-when content becomes multi-line or backtick-edged, and dirty paragraph and
-list-item continuation lines escape every parsed block marker (headings,
-subtext, quote markers, ordered and bullet lists, horizontal rules, and code
-fences) at any indentation so soft breaks stay text. Canonical code spans keep
-backslashes literal (including before the closing delimiter), adjacent code
-nodes merge, and dirty literal text escapes boundary-sensitive delimiters,
-backslashes, and arrow syntax (`\->`, `<\->`) so literal arrows reparse as
-text instead of becoming arrow substitutions. Edited inline wrappers flatten
-same-command nesting, move leading/trailing whitespace outside markers, choose
+choose the smallest delimiter run absent from their content with optional
+space padding, so leading/trailing backticks round-trip and double-backtick
+spans stay inline code even at the start of a block line; edited single-line
+code blocks fall back to a safe multiline fence when content becomes
+multi-line or backtick-edged, and dirty paragraph and list-item continuation
+lines escape every parsed block marker (headings, subtext, quote markers,
+ordered and bullet lists, horizontal rules, and code fences) at any
+indentation so soft breaks stay text. Canonical code spans keep backslashes
+literal (including before the closing delimiter), adjacent code nodes merge,
+and dirty literal text escapes boundary-sensitive delimiters, backslashes, and
+arrow syntax (`\->`, `<\->`) so literal arrows reparse as text instead of
+becoming arrow substitutions. Edited inline wrappers flatten same-command
+nesting, move leading/trailing whitespace outside markers, choose
 context-valid markers (`_` emphasis only where it can open), split per line
 across soft and hard breaks, and canonicalize mixed/nested formatting so
 reparsed markdown renders equivalently to the model. Dirty empty paragraph
 blocks use doubled canonical newline gaps so empty child blocks inside
 quotes survive reparsing. Structural block edits use canonical `\n\n`
-separators; a single trailing newline is kept as the document suffix rather
-than becoming an extra paragraph.
+separators whenever a single newline cannot unambiguously separate the
+adjacent block kinds (such as consecutive paragraphs or same-kind adjacent
+lists); a single trailing newline is kept as the document suffix rather than
+becoming an extra paragraph.
 
 `render(model)` builds the documented Discord-style subset directly with DOM
 nodes and existing CSS classes, never `innerHTML`. Raw HTML stays text, only
@@ -204,14 +208,22 @@ or WeakMap source metadata keyed by DOM text nodes.
 The controller applies typing, live markdown, Enter/Shift+Enter,
 Backspace/Delete boundaries, toolbar commands across nested lists and
 multi-block selections, Escape active inline/block format state, model-level
-undo/redo, and IME composition as model transactions. Inline editing
-re-serializes and reparses each edited leaf so context-sensitive escaping of
-clean or split text fragments, delimiter boundaries, backslashes, and literal
-arrows stays faithful to the serialized markdown. Shift+Enter at a paragraph or
-list-item boundary records a pending line break until surrounding text or a
-paste makes it internal, so no orphaned leading/trailing break nodes are
-stored in the document. Typing preserves loaded soft/hard break nodes and
-applies live block conversions: `---` becomes a
+undo/redo, and IME composition as model transactions. Every edited, split,
+merged, or deletion-affected inline leaf is re-serialized and reparsed, with
+split/deletion seams dirtying boundary text, so context-sensitive escaping of
+intraword underscores, delimiter boundaries, backslashes, literal arrows, and
+wrapper whitespace stays faithful to the serialized markdown; split list items
+also canonicalize leading marker-spacing whitespace. Whitespace-only edited
+paragraphs normalize to empty paragraphs, and documents without editable
+leaves (such as a horizontal-rule-only value) synthesize a trailing editable
+paragraph so the caret, selection mapping, typing, Enter, Backspace, and
+commands remain usable. Shift+Enter at a paragraph or list-item boundary
+records a pending line break until surrounding text or a paste makes it
+internal, so no orphaned leading/trailing break nodes are stored in the
+document; inserting or pasting a break beside an existing break splits the
+paragraph along the resulting blank line instead of leaving consecutive break
+nodes, and boundary breaks are trimmed consistently. Typing preserves loaded
+soft/hard break nodes and applies live block conversions: `---` becomes a
 horizontal rule outside code, and a closing triple-backtick fence turns the
 surrounded paragraph text into a fenced code block followed by an editable
 paragraph; live block conversion and boundary editing trim orphaned soft/hard
@@ -220,6 +232,10 @@ markdown remain equivalent. Inline toolbar formatting removes and replaces
 existing same-command wrappers instead of nesting them, splits at soft/hard
 breaks so each line serializes as valid parseable markdown, and keeps mixed
 formatted/plain selections round-tripping between the model and raw markdown.
+Multi-line heading conversions split into a heading plus following paragraphs
+instead of creating multi-line headings, and the horizontal-rule command
+honours ordered single- and multi-block selections in either direction while
+trimming boundary breaks and canonicalizing leftover leaves.
 Typing inside inline
 code or link containers keeps the text in those nodes, pending inline-code
 formatting inserts a code node, and active formatting reports code/link

@@ -575,11 +575,14 @@ export function serializeCodeSpan(content) {
     if (clean === '') {
         return '';
     }
-    let longestRun = 0;
+    const runs = new Set();
     for (const match of clean.matchAll(/`+/g)) {
-        longestRun = Math.max(longestRun, match[0].length);
+        runs.add(match[0].length);
     }
-    const fenceLength = Math.max(1, longestRun + 1);
+    let fenceLength = 1;
+    while (runs.has(fenceLength)) {
+        fenceLength++;
+    }
     const fence = '`'.repeat(fenceLength);
     const needsPadding = clean.trim() !== '' && (
         clean.startsWith(' ') || clean.endsWith(' ')
@@ -2150,6 +2153,31 @@ function isDirtyEmptyParagraphBlock(block) {
         && !isCleanBlock(block);
 }
 
+function singleNewlineSeparatesBlocks(previous, block) {
+    if (previous.type === 'paragraph' && block.type === 'paragraph') {
+        return false;
+    }
+    if (previous.type === 'list' && block.type === 'list') {
+        return Boolean(previous.ordered) !== Boolean(block.ordered);
+    }
+    return true;
+}
+
+function serializedBlockGap(previous, block) {
+    if (isDirtyEmptyParagraphBlock(previous) || isDirtyEmptyParagraphBlock(block)) {
+        return '\n\n';
+    }
+    const gap = typeof block.gapBefore === 'string' ? block.gapBefore : '\n\n';
+    const newlineCount = countNewlines(gap);
+    if (newlineCount >= 2) {
+        return gap;
+    }
+    if (newlineCount === 1 && singleNewlineSeparatesBlocks(previous, block)) {
+        return gap;
+    }
+    return '\n\n';
+}
+
 export function serializeDocument(doc) {
     if (doc === null || typeof doc !== 'object') {
         return '';
@@ -2159,13 +2187,7 @@ export function serializeDocument(doc) {
     for (let index = 0; index < blocks.length; index++) {
         const block = blocks[index];
         if (index > 0) {
-            const previous = blocks[index - 1];
-            if (isDirtyEmptyParagraphBlock(previous) || isDirtyEmptyParagraphBlock(block)) {
-                output += '\n\n';
-            } else {
-                const gap = block.gapBefore;
-                output += typeof gap === 'string' ? gap : '\n\n';
-            }
+            output += serializedBlockGap(blocks[index - 1], block);
         }
         output += serializeBlock(block);
     }

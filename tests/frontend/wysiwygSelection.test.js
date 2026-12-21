@@ -318,3 +318,23 @@ export function testContainerBoundaryPointsMapToNearestQuoteAndListLeaves() {
         removeSurface(surface);
     }
 }
+
+
+export function testLeafLessDocumentSelectionMappingStaysSafe() {
+    const documentModel = parseDocument('---');
+    const surface = document.createElement('div');
+    surface.setAttribute('contenteditable', 'true');
+    surface.append(render(documentModel));
+    document.body.append(surface);
+    try {
+        assertEqual(collectModelLeaves(documentModel).length, 0);
+        const point = modelPointToDom(surface, documentModel, createAnchor([0], 0));
+        assertEqual(point.node, surface);
+        assertEqual(point.offset, 0);
+        const anchor = domPointToModel(surface, documentModel, surface, 0);
+        assertEqual(anchor.path.join(','), '0');
+        assertEqual(anchor.offset, 0);
+    } finally {
+        removeSurface(surface);
+    }
+}

@@ -18,7 +18,12 @@ import {
     selectionToPlainText,
     activeFormatting,
 } from '../../public/js/wysiwygController.js';
-import {createAnchor, createSelection} from '../../public/js/wysiwygSelection.js';
+import {
+    createAnchor,
+    createSelection,
+    domPointToModel,
+    modelPointToDom,
+} from '../../public/js/wysiwygSelection.js';
 import {inlineVisibleText, parseDocument, render, serializeDocument} from '../../public/js/wysiwygModel.js';
 
 function stateAt(source, path, offset, focusPath = path, focusOffset = offset) {
@@ -1899,4 +1904,191 @@ export function testDragAndDropCancelsUnsupportedHtmlAndFilePayloads() {
         editor.destroy();
         control.remove();
     }
+}
+
+
+export function testSplitAndDeletePathsCanonicalizeContextSensitiveLeaves() {
+    let state = stateAt('a_b_c', [0], 1);
+    state = pressEnter(state);
+    assertEqual(assertRenderRoundTrip(state), 'a\n\n\\_b_c');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a_b_c');
+    assertEqual(rendered.querySelector('em'), null);
+
+    for (const operation of [
+        (candidate) => deleteForward(candidate),
+        (candidate) => deleteBackward(candidate),
+        (candidate) => insertText(candidate, 'X'),
+        (candidate) => pressEnter(candidate),
+    ]) {
+        state = stateAt('a\n\nb_c_d', [0], 0, [1], 1);
+        state = operation(state);
+        assertRenderRoundTrip(state);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertFalse(rendered.textContent.includes('cd'));
+        assertEqual(rendered.querySelector('em'), null);
+    }
+    state = stateAt('a\n\nb_c_d', [0], 0, [1], 1);
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), 'X\\_c_d');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'X_c_d');
+
+    state = stateAt('**a *b* c**', [0], 1);
+    state = pressEnter(state);
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    const paragraphs = rendered.querySelectorAll('p');
+    assertEqual(paragraphs.length, 2);
+    assertEqual(paragraphs[0].textContent, 'a');
+    assertEqual(paragraphs[1].textContent, ' b c');
+    assertEqual(paragraphs[1].querySelector('strong')?.textContent, 'b c');
+
+    state = stateAt('- line one\\\n  line two', [0, 'items', 0], 4);
+    state = pressEnter(state);
+    assertEqual(assertRenderRoundTrip(state), '- line\n- one\\\n  line two');
+    assertEqual(state.document.blocks[0].items.length, 2);
+    assertEqual(
+        inlineVisibleText(state.document.blocks[0].items[1].inline),
+        'one\nline two',
+    );
+
+    state = stateAt('a_b_c', [0], 0, [0], 1);
+    state = applyCommand(state, 'horizontal-rule');
+    assertEqual(assertRenderRoundTrip(state), '---\n\n\\_b_c');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('hr') !== null, true);
+    assertEqual(rendered.querySelector('em'), null);
+    assertTrue(rendered.textContent.includes('_b_c'));
+}
+
+export function testLineBreakAndHeadingRuleBoundaryRoundTrips() {
+    for (const offset of [1, 2]) {
+        let state = stateAt('a\nb', [0], offset);
+        state = insertLineBreak(state);
+        assertEqual(assertRenderRoundTrip(state), 'a\n\nb');
+        assertEqual(state.document.blocks.length, 2);
+    }
+
+    let state = stateAt('a\\\nb', [0], 2);
+    state = insertLineBreak(state);
+    assertEqual(assertRenderRoundTrip(state), 'a\n\nb');
+    assertEqual(state.document.blocks.length, 2);
+
+    state = stateAt('a\nb', [0], 1);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), 'aa\n\nb');
+    assertEqual(state.document.blocks.length, 2);
+
+    state = stateAt('before\n\n```\ncode\n```', [0], 6);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), 'beforea\n\n```\ncode\n```');
+    assertEqual(state.document.blocks[0].inline.some((node) => node.type === 'break'), false);
+
+    for (const source of ['a\nb', 'a\\\nb']) {
+        state = stateAt(source, [0], 1);
+        state = applyCommand(state, 'heading');
+        assertEqual(assertRenderRoundTrip(state), '# a\n\nb');
+        assertEqual(state.document.blocks[0].type, 'heading');
+        assertEqual(state.document.blocks[1].type, 'paragraph');
+    }
+
+    state = stateAt('a\nb', [0], 0, [0], 1);
+    state = applyCommand(state, 'horizontal-rule');
+    assertEqual(assertRenderRoundTrip(state), '---\n\nb');
+    assertEqual(state.document.blocks[0].type, 'hr');
+    assertEqual(state.document.blocks[1].type, 'paragraph');
+}
+
+export function testHorizontalRuleHonorsOrderedMultiBlockSelections() {
+    for (const [anchorPath, anchorOffset, focusPath, focusOffset] of [
+        [[0], 1, [1], 2],
+        [[1], 2, [0], 1],
+    ]) {
+        let state = stateAt('one\n\ntwo', anchorPath, anchorOffset, focusPath, focusOffset);
+        state = applyCommand(state, 'horizontal-rule');
+        assertEqual(assertRenderRoundTrip(state), 'o\n\n---\n\no');
+        assertEqual(state.document.blocks.map((block) => block.type).join(','), 'paragraph,hr,paragraph');
+        assertEqual(state.selection.anchor.path.join(','), '2');
+        assertEqual(state.selection.anchor.offset, 0);
+    }
+}
+
+export function testListConversionsCanonicalizeAmbiguousGaps() {
+    let state = stateAt('a\n- b', [1, 'items', 0], 1);
+    state = applyCommand(state, 'bullet-list');
+    assertEqual(assertRenderRoundTrip(state), 'a\n\nb');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'paragraph,paragraph');
+
+    state = stateAt('a\n- b', [0], 0);
+    state = applyCommand(state, 'bullet-list');
+    assertEqual(assertRenderRoundTrip(state), '- a\n\n- b');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'list,list');
+    assertEqual(state.document.blocks[0].items.length, 1);
+    assertEqual(state.document.blocks[1].items.length, 1);
+
+    const quoted = '> a\n> - x\n> - y\n>\n> tail';
+    state = stateAt(quoted, [0, 'children', 0], 0);
+    state = applyCommand(state, 'bullet-list');
+    assertEqual(assertRenderRoundTrip(state), '> - a\n>\n> - x\n> - y\n>\n> tail');
+    const children = state.document.blocks[0].contentDoc.blocks;
+    assertEqual(children.map((block) => block.type).join(','), 'list,list,paragraph');
+    assertEqual(children[0].items.length, 1);
+    assertEqual(children[1].items.length, 2);
+
+    state = stateAt(quoted, [0, 'children', 1, 'items', 0], 0);
+    state = applyCommand(state, 'bullet-list');
+    assertEqual(assertRenderRoundTrip(state), '> a\n>\n> x\n>\n> y\n>\n> tail');
+    assertEqual(
+        state.document.blocks[0].contentDoc.blocks.map((block) => block.type).join(','),
+        'paragraph,paragraph,paragraph,paragraph',
+    );
+}
+
+export function testCodeSpanAtLineStartLeafLessDocumentAndWhitespaceOnlyBlock() {
+    let state = stateAt('``', [0], 0, [0], 2);
+    state = applyCommand(state, 'inline-code');
+    assertEqual(assertRenderRoundTrip(state), '` `` `');
+    assertEqual(state.document.blocks[0].inline.length, 1);
+    assertEqual(state.document.blocks[0].inline[0].type, 'code');
+    assertEqual(state.document.blocks[0].inline[0].text, '``');
+    const reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(reparsed.blocks[0].type, 'paragraph');
+    assertEqual(reparsed.blocks[0].inline[0].text, '``');
+
+    state = createEditorState('---');
+    assertEqual(state.document.blocks.length, 2);
+    assertEqual(state.document.blocks[1].type, 'paragraph');
+    const root = document.createElement('div');
+    root.append(render(state.document));
+    assertTrue(root.querySelector('hr') !== null);
+    assertTrue(root.querySelector('p') !== null);
+    const point = modelPointToDom(root, state.document, createAnchor([1], 0));
+    const modelPoint = domPointToModel(root, state.document, point.node, point.offset);
+    assertEqual(modelPoint.path.join(','), '1');
+    assertEqual(modelPoint.offset, 0);
+    assertEqual(serializeDocument(insertText(state, 'X').document), '---\n\nX');
+    assertEqual(serializeDocument(applyCommand(state, 'heading').document), '---\n\n# ');
+    assertEqual(serializeDocument(deleteBackward(state).document), '');
+    assertEqual(deleteBackward(state).document.blocks.length, 1);
+    let entered = pressEnter(state);
+    assertRenderRoundTrip(entered);
+    assertEqual(entered.document.blocks.length, 3);
+
+    state = createEditorState('');
+    state = insertText(state, ' ');
+    assertEqual(assertRenderRoundTrip(state), '');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(inlineVisibleText(state.document.blocks[0].inline), '');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = pressEnter(state);
+    assertEqual(assertRenderRoundTrip(state), '\n\n');
+    assertEqual(state.document.blocks.length, 2);
+    assertEqual(inlineVisibleText(state.document.blocks[0].inline), '');
+    assertEqual(inlineVisibleText(state.document.blocks[1].inline), '');
 }

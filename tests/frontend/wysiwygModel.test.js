@@ -177,6 +177,13 @@ export function testCodeSpanSerializationPicksSafeFence() {
             `serialized code span ${JSON.stringify(serialized)} must preserve content`,
         );
     }
+    assertEqual(serializeCodeSpan('``'), '` `` `');
+    const doubleBacktick = parseDocument(serializeCodeSpan('``'));
+    assertEqual(doubleBacktick.blocks.length, 1);
+    assertEqual(doubleBacktick.blocks[0].type, 'paragraph');
+    assertEqual(doubleBacktick.blocks[0].inline.length, 1);
+    assertEqual(doubleBacktick.blocks[0].inline[0].type, 'code');
+    assertEqual(doubleBacktick.blocks[0].inline[0].text, '``');
 }
 
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
