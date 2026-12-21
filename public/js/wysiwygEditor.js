@@ -2252,24 +2252,68 @@ function sameFormatElement(first, second) {
         && (first.getAttribute('data-md-marker') ?? '') === (second.getAttribute('data-md-marker') ?? '');
 }
 
+function isEmptyTextNode(node) {
+    return node !== null && node !== undefined
+        && node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '') === '';
+}
+
+function removeEmptyTextSiblings(node) {
+    let previous = node.previousSibling;
+    while (isEmptyTextNode(previous)) {
+        const before = previous.previousSibling;
+        previous.remove();
+        previous = before;
+    }
+    let next = node.nextSibling;
+    while (isEmptyTextNode(next)) {
+        const after = next.nextSibling;
+        next.remove();
+        next = after;
+    }
+}
+
+function removeEmptyTextChildren(element) {
+    for (const child of [...element.childNodes]) {
+        if (isEmptyTextNode(child)) {
+            child.remove();
+        }
+    }
+}
+
 function mergeAdjacentFormats(element) {
     let current = element;
+    removeEmptyTextSiblings(current);
+    removeEmptyTextChildren(current);
     while (current.previousSibling instanceof Element
         && sameFormatElement(current.previousSibling, current)) {
         const previous = current.previousSibling;
+        removeEmptyTextChildren(previous);
         while (current.firstChild !== null) {
-            previous.append(current.firstChild);
+            const child = current.firstChild;
+            if (isEmptyTextNode(child)) {
+                child.remove();
+                continue;
+            }
+            previous.append(child);
         }
         current.remove();
         current = previous;
+        removeEmptyTextSiblings(current);
     }
     while (current.nextSibling instanceof Element
         && sameFormatElement(current.nextSibling, current)) {
         const next = current.nextSibling;
+        removeEmptyTextChildren(next);
         while (next.firstChild !== null) {
-            current.append(next.firstChild);
+            const child = next.firstChild;
+            if (isEmptyTextNode(child)) {
+                child.remove();
+                continue;
+            }
+            current.append(child);
         }
         next.remove();
+        removeEmptyTextSiblings(current);
     }
     return current;
 }
@@ -2457,6 +2501,7 @@ export function attachWysiwygEditor(control, options = {}) {
     let savedRange = null;
     let validationObserver = null;
     let disabledInlineFormat = null;
+    let pendingInputSnapshot = null;
 
     function readRangeInSurface() {
         const selection = window.getSelection();
@@ -2953,11 +2998,84 @@ export function attachWysiwygEditor(control, options = {}) {
         refreshTextNodeSourceMetadata(surface);
     }
 
+    function adjacentEditableBlockSibling(node, direction) {
+        let sibling = direction > 0 ? node.nextElementSibling : node.previousElementSibling;
+        while (sibling !== null) {
+            if (isEditableBlock(sibling)) {
+                return sibling;
+            }
+            const nested = [...sibling.querySelectorAll('p, li, pre')];
+            if (nested.length > 0) {
+                return direction > 0 ? nested[0] : nested[nested.length - 1];
+            }
+            if (sibling.matches('hr, .wysiwyg-hr')) {
+                return null;
+            }
+            sibling = direction > 0 ? sibling.nextElementSibling : sibling.previousElementSibling;
+        }
+        return null;
+    }
+
+    function placeMarkerAtBlockEdge(marker, block, atEnd) {
+        if (block.tagName === 'PRE') {
+            const code = block.querySelector('code') ?? block;
+            if (atEnd) {
+                code.append(marker);
+            } else {
+                code.insertBefore(marker, code.firstChild);
+            }
+            return;
+        }
+        if (block.tagName === 'LI') {
+            if (atEnd) {
+                const nested = [...block.children].find((child) => isListElement(child)) ?? null;
+                if (nested !== null) {
+                    block.insertBefore(marker, nested);
+                } else {
+                    block.append(marker);
+                }
+            } else {
+                block.insertBefore(marker, block.firstChild);
+            }
+            return;
+        }
+        if (atEnd) {
+            block.append(marker);
+        } else {
+            block.insertBefore(marker, block.firstChild);
+        }
+    }
+
     function normalizeSelectionDeletion(range, affectedBlocks) {
         range.deleteContents();
         range.collapse(true);
         const marker = document.createComment('wysiwyg-caret');
         range.insertNode(marker);
+        let activeBlock = closestEditableBlock(marker, surface);
+        if (activeBlock === null) {
+            const container = marker.parentNode;
+            const previousBlock = container instanceof Element
+                ? adjacentEditableBlockSibling(marker, -1)
+                : null;
+            const nextBlock = container instanceof Element
+                ? adjacentEditableBlockSibling(marker, 1)
+                : null;
+            let targetBlock = null;
+            if (previousBlock !== null && !blockIsEmptyForCleanup(previousBlock)) {
+                targetBlock = previousBlock;
+                marker.remove();
+                placeMarkerAtBlockEdge(marker, targetBlock, true);
+            } else if (nextBlock !== null) {
+                targetBlock = nextBlock;
+                marker.remove();
+                placeMarkerAtBlockEdge(marker, targetBlock, false);
+            } else if (previousBlock !== null) {
+                targetBlock = previousBlock;
+                marker.remove();
+                placeMarkerAtBlockEdge(marker, targetBlock, true);
+            }
+            activeBlock = targetBlock ?? wrapNodeInEditableBlock(marker);
+        }
         for (const block of affectedBlocks) {
             if (!block.isConnected) {
                 continue;
@@ -2967,10 +3085,7 @@ export function attachWysiwygEditor(control, options = {}) {
                 block.remove();
             }
         }
-        let activeBlock = closestEditableBlock(marker, surface);
-        if (activeBlock === null) {
-            activeBlock = wrapNodeInEditableBlock(marker);
-        } else {
+        if (activeBlock !== null) {
             pruneEmptyInlineWrappers(activeBlock, marker);
         }
         cleanupEmptyLists();
@@ -2982,6 +3097,8 @@ export function attachWysiwygEditor(control, options = {}) {
         }
         const markerParent = marker.parentNode;
         const markerIndex = markerParent === null ? 0 : [...markerParent.childNodes].indexOf(marker);
+        const previousSibling = marker.previousSibling;
+        const nextSibling = marker.nextSibling;
         if (markerParent !== null) {
             marker.remove();
         }
@@ -2995,11 +3112,38 @@ export function attachWysiwygEditor(control, options = {}) {
             activeBlock = createEditableParagraph();
             surface.append(activeBlock);
         }
+        let caretNode = null;
+        let caretOffset = 0;
+        if (previousSibling !== null && previousSibling.isConnected) {
+            if (previousSibling.nodeType === Node.TEXT_NODE) {
+                caretNode = previousSibling;
+                caretOffset = (previousSibling.nodeValue ?? '').length;
+            } else if (previousSibling instanceof Element && isInlineFormatElement(previousSibling)) {
+                const walker = document.createTreeWalker(previousSibling, NodeFilter.SHOW_TEXT);
+                let lastText = null;
+                while (walker.nextNode()) {
+                    lastText = walker.currentNode;
+                }
+                if (lastText !== null) {
+                    caretNode = lastText;
+                    caretOffset = (lastText.nodeValue ?? '').length;
+                }
+            }
+        }
+        if (caretNode === null && nextSibling !== null && nextSibling.isConnected
+            && nextSibling.nodeType === Node.TEXT_NODE) {
+            caretNode = nextSibling;
+            caretOffset = 0;
+        }
+        if (caretNode === null) {
+            caretNode = markerParent !== null && markerParent.isConnected ? markerParent : activeBlock;
+            caretOffset = caretNode === markerParent ? markerIndex : 0;
+        }
         const caretRange = document.createRange();
-        const caretParent = markerParent !== null && markerParent.isConnected ? markerParent : activeBlock;
-        const caretOffset = caretParent === markerParent ? markerIndex : 0;
         try {
-            caretRange.setStart(caretParent, Math.min(caretOffset, caretParent.childNodes.length));
+            caretRange.setStart(caretNode, Math.min(caretOffset, caretNode.nodeType === Node.TEXT_NODE
+                ? (caretNode.nodeValue ?? '').length
+                : caretNode.childNodes.length));
             caretRange.collapse(true);
         } catch {
             caretRange.setStart(activeBlock, 0);
@@ -3020,17 +3164,9 @@ export function attachWysiwygEditor(control, options = {}) {
         if (destroyed) {
             return;
         }
-        if (maxLength !== null
-            && (event.inputType === 'insertText' || event.inputType === 'insertReplacementText')
-            && typeof event.data === 'string' && event.data.length > 0) {
-            const currentRange = readRangeInSurface();
-            if (currentRange !== null && currentRange.collapsed) {
-                const currentRaw = serializeSurface(surface);
-                if (currentRaw.length + event.data.length > maxLength) {
-                    event.preventDefault();
-                    return;
-                }
-            }
+        if (maxLength !== null && typeof event.inputType === 'string'
+            && event.inputType.startsWith('insert') && !event.defaultPrevented) {
+            pendingInputSnapshot = captureSurfaceSnapshot();
         }
         if (disabledInlineFormat === null) {
             return;
@@ -3054,11 +3190,24 @@ export function attachWysiwygEditor(control, options = {}) {
             if (event.data === null || event.data === undefined) {
                 return;
             }
+            const previousDisabledFormat = disabledInlineFormat;
+            const snapshot = pendingInputSnapshot
+                ?? (maxLength !== null ? captureSurfaceSnapshot(range) : null);
+            pendingInputSnapshot = null;
             event.preventDefault();
             disabledInlineFormat = null;
             const affectedBlocks = collectAffectedBlocks(range);
             const plainNode = insertPlainTextBreakingFormats(range, String(event.data));
             normalizePlainTextInsertion(plainNode, affectedBlocks);
+            if (maxLength !== null && snapshot !== null
+                && serializeSurface(surface).length > maxLength) {
+                restoreSurfaceSnapshot(snapshot);
+                restoreDisabledFormatState(previousDisabledFormat);
+                updateLayout();
+                syncValidation();
+                saveSelection();
+                return;
+            }
             syncFromSurface();
             return;
         }
@@ -3162,6 +3311,9 @@ export function attachWysiwygEditor(control, options = {}) {
             return;
         }
         const raw = serializeSurface(surface);
+        if (maxLength !== null && raw.length > maxLength) {
+            return;
+        }
         const changed = raw !== control.value;
         lastSyncedValue = raw;
         if (changed) {
@@ -3176,6 +3328,136 @@ export function attachWysiwygEditor(control, options = {}) {
         updateLayout();
         syncValidation();
         saveSelection();
+    }
+
+    function selectionPathForNode(node) {
+        if (node === surface) {
+            return [];
+        }
+        const path = [];
+        let current = node;
+        while (current !== null && current !== surface) {
+            const parent = current.parentNode;
+            if (parent === null) {
+                return null;
+            }
+            path.unshift([...parent.childNodes].indexOf(current));
+            current = parent;
+        }
+        return current === surface ? path : null;
+    }
+
+    function resolveSurfacePath(path) {
+        if (path === null) {
+            return null;
+        }
+        let current = surface;
+        for (const index of path) {
+            if (current === null || index < 0 || index >= current.childNodes.length) {
+                return null;
+            }
+            current = current.childNodes[index];
+        }
+        return current;
+    }
+
+    function captureSurfaceSnapshot(rangeOverride = null) {
+        const template = surface.cloneNode(true);
+        const textMetadata = [];
+        const metadataWalker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
+        while (metadataWalker.nextNode()) {
+            textMetadata.push(textNodeSourceMetadata.get(metadataWalker.currentNode) ?? null);
+        }
+        const range = rangeOverride ?? readRangeInSurface();
+        let selection = null;
+        if (range !== null) {
+            const startPath = selectionPathForNode(range.startContainer);
+            const endPath = selectionPathForNode(range.endContainer);
+            if (startPath !== null && endPath !== null) {
+                selection = {
+                    startPath,
+                    startOffset: range.startOffset,
+                    endPath,
+                    endOffset: range.endOffset,
+                    collapsed: range.collapsed,
+                };
+            }
+        }
+        return {template, textMetadata, selection};
+    }
+
+    function restoreSurfaceSnapshot(snapshot) {
+        if (snapshot === null || snapshot === undefined) {
+            return false;
+        }
+        const clone = snapshot.template.cloneNode(true);
+        surface.replaceChildren(...clone.childNodes);
+        if (snapshot.textMetadata.length > 0) {
+            const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
+            let index = 0;
+            while (walker.nextNode()) {
+                const metadata = snapshot.textMetadata[index] ?? null;
+                if (metadata !== null) {
+                    textNodeSourceMetadata.set(walker.currentNode, metadata);
+                }
+                index++;
+            }
+        }
+        if (snapshot.selection !== null) {
+            const startNode = resolveSurfacePath(snapshot.selection.startPath);
+            const endNode = resolveSurfacePath(snapshot.selection.endPath);
+            if (startNode !== null && endNode !== null) {
+                const restored = document.createRange();
+                try {
+                    restored.setStart(startNode, snapshot.selection.startOffset);
+                    restored.setEnd(endNode, snapshot.selection.endOffset);
+                    if (snapshot.selection.collapsed) {
+                        restored.collapse(true);
+                    }
+                    const selection = window.getSelection();
+                    if (selection !== null) {
+                        selection.removeAllRanges();
+                        selection.addRange(restored);
+                    }
+                } catch {
+                    // Leave the browser selection alone if the saved boundaries are invalid.
+                }
+            }
+        }
+        return true;
+    }
+
+    function restoreDisabledFormatState(previous) {
+        if (previous === null || previous === undefined) {
+            disabledInlineFormat = null;
+            updateToolbarState();
+            return;
+        }
+        const range = readRangeInSurface();
+        disabledInlineFormat = range === null
+            ? null
+            : {
+                range: range.cloneRange(),
+                target: activeInlineFormatTarget(range),
+            };
+        updateToolbarState();
+    }
+
+    function runWithMaxLengthGuard(action) {
+        if (maxLength === null) {
+            action();
+            return true;
+        }
+        const snapshot = captureSurfaceSnapshot();
+        action();
+        if (serializeSurface(surface).length > maxLength) {
+            restoreSurfaceSnapshot(snapshot);
+            updateLayout();
+            syncValidation();
+            saveSelection();
+            return false;
+        }
+        return true;
     }
 
     function handleControlInput() {
@@ -3227,7 +3509,10 @@ export function attachWysiwygEditor(control, options = {}) {
         if (destroyed) {
             return;
         }
-        if (maxLength !== null && serializeSurface(surface).length > maxLength
+        const inputSnapshot = pendingInputSnapshot;
+        pendingInputSnapshot = null;
+        if (maxLength !== null && inputSnapshot === null
+            && serializeSurface(surface).length > maxLength
             && revertMaxLengthInsertion(event)) {
             syncFromSurface();
             return;
@@ -3257,6 +3542,20 @@ export function attachWysiwygEditor(control, options = {}) {
             normalizeCodeBlockTrailingNewlineCaret(pre);
         }
         ensureTrailingEditableBlock(surface);
+        if (maxLength !== null && serializeSurface(surface).length > maxLength) {
+            if (inputSnapshot !== null && restoreSurfaceSnapshot(inputSnapshot)) {
+                updateLayout();
+                syncValidation();
+                saveSelection();
+                return;
+            }
+            if (revertMaxLengthInsertion(event)) {
+                syncFromSurface();
+                return;
+            }
+            renderFromControl();
+            return;
+        }
         syncFromSurface();
     }
 
@@ -3813,12 +4112,111 @@ export function attachWysiwygEditor(control, options = {}) {
         return !fragmentHasInlineContent(afterRange.cloneContents());
     }
 
-    function shouldBlockDeleteAtBlockEnd(block, range) {
-        if (!blockCaretAtInlineEnd(block, range)) {
+    function isSimpleInlineParagraph(block) {
+        return block instanceof Element
+            && block.tagName === 'P'
+            && !block.classList.contains('wysiwyg-heading')
+            && !block.classList.contains('wysiwyg-subtext')
+            && !isInsideCode(block, surface)
+            && closestList(block, surface) === null;
+    }
+
+    function adjacentBlockElement(block, direction) {
+        let current = block;
+        while (current !== null && current !== surface) {
+            const sibling = direction > 0
+                ? current.nextElementSibling
+                : current.previousElementSibling;
+            if (sibling !== null) {
+                return sibling;
+            }
+            current = current.parentElement;
+        }
+        return null;
+    }
+
+    function mergeAdjacentInlineBlocks(first, second) {
+        for (const child of [...first.childNodes]) {
+            if (child instanceof Element && child.tagName === 'BR'
+                && child.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+                child.remove();
+            }
+        }
+        const marker = document.createComment('');
+        first.append(marker);
+        for (const child of [...second.childNodes]) {
+            if (child instanceof Element && child.tagName === 'BR'
+                && child.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+                child.remove();
+                continue;
+            }
+            if (isEmptyTextNode(child)) {
+                child.remove();
+                continue;
+            }
+            first.append(child);
+        }
+        second.remove();
+        const markerIndex = [...first.childNodes].indexOf(marker);
+        const previous = marker.previousSibling;
+        const next = marker.nextSibling;
+        marker.remove();
+        ensurePlaceholder(first);
+        let placed = false;
+        if (previous !== null && previous.isConnected && first.contains(previous)) {
+            if (previous.nodeType === Node.TEXT_NODE) {
+                placeCaret(previous, (previous.nodeValue ?? '').length);
+                placed = true;
+            } else if (previous instanceof Element && isInlineFormatElement(previous)) {
+                const walker = document.createTreeWalker(previous, NodeFilter.SHOW_TEXT);
+                let lastText = null;
+                while (walker.nextNode()) {
+                    lastText = walker.currentNode;
+                }
+                if (lastText !== null) {
+                    placeCaret(lastText, (lastText.nodeValue ?? '').length);
+                    placed = true;
+                }
+            }
+        }
+        if (!placed) {
+            if (next !== null && next.isConnected && next.nodeType === Node.TEXT_NODE) {
+                placeCaret(next, 0);
+            } else {
+                placeCaret(first, Math.min(markerIndex, first.childNodes.length));
+            }
+        }
+        refreshTextNodeSourceMetadata(surface);
+    }
+
+    function selectionSpansMultipleBlocks(range) {
+        if (range.collapsed) {
             return false;
         }
-        if (block.tagName === 'PRE') {
+        const startBlock = closestEditableBlock(range.startContainer, surface);
+        const endBlock = closestEditableBlock(range.endContainer, surface);
+        if (startBlock !== null && endBlock !== null && startBlock !== endBlock) {
             return true;
+        }
+        return collectAffectedBlocks(range).length > 1;
+    }
+
+    function deleteSelectionAcrossBlocks(range) {
+        const affectedBlocks = collectAffectedBlocks(range);
+        normalizeSelectionDeletion(range, affectedBlocks);
+        for (const pre of surface.querySelectorAll('pre')) {
+            ensureCodeBlockEditable(pre);
+        }
+        ensureTrailingEditableBlock(surface);
+        syncFromSurface();
+    }
+
+    function handleCollapsedDeleteBoundary(block, range) {
+        if (!blockCaretAtInlineEnd(block, range)) {
+            return null;
+        }
+        if (block.tagName === 'PRE') {
+            return 'block';
         }
         const quote = findAncestorMatching(
             block,
@@ -3827,9 +4225,42 @@ export function attachWysiwygEditor(control, options = {}) {
         );
         if (quote !== null) {
             const blocks = [...quote.querySelectorAll('p, li, pre')];
-            return blocks.length === 0 || blocks[blocks.length - 1] === block;
+            if (blocks.length === 0 || blocks[blocks.length - 1] === block) {
+                return 'block';
+            }
         }
-        return false;
+        const next = adjacentBlockElement(block, 1);
+        if (next === null) {
+            return null;
+        }
+        if (isSimpleInlineParagraph(block) && isSimpleInlineParagraph(next)
+            && block.parentNode === next.parentNode) {
+            mergeAdjacentInlineBlocks(block, next);
+            return 'handled';
+        }
+        return 'block';
+    }
+
+    function handleCollapsedBackspaceBoundary(block, range) {
+        if (!range.collapsed) {
+            return null;
+        }
+        const atStart = blockInlineContentRange(block) === null
+            ? true
+            : blockCaretAtInlineStart(block, range);
+        if (!atStart) {
+            return null;
+        }
+        const previous = adjacentBlockElement(block, -1);
+        if (previous === null) {
+            return null;
+        }
+        if (isSimpleInlineParagraph(previous) && isSimpleInlineParagraph(block)
+            && previous.parentNode === block.parentNode) {
+            mergeAdjacentInlineBlocks(previous, block);
+            return 'handled';
+        }
+        return 'block';
     }
 
     function handleKeyDown(event) {
@@ -3846,6 +4277,11 @@ export function attachWysiwygEditor(control, options = {}) {
         }
         if (key === 'Backspace') {
             const range = readRangeInSurface();
+            if (range !== null && !range.collapsed && selectionSpansMultipleBlocks(range)) {
+                event.preventDefault();
+                deleteSelectionAcrossBlocks(range);
+                return;
+            }
             if (range !== null && range.collapsed
                 && (handleCodeNewlineBackspace(range)
                     || deleteBackwardFromTrailingInlineSentinel(range))) {
@@ -3854,14 +4290,44 @@ export function attachWysiwygEditor(control, options = {}) {
                 syncFromSurface();
                 return;
             }
+            if (range !== null && range.collapsed) {
+                const block = closestEditableBlock(range.startContainer, surface);
+                if (block !== null) {
+                    const boundary = handleCollapsedBackspaceBoundary(block, range);
+                    if (boundary === 'handled') {
+                        event.preventDefault();
+                        disabledInlineFormat = null;
+                        syncFromSurface();
+                        return;
+                    }
+                    if (boundary === 'block') {
+                        event.preventDefault();
+                        return;
+                    }
+                }
+            }
         }
         if (key === 'Delete') {
             const range = readRangeInSurface();
+            if (range !== null && !range.collapsed && selectionSpansMultipleBlocks(range)) {
+                event.preventDefault();
+                deleteSelectionAcrossBlocks(range);
+                return;
+            }
             if (range !== null && range.collapsed) {
                 const block = closestEditableBlock(range.startContainer, surface);
-                if (block !== null && shouldBlockDeleteAtBlockEnd(block, range)) {
-                    event.preventDefault();
-                    return;
+                if (block !== null) {
+                    const boundary = handleCollapsedDeleteBoundary(block, range);
+                    if (boundary === 'handled') {
+                        event.preventDefault();
+                        disabledInlineFormat = null;
+                        syncFromSurface();
+                        return;
+                    }
+                    if (boundary === 'block') {
+                        event.preventDefault();
+                        return;
+                    }
                 }
             }
         }
@@ -3886,8 +4352,10 @@ export function attachWysiwygEditor(control, options = {}) {
             return;
         }
         event.preventDefault();
+        const previousDisabledFormat = disabledInlineFormat;
         const keepDisabledFormat = disabledInlineFormat !== null;
         let range = getOrRestoreRange();
+        const snapshot = maxLength !== null ? captureSurfaceSnapshot(range) : null;
         const hadSelection = !range.collapsed;
         let activeBlock = null;
         if (hadSelection) {
@@ -3905,6 +4373,14 @@ export function attachWysiwygEditor(control, options = {}) {
             handleEnter(range);
         }
         ensureTrailingEditableBlock(surface);
+        if (snapshot !== null && serializeSurface(surface).length > maxLength) {
+            restoreSurfaceSnapshot(snapshot);
+            restoreDisabledFormatState(previousDisabledFormat);
+            updateLayout();
+            syncValidation();
+            saveSelection();
+            return;
+        }
         if (keepDisabledFormat) {
             const nextRange = readRangeInSurface();
             if (nextRange !== null) {
@@ -3984,17 +4460,86 @@ export function attachWysiwygEditor(control, options = {}) {
         placeCaret(newline, 2);
     }
 
-    function insertTextAtRange(range, text) {
-        const node = document.createTextNode(text);
-        range.insertNode(node);
-        const newRange = document.createRange();
-        newRange.setStart(node, text.length);
-        newRange.collapse(true);
+    function insertPastedText(text) {
+        let range = focusWithRange();
+        const affectedBlocks = !range.collapsed ? collectAffectedBlocks(range) : [];
+        if (!range.collapsed) {
+            const normalized = normalizeSelectionDeletion(range, affectedBlocks);
+            range = normalized.range;
+        }
+        if (range === null) {
+            return false;
+        }
+        const plainNode = document.createTextNode(text);
+        range.insertNode(plainNode);
+        const after = document.createRange();
+        after.setStart(plainNode, text.length);
+        after.collapse(true);
         const selection = window.getSelection();
         if (selection !== null) {
             selection.removeAllRanges();
-            selection.addRange(newRange);
+            selection.addRange(after);
         }
+        normalizePlainTextInsertion(plainNode, affectedBlocks);
+        if (plainNode.isConnected) {
+            placeCaret(plainNode, (plainNode.nodeValue ?? '').length);
+        }
+        applyLiveFormatting();
+        applyInputSubstitutions({inputType: 'insertText'});
+        wrapStraySurfaceNodes(surface);
+        for (const block of surface.querySelectorAll('p, li')) {
+            ensurePlaceholder(block);
+        }
+        for (const pre of surface.querySelectorAll('pre')) {
+            ensureCodeBlockEditable(pre);
+        }
+        stripZeroWidthSentinels();
+        for (const pre of surface.querySelectorAll('pre')) {
+            normalizeCodeBlockTrailingNewlineCaret(pre);
+        }
+        ensureTrailingEditableBlock(surface);
+        refreshTextNodeSourceMetadata(surface);
+        return true;
+    }
+
+    function pastePlainText(text) {
+        if (text === '') {
+            return;
+        }
+        const previousDisabledFormat = disabledInlineFormat;
+        if (maxLength === null) {
+            disabledInlineFormat = null;
+            insertPastedText(text);
+            syncFromSurface();
+            return;
+        }
+        const baseSnapshot = captureSurfaceSnapshot();
+        const attempt = (candidate, restore) => {
+            if (restore) {
+                restoreSurfaceSnapshot(baseSnapshot);
+            }
+            disabledInlineFormat = null;
+            insertPastedText(candidate);
+            return serializeSurface(surface).length <= maxLength;
+        };
+        if (attempt(text, false)) {
+            syncFromSurface();
+            return;
+        }
+        if (maxLength > 0) {
+            const startLength = Math.min(text.length - 1, maxLength);
+            for (let length = startLength; length >= 1; length--) {
+                if (attempt(text.slice(0, length), true)) {
+                    syncFromSurface();
+                    return;
+                }
+            }
+        }
+        restoreSurfaceSnapshot(baseSnapshot);
+        restoreDisabledFormatState(previousDisabledFormat);
+        updateLayout();
+        syncValidation();
+        saveSelection();
     }
 
     function handleEnter(range) {
@@ -4744,42 +5289,48 @@ export function attachWysiwygEditor(control, options = {}) {
         if (destroyed) {
             return;
         }
-        disabledInlineFormat = null;
-        switch (command) {
-            case 'bold':
-                toggleInlineFormat('strong', null, '**');
-                return;
-            case 'italic':
-                toggleInlineFormat('em', null, '*');
-                return;
-            case 'underline':
-                toggleInlineFormat('u', null, '__');
-                return;
-            case 'strikethrough':
-                toggleInlineFormat('s', null, '~~');
-                return;
-            case 'spoiler':
-                toggleInlineFormat('span', 'wysiwyg-spoiler', '||');
-                return;
-            case 'inline-code':
-                toggleInlineFormat('code', 'wysiwyg-inline-code', '`', true);
-                return;
-            case 'blockquote':
-            case 'code-block':
-            case 'bullet-list':
-            case 'ordered-list':
-                insertGeneratedBlock(command);
-                syncFromSurface();
-                return;
-            case 'heading':
-                toggleHeading();
-                return;
-            case 'horizontal-rule':
-                insertHorizontalRule();
-                syncFromSurface();
-                return;
-            default:
-                return;
+        const previousDisabledFormat = disabledInlineFormat;
+        const executed = runWithMaxLengthGuard(() => {
+            disabledInlineFormat = null;
+            switch (command) {
+                case 'bold':
+                    toggleInlineFormat('strong', null, '**');
+                    return;
+                case 'italic':
+                    toggleInlineFormat('em', null, '*');
+                    return;
+                case 'underline':
+                    toggleInlineFormat('u', null, '__');
+                    return;
+                case 'strikethrough':
+                    toggleInlineFormat('s', null, '~~');
+                    return;
+                case 'spoiler':
+                    toggleInlineFormat('span', 'wysiwyg-spoiler', '||');
+                    return;
+                case 'inline-code':
+                    toggleInlineFormat('code', 'wysiwyg-inline-code', '`', true);
+                    return;
+                case 'blockquote':
+                case 'code-block':
+                case 'bullet-list':
+                case 'ordered-list':
+                    insertGeneratedBlock(command);
+                    syncFromSurface();
+                    return;
+                case 'heading':
+                    toggleHeading();
+                    return;
+                case 'horizontal-rule':
+                    insertHorizontalRule();
+                    syncFromSurface();
+                    return;
+                default:
+                    return;
+            }
+        });
+        if (!executed) {
+            restoreDisabledFormatState(previousDisabledFormat);
         }
     }
 
@@ -4801,17 +5352,11 @@ export function attachWysiwygEditor(control, options = {}) {
     });
     surface.addEventListener('paste', (event) => {
         event.preventDefault();
-        const text = event.clipboardData?.getData('text/plain') ?? '';
+        const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
         if (text === '') {
             return;
         }
-        disabledInlineFormat = null;
-        const range = focusWithRange();
-        range.deleteContents();
-        insertTextAtRange(range, text.replace(/\r\n?/g, '\n'));
-        refreshTextNodeSourceMetadata(surface);
-        stripZeroWidthSentinels();
-        syncFromSurface();
+        pastePlainText(text);
     });
     surface.addEventListener('click', (event) => {
         const link = event.target instanceof Element ? event.target.closest('a') : null;

@@ -166,6 +166,32 @@ function selectAcross(root, startNeedle, endNeedle) {
     return range;
 }
 
+function selectRangeAcross(root, startNeedle, startOffset, endNeedle, endOffset) {
+    focusEditable(root);
+    const start = findTextNode(root, startNeedle);
+    const end = findTextNode(root, endNeedle);
+    const range = document.createRange();
+    range.setStart(start.node, start.index + startOffset);
+    range.setEnd(end.node, end.index + endOffset);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    return range;
+}
+
+function pasteIntoEditor(editor, text) {
+    editor.surface.focus();
+    const event = new Event('paste', {bubbles: true, cancelable: true});
+    Object.defineProperty(event, 'clipboardData', {
+        value: {
+            getData: (type) => (type === 'text/plain' ? text : ''),
+        },
+    });
+    editor.surface.dispatchEvent(event);
+    return event;
+}
+
 function pressKey(surface, key, options = {}) {
     const event = new KeyboardEvent('keydown', {
         key,
@@ -1662,6 +1688,169 @@ export function testInlineFormatToggleSplitsPartialSelectionsCleanly(fixture) {
     assertEqual(window.getSelection().toString(), 'old pla');
     assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
     assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+}
+
+export function testMaxlengthAppliesToPasteLineBreaksAndToolbarCommands(fixture) {
+    const control = document.createElement('textarea');
+    control.setAttribute('maxlength', '5');
+    control.value = '';
+    fixture.append(control);
+    const editor = attachWysiwygEditor(control);
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        pasteIntoEditor(editor, '123456');
+        assertEqual(control.value, '12345', 'pasting must truncate to the maxlength budget');
+        assertEqual(editor.surface.textContent, '12345');
+        assertEqual(window.getSelection().getRangeAt(0).startOffset, 5);
+
+        editor.setValue('12');
+        placeCaretInText(editor.surface, '12');
+        pasteIntoEditor(editor, '34567');
+        assertEqual(control.value, '12345', 'pasting mid-value must not exceed maxlength');
+        assertEqual(editor.surface.textContent, '12345');
+
+        editor.setValue('12345');
+        placeCaretAtOffset(editor.surface, '12345', 2);
+        pressKey(editor.surface, 'Enter');
+        assertEqual(control.value, '12345', 'Enter must be rejected when its raw newline exceeds maxlength');
+        assertEqual(editor.surface.children.length, 1);
+        const afterEnter = window.getSelection().getRangeAt(0);
+        assertEqual(afterEnter.startContainer.nodeValue, '12345');
+        assertEqual(afterEnter.startOffset, 2);
+
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertEqual(control.value, '12345', 'Shift+Enter must be rejected when its newline exceeds maxlength');
+        assertEqual(editor.surface.children.length, 1);
+
+        editor.setValue('abc');
+        selectText(editor.surface, 'b');
+        clickCommand(editor, 'bold');
+        assertEqual(control.value, 'abc', 'toolbar formatting must not exceed maxlength');
+        assertEqual(editor.surface.querySelector('strong'), null);
+        assertEqual(window.getSelection().toString(), 'b',
+            'a rejected toolbar command must preserve the selection');
+    } finally {
+        editor.destroy();
+    }
+
+    const listControl = document.createElement('textarea');
+    listControl.setAttribute('maxlength', '6');
+    listControl.value = '- abc';
+    fixture.append(listControl);
+    const listEditor = attachWysiwygEditor(listControl);
+    try {
+        placeCaretInText(listEditor.surface, 'abc');
+        pressKey(listEditor.surface, 'Enter');
+        assertEqual(listControl.value, '- abc', 'list Enter must not exceed maxlength');
+        assertEqual(listEditor.surface.querySelectorAll('ul > li').length, 1);
+    } finally {
+        listEditor.destroy();
+    }
+
+    const substitutionControl = document.createElement('textarea');
+    substitutionControl.setAttribute('maxlength', '4');
+    substitutionControl.value = 'ab';
+    fixture.append(substitutionControl);
+    const substitutionEditor = attachWysiwygEditor(substitutionControl);
+    try {
+        placeCaretInText(substitutionEditor.surface, 'ab');
+        typeCharacters(substitutionEditor, '---');
+        assertEqual(substitutionControl.value, 'ab--',
+            'a horizontal-rule substitution that would exceed maxlength must be rejected');
+        assertEqual(substitutionEditor.surface.querySelector('hr'), null);
+    } finally {
+        substitutionEditor.destroy();
+    }
+}
+
+export function testPasteFormatsMarkdownSubstitutionsAndHorizontalRules(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pasteIntoEditor(editor, '**bold** and -> ---');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.querySelector('hr') !== null, true,
+        'pasting --- must create a horizontal rule');
+    assertEqual(editor.surface.textContent, 'bold and →');
+    assertEqual(control.value, '**bold** and →\n\n---\n\n',
+        'pasted markdown must serialize as the formatted source, not escaped literal tokens');
+}
+
+export function testDeleteAndBackspaceAtBlockBoundariesPreserveBlocksAndData(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const deleteCases = [
+        ['before\n\n```\ncode\n```', 'pre', 'code'],
+        ['before\n\n> quoted', 'blockquote', 'quoted'],
+        ['before\n\n- item', 'ul > li', 'item'],
+        ['before\n\n# Head', '.wysiwyg-heading', 'Head'],
+    ];
+    for (const [value, selector, remaining] of deleteCases) {
+        editor.setValue(value);
+        placeCaretInText(editor.surface, 'before');
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, value,
+            `forward Delete at paragraph end before ${selector} must not corrupt the next block`);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, remaining);
+        assertEqual(editor.surface.querySelector('p')?.textContent, 'before');
+    }
+
+    const backspaceCases = [
+        ['```\ncode\n```\n\nafter', 'pre', 'code'],
+        ['> quoted\n\nafter', 'blockquote', 'quoted'],
+        ['- item\n\nafter', 'ul > li', 'item'],
+        ['# Head\n\nafter', '.wysiwyg-heading', 'Head'],
+    ];
+    for (const [value, selector, remaining] of backspaceCases) {
+        editor.setValue(value);
+        placeCaretInText(editor.surface, 'after', 'start');
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, value,
+            `Backspace at the start of a paragraph after ${selector} must preserve both blocks`);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, remaining);
+        assertEqual([...editor.surface.querySelectorAll('p')].at(-1)?.textContent, 'after');
+    }
+
+    for (const key of ['Delete', 'Backspace']) {
+        editor.setValue('```\nabc\n```\n\nafter');
+        selectRangeAcross(editor.surface, 'bc', 0, 'af', 2);
+        pressKey(editor.surface, key);
+        assertEqual(control.value, '```\na\n```\n\nter',
+            `${key} across a code/paragraph boundary must preserve unselected text`);
+        assertEqual(editor.surface.querySelector('pre code')?.textContent, 'a');
+        assertEqual(editor.surface.querySelectorAll('p').length, 1);
+        assertEqual(editor.surface.querySelector('p')?.textContent, 'ter');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0);
+    }
+
+    editor.setValue('before\n\nafter');
+    placeCaretInText(editor.surface, 'before');
+    pressKey(editor.surface, 'Delete');
+    assertEqual(control.value, 'beforeafter', 'Delete between simple paragraphs may safely merge them');
+    editor.setValue('before\n\nafter');
+    placeCaretInText(editor.surface, 'after', 'start');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, 'beforeafter', 'Backspace between simple paragraphs may safely merge them');
+}
+
+export function testInlineFormatToggleRoundTripMergesAdjacentFormats(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '**bold**');
+    selectText(editor.surface, 'ol');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '**b**ol**d**');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '**bold**',
+        'toggling bold back on must merge across empty text nodes into one format');
+    assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(window.getSelection().toString(), 'ol');
+
+    editor.setValue('**b**old');
+    selectText(editor.surface, 'old');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '**bold**');
+    assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(window.getSelection().toString(), 'old');
 }
 
 export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
