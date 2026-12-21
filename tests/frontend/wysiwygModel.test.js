@@ -60,6 +60,16 @@ const ROUND_TRIP_INPUTS = [
     '**bold**\r\n\r\n> quote',
     'a\n\n- one\n  - two\n\n> q\n\n```\nc\n```\n',
     '  # indented heading',
+    '> ',
+    '> \n',
+    '>>>',
+    '>>> ',
+    '> > ',
+    'a\r\rb',
+    'a\rb',
+    '\r',
+    'a\r',
+    '\r\ra',
 ];
 
 export function testRoundTripMatrixPreservesSourceExactly() {
@@ -156,6 +166,17 @@ export function testCodeSpanSerializationPicksSafeFence() {
     assertEqual(serializeCodeSpan('a ` b'), '``a ` b``');
     assertEqual(serializeCodeSpan(' leading'), '`  leading `');
     assertEqual(serializeCodeSpan(''), '');
+    for (const content of ['`', '`a`', '`a', 'a`', '``', ' a ', '  ', '` `']) {
+        const serialized = serializeCodeSpan(content);
+        const parsed = parseInline(serialized);
+        assertEqual(parsed.length, 1, `code span ${JSON.stringify(content)} must stay one node`);
+        assertEqual(parsed[0].type, 'code', `code span ${JSON.stringify(content)} must parse as code`);
+        assertEqual(
+            parsed[0].text,
+            content,
+            `serialized code span ${JSON.stringify(serialized)} must preserve content`,
+        );
+    }
 }
 
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
@@ -357,4 +378,41 @@ export function testEditedMultilineCodeBlockChoosesFenceLongerThanContentRuns() 
     const createdSerialized = serialize(created);
     assertEqual(createdSerialized, '`````\nx\n````\ny\n`````');
     assertEqual(parseDocument(createdSerialized).blocks[0].content, 'x\n````\ny');
+}
+
+export function testEditedSingleLineCodeBlocksAndListContinuationsSerializeSafely() {
+    for (const [content, expected] of [
+        ['a\nb', '```\na\nb\n```'],
+        ['`x', '```\n`x\n```'],
+        ['x`', '```\nx`\n```'],
+        ['', '```\n```'],
+    ]) {
+        const documentModel = parseDocument('```a```');
+        const block = documentModel.blocks[0];
+        assertEqual(block.singleLine, true);
+        block.content = content;
+        block.contentLineCount = content === '' ? 0 : content.split('\n').length;
+        delete block.source;
+        const serialized = serialize(documentModel);
+        assertEqual(serialized, expected);
+        const reparsed = parseDocument(serialized);
+        assertEqual(reparsed.blocks.length, 1);
+        assertEqual(reparsed.blocks[0].type, 'codeBlock');
+        assertEqual(reparsed.blocks[0].content, content);
+    }
+
+    const listDocument = parseDocument('- one');
+    listDocument.blocks[0].items[0].inline = [
+        {type: 'text', text: 'one'},
+        {type: 'break', kind: 'soft', source: '\n'},
+        {type: 'text', text: '- two'},
+    ];
+    delete listDocument.blocks[0].source;
+    const listSerialized = serialize(listDocument);
+    assertEqual(listSerialized, '- one\n  \\- two');
+    const reparsedList = parseDocument(listSerialized);
+    assertEqual(reparsedList.blocks.length, 1);
+    assertEqual(reparsedList.blocks[0].items.length, 1);
+    assertEqual(reparsedList.blocks[0].items[0].children.length, 0);
+    assertEqual(inlineVisibleText(reparsedList.blocks[0].items[0].inline), 'one\n- two');
 }

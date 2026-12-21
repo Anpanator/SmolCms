@@ -169,9 +169,14 @@ arrow syntax, fence lines, blank-line gaps, and document leading/trailing
 newline affixes. `serialize(model)` emits that retained source for untouched
 nodes and deterministic canonical markdown for edited or newly created nodes,
 so unchanged input round-trips byte-for-byte and editing one part leaves
-unrelated blocks and inline lexemes intact. Structural block edits use
-canonical `\n\n` separators; a single trailing newline is kept as the document
-suffix rather than becoming an extra paragraph.
+unrelated blocks and inline lexemes intact. That includes whitespace-only or
+empty block quotes and CR/CRLF/LF line endings, while canonical code spans
+choose delimiters and optional space padding that preserve leading/trailing
+backticks, edited single-line code blocks fall back to a safe multiline fence
+when content becomes multi-line or backtick-edged, and dirty list-item
+continuation lines escape block markers so soft breaks stay text. Structural
+block edits use canonical `\n\n` separators; a single trailing newline is kept
+as the document suffix rather than becoming an extra paragraph.
 
 `render(model)` builds the documented Discord-style subset directly with DOM
 nodes and existing CSS classes, never `innerHTML`. Raw HTML stays text, only
@@ -187,13 +192,19 @@ or WeakMap source metadata keyed by DOM text nodes.
 The controller applies typing, live markdown, Enter/Shift+Enter,
 Backspace/Delete boundaries, toolbar commands across nested lists and
 multi-block selections, Escape active inline/block format state, model-level
-undo/redo, and IME composition as model transactions. Nested list toolbar
-toggling preserves child lists as valid standalone blocks, Enter on an empty
-list item leaves list mode without inserting paragraphs into list children,
-Backspace at a nested item boundary outdents the item or removes a single
-empty child list, and cross-leaf selection or block paste traverses nested
-lists and blockquote children deterministically while preserving canonical
-block gaps and the single trailing-newline policy. Maxlength checks are
+undo/redo, and IME composition as model transactions. Typing inside inline
+code or link containers keeps the text in those nodes, pending inline-code
+formatting inserts a code node, and active formatting reports code/link
+contexts. Nested list toolbar toggling, item merges, empty-item removal,
+outdenting, and empty-parent exits preserve child lists as valid standalone or
+reattached blocks; Backspace/Delete boundaries merge adjacent code blocks
+symmetrically, and Enter on an empty list item leaves list mode without
+inserting paragraphs into list children. Block toolbar commands honour the
+ordered selection range in either selection direction and convert every
+selected list, while cross-leaf selection deletion and block paste traverse
+nested lists and quote containers deterministically. Paste preserves canonical
+block gaps and the single trailing-newline policy even when the insert point
+is at the end of a trailing quote. Maxlength checks are
 atomic: a transaction whose resulting markdown would exceed the limit is
 rejected without changing the model, DOM, selection, or pending Escape state.
 Copy/cut writes sentinel-free markdown to `text/plain` and `text/markdown`;

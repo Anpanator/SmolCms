@@ -76,6 +76,14 @@ final class CanonicalWysiwygProbeTest extends SimpleTestCase
             "**bold**\r\n\r\n> quote",
             "a\n\n- one\n  - two\n\n> q\n\n```\nc\n```\n",
             '  # indented heading',
+            '> ',
+            "> \n",
+            '>>>',
+            '>>> ',
+            '> > ',
+            "a\r\rb",
+            "\r",
+            "a\r",
         ];
         self::assertGreaterThanOrEqual(39, count($inputs));
 

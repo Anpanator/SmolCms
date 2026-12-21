@@ -229,7 +229,7 @@ function tokenizeInline(text, depth = 0) {
                 continue;
             }
             let content = text.slice(index + run, close);
-            if (run === 1 && content.startsWith(' ') && content.endsWith(' ') && content.trim() !== '') {
+            if (content.startsWith(' ') && content.endsWith(' ') && content.trim() !== '') {
                 content = content.slice(1, -1);
             }
             tokens.push({
@@ -585,15 +585,14 @@ export function serializeCodeSpan(content) {
     for (const match of clean.matchAll(/`+/g)) {
         longestRun = Math.max(longestRun, match[0].length);
     }
-    let fenceLength = Math.max(1, longestRun + 1);
-    if (fenceLength === 1 && (clean.startsWith(' ') || clean.endsWith(' '))
-        && clean.trim() !== '') {
-        // A single leading and trailing space is stripped by the parser.
-        const padded = ` ${clean} `;
-        return `\`${padded}\``;
-    }
+    const fenceLength = Math.max(1, longestRun + 1);
     const fence = '`'.repeat(fenceLength);
-    return `${fence}${clean}${fence}`;
+    const needsPadding = clean.trim() !== '' && (
+        clean.startsWith(' ') || clean.endsWith(' ')
+        || clean.startsWith('`') || clean.endsWith('`')
+    );
+    const body = needsPadding ? ` ${clean} ` : clean;
+    return `${fence}${body}${fence}`;
 }
 
 function serializeInlineNode(node) {
@@ -1355,8 +1354,13 @@ export function isCleanDocument(doc) {
 
 function countNewlines(raw) {
     let count = 0;
-    for (const character of raw) {
-        if (character === '\n') {
+    for (let index = 0; index < raw.length; index++) {
+        if (raw[index] === '\r') {
+            count++;
+            if (raw[index + 1] === '\n') {
+                index++;
+            }
+        } else if (raw[index] === '\n') {
             count++;
         }
     }
@@ -1366,14 +1370,29 @@ function countNewlines(raw) {
 function splitByNewlineCounts(raw, counts) {
     const chunks = [];
     let cursor = 0;
+    const consumeNewline = () => {
+        if (raw[cursor] === '\r') {
+            cursor++;
+            if (raw[cursor] === '\n') {
+                cursor++;
+            }
+            return true;
+        }
+        if (raw[cursor] === '\n') {
+            cursor++;
+            return true;
+        }
+        return false;
+    };
     for (const wanted of counts) {
         const start = cursor;
         let seen = 0;
         while (cursor < raw.length && seen < wanted) {
-            if (raw[cursor] === '\n') {
+            if (consumeNewline()) {
                 seen++;
+            } else {
+                cursor++;
             }
-            cursor++;
         }
         chunks.push(raw.slice(start, cursor));
     }
@@ -1384,6 +1403,14 @@ function newEmptyParagraphBlock() {
     return {
         type: 'paragraph',
         inline: [],
+    };
+}
+
+function newParsedEmptyParagraphBlock() {
+    return {
+        type: 'paragraph',
+        inline: [],
+        source: '',
     };
 }
 
@@ -1429,7 +1456,7 @@ function parseDocumentInternal(source, depth = 0) {
         const raw = text;
         const newlineCount = countNewlines(raw);
         if (newlineCount === 0) {
-            doc.blocks.push(newEmptyParagraphBlock());
+            doc.blocks.push(newParsedEmptyParagraphBlock());
             doc.suffix = raw;
             return doc;
         }
@@ -1440,7 +1467,7 @@ function parseDocumentInternal(source, depth = 0) {
         }
         const {chunks, remainder} = splitByNewlineCounts(raw, counts);
         for (let blockIndex = 0; blockIndex < blockCount; blockIndex++) {
-            const block = newEmptyParagraphBlock();
+            const block = newParsedEmptyParagraphBlock();
             if (blockIndex > 0) {
                 setBlockGap(block, chunks[blockIndex - 1]);
             }
@@ -1472,7 +1499,7 @@ function parseDocumentInternal(source, depth = 0) {
             doc.prefix = chunks[chunkIndex++];
         }
         for (let emptyIndex = 0; emptyIndex < emptyCount; emptyIndex++) {
-            const emptyBlock = newEmptyParagraphBlock();
+            const emptyBlock = newParsedEmptyParagraphBlock();
             if (emptyIndex > 0) {
                 setBlockGap(emptyBlock, chunks[chunkIndex++]);
             }
@@ -1501,7 +1528,7 @@ function parseDocumentInternal(source, depth = 0) {
             counts.push(Math.max(0, lastCount));
             const {chunks} = splitByNewlineCounts(rawGap, counts);
             for (let emptyIndex = 0; emptyIndex < chunkCount - 1; emptyIndex++) {
-                const emptyBlock = newEmptyParagraphBlock();
+                const emptyBlock = newParsedEmptyParagraphBlock();
                 setBlockGap(emptyBlock, chunks[emptyIndex]);
                 finalBlocks.push(emptyBlock);
             }
@@ -1523,7 +1550,7 @@ function parseDocumentInternal(source, depth = 0) {
     }
     const trailingSplit = splitByNewlineCounts(trailingRaw, trailingCounts);
     for (let emptyIndex = 0; emptyIndex < trailingEmptyCount; emptyIndex++) {
-        const emptyBlock = newEmptyParagraphBlock();
+        const emptyBlock = newParsedEmptyParagraphBlock();
         setBlockGap(emptyBlock, trailingSplit.chunks[emptyIndex]);
         finalBlocks.push(emptyBlock);
     }
@@ -1593,7 +1620,7 @@ function serializeListItem(item, fallbackIndent, orderedHint, itemIndex) {
     const continuationIndent = `${indent}  `;
     let result = `${indent}${marker}${spacing}${inlineLines[0]}`;
     for (let lineIndex = 1; lineIndex < inlineLines.length; lineIndex++) {
-        result += `\n${continuationIndent}${inlineLines[lineIndex]}`;
+        result += `\n${continuationIndent}${escapeLineStart(inlineLines[lineIndex])}`;
     }
     for (const child of item.children ?? []) {
         const childText = serializeListBlock(child, `${indent}  `);
@@ -1638,15 +1665,15 @@ function serializeCodeBlock(block) {
     for (const match of content.matchAll(/`+/g)) {
         longestRun = Math.max(longestRun, match[0].length);
     }
-    if (block.singleLine) {
-        const fenceLength = Math.max(3, block.fence?.length ?? 0, longestRun + 1);
-        const fence = '`'.repeat(fenceLength);
-        return `${block.leading ?? ''}${fence}${content}${fence}`;
-    }
     const originalFenceLength = block.fenceLength ?? block.fence?.length ?? 3;
     const fenceLength = Math.max(3, originalFenceLength, longestRun + 1);
     const fence = '`'.repeat(fenceLength);
     const leading = block.leading ?? '';
+    if (block.singleLine && content !== '' && !content.includes('\n')
+        && (block.language ?? '') === ''
+        && !content.startsWith('`') && !content.endsWith('`')) {
+        return `${leading}${fence}${content}${fence}`;
+    }
     const language = block.language ?? '';
     const opening = `${leading}${fence}${language}`;
     const closing = `${leading}${fence}`;

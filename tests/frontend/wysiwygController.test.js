@@ -1013,3 +1013,212 @@ export function testMultiBlockPasteInsideNestedContainersAndTrailingNewline() {
     assertEqual(state.selection.anchor.path[0], 2);
     assertEqual(state.selection.anchor.offset, 1);
 }
+
+export function testInlineCodeAndLinkTypingPreservesContainers() {
+    let state = stateAt('`code`', [0], 2);
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`coXde`');
+    assertEqual(state.selection.anchor.offset, 3);
+
+    state = stateAt('`code`', [0], 2);
+    state = applyCommand(state, 'inline-code');
+    assertEqual(activeFormatting(state).inline['inline-code'], false);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`co`X`de`');
+    assertEqual(state.selection.anchor.offset, 3);
+
+    state = stateAt('`code`', [0], 2);
+    state = applyEscape(state);
+    assertEqual(activeFormatting(state).inline['inline-code'], false);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`co`X`de`');
+
+    state = stateAt('ab', [0], 1);
+    state = applyCommand(state, 'inline-code');
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'a`X`b');
+    assertEqual(state.selection.anchor.offset, 2);
+
+    state = stateAt('ab', [0], 1);
+    state = applyCommand(state, 'inline-code');
+    state = insertText(state, '`');
+    assertEqual(serializeDocument(state.document), 'a`` ` ``b');
+
+    state = stateAt('\\`', [0], 0, [0], 1);
+    state = applyCommand(state, 'inline-code');
+    assertEqual(serializeDocument(state.document), '`` ` ``');
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks[0].inline[0].text, '`');
+
+    state = stateAt('[link](https://e.test)', [0], 2);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '[liXnk](https://e.test)');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 3);
+
+    state = stateAt('[**bo**ld](https://e.test)', [0], 1);
+    assertEqual(activeFormatting(state).inline.bold, true);
+}
+
+export function testListEditingPreservesNestedItemChildren() {
+    let state = stateAt('- a\n- b\n  - nested', [0, 'items', 1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- ab\n  - nested');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+
+    state = stateAt('- a\n- b\n  - nested', [0, 'items', 0], 1);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), '- ab\n  - nested');
+
+    state = stateAt('- a\n- \n  - nested\n- c', [0, 'items', 1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- a\n  - nested\n- c');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 1);
+
+    state = stateAt('- one\n  - child\n- two', [0, 'items', 0], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'one\n\n  - child\n\n- two');
+
+    state = stateAt('- one\n  - child', [0, 'items', 0], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'one\n\n  - child');
+
+    state = stateAt('- \n  - child', [0, 'items', 0], 0);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '  - child\n\n');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    state = insertText(state, 'plain');
+    assertEqual(serializeDocument(state.document), '  - child\n\nplain');
+
+    state = stateAt('- \n  - child', [0, 'items', 0], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '  - child');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 0);
+}
+
+export function testBackwardBlockCommandsAndMultiListConversion() {
+    const cases = [
+        ['bullet-list', '- one\n- two'],
+        ['ordered-list', '1. one\n2. two'],
+        ['blockquote', '> one\n>\n> two\n\n'],
+        ['code-block', '```\nne\ntw\n```\n\n'],
+    ];
+    for (const [command, expected] of cases) {
+        let forward = stateAt('one\n\ntwo', [0], 1, [1], 2);
+        forward = applyCommand(forward, command);
+        assertEqual(
+            serializeDocument(forward.document),
+            expected,
+            `${command} forward selection`,
+        );
+        let backward = stateAt('one\n\ntwo', [1], 2, [0], 1);
+        backward = applyCommand(backward, command);
+        assertEqual(
+            serializeDocument(backward.document),
+            expected,
+            `${command} backward selection must match forward`,
+        );
+    }
+
+    const source = '- one\n  - nested\n- two';
+    const nestedPath = [0, 'items', 0, 'lists', 0, 'items', 0];
+    let state = stateAt(source, nestedPath, 0, [0, 'items', 1], 3);
+    state = applyCommand(state, 'ordered-list');
+    assertEqual(serializeDocument(state.document), '1. one\n  1. nested\n2. two');
+
+    state = stateAt(source, [0, 'items', 1], 3, nestedPath, 0);
+    state = applyCommand(state, 'ordered-list');
+    assertEqual(serializeDocument(state.document), '1. one\n  1. nested\n2. two');
+}
+
+export function testCrossSelectionEditingAcrossDeeperQuoteContainers() {
+    let state = stateAt(
+        '> - one\n>\n> two',
+        [0, 'children', 0, 'items', 0],
+        1,
+        [0, 'children', 1],
+        2,
+    );
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '> - oX\n>\n> o');
+
+    state = stateAt(
+        '> - one\n>\n> two',
+        [0, 'children', 0, 'items', 0],
+        1,
+        [0, 'children', 1],
+        2,
+    );
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '> - o\n>\n> o');
+
+    state = stateAt(
+        '> outer\n> > inner',
+        [0, 'children', 0],
+        2,
+        [0, 'children', 1, 'children', 0],
+        2,
+    );
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '> ouX\n>\n> > ner');
+
+    state = stateAt(
+        '> outer\n> > inner',
+        [0, 'children', 0],
+        2,
+        [0, 'children', 1, 'children', 0],
+        2,
+    );
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '> ou\n>\n> > ner');
+}
+
+export function testBlockPasteTrailingQuoteAndCodeBlockDeleteForward() {
+    let state = stateAt('> quote', [0, 'children', 0], 5);
+    state = pasteMarkdown(state, 'a\n\nb\n');
+    assertEqual(serializeDocument(state.document), '> quote\n>\n> a\n>\n> b\n');
+    assertEqual(state.selection.anchor.path.join(','), '0,children,2');
+    assertEqual(state.selection.anchor.offset, 1);
+
+    const source = 'before\n\n```\ncode\n```';
+    state = stateAt(source, [0], 6);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), 'beforecode');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 6);
+
+    state = stateAt(source, [1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'beforecode');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 6);
+
+    state = stateAt('- one', [0, 'items', 0], 3);
+    state = insertLineBreak(state);
+    state = insertText(state, '- two');
+    assertEqual(serializeDocument(state.document), '- one\n  \\- two');
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks[0].items.length, 1);
+}
+
+export function testEditedSingleLineCodeBlocksRemainRoundTrippable() {
+    let state = stateAt('```const x = 1;```', [0], 4);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '```\ncons\nt x = 1;\n```');
+    let reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].type, 'codeBlock');
+    assertEqual(reparsed.blocks[0].language, '');
+    assertEqual(reparsed.blocks[0].content, 'cons\nt x = 1;');
+
+    state = stateAt('```a```', [0], 1);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '```\na\n\n```');
+    reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].type, 'codeBlock');
+    assertEqual(reparsed.blocks[0].language, '');
+    assertEqual(reparsed.blocks[0].content, 'a\n');
+}
