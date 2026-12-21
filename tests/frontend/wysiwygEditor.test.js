@@ -5881,6 +5881,106 @@ export function testOddAllBlankRawValuesNormalizeConsistently(fixture) {
     assertHeightParity('round-tripping four newlines');
 }
 
+export function testRejectedMaxlengthPasteAfterBlockEscapePreservesState(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [label, maxLength, raw, needle, editNeedle, expectedEdited] of [
+        ['heading', 13, '# Title\n\naf', 'Title', 'af', '# Title\n\nafZ'],
+        ['heading-exact-budget', 14, '# Title\n\nafter', 'Title', null, null],
+        ['list', 11, '- one\n\naf', 'one', 'af', '- one\n\nafZ'],
+        ['quote', 17, '> quoted\n\nafter', 'quoted', 'after', '> quoted\n\nafterZ'],
+        ['code', 18, '```\ncode\n```\n\naf', 'code', 'af', '```\ncode\n```\n\nafZ'],
+    ]) {
+        const control = document.createElement('textarea');
+        control.setAttribute('maxlength', String(maxLength));
+        control.value = raw;
+        fixture.append(control);
+        const editor = attachWysiwygEditor(control);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            const initialChildren = editor.surface.children.length;
+            const initialHeight = editor.surface.getBoundingClientRect().height;
+            pasteIntoEditor(editor, '12345678901234567890');
+            assertEqual(control.value, raw,
+                `${label} rejected paste after block Escape must keep the raw value`);
+            assertEqual(editor.serialize(), raw,
+                `${label} rejected paste after block Escape must keep serialization`);
+            assertEqual(editor.surface.children.length, initialChildren,
+                `${label} rejected paste after block Escape must not add a phantom paragraph`);
+            assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - initialHeight) <= 1,
+                `${label} rejected paste after block Escape must keep the live height`);
+            const range = window.getSelection().getRangeAt(0);
+            assertTrue(range.getClientRects().length > 0,
+                `${label} rejected paste after block Escape must keep a visible caret`);
+            if (editNeedle !== null) {
+                placeCaretInText(editor.surface, editNeedle, 'end');
+                typeCharacters(editor, 'Z');
+                assertEqual(control.value, expectedEdited,
+                    `${label} editing after a rejected paste must not be blocked by a phantom paragraph`);
+                assertHeightParity(control, editor, `${label} editing after a rejected paste`);
+            }
+
+            editor.setValue(raw);
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            pasteIntoEditor(editor, '12345678901234567890');
+            pressKey(editor.surface, 'Backspace');
+            assertEqual(control.value, raw,
+                `${label} Backspace after a rejected paste must leave the pending Escape state intact`);
+            assertEqual(editor.serialize(), raw);
+            assertHeightParity(control, editor, `${label} Backspace after a rejected paste`);
+        } finally {
+            editor.destroy();
+        }
+    }
+
+    const partialControl = document.createElement('textarea');
+    partialControl.setAttribute('maxlength', '15');
+    partialControl.value = '# Title\n\naf';
+    fixture.append(partialControl);
+    const partialEditor = attachWysiwygEditor(partialControl);
+    try {
+        placeCaretInText(partialEditor.surface, 'Title', 'end');
+        pressKey(partialEditor.surface, 'Escape');
+        pasteIntoEditor(partialEditor, '12345678901234567890');
+        assertEqual(partialControl.value, '# Title\n\n12\n\naf',
+            'a partially fitting paste after block Escape must truncate into the new plain paragraph');
+        assertEqual(partialEditor.serialize(), '# Title\n\n12\n\naf');
+        assertHeightParity(partialControl, partialEditor, 'partial paste after block Escape');
+    } finally {
+        partialEditor.destroy();
+    }
+
+    const reuseControl = document.createElement('textarea');
+    reuseControl.setAttribute('maxlength', '9');
+    reuseControl.value = '# Title\n\n';
+    fixture.append(reuseControl);
+    const reuseEditor = attachWysiwygEditor(reuseControl);
+    try {
+        placeCaretInText(reuseEditor.surface, 'Title', 'end');
+        pressKey(reuseEditor.surface, 'Escape');
+        const initialChildren = reuseEditor.surface.children.length;
+        pasteIntoEditor(reuseEditor, '12345678901234567890');
+        assertEqual(reuseControl.value, '# Title\n\n',
+            'rejected paste after block Escape with a trailing blank must keep the raw value');
+        assertEqual(reuseEditor.serialize(), '# Title\n\n');
+        assertEqual(reuseEditor.surface.children.length, initialChildren,
+            'rejected paste after block Escape with a trailing blank must not add a paragraph');
+        pressKey(reuseEditor.surface, 'Backspace');
+        assertEqual(reuseControl.value, '# Title\n\n',
+            'Backspace after rejected trailing-blank paste must leave the pending Escape state intact');
+        assertHeightParity(reuseControl, reuseEditor, 'rejected trailing-blank paste after block Escape');
+    } finally {
+        reuseEditor.destroy();
+    }
+}
+
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
     const initialDescription = '**Ship** it\n\n```js\nconst x = 1;\n```';
     let detail = taskDetail({description: initialDescription, revision: 1});

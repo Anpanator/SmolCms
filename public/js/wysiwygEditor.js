@@ -3970,6 +3970,47 @@ export function attachWysiwygEditor(control, options = {}) {
         return true;
     }
 
+    function capturePendingBlockEscapeState(pending) {
+        if (pending === null) {
+            return null;
+        }
+        const topBlockPath = selectionPathForNode(pending.topBlock);
+        const blockFormatPath = selectionPathForNode(pending.blockFormat);
+        if (topBlockPath === null || blockFormatPath === null) {
+            return null;
+        }
+        return {
+            topBlockPath,
+            blockFormatPath,
+            reuseParagraphPath: pending.reuseParagraph instanceof Node
+                ? selectionPathForNode(pending.reuseParagraph)
+                : null,
+        };
+    }
+
+    function restorePendingBlockEscapeState(state) {
+        if (state === null) {
+            pendingBlockEscape = null;
+            return;
+        }
+        const topBlock = resolveSurfacePath(state.topBlockPath);
+        const blockFormat = resolveSurfacePath(state.blockFormatPath);
+        const range = readRangeInSurface();
+        if (!(topBlock instanceof Element) || !(blockFormat instanceof Element) || range === null) {
+            pendingBlockEscape = null;
+            return;
+        }
+        const reuseParagraph = state.reuseParagraphPath !== null
+            ? resolveSurfacePath(state.reuseParagraphPath)
+            : null;
+        pendingBlockEscape = {
+            topBlock,
+            range: range.cloneRange(),
+            blockFormat,
+            reuseParagraph: reuseParagraph instanceof Element ? reuseParagraph : null,
+        };
+    }
+
     function materializePendingBlockEscapeTarget() {
         const pending = pendingBlockEscape;
         if (pending === null) {
@@ -7237,7 +7278,13 @@ export function attachWysiwygEditor(control, options = {}) {
         if (text === '') {
             return;
         }
+        let preMaterializationSnapshot = null;
+        let pendingBlockEscapeState = null;
         if (pendingBlockEscape !== null) {
+            if (maxLength !== null) {
+                preMaterializationSnapshot = captureSurfaceSnapshot();
+                pendingBlockEscapeState = capturePendingBlockEscapeState(pendingBlockEscape);
+            }
             materializePendingBlockEscapeTarget();
         }
         const previousDisabledFormat = disabledInlineFormat;
@@ -7280,7 +7327,12 @@ export function attachWysiwygEditor(control, options = {}) {
                 }
             }
         }
-        restoreSurfaceSnapshot(baseSnapshot);
+        if (preMaterializationSnapshot !== null) {
+            restoreSurfaceSnapshot(preMaterializationSnapshot);
+            restorePendingBlockEscapeState(pendingBlockEscapeState);
+        } else {
+            restoreSurfaceSnapshot(baseSnapshot);
+        }
         restoreDisabledFormatState(previousDisabledFormat);
         updateLayout();
         syncValidation();
