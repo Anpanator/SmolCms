@@ -1208,8 +1208,14 @@ export function testListTypeTogglePreservesCaretSelectionAndToolbarState(fixture
     assertEqual(window.getSelection().anchorNode, editor.surface.querySelector('li'));
     assertEqual(bullet.getAttribute('aria-pressed'), 'true');
     pressKey(editor.surface, 'Escape');
-    assertEqual(window.getSelection().anchorNode?.nodeName, 'P',
-        'Escape on an empty list must move the caret to a fresh plain paragraph');
+    assertEqual(control.value, '- ', 'Escape on an empty list must keep the raw value unchanged');
+    assertEqual(editor.serialize(), '- ',
+        'Escape on an empty list must not persist a phantom empty paragraph');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0);
+    const escapeRange = window.getSelection().getRangeAt(0);
+    assertTrue(escapeRange.collapsed && escapeRange.getClientRects().length > 0,
+        'Escape on an empty list must leave a visible caret');
+    assertEqual(window.getSelection().anchorNode?.parentElement?.closest('li')?.tagName, 'LI');
     assertEqual(bullet.getAttribute('aria-pressed'), 'false');
 }
 
@@ -5593,6 +5599,286 @@ export function testAllBlankMultiParagraphStateRoundTrips(fixture) {
     assertEqual(editor.serialize(), '\n\n');
     assertEqual(editor.surface.children.length, 2);
     assertHeightParity('forward delete clearing a after a leading blank paragraph');
+}
+
+export function testBlockFormatEscapeHandlesSelectionsAndEmptyListItems(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertVisibleSelection = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.getClientRects().length > 0,
+            `${label} must leave a visible caret or selection`);
+    };
+
+    for (const [raw, needle, expectedChildren] of [
+        ['# Title\n\nafter', 'Title', 2],
+        ['> quoted\n\nafter', 'quoted', 2],
+        ['- one\n- two\n\nafter', 'one', 2],
+        ['```\ncode\n```\n\nafter', 'code', 2],
+    ]) {
+        editor.setValue(raw);
+        selectText(editor.surface, needle);
+        pressKey(editor.surface, 'Escape');
+        assertEqual(control.value, raw,
+            `Escape over a block selection in ${JSON.stringify(raw)} must preserve raw`);
+        assertEqual(editor.serialize(), raw,
+            `Escape over a block selection in ${JSON.stringify(raw)} must preserve serialization`);
+        assertEqual(editor.surface.children.length, expectedChildren,
+            `Escape over a block selection in ${JSON.stringify(raw)} must not add a phantom paragraph`);
+        assertVisibleSelection(`Escape over a block selection in ${JSON.stringify(raw)}`);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, raw,
+            `Backspace after Escape over a block selection in ${JSON.stringify(raw)} must not change raw`);
+        assertEqual(editor.serialize(), raw);
+        assertHeightParity(`Escape and Backspace over a block selection in ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('# Title\n\nafter');
+    selectText(editor.surface, 'Title');
+    pressKey(editor.surface, 'Escape');
+    placeCaretInText(editor.surface, 'after', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '# Title\n\nafterX',
+        'editing another block after Escape over a heading selection must not persist a phantom paragraph');
+    assertHeightParity('editing another block after Escape over a heading selection');
+
+    editor.setValue('- ');
+    const emptyItem = editor.surface.querySelector('li');
+    placeCaretInBlock(emptyItem);
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, '- ');
+    assertEqual(editor.serialize(), '- ',
+        'Escape in an empty list item must not persist a phantom paragraph');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0);
+    assertVisibleSelection('Escape in an empty list item');
+    assertEqual(window.getSelection().anchorNode?.parentElement?.closest('li')?.tagName, 'LI');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- ');
+    assertEqual(editor.serialize(), '- ');
+    assertHeightParity('Escape and Backspace in an empty list item');
+
+    editor.setValue('- ');
+    placeCaretInBlock(editor.surface.querySelector('li'));
+    pressKey(editor.surface, 'Escape');
+    const listBeforeInput = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'insertText',
+        data: 'X',
+    });
+    editor.surface.dispatchEvent(listBeforeInput);
+    assertTrue(listBeforeInput.defaultPrevented,
+        'beforeinput after Escape in an empty list item must be intercepted');
+    assertEqual(control.value, '- \n\nX',
+        'typing after Escape in an empty list item must create a plain paragraph after the list');
+    assertHeightParity('typing after Escape in an empty list item');
+
+    editor.setValue('- ');
+    placeCaretInBlock(editor.surface.querySelector('li'));
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '- \n\nX',
+        'pasting after Escape in an empty list item must create a plain paragraph after the list');
+    assertHeightParity('pasting after Escape in an empty list item');
+}
+
+export function testPasteAfterBlockEscapeCreatesPlainParagraph(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [raw, needle, pasted, expected] of [
+        ['# Title\n\nafter', 'Title', 'X', '# Title\n\nX\n\nafter'],
+        ['# Title\n\nafter', 'Title', '**bold**', '# Title\n\n**bold**\n\nafter'],
+        ['- one\n- two', 'two', 'X', '- one\n- two\n\nX'],
+        ['> quoted\n\nafter', 'quoted', 'X', '> quoted\n\nX\n\nafter'],
+        ['```\ncode\n```\n\nafter', 'code', 'X', '```\ncode\n```\n\nX\n\nafter'],
+        ['> quoted', 'quoted', 'X', '> quoted\n\nX'],
+        ['```\ncode\n```', 'code', 'X', '```\ncode\n```\n\nX'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        pressKey(editor.surface, 'Escape');
+        pasteIntoEditor(editor, pasted);
+        assertEqual(control.value, expected,
+            `pasting ${JSON.stringify(pasted)} after block Escape in ${JSON.stringify(raw)} must use a plain paragraph`);
+        assertEqual(editor.serialize(), expected);
+        if (pasted === '**bold**') {
+            assertEqual(editor.surface.querySelector('.wysiwyg-heading strong'), null,
+                'pasted formatting after heading Escape must not stay inside the heading');
+            assertEqual(editor.surface.querySelector('p strong')?.textContent, 'bold');
+        }
+        assertHeightParity(`pasting after block Escape in ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('# Title\n\nafter');
+    selectText(editor.surface, 'Title');
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '# Title\n\nX\n\nafter',
+        'pasting after Escape over a heading selection must use a plain paragraph');
+    assertHeightParity('pasting after Escape over a heading selection');
+}
+
+export function testEmptyCodeBlockSentinelSurvivesSyncElsewhere(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('```\n\n```\n\nbelow');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, '\u200b');
+    placeCaretInText(editor.surface, 'below', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '```\n\n```\n\nbelowX');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, '\u200b',
+        'editing another block must keep an empty code block sentinel');
+    assertHeightParity('editing below an empty code block');
+
+    editor.setValue('```\ncode\n```\n\nbelow');
+    selectText(editor.surface, 'code');
+    editor.surface.focus();
+    document.execCommand('delete');
+    placeCaretInText(editor.surface, 'below', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '```\n\n```\n\nbelowX');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, '\u200b',
+        'clearing code content then editing elsewhere must restore the empty code sentinel');
+    assertHeightParity('clearing code content then editing below');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    clickCommand(editor, 'code-block');
+    clickCommand(editor, 'code-block');
+    const codeBlocks = [...editor.surface.querySelectorAll('pre code')];
+    assertTrue(codeBlocks.length > 0 && codeBlocks.every((code) => code.textContent === '\u200b'),
+        'every empty code block after repeated commands must retain its sentinel');
+    assertHeightParity('clicking code-block twice on an empty field');
+}
+
+export function testTypingInCodeBlockPreservesCaretWithTrailingNewline(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('```\ncode\n\n```\n\nbelow');
+    placeCaretAtOffset(editor.surface, 'code\n', 4);
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '```\ncodeX\n\n```\n\nbelow');
+    typeCharacters(editor, 'Y');
+    assertEqual(control.value, '```\ncodeXY\n\n```\n\nbelow',
+        'typing after X before a code trailing newline must keep the caret after X');
+    assertHeightParity('typing at the end of code before a trailing newline');
+
+    editor.setValue('```\ncode\n\n```\n\nbelow');
+    placeCaretAtOffset(editor.surface, 'code\n', 2);
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '```\ncoXde\n\n```\n\nbelow');
+    typeCharacters(editor, 'Y');
+    assertEqual(control.value, '```\ncoXYde\n\n```\n\nbelow',
+        'typing mid-code with a trailing newline must keep the caret after X');
+    assertHeightParity('typing mid-code with a trailing newline');
+
+    editor.setValue('```\ncode\n```\n\nbelow');
+    placeCaretAtOffset(editor.surface, 'code', 2);
+    typeCharacters(editor, 'X');
+    typeCharacters(editor, 'Y');
+    assertEqual(control.value, '```\ncoXYde\n```\n\nbelow');
+    assertHeightParity('typing mid-code without a trailing newline');
+}
+
+export function testTypingHorizontalRulePreservesEscapedTildeAndPipeMetadata(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [raw, visible, expected, selector] of [
+        ['a \\~b\\~ c', 'a ~b~ c', 'a\n\n---\n\n\\~b\\~ c', 's'],
+        ['a \\|b\\| c', 'a |b| c', 'a\n\n---\n\n\\|b\\| c', '.wysiwyg-spoiler'],
+        ['- a \\~b\\~ c', 'a ~b~ c', '- a\n\n---\n\n\\~b\\~ c', 's'],
+        ['- a \\|b\\| c', 'a |b| c', '- a\n\n---\n\n\\|b\\| c', '.wysiwyg-spoiler'],
+        ['> a \\~b\\~ c', 'a ~b~ c', '> a\n>\n> ---\n>\n> \\~b\\~ c\n\n', 'blockquote s'],
+        ['> a \\|b\\| c', 'a |b| c', '> a\n>\n> ---\n>\n> \\|b\\| c\n\n', 'blockquote .wysiwyg-spoiler'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretAtOffset(editor.surface, visible, 2);
+        typeCharacters(editor, '---');
+        assertEqual(control.value, expected,
+            `typing --- in ${JSON.stringify(raw)} must preserve escaped ~/| metadata`);
+        assertEqual(editor.serialize(), expected);
+        assertEqual(editor.surface.querySelector(selector), null);
+        assertHeightParity(`typing --- in ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('a \\~b\\~ c');
+    placeCaretAtOffset(editor.surface, 'a ~b~ c', 3);
+    typeCharacters(editor, '---');
+    assertEqual(control.value, 'a \\~\n\n---\n\nb\\~ c',
+        'typing --- inside an escaped token must preserve metadata on both split fragments');
+    assertEqual(editor.surface.querySelector('s'), null);
+    assertHeightParity('typing --- inside an escaped token');
+
+    editor.setValue('a \\|b\\| c');
+    placeCaretAtOffset(editor.surface, 'a |b| c', 3);
+    typeCharacters(editor, '---');
+    assertEqual(control.value, 'a \\|\n\n---\n\nb\\| c',
+        'typing --- inside an escaped pipe token must preserve metadata on both split fragments');
+    assertEqual(editor.surface.querySelector('.wysiwyg-spoiler'), null);
+    assertHeightParity('typing --- inside an escaped pipe token');
+}
+
+export function testOddAllBlankRawValuesNormalizeConsistently(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('\n');
+    assertEqual(control.value, '', 'a single newline must normalize to the empty raw value');
+    assertEqual(editor.serialize(), '');
+    assertEqual(editor.surface.children.length, 1);
+    assertHeightParity('normalizing a single newline');
+
+    editor.setValue('\n\n\n');
+    assertEqual(control.value, '\n\n',
+        'three newlines must normalize to two blank paragraphs');
+    assertEqual(editor.serialize(), '\n\n');
+    assertEqual(editor.surface.children.length, 2);
+    assertHeightParity('normalizing three newlines');
+
+    editor.setValue('\n\n');
+    assertEqual(control.value, '\n\n');
+    assertEqual(editor.serialize(), '\n\n');
+    assertEqual(editor.surface.children.length, 2);
+
+    editor.setValue('\n\n\n\n');
+    assertEqual(control.value, '\n\n\n\n');
+    assertEqual(editor.serialize(), '\n\n\n\n');
+    assertEqual(editor.surface.children.length, 3);
+    assertHeightParity('round-tripping four newlines');
 }
 
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
