@@ -4433,6 +4433,144 @@ export function testEmptyHardBreakBeforeNestedListRoundTripsWithoutSentinelLine(
     assertHeightParity('empty hard-break line before a nested list');
 }
 
+export function testShiftEnterInsideInlineCodeSplitsCodeSpanAndRoundTrips(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('`code`');
+    placeCaretAtOffset(editor.surface, 'code', 4);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '`code`\\\n');
+    assertEqual(editor.surface.querySelector('code')?.textContent, 'code');
+    assertEqual(editor.surface.querySelector('code')?.querySelector('br'), null);
+    assertTrue(editor.surface.querySelector('p > br:not([data-wysiwyg-placeholder])') !== null);
+    assertTrue(editor.surface.querySelector('p > br[data-wysiwyg-placeholder]') !== null);
+    let range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0);
+    assertHeightParity('Shift+Enter at the end of inline code');
+
+    editor.setValue('`code`');
+    placeCaretAtOffset(editor.surface, 'code', 0);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '\\\n`code`');
+    assertEqual(editor.surface.querySelector('code')?.textContent, 'code');
+    assertEqual(editor.surface.querySelector('code')?.querySelector('br'), null);
+    assertHeightParity('Shift+Enter at the start of inline code');
+
+    editor.setValue('`code`');
+    placeCaretAtOffset(editor.surface, 'code', 2);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '`co`\n`de`');
+    assertEqual([...editor.surface.querySelectorAll('code')].map((code) => code.textContent).join('|'), 'co|de');
+    assertTrue(editor.surface.querySelector('p > br:not([data-wysiwyg-placeholder])') !== null);
+    assertHeightParity('Shift+Enter in the middle of inline code');
+
+    editor.setValue('**`code`**');
+    placeCaretAtOffset(editor.surface, 'code', 2);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '**`co`\n`de`**');
+    assertEqual([...editor.surface.querySelectorAll('strong code')].map((code) => code.textContent).join('|'), 'co|de');
+    assertHeightParity('Shift+Enter in inline code nested in bold');
+
+    editor.setValue('`code`');
+    placeCaretAtOffset(editor.surface, 'code', 4);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '`code`\nx');
+    assertEqual(editor.surface.querySelector('code')?.textContent, 'code');
+    assertEqual(editor.surface.querySelector('p')?.textContent.replaceAll('\u200b', ''), 'codex');
+    assertHeightParity('typing after Shift+Enter at the end of inline code');
+
+    editor.setValue('`code`');
+    placeCaretAtOffset(editor.surface, 'code', 4);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Backspace');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '`codex`');
+    assertEqual(editor.surface.querySelector('code')?.textContent, 'codex');
+    assertHeightParity('Backspace and typing after Shift+Enter in inline code');
+}
+
+export function testBackspaceDeleteAfterSoftBreakAndPastedNewlineNormalize(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const deleteBackward = () => {
+        editor.surface.focus();
+        document.execCommand('delete');
+    };
+    const deleteForward = () => {
+        editor.surface.focus();
+        document.execCommand('forwardDelete');
+    };
+
+    for (const [raw, pos, expectedAfter, expectedAfterX] of [
+        ['a\nb', 'end', 'a\\\n', 'a\nx'],
+        ['- a\n  b', 'end', '- a\\\n  ', '- a\n  x'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, 'b', pos);
+        const beforeHeight = editor.surface.getBoundingClientRect().height;
+        deleteBackward();
+        assertEqual(control.value, expectedAfter);
+        assertEqual(editor.surface.querySelectorAll('br:not([data-wysiwyg-placeholder])').length, 1,
+            'deleting after a soft break must not add a second hard break');
+        assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null);
+        assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - beforeHeight) <= 1,
+            'deleting the last line must not add a blank line');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            'deleting after a soft break must leave a visible caret');
+        typeCharacters(editor, 'x');
+        assertEqual(control.value, expectedAfterX);
+        assertHeightParity(`deleting after a soft break in ${JSON.stringify(raw)}`);
+    }
+
+    for (const [raw, expectedAfter, expectedAfterX] of [
+        ['a\nb', 'a\\\n', 'a\nx'],
+        ['- a\n  b', '- a\\\n  ', '- a\n  x'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, 'b', 'start');
+        deleteForward();
+        assertEqual(control.value, expectedAfter);
+        assertEqual(editor.surface.querySelectorAll('br:not([data-wysiwyg-placeholder])').length, 1);
+        assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null);
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            'forward Delete after a soft break must leave a visible caret');
+        typeCharacters(editor, 'x');
+        assertEqual(control.value, expectedAfterX);
+        assertHeightParity(`forward Delete after a soft break in ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pasteIntoEditor(editor, 'a\nb');
+    assertEqual(control.value, 'a\nb');
+    assertEqual(editor.surface.querySelector('p')?.innerHTML, 'a<br>b',
+        'pasted single newlines must render as break elements');
+    deleteBackward();
+    assertEqual(control.value, 'a\\\n');
+    assertEqual(editor.surface.querySelectorAll('br:not([data-wysiwyg-placeholder])').length, 1);
+    assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null);
+    let range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'Backspace after pasted soft-break text must leave a visible caret');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'a\nx');
+    assertHeightParity('pasted soft-break text with Backspace and typing');
+}
+
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
     const initialDescription = '**Ship** it\n\n```js\nconst x = 1;\n```';
     let detail = taskDetail({description: initialDescription, revision: 1});
