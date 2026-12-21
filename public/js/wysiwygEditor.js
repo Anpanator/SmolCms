@@ -1447,6 +1447,60 @@ function createPlaceholderBreak() {
     return br;
 }
 
+function isInlineWrapperElement(element) {
+    if (!(element instanceof Element)) {
+        return false;
+    }
+    return isInlineFormatElement(element) || element.tagName === 'A';
+}
+
+function inlineWrapperHasContent(element) {
+    if (element.querySelector('img, hr, br:not([data-wysiwyg-placeholder])') !== null) {
+        return true;
+    }
+    return (element.textContent ?? '').replaceAll(ZERO_WIDTH_SPACE, '') !== '';
+}
+
+function pruneEmptyInlineWrappers(root) {
+    if (!(root instanceof Node)) {
+        return;
+    }
+    for (const child of [...root.children]) {
+        pruneEmptyInlineWrappers(child);
+    }
+    for (const child of [...root.children]) {
+        if (isInlineWrapperElement(child) && !inlineWrapperHasContent(child)) {
+            child.remove();
+        }
+    }
+}
+
+function blockContainsOnlyEmptyInlineWrappers(block) {
+    let foundWrapper = false;
+    for (const child of block.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+            if ((child.nodeValue ?? '').replaceAll(ZERO_WIDTH_SPACE, '') !== '') {
+                return false;
+            }
+            continue;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) {
+            return false;
+        }
+        if (child.tagName === 'BR') {
+            if (!child.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+                return false;
+            }
+            continue;
+        }
+        if (!isInlineWrapperElement(child) || inlineWrapperHasContent(child)) {
+            return false;
+        }
+        foundWrapper = true;
+    }
+    return foundWrapper;
+}
+
 function ensurePlaceholder(block) {
     if (!(block instanceof Element) || block.tagName === 'PRE') {
         return;
@@ -1457,6 +1511,39 @@ function ensurePlaceholder(block) {
     const last = block.lastChild;
     if (last === null) {
         block.append(createPlaceholderBreak());
+        return;
+    }
+    if (last instanceof Element && last.tagName === 'BR' && last.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+        const hasHardBreak = [...block.children].some(
+            (child) => child.tagName === 'BR' && !child.hasAttribute(PLACEHOLDER_ATTRIBUTE),
+        );
+        if (!hasHardBreak) {
+            const hasContent = [...block.childNodes].some((child) => {
+                if (child === last) {
+                    return false;
+                }
+                if (child.nodeType === Node.TEXT_NODE) {
+                    return (child.nodeValue ?? '').replaceAll(ZERO_WIDTH_SPACE, '') !== '';
+                }
+                if (child.nodeType === Node.ELEMENT_NODE) {
+                    if (child.tagName === 'BR' && child.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+                        return false;
+                    }
+                    if (isInlineWrapperElement(child)) {
+                        return inlineWrapperHasContent(child);
+                    }
+                    return true;
+                }
+                return false;
+            });
+            if (hasContent) {
+                for (const child of [...block.children]) {
+                    if (child.tagName === 'BR' && child.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+                        child.remove();
+                    }
+                }
+            }
+        }
         return;
     }
     if (last instanceof Element && last.tagName === 'BR') {
@@ -1474,6 +1561,8 @@ function ensurePlaceholder(block) {
     }
     if (block.children.length === 0 && block.textContent.replaceAll(ZERO_WIDTH_SPACE, '') === '') {
         block.replaceChildren(createPlaceholderBreak());
+    } else if (blockContainsOnlyEmptyInlineWrappers(block)) {
+        block.replaceChildren(createPlaceholderBreak());
     }
 }
 
@@ -1488,6 +1577,9 @@ function ensureCodeBlockEditable(pre) {
             code.append(pre.firstChild);
         }
         pre.append(code);
+    }
+    for (const br of [...code.querySelectorAll('br')]) {
+        br.remove();
     }
     const raw = code.textContent ?? '';
     if (code.children.length === 0 && raw === ZERO_WIDTH_SPACE) {
@@ -2583,6 +2675,24 @@ export function attachWysiwygEditor(control, options = {}) {
         }
     }
 
+    function removeUnusedSentinelTextNodes(root) {
+        const selection = window.getSelection();
+        const anchor = selection !== null && selection.rangeCount > 0
+            ? selection.getRangeAt(0).startContainer
+            : null;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node !== anchor && isSentinelOnlyTextNode(node)) {
+                nodes.push(node);
+            }
+        }
+        for (const node of nodes) {
+            node.remove();
+        }
+    }
+
     function repairDisabledFormatInput(event) {
         const range = readRangeInSurface();
         const data = event?.data;
@@ -2633,9 +2743,7 @@ export function attachWysiwygEditor(control, options = {}) {
             disabledInlineFormat = null;
             return;
         }
-        const startInside = inlineFormatAncestors(range.startContainer).length > 0;
-        const endInside = inlineFormatAncestors(range.endContainer).length > 0;
-        if (!startInside && !endInside) {
+        if (!rangesHaveSameBoundaries(range, disabledInlineFormat.range)) {
             disabledInlineFormat = null;
             updateToolbarState();
             return;
@@ -2646,7 +2754,12 @@ export function attachWysiwygEditor(control, options = {}) {
             }
             event.preventDefault();
             disabledInlineFormat = null;
-            insertPlainTextBreakingFormats(range, String(event.data));
+            const plainNode = insertPlainTextBreakingFormats(range, String(event.data));
+            const block = closestEditableBlock(plainNode, surface);
+            if (block !== null) {
+                removeUnusedSentinelTextNodes(block);
+                ensurePlaceholder(block);
+            }
             syncFromSurface();
             return;
         }
@@ -3105,6 +3218,109 @@ export function attachWysiwygEditor(control, options = {}) {
         return false;
     }
 
+    function isSentinelOnlyTextNode(node) {
+        if (node.nodeType !== Node.TEXT_NODE) {
+            return false;
+        }
+        const value = node.nodeValue ?? '';
+        return value.includes(ZERO_WIDTH_SPACE) && value.replaceAll(ZERO_WIDTH_SPACE, '') === '';
+    }
+
+    function deleteBackwardFromTrailingInlineSentinel(range) {
+        if (!range.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) {
+            return false;
+        }
+        const node = range.startContainer;
+        if (!isSentinelOnlyTextNode(node) || isInsideCode(node, surface)) {
+            return false;
+        }
+        const previous = node.previousSibling;
+        if (!(previous instanceof Element)
+            || !(isInlineFormatElement(previous) || previous.tagName === 'A')) {
+            return false;
+        }
+        const block = closestEditableBlock(node, surface);
+        const walker = document.createTreeWalker(previous, NodeFilter.SHOW_TEXT);
+        let lastText = null;
+        while (walker.nextNode()) {
+            lastText = walker.currentNode;
+        }
+        if (lastText !== null) {
+            const value = lastText.nodeValue ?? '';
+            if (value !== '') {
+                let removeLength = 1;
+                const lastCode = value.charCodeAt(value.length - 1);
+                if (lastCode >= 0xDC00 && lastCode <= 0xDFFF && value.length >= 2) {
+                    const high = value.charCodeAt(value.length - 2);
+                    if (high >= 0xD800 && high <= 0xDBFF) {
+                        removeLength = 2;
+                    }
+                }
+                lastText.nodeValue = value.slice(0, value.length - removeLength);
+                if (lastText.nodeValue === '') {
+                    lastText.remove();
+                }
+            }
+        }
+        if (block !== null) {
+            pruneEmptyInlineWrappers(block);
+            ensurePlaceholder(block);
+        }
+        if (node.isConnected && block !== null && block.contains(node)) {
+            placeCaret(node, node.nodeValue.length);
+        } else if (previous.isConnected) {
+            const caretRange = document.createRange();
+            caretRange.setStartAfter(previous);
+            caretRange.collapse(true);
+            const selection = window.getSelection();
+            if (selection !== null) {
+                selection.removeAllRanges();
+                selection.addRange(caretRange);
+            }
+        } else if (block !== null && block.isConnected) {
+            placeCaretAtStart(block);
+        }
+        refreshTextNodeSourceMetadata(surface);
+        stripZeroWidthSentinels();
+        return true;
+    }
+
+    function handleCodeNewlineBackspace(range) {
+        if (!range.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) {
+            return false;
+        }
+        const node = range.startContainer;
+        if (!isInsideCode(node, surface)) {
+            return false;
+        }
+        const value = node.nodeValue ?? '';
+        const offset = range.startOffset;
+        let newValue = null;
+        let newOffset = offset;
+        if (offset === value.length && value.endsWith(`\n${ZERO_WIDTH_SPACE}`)) {
+            newValue = value.slice(0, offset - 2);
+            newOffset = newValue.length;
+        } else if (offset === value.length && value.endsWith('\n')) {
+            newValue = value.slice(0, offset - 1);
+            newOffset = newValue.length;
+        } else if (offset > 0 && value[offset - 1] === '\n') {
+            const removeEnd = value[offset] === ZERO_WIDTH_SPACE ? offset + 1 : offset;
+            newValue = value.slice(0, offset - 1) + value.slice(removeEnd);
+            newOffset = offset - 1;
+        }
+        if (newValue === null) {
+            return false;
+        }
+        node.nodeValue = newValue;
+        placeCaret(node, newOffset);
+        const block = closestEditableBlock(node, surface);
+        if (block !== null && block.tagName === 'PRE') {
+            ensureCodeBlockEditable(block);
+        }
+        refreshTextNodeSourceMetadata(surface);
+        return true;
+    }
+
     function handleKeyDown(event) {
         if (destroyed || event.isComposing) {
             return;
@@ -3117,8 +3333,19 @@ export function attachWysiwygEditor(control, options = {}) {
             }
             return;
         }
+        if (key === 'Backspace') {
+            const range = readRangeInSurface();
+            if (range !== null && range.collapsed
+                && (handleCodeNewlineBackspace(range)
+                    || deleteBackwardFromTrailingInlineSentinel(range))) {
+                event.preventDefault();
+                disabledInlineFormat = null;
+                syncFromSurface();
+                return;
+            }
+        }
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Tab',
-            'Enter', 'Backspace', 'Delete'].includes(key)) {
+            'Backspace', 'Delete'].includes(key)) {
             disabledInlineFormat = null;
         }
         if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -3134,6 +3361,7 @@ export function attachWysiwygEditor(control, options = {}) {
             return;
         }
         event.preventDefault();
+        const keepDisabledFormat = disabledInlineFormat !== null;
         const range = getOrRestoreRange();
         if (!range.collapsed) {
             range.deleteContents();
@@ -3143,6 +3371,15 @@ export function attachWysiwygEditor(control, options = {}) {
             handleShiftEnter(range);
         } else {
             handleEnter(range);
+        }
+        if (keepDisabledFormat) {
+            const nextRange = readRangeInSurface();
+            if (nextRange !== null) {
+                disabledInlineFormat = {
+                    range: nextRange.cloneRange(),
+                    target: activeInlineFormatTarget(nextRange),
+                };
+            }
         }
         syncFromSurface();
     }
@@ -3273,6 +3510,7 @@ export function attachWysiwygEditor(control, options = {}) {
             afterRange.setEnd(item, item.childNodes.length);
         }
         const afterFragment = afterRange.extractContents();
+        pruneEmptyInlineWrappers(afterFragment);
         newItem.append(afterFragment);
         ensurePlaceholder(newItem);
         item.after(newItem);
@@ -3315,6 +3553,7 @@ export function attachWysiwygEditor(control, options = {}) {
         afterRange.setStart(range.endContainer, range.endOffset);
         afterRange.setEnd(block, block.childNodes.length);
         const afterFragment = afterRange.extractContents();
+        pruneEmptyInlineWrappers(afterFragment);
         newBlock.append(afterFragment);
         ensurePlaceholder(newBlock);
         block.after(newBlock);
