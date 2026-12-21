@@ -314,9 +314,12 @@ next-block content (including adjacent code blocks), non-text blocks remain
 intact except horizontal rules, which Delete at the end of the preceding block
 and Backspace at the start of the following block remove symmetrically across
 paragraph, heading, subtext, code, list, and quote boundaries (including nested
-and quote-contained lists and trailing rules), and Enter on an empty list item
-leaves list mode without inserting paragraphs into list children. Block toolbar
-commands honour the ordered
+and quote-contained lists and trailing rules); rule removal invalidates only
+enclosing container sources whose child block arrays changed, preserving exact
+source lexemes on adjacent and child leaves such as quote marker spacing,
+literal fence lines, and code-block fence formatting, and Enter on an empty
+list item leaves list mode without inserting paragraphs into list children.
+Block toolbar commands honour the ordered
 selection range in either selection direction and convert every selected list
 in any container, including quote-contained lists and selections spanning
 multiple root lists or containers: selected list items and other selected

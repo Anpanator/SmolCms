@@ -4246,3 +4246,73 @@ export function testHorizontalRuleBoundariesDeleteSymmetrically() {
         assertEqual(state.selection.anchor.offset, operation === 'forward' ? offset : 0);
     }
 }
+
+
+export function testHorizontalRuleDeletionPreservesUntouchedSourceLexemes() {
+    for (const [source, path, offset, operation, expected] of [
+        [
+            '>quote\n\n---',
+            [0, 'children', 0],
+            5,
+            'forward',
+            '>quote',
+        ],
+        [
+            '---\n\n>quote',
+            [1, 'children', 0],
+            0,
+            'backward',
+            '>quote',
+        ],
+        [
+            '```\n\n---',
+            [0],
+            3,
+            'forward',
+            '```',
+        ],
+        [
+            '---\n\n```',
+            [1],
+            0,
+            'backward',
+            '```',
+        ],
+        [
+            '> ```\n>\n> ---',
+            [0, 'children', 0],
+            3,
+            'forward',
+            '> ```',
+        ],
+        [
+            '> >quote\n>\n> ---',
+            [0, 'children', 0, 'children', 0],
+            5,
+            'forward',
+            '> >quote',
+        ],
+        [
+            '---\n\n```js\r\ncode\r\n```',
+            [1],
+            0,
+            'backward',
+            '```js\r\ncode\r\n```',
+        ],
+        [
+            '```js\r\ncode\r\n```\r\n\r\n---',
+            [0],
+            4,
+            'forward',
+            '```js\r\ncode\r\n```',
+        ],
+    ]) {
+        let state = stateAt(source, path, offset);
+        state = operation === 'forward' ? deleteForward(state) : deleteBackward(state);
+        assertEqual(
+            assertRenderRoundTrip(state),
+            expected,
+            `${operation} HR deletion preserves source for ${JSON.stringify(source)}`,
+        );
+    }
+}

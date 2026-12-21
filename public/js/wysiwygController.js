@@ -2866,7 +2866,13 @@ function precedingHrBoundary(doc, path, offset, leaf) {
             const hrIndex = frame.blockIndex - 1;
             const previous = frame.blocks[hrIndex];
             return previous?.type === 'hr'
-                ? {frame, hrIndex}
+                ? {
+                    frame,
+                    hrIndex,
+                    ancestors: chain.frames
+                        .slice(0, frameIndex)
+                        .map((entry) => entry.block),
+                }
                 : null;
         }
         if (frameIndex === 0 || frame.via !== 'children') {
@@ -2904,7 +2910,15 @@ function followingHrBoundary(doc, path, offset, leaf, length) {
         if (frame.blockIndex < frame.blocks.length - 1) {
             const hrIndex = frame.blockIndex + 1;
             const next = frame.blocks[hrIndex];
-            return next?.type === 'hr' ? {frame, hrIndex} : null;
+            return next?.type === 'hr'
+                ? {
+                    frame,
+                    hrIndex,
+                    ancestors: chain.frames
+                        .slice(0, frameIndex)
+                        .map((entry) => entry.block),
+                }
+                : null;
         }
         if (frameIndex === 0) {
             return null;
@@ -2938,9 +2952,11 @@ function followingHrBoundary(doc, path, offset, leaf, length) {
 }
 
 function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
-    const {frame, hrIndex} = boundary;
+    const {frame, hrIndex, ancestors} = boundary;
     const hrGap = frame.blocks[hrIndex]?.gapBefore;
-    deleteSourcesAlongPath(doc, path);
+    for (const ancestor of ancestors ?? []) {
+        delete ancestor.source;
+    }
     frame.blocks.splice(hrIndex, 1);
     if (direction !== 'backward') {
         return selectionAtLeaf(path, offset);
