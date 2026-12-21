@@ -6263,6 +6263,72 @@ export function testNoOpArrowKeysAfterBlockEscapePreservePendingState(fixture) {
     }
 }
 
+export function testHarmlessKeysAndAlternatePastePreserveBlockEscapePendingState(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertNoBlockActive = (editor, label) => {
+        for (const command of ['heading', 'bullet-list', 'blockquote', 'code-block']) {
+            const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+            assertEqual(button.getAttribute('aria-pressed'), 'false',
+                `${label} must keep ${command} inactive`);
+        }
+    };
+
+    for (const [label, raw, needle, key, options, expected] of [
+        ['heading-copy', '# Title', 'Title', 'c', {ctrlKey: true}, '# Title\n\nX'],
+        ['list-copy', '- one\n- two', 'two', 'c', {ctrlKey: true}, '- one\n- two\n\nX'],
+        ['heading-capslock', '# Title', 'Title', 'CapsLock', {}, '# Title\n\nX'],
+        ['heading-f2', '# Title', 'Title', 'F2', {}, '# Title\n\nX'],
+        ['heading-undo-noop', '# Title', 'Title', 'z', {ctrlKey: true}, '# Title\n\nX'],
+    ]) {
+        const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            assertNoBlockActive(editor, `${label} before harmless key`);
+            pressKey(editor.surface, key, options);
+            assertEqual(control.value, raw, `${label} harmless key must keep the raw value`);
+            assertEqual(editor.serialize(), raw);
+            assertNoBlockActive(editor, `${label} after harmless key`);
+            assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, expected,
+                `${label} must preserve the pending plain paragraph for typing`);
+            assertEqual(editor.serialize(), expected);
+            assertNoBlockActive(editor, `${label} typing`);
+            assertHeightParity(control, editor, label);
+        } finally {
+            editor.destroy();
+        }
+    }
+
+    for (const [label, raw, needle, expected] of [
+        ['heading-shift-insert', '# Title', 'Title', '# Title\n\nPASTED'],
+        ['list-shift-insert', '- one\n- two', 'two', '- one\n- two\n\nPASTED'],
+    ]) {
+        const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            assertNoBlockActive(editor, `${label} before paste`);
+            pressKey(editor.surface, 'Insert', {shiftKey: true});
+            pasteIntoEditor(editor, 'PASTED');
+            assertEqual(control.value, expected,
+                `${label} paste after block Escape must use a plain paragraph`);
+            assertEqual(editor.serialize(), expected);
+            assertNoBlockActive(editor, `${label} after paste`);
+            assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+            assertHeightParity(control, editor, label);
+        } finally {
+            editor.destroy();
+        }
+    }
+}
+
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
     const initialDescription = '**Ship** it\n\n```js\nconst x = 1;\n```';
     let detail = taskDetail({description: initialDescription, revision: 1});

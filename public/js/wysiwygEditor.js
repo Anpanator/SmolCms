@@ -6639,25 +6639,10 @@ export function attachWysiwygEditor(control, options = {}) {
             }
             return;
         }
-        if (pendingBlockEscape !== null) {
-            if (key === 'Backspace' || key === 'Delete') {
-                event.preventDefault();
-                saveSelection();
-                return;
-            }
-            const isPasteShortcut = (event.ctrlKey || event.metaKey) && !event.altKey
-                && key.toLowerCase() === 'v';
-            const isModifierKey = key === 'Control' || key === 'Meta'
-                || key === 'Shift' || key === 'Alt';
-            const isNavigationKey = key === 'ArrowLeft' || key === 'ArrowRight'
-                || key === 'ArrowUp' || key === 'ArrowDown'
-                || key === 'Home' || key === 'End'
-                || key === 'PageUp' || key === 'PageDown';
-            const isPrintable = key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-            if (!isPrintable && !isPasteShortcut && !isModifierKey
-                && !isNavigationKey && key !== 'Enter') {
-                pendingBlockEscape = null;
-            }
+        if (pendingBlockEscape !== null && (key === 'Backspace' || key === 'Delete')) {
+            event.preventDefault();
+            saveSelection();
+            return;
         }
         const hasDeleteModifier = event.ctrlKey || event.metaKey || event.altKey;
         if (hasDeleteModifier && (key === 'Backspace' || key === 'Delete')) {
@@ -8483,6 +8468,7 @@ export function attachWysiwygEditor(control, options = {}) {
     });
     surface.addEventListener('blur', () => {
         disabledInlineFormat = null;
+        pendingBlockEscape = null;
         saveSelection();
         detachSelectionListener();
     });
