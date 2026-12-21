@@ -78,8 +78,15 @@ final class ChromiumEmulationTest extends SimpleTestCase
     fixture.replaceChildren(accountMenu);
     accountTrigger.focus();
     themeTrigger.focus();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    const themeSubmenuStyle = getComputedStyle(themeSubmenu);
+    const deadline = performance.now() + 5000;
+    let themeSubmenuStyle = getComputedStyle(themeSubmenu);
+    while (themeSubmenuStyle.visibility !== 'visible' || themeSubmenuStyle.opacity !== '1') {
+        if (performance.now() >= deadline) {
+            break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        themeSubmenuStyle = getComputedStyle(themeSubmenu);
+    }
     const themeSubmenuSnapshot = {
         visibility: themeSubmenuStyle.visibility,
         opacity: themeSubmenuStyle.opacity,
