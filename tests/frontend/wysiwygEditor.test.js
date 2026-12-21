@@ -3808,7 +3808,7 @@ export function testToolbarNestedAndAdjacentFormatsRoundTrip(fixture) {
     selectDomRange(editor.surface.querySelector('strong').firstChild, 0,
         findTextNode(editor.surface, 'h').node, findTextNode(editor.surface, 'h').index + 1);
     clickCommand(editor, 'italic');
-    assertEqual(control.value, 'a_**fg**h_');
+    assertEqual(control.value, 'a***fg**h*');
     editor.setValue(control.value);
     assertEqual(editor.surface.querySelector('em > strong')?.textContent, 'fg');
     assertEqual(editor.surface.querySelector('em')?.textContent, 'fgh');
@@ -3844,6 +3844,151 @@ export function testMultiItemListPastePlacesCaretAtLastPastedItem(fixture) {
     typeCharacters(editor, 'X');
     assertEqual(control.value, '- one\n\n- a\n- bX',
         'pasting a list into a list item must place the caret at the end of the last pasted item');
+}
+
+export function testRepeatedShiftEnterKeepsSinglePlaceholderAndMatchingHeight(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'b');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a\nb\n');
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1,
+        'repeated Shift+Enter must leave only one trailing placeholder break');
+    const afterSecondShiftEnterHeight = editor.surface.getBoundingClientRect().height;
+    typeCharacters(editor, 'c');
+    assertEqual(control.value, 'a\nb\nc');
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1);
+    const threeLineHeight = editor.surface.getBoundingClientRect().height;
+    assertTrue(Math.abs(threeLineHeight - afterSecondShiftEnterHeight) <= 1,
+        'typing on the line after Shift+Enter must fill the existing line');
+    editor.setValue(control.value);
+    assertTrue(Math.abs(threeLineHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'live Shift+Enter height must match the rendered raw value');
+    const reloadedHeight = editor.surface.getBoundingClientRect().height;
+    editor.setValue('a\nb\nc');
+    placeCaretInText(editor.surface, 'c', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1,
+        'a third Shift+Enter must still keep a single placeholder break');
+    assertTrue(editor.surface.getBoundingClientRect().height > reloadedHeight + 10,
+        'each Shift+Enter must add only one visual line');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'L1');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'L2');
+    assertEqual(editor.surface.querySelectorAll('blockquote p br[data-wysiwyg-placeholder]').length, 1,
+        'repeated Shift+Enter inside a blockquote must keep one placeholder break');
+    assertEqual(editor.surface.querySelector('blockquote p')?.textContent, 'quoteL1L2');
+
+    editor.setValue('- one');
+    placeCaretInText(editor.surface, 'one', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'L1');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'L2');
+    assertEqual(editor.surface.querySelectorAll('ul > li br[data-wysiwyg-placeholder]').length, 1,
+        'repeated Shift+Enter inside a list item must keep one placeholder break');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'oneL1L2');
+    assertTrue(control.value.includes('- one\n  L1\n  L2'));
+}
+
+export function testEnterDoesNotAccumulateUnrepresentableEmptyParagraphs(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter');
+    assertEqual(editor.surface.querySelectorAll('p').length, 1,
+        'Enter in an empty field must keep one editable paragraph');
+    typeCharacters(editor, 'abc');
+    assertEqual(control.value, 'abc');
+    assertEqual(editor.surface.querySelectorAll('p').length, 1);
+    assertEqual(editor.surface.querySelector('p')?.textContent, 'abc');
+    const liveHeight = editor.surface.getBoundingClientRect().height;
+    editor.setValue(control.value);
+    assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'empty-field Enter followed by typing must match the rendered raw height');
+
+    editor.setValue('hi');
+    placeCaretInText(editor.surface, 'hi', 'end');
+    pressKey(editor.surface, 'Enter');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hi\n\nX');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'),
+        'hi|X', 'repeated Enter must not leave an inactive empty paragraph between blocks');
+    const threeBlockHeight = editor.surface.getBoundingClientRect().height;
+    editor.setValue(control.value);
+    assertTrue(Math.abs(threeBlockHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'Enter followed by typing must match the rendered raw height');
+}
+
+export function testToolbarFormattingWhitespaceAroundInlineCodeIsIgnored(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'a `b` cd');
+    const commands = ['bold', 'italic', 'underline', 'strikethrough', 'spoiler', 'inline-code'];
+    for (const command of commands) {
+        editor.setValue('a `b` cd');
+        const paragraph = editor.surface.querySelector('p');
+        const startNode = paragraph.firstChild;
+        const endNode = paragraph.lastChild;
+        const range = document.createRange();
+        range.setStart(startNode, 1);
+        range.setEnd(endNode, 1);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        clickCommand(editor, command);
+        assertEqual(control.value, 'a `b` cd',
+            `${command} over boundary whitespace around inline code must not change raw markdown`);
+        const code = editor.surface.querySelector('code.wysiwyg-inline-code');
+        assertEqual(code?.textContent, 'b');
+        assertEqual(code?.querySelector('strong, em, u, s, .wysiwyg-spoiler'), null,
+            `${command} must not create formatting inside inline code`);
+        const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+        assertEqual(button?.getAttribute('aria-pressed'), 'false',
+            `${command} must not remain active after ignoring an inline-code selection`);
+    }
+}
+
+export function testIntrawordUnderscoresRemainLiteralBeforeAsterisks(fixture) {
+    const literalBold = renderContainer('a_**b**_');
+    assertEqual(literalBold.querySelector('em'), null,
+        'intraword underscores before bold must stay literal');
+    assertEqual(literalBold.querySelector('strong')?.textContent, 'b');
+    assertEqual(literalBold.textContent, 'a_b_');
+
+    const literalItalic = renderContainer('hello_*world*_');
+    assertEqual(literalItalic.querySelector('strong'), null);
+    assertEqual(literalItalic.querySelector('em')?.textContent, 'world');
+    assertEqual(literalItalic.textContent, 'hello_world_');
+
+    const nested = renderContainer('a***fg**h*');
+    assertEqual(nested.querySelector('em > strong')?.textContent, 'fg');
+    assertEqual(nested.querySelector('em')?.textContent, 'fgh');
+    assertEqual(nested.textContent, 'afgh');
+}
+
+export function testEnterInListItemBeforeSpaceTrimsBoundaryWhitespace(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    for (const [raw, expected] of [
+        ['- one two', '- one\n- two'],
+        ['1. one two', '1. one\n2. two'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, 'one', 'end');
+        pressKey(editor.surface, 'Enter');
+        assertEqual(control.value, expected,
+            'splitting a list item before a space must trim the leading boundary space');
+        assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent).join('|'),
+            'one|two');
+        editor.setValue(control.value);
+        assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent).join('|'),
+            'one|two', 'the saved list markdown must round-trip the visible item text');
+    }
 }
 
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
