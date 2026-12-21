@@ -1853,6 +1853,215 @@ export function testInlineFormatToggleRoundTripMergesAdjacentFormats(fixture) {
     assertEqual(window.getSelection().toString(), 'old');
 }
 
+export function testAdjacentEmAndStrongSerializeUnambiguously(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'ab');
+    selectText(editor.surface, 'a');
+    clickCommand(editor, 'italic');
+    selectText(editor.surface, 'b');
+    clickCommand(editor, 'bold');
+    const raw = control.value;
+    assertEqual(raw, '_a_**b**',
+        'italic immediately followed by bold must serialize unambiguously');
+    editor.setValue(raw);
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'a');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'b');
+    assertEqual(editor.surface.textContent, 'ab');
+
+    editor.setValue('x *a***b** y');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'a');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'b');
+    assertEqual(editor.surface.textContent, 'x ab y',
+        'existing italic-then-bold markdown must round-trip without literal asterisks');
+}
+
+export function testNestedListSelectionDeletionKeepsVisibleCaretBoundary(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    for (const key of ['Delete', 'Backspace']) {
+        editor.setValue('- one\n  - a\n  - b\n- two');
+        selectAcross(editor.surface, 'a', 'b');
+        pressKey(editor.surface, key);
+        assertEqual(control.value, '- one\n- two');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${key} over nested items must leave a visible caret`);
+        assertEqual(range.startContainer.nodeValue, 'one');
+        assertEqual(range.startOffset, 3);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '- oneX\n- two',
+            `${key} over nested items must continue after unselected parent text`);
+    }
+
+    editor.setValue('- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'a', 'b');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '- oneX\n- two',
+        'pasting over nested list items must preserve the parent text boundary');
+
+    editor.setValue('- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'one', 'b');
+    pressKey(editor.surface, 'Delete');
+    assertEqual(control.value, '- two');
+    const afterRange = window.getSelection().getRangeAt(0);
+    assertTrue(afterRange.collapsed && afterRange.getClientRects().length > 0);
+    assertEqual(afterRange.startContainer.nodeValue, 'two');
+    assertEqual(afterRange.startOffset, 0);
+
+    editor.setValue('- one\n- two');
+    selectAcross(editor.surface, 'one', 'two');
+    pressKey(editor.surface, 'Delete');
+    assertEqual(control.value, '- ');
+    const emptyRange = window.getSelection().getRangeAt(0);
+    assertTrue(emptyRange.collapsed && emptyRange.getClientRects().length > 0,
+        'deleting full list items must leave a visible caret');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- X');
+}
+
+export function testEscapeDisablesFormattingForPastedInput(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '**bold**');
+    placeCaretInText(editor.surface, 'bold');
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '**bold**X');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.textContent, 'boldX');
+
+    editor.setValue('**bold**');
+    placeCaretAtOffset(editor.surface, 'bold', 2);
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '**bo**X**ld**');
+    assertEqual([...editor.surface.querySelectorAll('strong')].map((node) => node.textContent).join('|'),
+        'bo|ld');
+
+    editor.setValue('_italic_');
+    placeCaretInText(editor.surface, 'italic');
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '_italic_X');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'italic');
+
+    editor.setValue('hello [link](https://example.com) tail');
+    placeCaretAtOffset(editor.surface, 'link', 2);
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, 'hello [li](https://example.com)X[nk](https://example.com) tail');
+    assertEqual(editor.surface.querySelectorAll('a').length, 2);
+
+    editor.setValue('**bold**');
+    placeCaretInText(editor.surface, 'bold');
+    pressKey(editor.surface, 'Escape');
+    pasteIntoEditor(editor, '**new**');
+    assertEqual(control.value, '**bold**\\*\\*new\\*\\*',
+        'markdown pasted after Escape must stay plain and outside the existing format');
+    assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.textContent, 'bold**new**');
+}
+
+export function testPasteMultiLineMarkdownCreatesMatchingBlocks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pasteIntoEditor(editor, '```\ncode\n```');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'code');
+    assertEqual(editor.surface.querySelector('p code.wysiwyg-inline-code'), null);
+    assertEqual(control.value, '```\ncode\n```\n\n');
+    const codeRaw = control.value;
+    editor.setValue(codeRaw);
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'code');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pasteIntoEditor(editor, '**bold**\n\n- item');
+    assertEqual(editor.surface.querySelector('p strong')?.textContent, 'bold');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'item');
+    assertEqual(control.value, '**bold**\n\n- item');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('p strong')?.textContent, 'bold');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'item');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pasteIntoEditor(editor, 'a\n\nb');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((node) => node.textContent).join('|'),
+        'a|b');
+    assertEqual(control.value, 'a\n\nb');
+}
+
+export function testMaxlengthAllowsMarkdownTokensAndEditsOverLimitContent(fixture) {
+    const control = document.createElement('textarea');
+    control.setAttribute('maxlength', '8');
+    control.value = '';
+    fixture.append(control);
+    const editor = attachWysiwygEditor(control);
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '**bold**');
+        assertEqual(control.value, '**bold**',
+            'maxlength must allow a complete markdown token even through transient incomplete states');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    } finally {
+        editor.destroy();
+    }
+
+    const prefixControl = document.createElement('textarea');
+    prefixControl.setAttribute('maxlength', '100');
+    prefixControl.value = 'x'.repeat(92);
+    fixture.append(prefixControl);
+    const prefixEditor = attachWysiwygEditor(prefixControl);
+    try {
+        placeCaretInText(prefixEditor.surface, 'x'.repeat(92));
+        typeCharacters(prefixEditor, '**bold**');
+        assertEqual(prefixControl.value.length, 100);
+        assertTrue(prefixControl.value.endsWith('**bold**'));
+        assertEqual(prefixEditor.surface.querySelector('strong')?.textContent, 'bold');
+    } finally {
+        prefixEditor.destroy();
+    }
+
+    const overControl = document.createElement('textarea');
+    overControl.setAttribute('maxlength', '10');
+    overControl.value = 'before\n\nafter';
+    fixture.append(overControl);
+    const overEditor = attachWysiwygEditor(overControl);
+    try {
+        placeCaretInText(overEditor.surface, 'after', 'start');
+        pressKey(overEditor.surface, 'Backspace');
+        assertEqual(overControl.value, 'beforeafter',
+            'editing pre-existing over-limit content down must keep DOM and control in sync');
+        assertEqual(overEditor.surface.querySelector('p')?.textContent, 'beforeafter');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0);
+        typeCharacters(overEditor, 'X');
+        assertEqual(overControl.value, 'beforeafter',
+            'insertions over an already over-limit value must be rejected atomically');
+        assertEqual(overEditor.surface.querySelector('p')?.textContent, 'beforeafter');
+    } finally {
+        overEditor.destroy();
+    }
+}
+
+export function testModifiedDeleteAndBackspacePerformWordDeletion(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'before\n\nafter');
+    placeCaretInText(editor.surface, 'before');
+    pressKey(editor.surface, 'Delete', {ctrlKey: true});
+    assertEqual(control.value, 'before',
+        'Ctrl+Delete at a paragraph end must delete the next word instead of merging blocks');
+
+    editor.setValue('before\n\nafter');
+    placeCaretInText(editor.surface, 'after', 'start');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    assertEqual(control.value, 'after',
+        'Ctrl+Backspace at a paragraph start must delete the previous word instead of merging blocks');
+
+    editor.setValue('- item\n- two');
+    placeCaretInText(editor.surface, 'two', 'start');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    assertEqual(control.value, '- two',
+        'Ctrl+Backspace at a list item start must delete the previous word');
+    assertEqual(editor.surface.querySelector('li')?.textContent, 'two');
+}
+
 export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', 'before selected after');
     selectText(editor.surface, 'selected');
