@@ -463,7 +463,7 @@ function assertDraftControlsContained(row, label) {
         - Number.parseFloat(titleStyle.paddingRight);
     for (const control of row.querySelectorAll(
         '.project-task-dependency-suggest, .project-task-dependency-form .field-input, '
-        + '.project-task-dependency-submit, .project-task-dependency-cancel',
+        + '.project-task-dependency-cancel',
     )) {
         const rect = control.getBoundingClientRect();
         assertTrue(
@@ -472,13 +472,14 @@ function assertDraftControlsContained(row, label) {
                 + `(control ${rect.left}..${rect.right}, title ${contentLeft}..${contentRight})`,
         );
     }
-    const submit = row.querySelector('.project-task-dependency-submit');
+    assertEqual(row.querySelector('.project-task-dependency-submit'), null,
+        `${label}: the draft must not contain an Add dependency button`);
+    assertEqual(row.querySelector('.project-task-dependency-form [type="submit"]'), null,
+        `${label}: the draft must rely on Enter or suggestion selection`);
     const cancel = row.querySelector('.project-task-dependency-cancel');
     assertTrue(titleCell.contains(cancel), `${label}: cancel must be in the title cell`);
-    for (const button of [submit, cancel]) {
-        assertTrue(button.scrollWidth <= button.clientWidth + 1,
-            `${label}: ${button.className} must not overflow horizontally`);
-    }
+    assertTrue(cancel.scrollWidth <= cancel.clientWidth + 1,
+        `${label}: ${cancel.className} must not overflow horizontally`);
     assertNoBreakStyle(cancel, `${label}: draft cancel`);
     assertSingleLine(cancel, `${label}: draft cancel`);
 }
@@ -1601,6 +1602,10 @@ export async function testDependenciesEmptyStateAndSingleDraftRow() {
         const form = openDependencyDraft(panel);
         const row = form.closest('tr');
         assertDraftStatePlaceholder(row);
+        assertEqual(row.querySelector('.project-task-dependency-submit'), null,
+            'the draft should not have an Add dependency button');
+        assertEqual(row.querySelectorAll('button').length, 1,
+            'the local cancel minus should be the only draft button');
         assertEqual(fetchMock.calls.length, requestCount, 'a blank draft must not fetch related-task state');
         assertEqual(row.children.length, 5);
         assertEqual(row.querySelector('.project-task-dependency-relation-select').value, 'dependsOn');
@@ -4253,12 +4258,12 @@ export async function testInvalidAutoSaveSendsNothingAndFailedCloseKeepsThePanel
         eventTarget.dispatchEvent(cleanUnload);
         assertEqual(cleanUnload.defaultPrevented, false, 'a clean panel should not warn before unload');
         const title = panel.element.querySelector('input[name="title"]');
-        inputValue(title, '');
+        inputValue(title, 'x'.repeat(VALIDATION_CONTRACT.limits.taskTitleMax + 1));
         clock.advance(5000);
         assertEqual(patchCalls(fetchMock).length, 0, 'invalid client input must not send a PATCH');
         const error = title.closest('.field').querySelector('.field-error');
         assertEqual(error.hidden, false);
-        assertEqual(error.textContent, 'Enter a title.');
+        assertEqual(error.textContent, `Title must be at most ${VALIDATION_CONTRACT.limits.taskTitleMax} characters.`);
         clock.advance(10000);
         assertEqual(patchCalls(fetchMock).length, 0, 'invalid input should not tightly retry');
 
@@ -4279,6 +4284,64 @@ export async function testInvalidAutoSaveSendsNothingAndFailedCloseKeepsThePanel
         assertEqual(error.hidden, true, 'valid input should clear the inline error');
         assertEqual(await panel.close(), true, 'close should succeed after the corrected draft is saved');
         assertEqual(panel.element.isConnected, false);
+    } finally {
+        restore();
+    }
+}
+
+export async function testEmptyTitleIsAllowedAndAutoSaves() {
+    const clock = fakeClock();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            const body = JSON.parse(options.body);
+            return {
+                status: 200,
+                body: taskDetail({
+                    title: body.title,
+                    description: body.description,
+                    priority: body.priority,
+                    revision: body.revision + 1,
+                }),
+            };
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail({title: '', description: ''})};
+        }
+        return {status: 204};
+    }, {
+        panelOptions: {
+            setTimeoutFn: clock.setTimeoutFn,
+            clearTimeoutFn: clock.clearTimeoutFn,
+            nowFn: clock.nowFn,
+            eventTarget: new EventTarget(),
+        },
+    });
+    try {
+        const title = panel.element.querySelector('input[name="title"]');
+        const description = panel.element.querySelector('textarea[name="description"]');
+        const error = title.closest('.field').querySelector('.field-error');
+        assertEqual(title.value, '', 'an empty task title should render as empty');
+        assertEqual(error.hidden, true, 'an empty title should not show a required-field error');
+
+        inputValue(description, 'Description without a title');
+        clock.advance(TASK_AUTO_SAVE_DELAY_MS);
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 1, 'editing another field should auto-save an empty title');
+        assertEqual(JSON.parse(patchCalls(fetchMock)[0].options.body).title, '');
+        assertEqual(error.hidden, true, 'saving an empty title must not add a validation error');
+
+        inputValue(title, '   ');
+        clock.advance(TASK_AUTO_SAVE_DELAY_MS);
+        await settle();
+        assertEqual(patchCalls(fetchMock).length, 2, 'clearing the title should auto-save');
+        assertEqual(JSON.parse(patchCalls(fetchMock)[1].options.body).title, '',
+            'a whitespace-only title should be saved trimmed and empty');
+        assertEqual(error.hidden, true, 'clearing a title must not show a required-field error');
+        assertEqual(await panel.close(), true, 'close should succeed with a saved empty title');
     } finally {
         restore();
     }
@@ -5172,16 +5235,17 @@ export async function testActionResponseDoesNotRenderAfterFailedPostActionFlush(
         dependencyForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
         await settle();
         const title = contentQuery(form, 'input[name="title"]');
-        inputValue(title, '');
+        const invalidTitle = 'x'.repeat(VALIDATION_CONTRACT.limits.taskTitleMax + 1);
+        inputValue(title, invalidTitle);
         actionResponse.resolve({status: 200, body: taskDetail()});
         await settle();
 
         assertTrue(panel.element.querySelector('.project-task-edit-form') === form,
             'a failed post-action flush must not rebuild the form');
-        assertEqual(title.value, '');
+        assertEqual(title.value, invalidTitle);
         const error = title.closest('.field').querySelector('.field-error');
         assertEqual(error.hidden, false, 'the validation feedback must remain visible');
-        assertEqual(error.textContent, 'Enter a title.');
+        assertEqual(error.textContent, `Title must be at most ${VALIDATION_CONTRACT.limits.taskTitleMax} characters.`);
         assertEqual(patchCalls(fetchMock).length, 0, 'invalid input must not send a PATCH');
     } finally {
         actionResponse.resolve({status: 500});
@@ -5625,7 +5689,7 @@ export async function testBlocksSuggestionUsesInverseEndpointPendingStateAndCurr
         assertTrue(input.disabled);
         assertTrue(row.querySelector('.project-task-dependency-relation-select').disabled);
         assertTrue(row.querySelector('.project-task-dependency-cancel').disabled);
-        assertTrue(row.querySelector('.project-task-dependency-submit').disabled);
+        assertEqual(row.querySelector('.project-task-dependency-submit'), null);
         assertEqual(row.querySelector('.project-task-dependency-draft-project').textContent, '🏷️ ALP-103');
         assertDraftStatePlaceholder(row);
         assertEqual(gets, 1, 'a suggestion-selected pending draft must not fetch state');
@@ -5723,11 +5787,11 @@ export async function testDependencyRawIdErrorKeepsDraftAndDoesNotRefresh() {
     try {
         const form = openDependencyDraft(panel);
         assertDraftStatePlaceholder(form.closest('tr'));
+        assertEqual(form.querySelector('.project-task-dependency-submit'), null,
+            'the raw-ID flow must not depend on an Add dependency button');
         const input = form.querySelector('input[name="taskId"]');
         input.value = '00103';
-        const submit = form.querySelector('.project-task-dependency-submit');
-        assertEqual(submit.getAttribute('aria-label'), 'Add dependency');
-        submit.click();
+        keyDown(input, 'Enter');
         await settle();
         assertDeepEqual(posts, [{dependsOnTaskId: 103}]);
         assertEqual(gets, 1, 'an error must not refresh the task');
@@ -5739,7 +5803,8 @@ export async function testDependencyRawIdErrorKeepsDraftAndDoesNotRefresh() {
         assertEqual(panel.element.querySelector('.form-message').textContent, 'That dependency already exists.');
 
         inputValue(input, 'not-a-number');
-        await submitForm(form);
+        keyDown(input, 'Enter');
+        await settle();
         assertEqual(posts.length, 1, 'invalid raw input must not send another mutation');
         assertDraftStatePlaceholder(form.closest('tr'));
         assertEqual(gets, 1, 'raw and failed drafts must not issue a related-task detail GET');
@@ -7119,7 +7184,6 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
             ['.project-task-core-form .project-task-field-row:first-child .project-task-field-value', 1],
             ['.project-task-core-form .field-error', 0.7],
             ['.project-task-project-submit', 1],
-            ['.project-task-dependency-submit', 1],
             ['.project-task-dependency-add', 1.1],
             ['.project-task-project-remove', 1],
             ['.project-task-dependency-title', 1],
@@ -7765,10 +7829,8 @@ export async function testDependencyLongStateWrapsWithinMeasuredCapsInRealGrid()
                                 if (draft) {
                                     assertDraftStatePlaceholder(row);
                                     assertSingleLine(badge, `${label}: draft placeholder`);
-                                    const submit = row.querySelector('.project-task-dependency-submit');
-                                    assertTrue(submit.getBoundingClientRect().height <= 114,
-                                        `${label}: Add height must remain bounded`);
-                                    assertEqual(styleFor(submit).fontSize, '16px');
+                                    assertEqual(row.querySelector('.project-task-dependency-submit'), null,
+                                        `${label}: draft must not have an Add dependency button`);
                                     assertDraftControlsContained(row, label);
                                 } else {
                                     const direction = row.getAttribute('data-relation') === 'blocks'
@@ -8058,10 +8120,8 @@ export async function testDependencyResponsiveBreakpointSweepKeepsRealGridGeomet
                             if (isDraft) {
                                 assertDraftStatePlaceholder(row);
                                 assertSingleLine(badge, `${label}: draft placeholder`);
-                                const submit = row.querySelector('.project-task-dependency-submit');
-                                assertTrue(submit.getBoundingClientRect().height <= 114,
-                                    `${label}: Add height must remain bounded`);
-                                assertEqual(styleFor(submit).fontSize, '16px', `${label}: Add font`);
+                                assertEqual(row.querySelector('.project-task-dependency-submit'), null,
+                                    `${label}: draft must not have an Add dependency button`);
                             } else {
                                 assertDependencyStateBadge(row, state, `${direction} state for ${wideId}: ${state}`);
                                 assertEqual(badge.textContent, state, `${label}: full state text`);
@@ -8184,11 +8244,8 @@ export async function testDependencyNoBreakColumnsFitMinimumWidthContract() {
                     `${label}: Dependencies Project ID sizing`);
                 projectFonts.add(styleFor(project).fontSize);
                 if (draft) {
-                    const submitStyle = styleFor(row.querySelector('.project-task-dependency-submit'));
-                    assertEqual(submitStyle.whiteSpace, 'normal',
-                        `${label}: Add may wrap internally`);
-                    assertEqual(submitStyle.overflowWrap, 'anywhere',
-                        `${label}: Add wrapping must remain inside the title`);
+                    assertEqual(row.querySelector('.project-task-dependency-submit'), null,
+                        `${label}: draft must not have an Add dependency button`);
                 }
             }
             assertEqual(projectFonts.size, 1,

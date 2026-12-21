@@ -36,6 +36,8 @@ conflict-draft confirmations are unchanged.
 === Tasks and Project IDs
 
 A task can belong to one or more projects and has a separate state in each.
+Titles and descriptions may be empty; titles are trimmed, so a blank title is
+stored as an empty string on both creation and update.
 Each membership receives a Project ID of the form `{taskShort}-{sequence}`,
 allocated per project and shown on board cards and in search results. Project
 Shorts and displayed Project IDs are globally unique case-insensitively;
@@ -93,8 +95,11 @@ without creating browser-session state.
 The task panel's shared accessible combobox keeps the raw input as its first
 row, debounces requests for 250 ms after three characters, ignores stale
 responses, and supports keyboard, mouse, and listbox ARIA interaction. Choosing
-a suggestion immediately submits its numeric internal ID through the existing
-membership/dependency mutation and refresh path. Raw input remains available:
+a suggestion or pressing Enter immediately submits its numeric internal ID
+through the existing membership/dependency mutation and refresh path. The
+dependency draft has no separate Add dependency button; Enter, a suggestion
+click, or valid raw-ID entry applies it immediately. The Projects add form keeps
+its explicit Add project submit. Raw input remains available:
 only trimmed decimal digits forming a positive safe integer are accepted, with
 leading zeros normalized; displayed names and Project IDs are not mutation IDs.
 Current and already-linked targets are omitted from suggestions, using the
@@ -183,10 +188,8 @@ Dependencies-only section and cell spacing compacts further while state text
 remains 0.75rem and action cells remain 2.75rem at every width. Existing-row
 titles retain at least 40px and draft titles at least 24px. Wide-panel desktop
 typography above 48rem and all post-Dependencies sizes are unchanged. Draft
-autocomplete, Add, and cancel have global inline containment and stay inside
-the title cell's content box, including when no container query applies. Add
-keeps 1rem text and may wrap internally at every width; compact horizontal
-padding keeps its height within 114px in the covered long-state layouts. The
+autocomplete and cancel have global inline containment and stay inside the
+title cell's content box, including when no container query applies. The
 separate Projects table retains its existing Project-ID wrapping. Current dependencies
 precede blocked tasks in API order, with ⏳/Depends On and ⛔/Blocks relation
 text for assistive technology. The green

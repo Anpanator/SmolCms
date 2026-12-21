@@ -123,7 +123,7 @@ export function createDependenciesController(ctx) {
             const disabled = pending || deferredSuccess;
             draft.pending = pending;
             draft.row?.setAttribute('aria-busy', String(pending));
-            for (const control of [draft.relationSelect, draft.input, draft.cancelButton, draft.submitButton]) {
+            for (const control of [draft.relationSelect, draft.input, draft.cancelButton]) {
                 if (control !== null && control !== undefined) {
                     control.disabled = disabled;
                 }
@@ -172,16 +172,6 @@ export function createDependenciesController(ctx) {
                 className: 'auto-suggest project-task-dependency-suggest',
                 children: dependencyInput,
             });
-            const dependencySubmit = el('button', {
-                className: 'button project-task-dependency-submit',
-                attributes: {type: 'submit', 'aria-label': 'Add dependency'},
-                children: 'Add dependency',
-            });
-            const dependencyForm = el('form', {
-                className: 'project-task-dependency-form',
-                attributes: {novalidate: 'novalidate'},
-                children: [dependencySuggestContainer, dependencySubmit],
-            });
             const projectCell = el('td', {
                 className: 'project-task-dependency-project project-task-dependency-draft-project',
                 attributes: {'aria-label': 'Selected Project ID: none'},
@@ -191,7 +181,11 @@ export function createDependenciesController(ctx) {
                 attributes: {type: 'button', 'aria-label': 'Cancel unsaved dependency'},
                 children: '−',
             });
-            dependencyForm.append(cancelButton);
+            const dependencyForm = el('form', {
+                className: 'project-task-dependency-form',
+                attributes: {novalidate: 'novalidate'},
+                children: [dependencySuggestContainer, cancelButton],
+            });
             const row = el('tr', {
                 className: 'project-task-dependency project-task-dependency-draft',
                 attributes: {
@@ -232,7 +226,6 @@ export function createDependenciesController(ctx) {
                 form: dependencyForm,
                 projectCell,
                 cancelButton,
-                submitButton: dependencySubmit,
                 autoSuggest: null,
                 value: dependencyInput.value,
             });
@@ -255,7 +248,6 @@ export function createDependenciesController(ctx) {
             const autoSuggest = ctx.registerAutoSuggest(attachAutoSuggest({
                 input: dependencyInput,
                 container: dependencySuggestContainer,
-                submitButton: dependencySubmit,
                 setTimeoutFn: ctx.setTimeoutFn,
                 clearTimeoutFn: ctx.clearTimeoutFn,
                 loadSuggestions: (query, options) => loadTaskSuggestions(

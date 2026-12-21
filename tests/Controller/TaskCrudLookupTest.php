@@ -43,6 +43,42 @@ class TaskCrudLookupTest extends FunctionalTestCase
         self::assertSame('WIP', $detail['projects'][0]['stateName']);
     }
 
+    public function testUpdateAllowsEmptyTitleAndTrimsWhitespace(): void
+    {
+        $ownerId = $this->loginTaskUser('empty-title-update');
+        $fixture = $this->createProjectFixture($ownerId, 'ETU');
+        $projectId = $fixture['project']->getId();
+        $task = $this->createTaskViaApi('Named task', [$projectId]);
+
+        $cleared = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $task['id'],
+            ['revision' => 1, 'title' => '   '],
+        );
+        self::assertSame(HttpStatus::OK, $cleared->getStatus());
+        $clearedDetail = $this->decode($cleared);
+        self::assertSame('', $clearedDetail['title']);
+        self::assertSame(2, $clearedDetail['revision']);
+
+        $described = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $task['id'],
+            ['revision' => 2, 'description' => 'Description stays'],
+        );
+        self::assertSame(HttpStatus::OK, $described->getStatus());
+        $describedDetail = $this->decode($described);
+        self::assertSame('', $describedDetail['title']);
+        self::assertSame('Description stays', $describedDetail['description']);
+        self::assertSame(3, $describedDetail['revision']);
+
+        $tooLong = $this->simulateApiRequest(
+            HttpMethod::PATCH,
+            '/api/projects/tasks/' . $task['id'],
+            ['revision' => 3, 'title' => str_repeat('x', 256)],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $tooLong->getStatus());
+    }
+
     public function testCreateAndGetReturnBoardCompatibleDetailAndMalformedIdsAreNotFound(): void
     {
         $ownerId = $this->loginTaskUser('create');

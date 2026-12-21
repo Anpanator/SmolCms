@@ -1353,16 +1353,6 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     assertTrue(compactStateSizing.text.includes('padding-right:0')
         && compactStateSizing.text.includes('padding-left:0'),
     'compact state-cell inline padding must be removed');
-    const globalSubmit = rules.find((rule) => (
-        rule.selector.includes('.project-task-dependencies-table .project-task-dependency-submit')
-        && rule.condition === ''
-        && rule.text.includes('flex:01auto')
-    ));
-    assertTrue(globalSubmit !== undefined,
-        'draft Add containment must apply globally, outside every container query');
-    for (const declaration of ['min-width:0', 'max-width:100%', 'overflow-wrap:anywhere', 'white-space:normal']) {
-        assertTrue(globalSubmit.text.includes(declaration), `global Add containment needs ${declaration}`);
-    }
     const globalForm = rules.find((rule) => (
         rule.selector.includes('.project-task-dependency-form')
         && rule.condition === ''
@@ -1375,9 +1365,8 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     ));
     assertTrue(globalForm !== undefined && globalSuggest !== undefined,
         'the draft form and autocomplete must also have global inline containment');
-    assertTrue(!rules.some((rule) => rule.condition.includes('40rem')
-        && rule.selector.includes('.project-task-dependency-submit')),
-    'Add containment must not remain limited to the old 40rem query');
+    assertTrue(!rules.some((rule) => rule.selector.includes('.project-task-dependency-submit')),
+        'the removed Add dependency button must not retain CSS rules');
     assertTrue(!rules.some((rule) => rule.condition.includes('26rem')
         && rule.selector.includes('.project-task-dependency')),
     'the superseded 26rem dependency boundary must not leave a compact-rule gap');
@@ -1433,19 +1422,6 @@ export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     assertTrue(smallestSection !== undefined, 'the smallest grid panels may use the panel inline padding');
     assertTrue(smallestSection.condition.includes('30rem'),
         'the zero-padding section rule must cover the 451px compact boundary');
-    const smallestSubmit = findRule(
-        rules,
-        '.project-task-dependencies-table .project-task-dependency-submit',
-        'padding-right:0.15rem',
-    );
-    assertTrue(smallestSubmit !== undefined && smallestSubmit.text.includes('padding-left:0.15rem'),
-        'compact panels may reduce only Add horizontal padding to keep its height bounded');
-    const submitType = findRule(
-        rules,
-        '.project-task-dependencies-table .project-task-dependency-submit',
-        'font-size:1rem',
-    );
-    assertTrue(submitType !== undefined, 'Add must retain readable 1rem text');
     const compactRelation = findRule(
         rules,
         '.project-task-dependencies-table .field-input.project-task-dependency-relation-select',

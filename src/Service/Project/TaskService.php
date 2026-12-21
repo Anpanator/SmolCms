@@ -97,7 +97,7 @@ readonly class TaskService extends EntityService
         array  $initialStates = [],
     ): array
     {
-        $title = $this->normalizeTitle($title, allowEmpty: true);
+        $title = $this->normalizeTitle($title);
         $this->validateDescription($description);
         $this->validatePriority($priority);
 
@@ -1295,13 +1295,11 @@ readonly class TaskService extends EntityService
         return false;
     }
 
-    private function normalizeTitle(string $title, bool $allowEmpty = false): string
+    private function normalizeTitle(string $title): string
     {
         $title = mb_trim($title);
-        if ((!$allowEmpty && $title === '') || mb_strlen($title) > self::MAX_TITLE_LENGTH) {
-            throw new ProjectTaskValidationException($allowEmpty
-                ? 'Title must not exceed 255 characters.'
-                : 'Title must be between 1 and 255 characters.');
+        if (mb_strlen($title) > self::MAX_TITLE_LENGTH) {
+            throw new ProjectTaskValidationException('Title must not exceed 255 characters.');
         }
         return $title;
     }

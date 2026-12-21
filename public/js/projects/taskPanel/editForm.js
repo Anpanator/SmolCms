@@ -167,11 +167,9 @@ export function createEditForm({
         const titleValue = titleField.input.value.trim();
         const priority = Number(priorityControl.value);
         const errors = {
-            title: titleValue === ''
-                ? 'Enter a title.'
-                : [...titleValue].length > TASK_TITLE_MAX_LENGTH
-                    ? `Title must be at most ${TASK_TITLE_MAX_LENGTH} characters.`
-                    : null,
+            title: [...titleValue].length > TASK_TITLE_MAX_LENGTH
+                ? `Title must be at most ${TASK_TITLE_MAX_LENGTH} characters.`
+                : null,
             description: [...descriptionControl.value].length > TASK_DESCRIPTION_MAX_LENGTH
                 ? `Description must be at most ${TASK_DESCRIPTION_MAX_LENGTH} characters.`
                 : null,

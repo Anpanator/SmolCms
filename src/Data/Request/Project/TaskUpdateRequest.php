@@ -19,7 +19,7 @@ readonly class TaskUpdateRequest extends ValidatedRequest
         #[ValidateRange(min: 1, max: PHP_INT_MAX)]
         #[OpenApiProperty(description: 'Task revision from detail/search; a stale revision is rejected with 409.')]
         public ?int $revision,
-        #[ValidateStringSize(minLength: 1, maxLength: 255, trim: true)]
+        #[ValidateStringSize(maxLength: 255, trim: true)]
         public ?string $title = null,
         #[ValidateStringSize(maxLength: 10000)]
         public ?string $description = null,

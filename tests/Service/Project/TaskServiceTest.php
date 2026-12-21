@@ -231,6 +231,56 @@ class TaskServiceTest extends FunctionalTestCase
         self::assertSame($saved['updated'], $current['updated']);
     }
 
+    public function testUpdateAllowsEmptyTitle(): void
+    {
+        $owner = $this->createUserFixture('task-empty-title-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'ETT');
+        $projectId = $fixture['project']->getId();
+        $task = $this->taskService->createTask($owner->getId(), 'Original title', '', 5, [$projectId]);
+        $taskId = $task['id'];
+
+        $cleared = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            1,
+            '   ',
+            null,
+            null,
+            null,
+        );
+        self::assertSame('', $cleared['title']);
+        self::assertSame(2, $cleared['revision']);
+
+        $described = $this->taskService->updateTask(
+            $owner->getId(),
+            $taskId,
+            2,
+            null,
+            'Description without a title',
+            null,
+            null,
+        );
+        self::assertSame('', $described['title']);
+        self::assertSame('Description without a title', $described['description']);
+        self::assertSame(3, $described['revision']);
+
+        $this->assertThrowsValidation(
+            fn() => $this->taskService->updateTask(
+                $owner->getId(),
+                $taskId,
+                3,
+                str_repeat('x', 256),
+                null,
+                null,
+                null,
+            ),
+        );
+        $current = $this->taskService->getTask($owner->getId(), $taskId);
+        self::assertNotNull($current);
+        self::assertSame('', $current['title']);
+        self::assertSame(3, $current['revision']);
+    }
+
     public function testNoOpAndEmptyFieldValuesDoNotBumpRevision(): void
     {
         $owner = $this->createUserFixture('task-noop-owner', 'Task Test User');
