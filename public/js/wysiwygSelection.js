@@ -366,6 +366,34 @@ export function modelPointToDom(root, doc, anchor) {
 
 export function domPointToModel(root, doc, node, offset) {
     const {pairs} = pairLeaves(root, doc);
+    if (node !== root && node instanceof Element && root.contains(node)
+        && !pairs.some((pair) => pair.dom.domNode === node)) {
+        const containedPairs = pairs.filter((pair) => node.contains(pair.dom.domNode));
+        if (containedPairs.length > 0) {
+            const firstPair = containedPairs[0];
+            if (offset <= 0) {
+                return createAnchor(firstPair.model.path, 0);
+            }
+            const lastPair = containedPairs[containedPairs.length - 1];
+            const children = node.childNodes;
+            if (offset >= children.length) {
+                return createAnchor(lastPair.model.path, lastPair.model.length);
+            }
+            for (const pair of containedPairs) {
+                let current = pair.dom.domNode;
+                while (current !== null && current.parentNode !== node) {
+                    current = current.parentNode;
+                }
+                const childIndex = current === null
+                    ? -1
+                    : Array.prototype.indexOf.call(children, current);
+                if (childIndex >= offset) {
+                    return createAnchor(pair.model.path, 0);
+                }
+            }
+            return createAnchor(lastPair.model.path, lastPair.model.length);
+        }
+    }
     let best = null;
     for (const pair of pairs) {
         const container = pair.dom.domNode;

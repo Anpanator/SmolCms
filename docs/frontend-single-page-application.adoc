@@ -187,7 +187,13 @@ or WeakMap source metadata keyed by DOM text nodes.
 The controller applies typing, live markdown, Enter/Shift+Enter,
 Backspace/Delete boundaries, toolbar commands across nested lists and
 multi-block selections, Escape active inline/block format state, model-level
-undo/redo, and IME composition as model transactions. Maxlength checks are
+undo/redo, and IME composition as model transactions. Nested list toolbar
+toggling preserves child lists as valid standalone blocks, Enter on an empty
+list item leaves list mode without inserting paragraphs into list children,
+Backspace at a nested item boundary outdents the item or removes a single
+empty child list, and cross-leaf selection or block paste traverses nested
+lists and blockquote children deterministically while preserving canonical
+block gaps and the single trailing-newline policy. Maxlength checks are
 atomic: a transaction whose resulting markdown would exceed the limit is
 rejected without changing the model, DOM, selection, or pending Escape state.
 Copy/cut writes sentinel-free markdown to `text/plain` and `text/markdown`;

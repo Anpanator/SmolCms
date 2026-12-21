@@ -327,3 +327,34 @@ export function testParseInlineProducesExpectedNodeTypes() {
     );
     assertEqual(serializeInline(nodes), '**bold** *em* _em2_ __under__ ~~s~~ ||sp|| `c` [l](https://e.test)');
 }
+
+
+export function testEditedMultilineCodeBlockChoosesFenceLongerThanContentRuns() {
+    const documentModel = parseDocument('```js\ncode\n```');
+    const block = documentModel.blocks[0];
+    block.content = 'a\n```\nb';
+    block.contentLineCount = 3;
+    delete block.source;
+    const serialized = serialize(documentModel);
+    assertEqual(serialized, '````js\na\n```\nb\n````');
+    const reparsed = parseDocument(serialized);
+    assertEqual(reparsed.blocks.length, 1);
+    assertEqual(reparsed.blocks[0].type, 'codeBlock');
+    assertEqual(reparsed.blocks[0].content, 'a\n```\nb');
+    assertEqual(reparsed.blocks[0].language, 'js');
+    assertEqual(serialize(reparsed), serialized);
+
+    const created = parseDocument('');
+    created.blocks = [{
+        type: 'codeBlock',
+        singleLine: false,
+        fence: '```',
+        fenceLength: 3,
+        language: '',
+        content: 'x\n````\ny',
+        contentLineCount: 3,
+    }];
+    const createdSerialized = serialize(created);
+    assertEqual(createdSerialized, '`````\nx\n````\ny\n`````');
+    assertEqual(parseDocument(createdSerialized).blocks[0].content, 'x\n````\ny');
+}

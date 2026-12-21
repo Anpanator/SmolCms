@@ -904,3 +904,112 @@ export function testCrossTopLevelDeletionAcrossQuoteAndListContainers() {
     assertTrue(serializeDocument(state.document).startsWith('- oX'));
     assertEqual(parseDocument(serializeDocument(state.document)).blocks.length, 2);
 }
+
+export function testNestedListToolbarToggleEnterAndBackspacePreserveNestedContent() {
+    let state = stateAt('- one\n  - nested\n- two', [0, 'items', 0], 1);
+    state = applyCommand(state, 'bullet-list');
+    assertEqual(serializeDocument(state.document), 'one\n\n  - nested\n\ntwo');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 1);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'oXne\n\n  - nested\n\ntwo');
+
+    state = stateAt('- one\n  - ', [0, 'items', 0, 'lists', 0, 'items', 0], 0);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '- one\n\n');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'plain');
+    assertEqual(serializeDocument(state.document), '- one\n\nplain');
+
+    state = stateAt('- \n  - ', [0, 'items', 0, 'lists', 0, 'items', 0], 0);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '');
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+    state = insertText(state, 'plain');
+    assertEqual(serializeDocument(state.document), 'plain');
+
+    state = stateAt('- one\n  - nested', [0, 'items', 0, 'lists', 0, 'items', 0], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- one\n- nested');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,1');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('- one\n  - ', [0, 'items', 0, 'lists', 0, 'items', 0], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- one');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 3);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '- oneX');
+
+    state = stateAt('- one\n  - a\n  - b', [0, 'items', 0, 'lists', 0, 'items', 1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- one\n  - ab');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0,lists,0,items,0');
+    assertEqual(state.selection.anchor.offset, 1);
+
+    state = stateAt('- one\n  - a\n  - b', [0, 'items', 0, 'lists', 0, 'items', 0], 1);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), '- one\n  - ab');
+}
+
+export function testCrossSelectionEditingThroughNestedListContainers() {
+    const source = '- one\n  - nested\n- two';
+    const nestedPath = [0, 'items', 0, 'lists', 0, 'items', 0];
+    let state = stateAt(source, [0, 'items', 0], 1, nestedPath, 2);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '- oXsted\n- two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 2);
+
+    state = stateAt(source, [0, 'items', 0], 1, nestedPath, 2);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- osted\n- two');
+
+    state = stateAt(
+        '- one\n  - nested\n    - deep\n- two',
+        [0, 'items', 0],
+        1,
+        [0, 'items', 0, 'lists', 0, 'items', 0, 'lists', 0, 'items', 0],
+        2,
+    );
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '- oXep\n- two');
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks.length, 1);
+
+    state = stateAt(source, nestedPath, 2, [0, 'items', 1], 1);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '- one\n  - neXwo');
+
+    state = stateAt(source, [0, 'items', 0], 1, [0, 'items', 1], 1);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '- oXwo');
+}
+
+export function testMultiBlockPasteInsideNestedContainersAndTrailingNewline() {
+    let state = stateAt('> quote', [0, 'children', 0], 5);
+    state = pasteMarkdown(state, 'a\n\nb');
+    assertEqual(serializeDocument(state.document), '> quote\n>\n> a\n>\n> b');
+    assertEqual(state.selection.anchor.path.join(','), '0,children,2');
+    assertEqual(state.selection.anchor.offset, 1);
+
+    state = stateAt('- one\n  - nested\n- two', [0, 'items', 0, 'lists', 0, 'items', 0], 3);
+    state = pasteMarkdown(state, 'a\n\nb');
+    assertEqual(
+        serializeDocument(state.document),
+        '- one\n  - nes\n\na\n\nb\n\n- \n  - ted\n- two',
+    );
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks.length, 4);
+
+    state = stateAt('- one\n  - nested\n- two', [0, 'items', 0, 'lists', 0, 'items', 0], 6);
+    state = pasteMarkdown(state, 'a\n\nb');
+    assertEqual(serializeDocument(state.document), '- one\n  - nested\n\na\n\nb\n\n- two');
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks.length, 4);
+
+    state = stateAt('x', [0], 1);
+    state = pasteMarkdown(state, 'a\n\nb\n');
+    assertEqual(serializeDocument(state.document), 'x\n\na\n\nb\n');
+    assertEqual(state.selection.anchor.path[0], 2);
+    assertEqual(state.selection.anchor.offset, 1);
+}

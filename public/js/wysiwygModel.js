@@ -1633,22 +1633,24 @@ function serializeBlock(block) {
 }
 
 function serializeCodeBlock(block) {
+    const content = String(block.content ?? '');
+    let longestRun = 0;
+    for (const match of content.matchAll(/`+/g)) {
+        longestRun = Math.max(longestRun, match[0].length);
+    }
     if (block.singleLine) {
-        const content = String(block.content ?? '');
-        let longestRun = 0;
-        for (const match of content.matchAll(/`+/g)) {
-            longestRun = Math.max(longestRun, match[0].length);
-        }
         const fenceLength = Math.max(3, block.fence?.length ?? 0, longestRun + 1);
         const fence = '`'.repeat(fenceLength);
         return `${block.leading ?? ''}${fence}${content}${fence}`;
     }
-    const opening = block.rawOpening
-        ?? `${block.leading ?? ''}${block.fence ?? '```'}${block.language ?? ''}`;
-    const closing = block.rawClosing
-        ?? `${block.leading ?? ''}${block.fence ?? '```'}`;
+    const originalFenceLength = block.fenceLength ?? block.fence?.length ?? 3;
+    const fenceLength = Math.max(3, originalFenceLength, longestRun + 1);
+    const fence = '`'.repeat(fenceLength);
+    const leading = block.leading ?? '';
+    const language = block.language ?? '';
+    const opening = `${leading}${fence}${language}`;
+    const closing = `${leading}${fence}`;
     const lines = [opening];
-    const content = String(block.content ?? '');
     if (content !== '') {
         lines.push(...content.split('\n'));
     } else if ((block.contentLineCount ?? 0) > 0) {
@@ -1657,7 +1659,6 @@ function serializeCodeBlock(block) {
     lines.push(closing);
     return lines.join('\n');
 }
-
 function serializeBlockquote(block) {
     const inner = serializeDocument(block.contentDoc);
     if (block.kind === 'multiline') {

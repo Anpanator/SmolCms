@@ -276,3 +276,45 @@ export function testRenderedDomHasNoSourceMetadataWeakMapsOrSentinels() {
         removeSurface(surface);
     }
 }
+
+export function testContainerBoundaryPointsMapToNearestQuoteAndListLeaves() {
+    const {documentModel, surface} = renderFixture(
+        '- one\n  - nested\n- two\n\n> quote\n>\n> second',
+    );
+    try {
+        const list = surface.querySelector('ul');
+        const nestedList = surface.querySelector('ul ul');
+        const quote = surface.querySelector('blockquote');
+        const listStart = domPointToModel(surface, documentModel, list, 0);
+        assertTrue(anchorsEqual(listStart, createAnchor([0, 'items', 0], 0)));
+        const secondItemStart = domPointToModel(surface, documentModel, list, 1);
+        assertTrue(anchorsEqual(secondItemStart, createAnchor([0, 'items', 1], 0)));
+        const listEnd = domPointToModel(surface, documentModel, list, list.childNodes.length);
+        assertTrue(anchorsEqual(listEnd, createAnchor([0, 'items', 1], 3)));
+
+        const nestedStart = domPointToModel(surface, documentModel, nestedList, 0);
+        assertTrue(anchorsEqual(
+            nestedStart,
+            createAnchor([0, 'items', 0, 'lists', 0, 'items', 0], 0),
+        ));
+        const nestedEnd = domPointToModel(
+            surface,
+            documentModel,
+            nestedList,
+            nestedList.childNodes.length,
+        );
+        assertTrue(anchorsEqual(
+            nestedEnd,
+            createAnchor([0, 'items', 0, 'lists', 0, 'items', 0], 6),
+        ));
+
+        const quoteStart = domPointToModel(surface, documentModel, quote, 0);
+        assertTrue(anchorsEqual(quoteStart, createAnchor([1, 'children', 0], 0)));
+        const quoteSecond = domPointToModel(surface, documentModel, quote, 1);
+        assertTrue(anchorsEqual(quoteSecond, createAnchor([1, 'children', 1], 0)));
+        const quoteEnd = domPointToModel(surface, documentModel, quote, quote.childNodes.length);
+        assertTrue(anchorsEqual(quoteEnd, createAnchor([1, 'children', 1], 6)));
+    } finally {
+        removeSurface(surface);
+    }
+}

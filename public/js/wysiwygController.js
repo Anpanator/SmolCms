@@ -231,6 +231,34 @@ function locateLeaf(doc, path) {
     return null;
 }
 
+function resolveWritableBlockContainer(doc, path) {
+    if (!Array.isArray(path) || path.length === 0) {
+        return null;
+    }
+    let blocks = doc.blocks;
+    let prefix = [];
+    let rest = [...path];
+    while (true) {
+        const childrenPosition = rest.indexOf('children');
+        if (childrenPosition === -1) {
+            return {blocks, prefix, relativePath: rest};
+        }
+        if (childrenPosition !== 1) {
+            return null;
+        }
+        const blockIndex = rest[0];
+        const block = blocks[blockIndex];
+        if (block === undefined || block.type !== 'blockquote' || block.contentDoc === undefined) {
+            return null;
+        }
+        blocks = block.contentDoc.blocks;
+        prefix = [...prefix, blockIndex, 'children'];
+        rest = rest.slice(2);
+        if (rest.length === 0) {
+            return null;
+        }
+    }
+}
 
 function setLeafInline(doc, path, inline) {
     const leaf = locateLeaf(doc, path);
@@ -916,6 +944,66 @@ function splitParagraphOrHeadingAt(doc, path, offset, endOffset = offset) {
     };
 }
 
+function leaveListModeAtEmptyListItem(doc, leaf, path) {
+    const container = resolveWritableBlockContainer(doc, path);
+    if (container === null) {
+        return null;
+    }
+    const topListIndex = container.relativePath[0];
+    const topList = container.blocks[topListIndex];
+    if (topList === undefined || topList.type !== 'list') {
+        return null;
+    }
+    const list = leaf.list;
+    deleteSourcesAlongPath(doc, path);
+    delete list.source;
+    if (leaf.itemIndex >= 0 && list.items[leaf.itemIndex] === leaf.item) {
+        list.items.splice(leaf.itemIndex, 1);
+    }
+
+    let currentList = list;
+    let currentBlocks = leaf.blocks;
+    let currentBlockIndex = leaf.blockIndex;
+    let currentListPath = path.slice(0, -2);
+    while (currentList !== topList && currentList.items.length === 0) {
+        if (currentBlocks === undefined || currentBlockIndex < 0) {
+            break;
+        }
+        currentBlocks.splice(currentBlockIndex, 1);
+        const parentItemPath = currentListPath.slice(0, -2);
+        const parentLeaf = locateLeaf(doc, parentItemPath);
+        if (parentLeaf === null || parentLeaf.item === undefined) {
+            break;
+        }
+        delete parentLeaf.list.source;
+        const parentItem = parentLeaf.item;
+        if (inlineVisibleLength(parentItem.inline ?? []) === 0
+            && (parentItem.children ?? []).length === 0) {
+            parentLeaf.list.items.splice(parentLeaf.itemIndex, 1);
+            delete parentLeaf.list.source;
+            currentList = parentLeaf.list;
+            currentBlocks = parentLeaf.blocks;
+            currentBlockIndex = parentLeaf.blockIndex;
+            currentListPath = parentItemPath.slice(0, -2);
+        } else {
+            break;
+        }
+    }
+    delete topList.source;
+    if (topList.items.length > 0) {
+        const paragraph = createEmptyParagraph();
+        paragraph.gapBefore = '\n\n';
+        container.blocks.splice(topListIndex + 1, 0, paragraph);
+        return selectionAtLeaf([...container.prefix, topListIndex + 1], 0);
+    }
+    const paragraph = createEmptyParagraph();
+    if (topList.gapBefore !== undefined) {
+        paragraph.gapBefore = topList.gapBefore;
+    }
+    container.blocks.splice(topListIndex, 1, paragraph);
+    return selectionAtLeaf([...container.prefix, topListIndex], 0);
+}
+
 function splitListAtSelection(doc, path, offset, endOffset = offset) {
     const leaf = locateLeaf(doc, path);
     if (leaf === null || leaf.kind !== 'inline' || leaf.item === undefined) {
@@ -929,31 +1017,8 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
     const before = slice.before;
     const after = slice.after;
     if (inlineVisibleLength(before) === 0 && inlineVisibleLength(after) === 0) {
-        // Empty item: remove it and leave list mode when empty.
-        if (list.items.length === 1) {
-            const parentBlocks = leaf.blocks;
-            const blockIndex = leaf.blockIndex;
-            if (blockIndex >= 0 && parentBlocks[blockIndex] === list) {
-                const paragraph = createEmptyParagraph();
-                paragraph.inline = [];
-                parentBlocks.splice(blockIndex, 1, paragraph);
-                return {
-                    selection: selectionAtLeaf([...path.slice(0, -1).slice(0, -2), ...(leaf.blocks === doc.blocks ? [blockIndex] : [])], 0),
-                    emptyList: true,
-                };
-            }
-        }
-        const nextItems = list.items.filter((_, index) => index !== itemIndex);
-        if (nextItems.length === 0) {
-            return null;
-        }
-        list.items = nextItems;
-        delete list.source;
-        const nextIndex = Math.min(itemIndex, nextItems.length - 1);
-        return {
-            selection: selectionAtLeaf([...path.slice(0, 2), nextIndex], 0),
-            emptyList: true,
-        };
+        const selection = leaveListModeAtEmptyListItem(doc, leaf, path);
+        return selection === null ? null : {selection, emptyList: true};
     }
     item.inline = before;
     const markerNumber = item.ordered ? Number.parseInt(item.marker, 10) || (itemIndex + 1) : null;
@@ -966,9 +1031,9 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
         inline: after,
         children: [],
     };
-    list.items.splice(itemIndex + 1, 0, nextItem);
-    delete list.source;
     deleteSourcesAlongPath(doc, path);
+    delete list.source;
+    list.items.splice(itemIndex + 1, 0, nextItem);
     return {
         selection: selectionAtLeaf([...path.slice(0, -1), itemIndex + 1], 0),
         newItem: true,
@@ -1282,22 +1347,38 @@ function deleteBackwardInListItem(doc, leaf, path) {
     const list = leaf.list;
     const itemIndex = leaf.itemIndex;
     const empty = inlineVisibleLength(item.inline ?? []) === 0;
+    const container = resolveWritableBlockContainer(doc, path);
+    const listIndex = container === null ? -1 : container.relativePath[0];
+    const isOutermostList = container !== null && listIndex >= 0
+        && container.blocks[listIndex] === list;
     if (empty) {
         if (list.items.length === 1) {
-            if (leaf.blockIndex >= 0 && leaf.blocks[leaf.blockIndex] === list) {
-                if (path.length === 1 || leaf.blocks === doc.blocks) {
-                    const paragraph = createEmptyParagraph();
-                    paragraph.inline = [];
-                    leaf.blocks.splice(leaf.blockIndex, 1, paragraph);
-                    return selectionAtLeaf([leaf.blockIndex], 0);
+            if (isOutermostList) {
+                deleteSourcesAlongPath(doc, path);
+                const paragraph = createEmptyParagraph();
+                paragraph.inline = [];
+                if (list.gapBefore !== undefined) {
+                    paragraph.gapBefore = list.gapBefore;
                 }
-                // Nested list: remove child list and place caret in parent item.
-                return null;
+                container.blocks.splice(listIndex, 1, paragraph);
+                return selectionAtLeaf([...container.prefix, listIndex], 0);
+            }
+            if (path.includes('lists')) {
+                const parentItemPath = path.slice(0, -4);
+                const parentLeaf = locateLeaf(doc, parentItemPath);
+                if (parentLeaf !== null && parentLeaf.item !== undefined) {
+                    const parentEnd = inlineVisibleLength(parentLeaf.item.inline ?? []);
+                    deleteSourcesAlongPath(doc, path);
+                    delete parentLeaf.list.source;
+                    leaf.blocks.splice(leaf.blockIndex, 1);
+                    return selectionAtLeaf(parentItemPath, parentEnd);
+                }
             }
             return null;
         }
-        list.items.splice(itemIndex, 1);
+        deleteSourcesAlongPath(doc, path);
         delete list.source;
+        list.items.splice(itemIndex, 1);
         if (itemIndex > 0) {
             const targetItem = list.items[itemIndex - 1];
             return selectionAtLeaf(
@@ -1308,6 +1389,7 @@ function deleteBackwardInListItem(doc, leaf, path) {
         return selectionAtLeaf([...path.slice(0, -1), 0], 0);
     }
     if (itemIndex > 0) {
+        deleteSourcesAlongPath(doc, path);
         const previous = list.items[itemIndex - 1];
         const previousEnd = inlineVisibleLength(previous.inline ?? []);
         previous.inline = mergeAdjacentInline([
@@ -1322,21 +1404,59 @@ function deleteBackwardInListItem(doc, leaf, path) {
         );
     }
     // First non-empty item of a list: outdent/convert into paragraph.
-    if (leaf.blocks === doc.blocks || path.length === 1) {
+    if (isOutermostList) {
+        deleteSourcesAlongPath(doc, path);
         if (list.items.length === 1) {
             const paragraph = createEmptyParagraph();
             paragraph.inline = item.inline;
-            leaf.blocks.splice(leaf.blockIndex, 1, paragraph);
-            return selectionAtLeaf([leaf.blockIndex], 0);
+            if (list.gapBefore !== undefined) {
+                paragraph.gapBefore = list.gapBefore;
+            }
+            container.blocks.splice(listIndex, 1, paragraph);
+            return selectionAtLeaf([...container.prefix, listIndex], 0);
         }
         const paragraph = createEmptyParagraph();
         paragraph.inline = item.inline;
         paragraph.gapBefore = list.gapBefore ?? '\n\n';
         list.gapBefore = '\n\n';
         delete list.source;
-        leaf.blocks.splice(leaf.blockIndex, 0, paragraph);
+        container.blocks.splice(listIndex, 0, paragraph);
         list.items.splice(itemIndex, 1);
-        return selectionAtLeaf([leaf.blockIndex], inlineVisibleLength(paragraph.inline));
+        return selectionAtLeaf(
+            [...container.prefix, listIndex],
+            inlineVisibleLength(paragraph.inline),
+        );
+    }
+    if (path.includes('lists')) {
+        const parentItemPath = path.slice(0, -4);
+        const parentLeaf = locateLeaf(doc, parentItemPath);
+        if (parentLeaf !== null && parentLeaf.item !== undefined) {
+            const parentList = parentLeaf.list;
+            const parentItemIndex = parentLeaf.itemIndex;
+            deleteSourcesAlongPath(doc, path);
+            delete parentList.source;
+            leaf.blocks.splice(leaf.blockIndex, 1);
+            const movedItems = list.items.splice(0);
+            const targetOrdered = parentList.ordered;
+            const parentIndent = parentLeaf.item.indent ?? '';
+            movedItems.forEach((movedItem, index) => {
+                movedItem.indent = parentIndent;
+                const orderedChanged = movedItem.ordered !== targetOrdered;
+                movedItem.ordered = targetOrdered;
+                if (targetOrdered) {
+                    movedItem.marker = `${parentItemIndex + 2 + index}.`;
+                    movedItem.markerSpacing = ' ';
+                } else if (orderedChanged) {
+                    movedItem.marker = movedItem.marker === '*' ? '*' : '-';
+                    movedItem.markerSpacing = ' ';
+                }
+            });
+            parentList.items.splice(parentItemIndex + 1, 0, ...movedItems);
+            return selectionAtLeaf(
+                [...parentItemPath.slice(0, -1), parentItemIndex + 1],
+                0,
+            );
+        }
     }
     return null;
 }
@@ -1373,6 +1493,7 @@ export function deleteForward(state) {
     }
     if (leaf.item !== undefined) {
         if (leaf.itemIndex < leaf.list.items.length - 1) {
+            deleteSourcesAlongPath(nextDoc, path);
             const nextItem = leaf.list.items[leaf.itemIndex + 1];
             leaf.item.inline = mergeAdjacentInline([
                 ...(leaf.item.inline ?? []),
@@ -1566,13 +1687,15 @@ function takeBlocksBefore(blocks, path, offset) {
         let partialItem = null;
         if (itemRest.length === 0) {
             const before = sliceInline(item.inline ?? [], 0, offset).selected;
-            if (inlineVisibleLength(before) > 0 || (item.children ?? []).length > 0) {
-                partialItem = {...item, inline: before};
+            if (inlineVisibleLength(before) > 0) {
+                partialItem = {...item, inline: before, children: []};
             }
         } else if (itemRest[0] === 'lists') {
             const childPath = [itemRest[1], ...itemRest.slice(2)];
             const childPrefix = takeBlocksBefore(item.children, childPath, offset);
-            partialItem = {...item, children: childPrefix};
+            if (inlineVisibleLength(item.inline ?? []) > 0 || childPrefix.length > 0) {
+                partialItem = {...item, children: childPrefix};
+            }
         }
         const items = [...block.items.slice(0, itemIndex)];
         if (partialItem !== null) {
@@ -1651,9 +1774,7 @@ function takeBlocksAfter(blocks, path, offset) {
             const childPath = [itemRest[1], ...itemRest.slice(2)];
             const childSuffix = takeBlocksAfter(item.children, childPath, offset);
             if (childSuffix.length > 0) {
-                partialItem = {...item, children: childSuffix};
-            } else if (inlineVisibleLength(item.inline ?? []) > 0) {
-                partialItem = {...item, children: []};
+                partialItem = {...item, inline: [], children: childSuffix};
             }
         }
         const items = [];
@@ -1670,11 +1791,225 @@ function takeBlocksAfter(blocks, path, offset) {
     }
     return [block, ...later];
 }
+function truncateListAfterAnchor(list, relPath) {
+    const itemIndex = relPath[1];
+    if (!Number.isInteger(itemIndex) || list.items[itemIndex] === undefined) {
+        return;
+    }
+    list.items.splice(itemIndex + 1);
+    const item = list.items[itemIndex];
+    const rest = relPath.slice(2);
+    if (rest.length === 0) {
+        item.children = [];
+    } else if (rest[0] === 'lists') {
+        const childIndex = rest[1];
+        item.children.splice(childIndex + 1);
+        const childList = item.children[childIndex];
+        if (childList !== undefined) {
+            truncateListAfterAnchor(childList, rest.slice(2));
+        }
+    }
+    delete list.source;
+}
+
+function trimListBeforeAnchor(list, relPath) {
+    const itemIndex = relPath[1];
+    if (!Number.isInteger(itemIndex) || list.items[itemIndex] === undefined) {
+        return;
+    }
+    list.items.splice(0, itemIndex);
+    const item = list.items[0];
+    const rest = relPath.slice(2);
+    if (rest.length === 0) {
+        item.inline = [];
+    } else if (rest[0] === 'lists') {
+        item.inline = [];
+        const childIndex = rest[1];
+        item.children.splice(0, childIndex);
+        const childList = item.children[0];
+        if (childList !== undefined) {
+            trimListBeforeAnchor(childList, rest.slice(2));
+        }
+    }
+    delete list.source;
+}
+
+function cleanupTrimmedEndList(list, relPath) {
+    if (list.items.length === 0) {
+        return;
+    }
+    const item = list.items[0];
+    if (item === undefined) {
+        return;
+    }
+    const rest = relPath.slice(2);
+    if (rest.length === 0) {
+        const hasChildren = (item.children ?? []).some((child) => (
+            (child.items ?? []).length > 0
+        ));
+        if (inlineVisibleLength(item.inline ?? []) === 0 && !hasChildren) {
+            list.items.shift();
+        }
+        return;
+    }
+    if (rest[0] === 'lists') {
+        const childList = item.children[0];
+        if (childList !== undefined) {
+            cleanupTrimmedEndList(childList, rest.slice(2));
+            if ((childList.items ?? []).length === 0) {
+                item.children.shift();
+            }
+        }
+        const hasChildren = (item.children ?? []).some((child) => (
+            (child.items ?? []).length > 0
+        ));
+        if (inlineVisibleLength(item.inline ?? []) === 0 && !hasChildren) {
+            list.items.shift();
+        }
+    }
+}
+
+function deleteInListRange(list, startRel, endRel) {
+    const startIndex = startRel[1];
+    const endIndex = endRel[1];
+    if (!Number.isInteger(startIndex) || !Number.isInteger(endIndex)
+        || list.items[startIndex] === undefined || list.items[endIndex] === undefined) {
+        return;
+    }
+    const startRest = startRel.slice(2);
+    const endRest = endRel.slice(2);
+    if (startIndex < endIndex) {
+        const startItem = list.items[startIndex];
+        const endItem = list.items[endIndex];
+        if (startRest.length === 0) {
+            startItem.children = [];
+        } else if (startRest[0] === 'lists') {
+            const childIndex = startRest[1];
+            startItem.children.splice(childIndex + 1);
+            const childList = startItem.children[childIndex];
+            if (childList !== undefined) {
+                truncateListAfterAnchor(childList, startRest.slice(2));
+            }
+        }
+        endItem.inline = [];
+        if (endRest[0] === 'lists') {
+            const childIndex = endRest[1];
+            endItem.children.splice(0, childIndex);
+            const childList = endItem.children[0];
+            if (childList !== undefined) {
+                trimListBeforeAnchor(childList, endRest.slice(2));
+                cleanupTrimmedEndList(childList, endRest.slice(2));
+                if ((childList.items ?? []).length === 0) {
+                    endItem.children.shift();
+                }
+            }
+        }
+        list.items.splice(startIndex + 1, endIndex - startIndex - 1);
+        const remainingChildren = (endItem.children ?? []).filter((child) => (
+            (child.items ?? []).length > 0
+        ));
+        if (remainingChildren.length > 0) {
+            startItem.children = [...(startItem.children ?? []), ...remainingChildren];
+        }
+        list.items.splice(startIndex + 1, 1);
+        delete list.source;
+        return;
+    }
+    if (startIndex === endIndex) {
+        const item = list.items[startIndex];
+        if (startRest.length === 0) {
+            if (endRest[0] !== 'lists') {
+                return;
+            }
+            const childIndex = endRest[1];
+            const targetList = item.children[childIndex];
+            const laterLists = item.children.slice(childIndex + 1);
+            if (targetList !== undefined) {
+                trimListBeforeAnchor(targetList, endRest.slice(2));
+                cleanupTrimmedEndList(targetList, endRest.slice(2));
+            }
+            const keptLists = [];
+            if (targetList !== undefined && (targetList.items ?? []).length > 0) {
+                keptLists.push(targetList);
+            }
+            item.children = [...keptLists, ...laterLists];
+            delete list.source;
+            return;
+        }
+        if (startRest[0] === 'lists' && endRest[0] === 'lists') {
+            const startChild = startRest[1];
+            const endChild = endRest[1];
+            if (startChild === endChild) {
+                const childList = item.children[startChild];
+                if (childList !== undefined) {
+                    deleteInListRange(childList, startRest.slice(2), endRest.slice(2));
+                }
+                delete list.source;
+                return;
+            }
+            if (startChild < endChild) {
+                const beforeLists = item.children.slice(0, startChild);
+                const laterLists = item.children.slice(endChild + 1);
+                const startList = item.children[startChild];
+                const endList = item.children[endChild];
+                if (startList !== undefined) {
+                    truncateListAfterAnchor(startList, startRest.slice(2));
+                }
+                if (endList !== undefined) {
+                    trimListBeforeAnchor(endList, endRest.slice(2));
+                    cleanupTrimmedEndList(endList, endRest.slice(2));
+                }
+                const middleLists = [];
+                if (startList !== undefined && (startList.items ?? []).length > 0) {
+                    middleLists.push(startList);
+                }
+                if (endList !== undefined && (endList.items ?? []).length > 0) {
+                    middleLists.push(endList);
+                }
+                item.children = [...beforeLists, ...middleLists, ...laterLists];
+                delete list.source;
+            }
+        }
+    }
+}
+
 function deleteCrossLeavesSameTopBlock(doc, ordered, startLeaf, endLeaf) {
     const startPath = ordered.start.path;
     const endPath = ordered.end.path;
     const startOffset = ordered.start.offset;
     const endOffset = ordered.end.offset;
+
+    const startContainer = resolveWritableBlockContainer(doc, startPath);
+    const endContainer = resolveWritableBlockContainer(doc, endPath);
+    if (startLeaf.item !== undefined && endLeaf.item !== undefined
+        && startContainer !== null && endContainer !== null
+        && startContainer.blocks === endContainer.blocks
+        && sameLeafPath(startContainer.prefix, endContainer.prefix)
+        && startContainer.relativePath[0] === endContainer.relativePath[0]) {
+        const rootIndex = startContainer.relativePath[0];
+        const rootList = startContainer.blocks[rootIndex];
+        if (rootList !== undefined && rootList.type === 'list') {
+            const startInline = startLeaf.item.inline ?? [];
+            const endInline = endLeaf.item.inline ?? [];
+            const prefix = sliceInline(
+                startInline,
+                startOffset,
+                inlineVisibleLength(startInline),
+            ).before;
+            const suffix = sliceInline(endInline, 0, endOffset).after;
+            startLeaf.item.inline = mergeAdjacentInline([...prefix, ...suffix]);
+            endLeaf.item.inline = [];
+            deleteSourcesAlongPath(doc, startPath);
+            deleteSourcesAlongPath(doc, endPath);
+            deleteInListRange(
+                rootList,
+                startContainer.relativePath.slice(1),
+                endContainer.relativePath.slice(1),
+            );
+            delete rootList.source;
+            return {selection: selectionAtLeaf(startPath, startOffset)};
+        }
+    }
 
     if (startLeaf.item !== undefined && endLeaf.item !== undefined
         && startLeaf.list === endLeaf.list
@@ -2043,19 +2378,45 @@ function applyListCommand(doc, selection, ordered) {
         if (list.ordered === ordered) {
             // Toggle off when the targeted list block is not nested inside an item.
             if (!startLeaf.path.includes('lists')) {
-                const paragraphs = list.items.map((item) => {
+                const replacement = [];
+                let selectedParagraphIndex = -1;
+                let selectedOffset = 0;
+                list.items.forEach((item, itemIndex) => {
                     const paragraph = createEmptyParagraph();
                     paragraph.inline = item.inline ?? [];
-                    return paragraph;
+                    paragraph.gapBefore = replacement.length === 0
+                        ? (list.gapBefore ?? '\n\n')
+                        : '\n\n';
+                    if (itemIndex === startLeaf.itemIndex) {
+                        selectedParagraphIndex = replacement.length;
+                        selectedOffset = Math.min(
+                            selection.anchor.offset,
+                            inlineVisibleLength(paragraph.inline ?? []),
+                        );
+                    }
+                    replacement.push(paragraph);
+                    for (const childList of item.children ?? []) {
+                        if ((childList.items ?? []).length === 0) {
+                            continue;
+                        }
+                        delete childList.source;
+                        childList.gapBefore = '\n\n';
+                        replacement.push(childList);
+                    }
                 });
-                if (paragraphs.length > 0) {
-                    paragraphs[0].gapBefore = list.gapBefore ?? '\n\n';
+                if (replacement.length > 0) {
+                    deleteSourcesAlongPath(doc, startLeaf.path);
+                    startLeaf.blocks.splice(startLeaf.blockIndex, 1, ...replacement);
                 }
-                paragraphs.slice(1).forEach((paragraph) => {
-                    paragraph.gapBefore = '\n\n';
-                });
-                startLeaf.blocks.splice(startLeaf.blockIndex, 1, ...paragraphs);
-                return {selection: selectionAtLeaf([...startLeaf.path.slice(0, -2), startLeaf.blockIndex], 0)};
+                const selectedIndex = selectedParagraphIndex >= 0
+                    ? selectedParagraphIndex
+                    : startLeaf.blockIndex;
+                return {
+                    selection: selectionAtLeaf(
+                        [...startLeaf.path.slice(0, -3), startLeaf.blockIndex + selectedIndex],
+                        selectedOffset,
+                    ),
+                };
             }
             return {selection};
         }
@@ -2769,62 +3130,92 @@ export function pasteMarkdown(state, markdown) {
             pendingBlockEscape: null,
         });
     }
-    // Block paste at a top-level leaf block splits the block around the caret.
-    if (leaf.blocks === nextDoc.blocks && leaf.item === undefined
-        && leaf.kind === 'inline'
-        && (leaf.block.type === 'paragraph' || leaf.block.type === 'heading'
-            || leaf.block.type === 'subtext')) {
-        const inline = leaf.node.inline ?? [];
-        const slice = sliceInline(inline, ordered.start.offset, ordered.start.offset);
-        const startBlockIndex = leaf.blockIndex;
-        const replacement = [];
-        if (inlineVisibleLength(slice.before) > 0) {
-            const beforeBlock = {
-                type: leaf.block.type,
-                inline: slice.before,
-                gapBefore: leaf.block.gapBefore ?? '\n\n',
-            };
-            if (leaf.block.type === 'heading') {
-                beforeBlock.level = leaf.block.level;
-                beforeBlock.marker = leaf.block.marker;
-                beforeBlock.spacing = leaf.block.spacing;
-                beforeBlock.leading = leaf.block.leading;
-            }
-            replacement.push(beforeBlock);
+    if (leaf.kind === 'inline') {
+        const container = resolveWritableBlockContainer(nextDoc, ordered.start.path);
+        if (container === null) {
+            return state;
         }
+        const startBlock = container.blocks[container.relativePath[0]];
+        if (startBlock === undefined) {
+            return state;
+        }
+        const originalGap = startBlock.gapBefore;
+        const prefixBlocks = takeBlocksBefore(
+            container.blocks,
+            container.relativePath,
+            ordered.start.offset,
+        );
+        const suffixBlocks = takeBlocksAfter(
+            container.blocks,
+            container.relativePath,
+            ordered.start.offset,
+        );
+        const atDocumentEnd = container.prefix.length === 0 && suffixBlocks.length === 0;
+        deleteSourcesAlongPath(nextDoc, ordered.start.path);
         const insertedBlocks = cloneDocument(pastedBlocks);
-        const insertedBlockStart = startBlockIndex + replacement.length;
+        const insertedStart = prefixBlocks.length;
         insertedBlocks.forEach((block, index) => {
-            block.gapBefore = replacement.length === 0 && index === 0
-                ? (leaf.block.gapBefore ?? '\n\n')
+            block.gapBefore = index === 0
+                ? (prefixBlocks.length > 0 ? '\n\n' : (originalGap ?? '\n\n'))
                 : '\n\n';
-            replacement.push(block);
         });
-        const insertedBlockEnd = insertedBlockStart + insertedBlocks.length - 1;
-        if (inlineVisibleLength(slice.after) > 0) {
-            const afterBlock = createEmptyParagraph();
-            afterBlock.inline = slice.after;
-            afterBlock.gapBefore = '\n\n';
-            replacement.push(afterBlock);
+        if (suffixBlocks.length > 0) {
+            suffixBlocks[0].gapBefore = '\n\n';
         }
-        nextDoc.blocks.splice(startBlockIndex, 1, ...replacement);
+        container.blocks.splice(
+            0,
+            container.blocks.length,
+            ...prefixBlocks,
+            ...insertedBlocks,
+            ...suffixBlocks,
+        );
+        if (pastedDoc.suffix === '\n' && atDocumentEnd) {
+            if ((nextDoc.suffix ?? '') === '') {
+                nextDoc.suffix = '\n';
+            } else if (nextDoc.suffix === '\n') {
+                const trailing = createEmptyParagraph();
+                trailing.gapBefore = '\n\n';
+                nextDoc.blocks.push(trailing);
+                nextDoc.suffix = '';
+            } else {
+                nextDoc.suffix = `${nextDoc.suffix ?? ''}\n`;
+            }
+        }
+        const insertedEnd = insertedStart + insertedBlocks.length - 1;
         const newLeaves = collectLeavesForSelection(nextDoc);
-        const pastedLeavesAfter = newLeaves.filter((entry) => (
-            entry.path[0] >= insertedBlockStart && entry.path[0] <= insertedBlockEnd
+        const insertedLeaves = newLeaves.filter((entry) => (
+            entry.path.length > container.prefix.length
+            && sameLeafPath(
+                entry.path.slice(0, container.prefix.length),
+                container.prefix,
+            )
+            && entry.path[container.prefix.length] >= insertedStart
+            && entry.path[container.prefix.length] <= insertedEnd
         ));
-        let caretPath;
+        let caretPath = null;
         let caretLength = 0;
-        if (pastedLeavesAfter.length > 0) {
-            const lastLeaf = pastedLeavesAfter[pastedLeavesAfter.length - 1];
+        if (insertedLeaves.length > 0) {
+            const lastLeaf = insertedLeaves[insertedLeaves.length - 1];
             caretPath = lastLeaf.path;
             caretLength = lastLeaf.length;
         } else {
-            const nextLeaf = newLeaves.find((entry) => entry.path[0] >= insertedBlockEnd + 1);
+            const nextLeaf = newLeaves.find((entry) => (
+                entry.path.length > container.prefix.length
+                && sameLeafPath(
+                    entry.path.slice(0, container.prefix.length),
+                    container.prefix,
+                )
+                && entry.path[container.prefix.length] > insertedEnd
+            ));
             if (nextLeaf !== undefined) {
                 caretPath = nextLeaf.path;
                 caretLength = 0;
+            } else if (newLeaves.length > 0) {
+                const fallback = newLeaves[Math.min(insertedStart, newLeaves.length - 1)];
+                caretPath = fallback.path;
+                caretLength = 0;
             } else {
-                caretPath = [Math.min(insertedBlockStart, nextDoc.blocks.length - 1)];
+                caretPath = [0];
                 caretLength = 0;
             }
         }
@@ -2833,83 +3224,6 @@ export function pasteMarkdown(state, markdown) {
             pendingInline: [],
             pendingBlockEscape: null,
         });
-    }
-    if (leaf.item !== undefined && leaf.path.length === 3 && leaf.path[1] === 'items') {
-        const rootIndex = leaf.path[0];
-        const itemIndex = leaf.path[2];
-        const rootList = nextDoc.blocks[rootIndex];
-        if (rootList?.type === 'list' && rootList.items[itemIndex] === leaf.item) {
-            const item = leaf.item;
-            const slice = sliceInline(item.inline ?? [], ordered.start.offset, ordered.start.offset);
-            const originalGap = rootList.gapBefore ?? '\n\n';
-            const beforeItems = rootList.items.slice(0, itemIndex);
-            if (inlineVisibleLength(slice.before) > 0) {
-                item.inline = slice.before;
-                beforeItems.push(item);
-            } else if ((item.children ?? []).length > 0) {
-                // Keep nested children attached to the surviving item prefix.
-                item.inline = [];
-                beforeItems.push(item);
-            }
-            const afterItems = [];
-            if (inlineVisibleLength(slice.after) > 0) {
-                const markerNumber = item.ordered ? Number.parseInt(item.marker, 10) || (itemIndex + 1) : null;
-                afterItems.push({
-                    type: 'listItem',
-                    indent: item.indent ?? '',
-                    marker: item.ordered ? `${markerNumber + 1}.` : (item.marker === '*' ? '*' : '-'),
-                    markerSpacing: item.markerSpacing ?? ' ',
-                    ordered: item.ordered,
-                    inline: slice.after,
-                    children: [],
-                });
-            }
-            afterItems.push(...rootList.items.slice(itemIndex + 1));
-            const replacement = [];
-            if (beforeItems.length > 0) {
-                replacement.push({
-                    type: 'list',
-                    ordered: rootList.ordered,
-                    items: beforeItems,
-                    gapBefore: originalGap,
-                });
-            }
-            const insertedBlocks = cloneDocument(pastedBlocks);
-            const insertedBlockStart = rootIndex + replacement.length;
-            insertedBlocks.forEach((block, index) => {
-                block.gapBefore = replacement.length === 0 && index === 0 ? originalGap : '\n\n';
-                replacement.push(block);
-            });
-            const insertedBlockEnd = insertedBlockStart + insertedBlocks.length - 1;
-            if (afterItems.length > 0) {
-                replacement.push({
-                    type: 'list',
-                    ordered: rootList.ordered,
-                    items: afterItems,
-                    gapBefore: '\n\n',
-                });
-            }
-            nextDoc.blocks.splice(rootIndex, 1, ...replacement);
-            const newLeaves = collectLeavesForSelection(nextDoc);
-            const insertedLeaves = newLeaves.filter((entry) => (
-                entry.path[0] >= insertedBlockStart && entry.path[0] <= insertedBlockEnd
-            ));
-            let caretPath;
-            let caretLength = 0;
-            if (insertedLeaves.length > 0) {
-                const lastLeaf = insertedLeaves[insertedLeaves.length - 1];
-                caretPath = lastLeaf.path;
-                caretLength = lastLeaf.length;
-            } else {
-                caretPath = [insertedBlockStart];
-                caretLength = 0;
-            }
-            return commitState(state, nextDoc, selectionAtLeaf(caretPath, caretLength), {
-                suppressedInline: [],
-                pendingInline: [],
-                pendingBlockEscape: null,
-            });
-        }
     }
     return state;
 }
