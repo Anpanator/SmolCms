@@ -179,10 +179,12 @@ single-line code blocks fall back to a safe multiline fence when content
 becomes multi-line, backtick-edged, or starts with a space, and dirty
 paragraph and list-item continuation lines escape parsed block markers
 (headings, subtext, quote markers, ordered and bullet lists, horizontal rules,
-and code fences) at any indentation, except standalone canonical inline-code
-span lines, so soft breaks stay text. Line-start code-fence escaping escapes
-every leading backtick in the run so later inline formatting and code tokens
-are not corrupted, and a paragraph ending in an odd-length run of literal
+and code fences) at any indentation, except lines beginning with a valid
+inline-code span (including canonical multi-backtick spans followed by other
+inline content), so soft breaks stay text and leading code tokens survive.
+Line-start code-fence escaping escapes every leading backtick in the run for
+literal fence text so later inline formatting and code tokens are not
+corrupted, and a paragraph ending in an odd-length run of literal
 backslashes serializes one extra backslash so it cannot turn the next block
 marker into a hard-broken paragraph line. Canonical code spans keep backslashes
 literal (including before the closing delimiter), adjacent code nodes merge,
@@ -212,12 +214,14 @@ kinds (such as consecutive paragraphs, adjacent blockquotes, same-depth
 same-kind lists, or a list followed by a more deeply indented leaf block)
 while untouched clean single-newline sources stay byte-exact. A single trailing
 newline is kept as the document suffix rather than becoming an extra paragraph.
-When a dirty code block is adjacent to a clean paragraph whose source contains
-a literal fence-line, that paragraph is serialized with escaped fence prefixes
-so the new block context cannot reinterpret the untouched line as a fence
-opener; empty or whitespace-only gaps adjacent to edited blocks drop horizontal
-whitespace so tabs or spaces on blank lines cannot leak into marker spacing or
-indented content.
+When a clean paragraph's source contains a literal fence-opener line and any
+later serialized block in that container provides a matching closing-fence line
+(including across intervening blocks, inside quotes, multiline quote content,
+or from pasted clean code blocks), that paragraph is serialized with escaped
+fence prefixes so the edited block context cannot reinterpret the untouched
+line as a fence opener. Empty or whitespace-only gaps adjacent to edited blocks
+drop horizontal whitespace so tabs or spaces on blank lines cannot leak into
+marker spacing or indented content.
 
 `render(model)` builds the documented Discord-style subset directly with DOM
 nodes and existing CSS classes, never `innerHTML`. Raw HTML stays text, only
@@ -283,16 +287,20 @@ existing same-command wrappers instead of nesting them, splits at soft/hard
 breaks so each line serializes as valid parseable markdown, dirties the full
 contiguous seam text runs on both sides with a post-parse visible-text fallback
 so clean fragments cannot corrupt mixed formatting or literal delimiter text,
-and keeps formatted/plain selections round-tripping between the model and raw
-markdown.
+and chooses parse-safe nested markers (using `_` emphasis before nested `*`
+runs when needed so the parser recovers the intended wrappers) so mixed
+formatted/plain selections round-trip between model and markdown.
 Multi-line heading and subtext content from toolbar conversions or cross-block
 edits split into a heading/subtext plus following paragraphs instead of
 creating multi-line heading or subtext blocks, and the horizontal-rule command
 honours ordered single- and multi-block selections in either direction while
-trimming boundary breaks and canonicalizing leftover leaves. Typing inside
-inline code or link containers keeps the text in those nodes, pending
-inline-code formatting inserts a code node, and active formatting reports
-code/link contexts. Nested list toolbar toggling, item merges, empty-item
+trimming boundary breaks and canonicalizing leftover leaves. Typing or
+plain-text pasting inside inline code or link containers keeps the text in those
+nodes, direct code/link insertion dirties both seams and validates the reparsed
+visible text with a fully-dirtied fallback so trailing backslashes, brackets,
+and adjacent literal backticks cannot break the container, pending inline-code
+formatting inserts a code node, and active formatting reports code/link
+contexts. Nested list toolbar toggling, item merges, empty-item
 removal, outdenting, and empty-parent exits preserve child lists as valid
 standalone or reattached blocks; Delete/Backspace boundaries merge adjacent
 inline and code blocks symmetrically in both directions without dropping
@@ -320,7 +328,8 @@ deletion across different child block kinds inside a quote invalidates the
 enclosing quote source, and
 unaffected blocks are preserved without duplication. Paste normalizes CR/CRLF
 line endings to LF before parsing, preserves the single-trailing-newline policy
-in inline targets, reconstructs code-block paste text with every leading,
+in inline targets while treating CRLF/CR/whitespace-padded newline suffixes the
+same as LF before applying a pasted trailing newline, reconstructs code-block paste text with every leading,
 trailing, repeated, and empty-block newline gap intact, splits pasted newlines
 inside headings or subtext into following paragraph blocks instead of creating
 multi-line headings, preserves canonical block gaps even when the insert point

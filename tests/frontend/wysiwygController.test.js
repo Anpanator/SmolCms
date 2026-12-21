@@ -3047,3 +3047,278 @@ export function testCodeBlockAfterLiteralFenceParagraphKeepsReparseEquivalent() 
     assertEqual(rendered.querySelector('pre code')?.textContent, 's');
     assertEqual(rendered.querySelector('p')?.textContent, '```');
 }
+
+
+export function testFenceContextScanningCoversInterveningBlocksQuotesAndPastes() {
+    let state = stateAt('```\n\nx\n\ny', [2], 0, [2], 1);
+    state = applyCommand(state, 'code-block');
+    assertRenderRoundTrip(state);
+    assertEqual(
+        state.document.blocks.map((block) => block.type).join(','),
+        'paragraph,paragraph,codeBlock,paragraph',
+    );
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('p')?.textContent, '```');
+    assertEqual(rendered.querySelector('pre code')?.textContent, 'y');
+    assertTrue(serializeDocument(state.document).startsWith('\\`\\`\\`'));
+
+    state = stateAt('> ```\n>\n> x\n>\n> y', [0, 'children', 2], 0, [0, 'children', 2], 1);
+    state = applyCommand(state, 'code-block');
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 4);
+    assertEqual(
+        state.document.blocks[0].contentDoc.blocks.map((block) => block.type).join(','),
+        'paragraph,paragraph,codeBlock,paragraph',
+    );
+
+    state = stateAt('```\n\nx', [1], 1);
+    state = pasteMarkdown(state, '\n\n```\nc\n```');
+    assertRenderRoundTrip(state);
+    assertEqual(
+        state.document.blocks.map((block) => block.type).join(','),
+        'paragraph,paragraph,paragraph,codeBlock',
+    );
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('p')?.textContent, '```');
+    assertEqual(rendered.querySelector('pre code')?.textContent, 'c');
+    assertTrue(serializeDocument(state.document).startsWith('\\`\\`\\`'));
+
+    state = createEditorState('```\n\nx\n\n>>> y');
+    const multilinePath = [2, 'children', 0];
+    state = {...state, selection: createSelection(
+        createAnchor(multilinePath, 0),
+        createAnchor(multilinePath, 1),
+    )};
+    state = applyCommand(state, 'code-block');
+    assertRenderRoundTrip(state);
+    assertTrue(serializeDocument(state.document).startsWith('\\`\\`\\`'));
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('p')?.textContent, '```');
+    assertEqual(rendered.querySelector('blockquote pre code')?.textContent, 'y');
+}
+
+export function testLeadingInlineCodeSpansSurviveDirtyLineEscaping() {
+    let state = stateAt('```a```x', [0], 2);
+    state = insertText(state, 'b');
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), '```a```xb');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'axb');
+    assertEqual(rendered.querySelector('code')?.textContent, 'a');
+
+    state = stateAt('```a```x', [0], 1, [0], 2);
+    state = applyCommand(state, 'bold');
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), '```a```**x**');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'ax');
+    assertEqual(rendered.querySelector('code')?.textContent, 'a');
+    assertEqual(rendered.querySelector('strong')?.textContent, 'x');
+
+    state = stateAt('`c``c``c`', [0], 5, [0], 6);
+    const originalVisible = inlineVisibleText(state.document.blocks[0].inline);
+    state = applyCommand(state, 'bold');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, originalVisible);
+
+    for (const source of [
+        '```a```x',
+        '```a``` x',
+        '```a```**b**',
+        '```a```||sp||',
+        '- ```a```x',
+        '> ```a```x',
+    ]) {
+        const parsed = parseDocument(source);
+        const initialVisible = inlineVisibleText(parsed.blocks[0].inline
+            ?? parsed.blocks[0].contentDoc?.blocks[0]?.inline
+            ?? parsed.blocks[0].items?.[0]?.inline
+            ?? []);
+        for (const offset of new Set([0, 1, initialVisible.length])) {
+            let candidate = source.startsWith('> ')
+                ? stateAt(source, [0, 'children', 0], offset)
+                : source.startsWith('- ')
+                    ? stateAt(source, [0, 'items', 0], offset)
+                    : stateAt(source, [0], offset);
+            candidate = insertText(candidate, 'Z');
+            assertRenderRoundTrip(candidate);
+            rendered = document.createElement('div');
+            rendered.append(render(candidate.document));
+            assertEqual(
+                rendered.textContent,
+                `${initialVisible.slice(0, offset)}Z${initialVisible.slice(offset)}`,
+                `${source} insert at ${offset}`,
+            );
+        }
+    }
+
+    state = stateAt('- one\n  ```a```x', [0, 'items', 0], 6);
+    state = insertText(state, 'Z');
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), '- one\n  ```a```xZ');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('code')?.textContent, 'a');
+}
+
+export function testMixedInlineToolbarSelectionsChooseParseSafeMarkers() {
+    const cases = [
+        ['x**b**y', 1, 3, 'by'],
+        ['x**b**x', 1, 3, 'bx'],
+        ['x**b**`c`', 1, 3, 'bc'],
+        ['x**b**||sp||', 1, 3, 'bs'],
+        ['__u__**b**y', 1, 3, 'by'],
+    ];
+    for (const [source, start, end, expectedEm] of cases) {
+        const expectedText = inlineVisibleText(parseDocument(source).blocks[0].inline);
+        let state = stateAt(source, [0], start, [0], end);
+        state = applyCommand(state, 'italic');
+        assertRenderRoundTrip(state);
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.textContent, expectedText, `${source} visible text`);
+        assertEqual(rendered.querySelector('em')?.textContent, expectedEm, `${source} italic range`);
+        assertFalse(rendered.textContent.includes('*'), `${source} literal star`);
+    }
+
+    for (const source of [
+        'x**b**y',
+        'x**b**`c`',
+        'x**b**||sp||',
+        '__u__**b**y',
+        'a*_b_*c',
+        '**a *b* c**',
+    ]) {
+        const original = parseDocument(source).blocks[0].inline;
+        const expectedText = inlineVisibleText(original);
+        const total = expectedText.length;
+        for (const command of ['bold', 'italic', 'underline', 'strikethrough', 'spoiler', 'inline-code']) {
+            for (let start = 0; start < total; start++) {
+                for (let end = start + 1; end <= total; end++) {
+                    let state = stateAt(source, [0], start, [0], end);
+                    state = applyCommand(state, command);
+                    assertRenderRoundTrip(state);
+                    const rendered = document.createElement('div');
+                    rendered.append(render(state.document));
+                    assertEqual(
+                        rendered.textContent,
+                        expectedText,
+                        `${source} ${command} ${start}..${end}`,
+                    );
+                }
+            }
+        }
+    }
+}
+
+export function testDirectCodeAndLinkInsertionsPreserveSeamsAndContainer() {
+    for (const usePaste of [false, true]) {
+        let state = stateAt('[link](https://e.test)', [0], 4);
+        state = usePaste ? pasteMarkdown(state, '\\') : insertText(state, '\\');
+        assertRenderRoundTrip(state);
+        let rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('a')?.textContent, 'link\\');
+        assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.test');
+
+        state = stateAt('[a](https://e.test) b', [0], 1);
+        state = usePaste ? pasteMarkdown(state, '\\') : insertText(state, '\\');
+        assertRenderRoundTrip(state);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('a')?.textContent, 'a\\');
+        assertEqual(rendered.textContent, 'a\\ b');
+    }
+
+    for (const source of ['[label](https://e.test)', '[a](https://e.test) b']) {
+        const parsed = parseDocument(source);
+        const visible = inlineVisibleText(parsed.blocks[0].inline);
+        const linkText = parsed.blocks[0].inline[0].children
+            .map((node) => inlineVisibleText([node])).join('');
+        for (const character of ['\\', ']', '[', '*', '_', '`']) {
+            for (let offset = 0; offset <= linkText.length; offset++) {
+                let state = stateAt(source, [0], offset);
+                state = insertText(state, character);
+                assertRenderRoundTrip(state);
+                const rendered = document.createElement('div');
+                rendered.append(render(state.document));
+                const insertedInLink = offset > 0;
+                const expectedLinkText = insertedInLink
+                    ? `${linkText.slice(0, offset)}${character}${linkText.slice(offset)}`
+                    : linkText;
+                const expectedVisible = insertedInLink
+                    ? expectedLinkText
+                    : `${character}${linkText}`;
+                assertEqual(rendered.querySelector('a')?.textContent, expectedLinkText);
+                assertEqual(rendered.textContent, source.endsWith(' b')
+                    ? `${expectedVisible} b`
+                    : expectedVisible);
+            }
+        }
+    }
+
+    for (const source of ['`x``a``', '`a`x`b`', '`c``c``c`']) {
+        const parsed = parseDocument(source);
+        const visible = inlineVisibleText(parsed.blocks[0].inline);
+        for (const character of ['X', '\\', '`']) {
+            for (let offset = 0; offset <= visible.length; offset++) {
+                let state = stateAt(source, [0], offset);
+                state = insertText(state, character);
+                assertRenderRoundTrip(state);
+                const rendered = document.createElement('div');
+                rendered.append(render(state.document));
+                assertEqual(
+                    rendered.textContent,
+                    `${visible.slice(0, offset)}${character}${visible.slice(offset)}`,
+                    `${source} ${JSON.stringify(character)} at ${offset}`,
+                );
+            }
+        }
+    }
+
+    let state = stateAt('`x``a``', [0], 3);
+    state = insertText(state, 'X');
+    assertRenderRoundTrip(state);
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, '`xaX');
+}
+
+export function testPasteTrailingNewlineNormalizesCrLfAndWhitespaceSuffixes() {
+    for (const source of ['a', 'a\n', 'a\r\n', 'a\r', ' \n', ' \r\n']) {
+        const parsed = parseDocument(source);
+        const visible = inlineVisibleText(parsed.blocks[0]?.inline ?? []);
+        const offset = source.trim() === '' ? 0 : visible.length;
+        for (const payload of ['X\n', '\n', 'X\n\nY\n', 'a\n\nb\n']) {
+            let state = stateAt(source, [0], offset);
+            state = pasteMarkdown(state, payload);
+            assertRenderRoundTrip(state);
+            const raw = serializeDocument(state.document);
+            assertEqual(
+                state.document.blocks.length,
+                parseDocument(raw).blocks.length,
+                `${JSON.stringify(source)} + ${JSON.stringify(payload)} => ${JSON.stringify(raw)}`,
+            );
+            assertFalse(raw.includes('\r\n\n'));
+        }
+    }
+
+    let state = stateAt('a\r\n', [0], 1);
+    state = pasteMarkdown(state, 'X\n');
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), 'aX\n\n');
+    assertEqual(state.document.blocks.length, 2);
+
+    state = stateAt(' \n', [0], 0);
+    state = pasteMarkdown(state, 'X\n');
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), 'X\n\n');
+    assertEqual(state.document.blocks.length, 2);
+}

@@ -995,17 +995,27 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
                 text,
                 options,
             );
-            const updated = [...inline];
-            updated[direct.index] = {
-                type: 'link',
-                url: direct.node.url,
-                children: inner.inline,
-            };
-            const parsed = parseInlineSource(serializeInline(updated));
-            return {
-                inline: parsed,
-                caretOffset: direct.nodeStart + inner.caretOffset,
-            };
+            const updated = dirtyInlineNodePair(
+                inline,
+                direct.index,
+                {
+                    type: 'link',
+                    url: direct.node.url,
+                    children: inner.inline,
+                },
+            );
+            const caretOffset = direct.nodeStart + inner.caretOffset;
+            let parsed = parseInlineSource(serializeInline(updated));
+            if (!insertionPreservedVisibleText(
+                inlineVisibleText(parsed),
+                inlineVisibleText(inline),
+                start,
+                end,
+                text,
+            )) {
+                parsed = parseInlineSource(serializeInline(dirtyInlineNodes(updated)));
+            }
+            return {inline: parsed, caretOffset};
         }
         if (!suppressed.includes('inline-code')) {
             const relativeStart = start - direct.nodeStart;
@@ -1013,13 +1023,23 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
             const nextText = direct.node.text.slice(0, relativeStart)
                 + text
                 + direct.node.text.slice(relativeEnd);
-            const updated = [...inline];
-            updated[direct.index] = {type: 'code', text: nextText};
-            const parsed = parseInlineSource(serializeInline(updated));
-            return {
-                inline: parsed,
-                caretOffset: direct.nodeStart + relativeStart + text.length,
-            };
+            const updated = dirtyInlineNodePair(
+                inline,
+                direct.index,
+                {type: 'code', text: nextText},
+            );
+            const caretOffset = direct.nodeStart + relativeStart + text.length;
+            let parsed = parseInlineSource(serializeInline(updated));
+            if (!insertionPreservedVisibleText(
+                inlineVisibleText(parsed),
+                inlineVisibleText(inline),
+                start,
+                end,
+                text,
+            )) {
+                parsed = parseInlineSource(serializeInline(dirtyInlineNodes(updated)));
+            }
+            return {inline: parsed, caretOffset};
         }
     }
     let wrapperTarget = null;
@@ -1255,6 +1275,18 @@ function dirtyInlineNode(node) {
 
 function dirtyInlineNodes(nodes) {
     return (nodes ?? []).map(dirtyInlineNode);
+}
+
+function dirtyInlineNodePair(nodes, index, replacement) {
+    const updated = [...(nodes ?? [])];
+    if (index > 0) {
+        updated[index - 1] = dirtyInlineNode(updated[index - 1]);
+    }
+    updated[index] = replacement;
+    if (index + 1 < updated.length) {
+        updated[index + 1] = dirtyInlineNode(updated[index + 1]);
+    }
+    return updated;
 }
 
 function isSubsequence(candidate, source) {
@@ -4994,6 +5026,19 @@ function parsedDocumentPlainText(documentModel) {
     return output;
 }
 
+function applyPastedTrailingNewline(nextDoc) {
+    const suffix = String(nextDoc.suffix ?? '');
+    const newlines = suffix.replace(/[^\r\n]/g, '').replace(/\r\n|\r/g, '\n');
+    if (newlines === '') {
+        nextDoc.suffix = '\n';
+    } else if (newlines === '\n') {
+        appendTrailingEmptyParagraph(nextDoc);
+        nextDoc.suffix = '';
+    } else {
+        nextDoc.suffix = `${newlines}\n`;
+    }
+}
+
 export function pasteMarkdown(state, markdown) {
     const text = String(markdown ?? '').replace(/\r\n?/g, '\n');
     if (text === '') {
@@ -5054,6 +5099,37 @@ export function pasteMarkdown(state, markdown) {
         let inline = leaf.node.inline ?? [];
         let pos = ordered.start.offset;
         const pastedInline = pastedBlocks[0].inline ?? [];
+        const pastedPlainText = pastedInline.length > 0
+            && pastedInline.every((node) => node.type === 'text')
+            ? inlineVisibleText(pastedInline)
+            : null;
+        const directTarget = pastedPlainText === null
+            ? null
+            : findDirectInlineNode(
+                inline,
+                pos,
+                pos,
+                true,
+                (node) => node.type === 'link' || node.type === 'code',
+            );
+        const insertInlineNodes = (targetInline, start, end, nodes) => {
+            if (directTarget !== null && pastedPlainText !== null
+                && start === pos && end === pos) {
+                const inserted = insertInlineTextIntoLeaf(
+                    targetInline,
+                    start,
+                    end,
+                    pastedPlainText,
+                    {
+                        suppressedInline: state.suppressedInline ?? [],
+                        pendingInline: state.pendingInline ?? [],
+                        protectNeighbors: isCleanBlock(leaf.block),
+                    },
+                );
+                return {inline: inserted.inline, caretOffset: inserted.caretOffset};
+            }
+            return replaceInlineRangeWithNodes(targetInline, start, end, nodes);
+        };
         const pendingBreak = state.pendingBreak ?? null;
         let pendingLeadingBreak = false;
         if (pendingBreak !== null
@@ -5068,7 +5144,7 @@ export function pasteMarkdown(state, markdown) {
                 pendingLeadingBreak = true;
             }
         }
-        let result = replaceInlineRangeWithNodes(inline, pos, pos, pastedInline);
+        let result = insertInlineNodes(inline, pos, pos, pastedInline);
         if (pendingLeadingBreak) {
             result.inline = replaceInlineRangeWithNodes(
                 result.inline,
@@ -5083,14 +5159,7 @@ export function pasteMarkdown(state, markdown) {
             const atDocumentEnd = currentIndex === allLeaves.length - 1
                 && pos === inlineVisibleLength(inline);
             if (atDocumentEnd) {
-                if ((nextDoc.suffix ?? '') === '') {
-                    nextDoc.suffix = '\n';
-                } else if (nextDoc.suffix === '\n') {
-                    appendTrailingEmptyParagraph(nextDoc);
-                    nextDoc.suffix = '';
-                } else {
-                    nextDoc.suffix = `${nextDoc.suffix ?? ''}\n`;
-                }
+                applyPastedTrailingNewline(nextDoc);
             } else {
                 result = replaceInlineRangeWithNodes(result.inline, result.caretOffset, result.caretOffset, [
                     {type: 'break', kind: 'soft', source: '\n'},
@@ -5199,14 +5268,7 @@ export function pasteMarkdown(state, markdown) {
             ...suffixBlocks,
         );
         if (pastedDoc.suffix === '\n' && atDocumentEnd) {
-            if ((nextDoc.suffix ?? '') === '') {
-                nextDoc.suffix = '\n';
-            } else if (nextDoc.suffix === '\n') {
-                appendTrailingEmptyParagraph(nextDoc);
-                nextDoc.suffix = '';
-            } else {
-                nextDoc.suffix = `${nextDoc.suffix ?? ''}\n`;
-            }
+            applyPastedTrailingNewline(nextDoc);
         }
         const insertedEnd = insertedStart + insertedBlocks.length - 1;
         const newLeaves = collectLeavesForSelection(nextDoc);

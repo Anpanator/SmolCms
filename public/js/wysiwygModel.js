@@ -423,7 +423,8 @@ function processDelimiter(token, stack) {
     }
 
     const canOpen = token.nextChar !== undefined && !isWhitespace(token.nextChar);
-    const underscoreBlocked = char === '_' && remaining < 2 && isAlphaNumeric(token.prevChar);
+    const underscoreBlocked = char === '_' && remaining < 2
+        && isAlphaNumeric(token.prevChar) && token.nextChar !== '*';
     if (canOpen && !underscoreBlocked) {
         let left = remaining;
         if (char === '*' || char === '_') {
@@ -652,7 +653,8 @@ function wrapperMarkerForLine(node, content, prevChar = undefined) {
         const underscoreAllowed = prevChar === undefined
             || (!isAlphaNumeric(prevChar) && prevChar !== '_');
         if (content.startsWith('*')) {
-            marker = underscoreAllowed ? '_' : '*';
+            const ambiguousRun = !hasUnescapedTrailingCharacter(content, '*');
+            marker = ambiguousRun || underscoreAllowed ? '_' : '*';
         } else if (content.startsWith('_')) {
             marker = '*';
         } else if (marker === '_' && !underscoreAllowed) {
@@ -1144,8 +1146,15 @@ function isStandaloneInlineCodeSpanLine(line) {
         && line.endsWith(` ${fence}`);
 }
 
+function lineStartsWithInlineCodeSpan(line) {
+    const leading = /^( {0,3})/.exec(line);
+    const content = line.slice(leading === null ? 0 : leading[1].length);
+    const parsed = parseInline(content);
+    return parsed[0]?.type === 'code';
+}
+
 function escapeLineStart(line) {
-    if (isStandaloneInlineCodeSpanLine(line)) {
+    if (isStandaloneInlineCodeSpanLine(line) || lineStartsWithInlineCodeSpan(line)) {
         return line;
     }
     const fence = /^( *)(`{3,})/.exec(line);
@@ -2300,35 +2309,62 @@ function serializedBlockGap(previous, block) {
     return '\n\n';
 }
 
-function cleanBlockNeedsFenceEscape(block, nextBlock) {
-    if (nextBlock?.type !== 'codeBlock' || isCleanBlock(nextBlock)
-        || !isCleanBlock(block) || block.type !== 'paragraph') {
-        return false;
+function fenceOpenerLengths(source) {
+    const lengths = [];
+    for (const line of String(source ?? '').split('\n')) {
+        const match = /^( {0,3})(`{3,})(.*)$/.exec(line);
+        if (match === null || match[3].includes('`')) {
+            continue;
+        }
+        lengths.push(match[2].length);
     }
-    return String(block.source ?? '').split('\n').some((line) => /^ {0,3}`{3,}/.test(line));
+    return lengths;
+}
+
+function laterBlocksHaveClosingFence(renderedBlocks, startIndex, minLength) {
+    for (let index = startIndex; index < renderedBlocks.length; index++) {
+        for (const line of String(renderedBlocks[index] ?? '').split('\n')) {
+            const closing = /^ {0,3}(`{3,})[ \t]*$/.exec(line);
+            if (closing !== null && closing[1].length >= minLength) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 export function serializeDocument(doc) {
     if (doc === null || typeof doc !== 'object') {
         return '';
     }
-    let output = doc.prefix ?? '';
     const blocks = doc.blocks ?? [];
     const suffix = typeof doc.suffix === 'string' ? doc.suffix : '';
     const suffixEndsWithNewline = /[\r\n]$/.test(suffix);
-    for (let index = 0; index < blocks.length; index++) {
+    const renderedBlocks = new Array(blocks.length);
+    for (let index = blocks.length - 1; index >= 0; index--) {
         const block = blocks[index];
-        if (index > 0) {
-            output += serializedBlockGap(blocks[index - 1], block);
-        }
         let targetBlock = block;
-        if (cleanBlockNeedsFenceEscape(block, blocks[index + 1])) {
-            targetBlock = {...block};
-            delete targetBlock.source;
+        if (isCleanBlock(block) && block.type === 'paragraph') {
+            const openers = fenceOpenerLengths(block.source);
+            if (openers.some((length) => laterBlocksHaveClosingFence(
+                renderedBlocks,
+                index + 1,
+                length,
+            ))) {
+                targetBlock = {...block};
+                delete targetBlock.source;
+            }
         }
-        output += serializeBlock(targetBlock, {
+        renderedBlocks[index] = serializeBlock(targetBlock, {
             documentSuffixEndsWithNewline: index === blocks.length - 1 && suffixEndsWithNewline,
         });
+    }
+    let output = doc.prefix ?? '';
+    for (let index = 0; index < blocks.length; index++) {
+        if (index > 0) {
+            output += serializedBlockGap(blocks[index - 1], blocks[index]);
+        }
+        output += renderedBlocks[index];
     }
     output += suffix;
     return output;
