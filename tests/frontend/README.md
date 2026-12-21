@@ -28,3 +28,51 @@ FRONTEND_MODULE=tagList vendor/bin/phpunit --filter FrontendTest
 
 The runner closes any open modals and clears the fixture, body children and
 document attributes between tests, so tests stay order-independent.
+
+## CDP coverage and Chromium quirks
+
+The fast `runner.html` path covers synthetic events only. For trusted input,
+evaluation, console/runtime events, or browser automation from PHPUnit, use the
+test-only `ChromiumBrowser` helper in `tests/TestUtils/Chromium/` (see
+`docs/testing.adoc` for usage and cleanup); do not add another browser
+automation framework.
+
+The helper uses `--remote-debugging-pipe`. When working with raw CDP directly
+or extending the helper, keep these verified headless Chromium behaviours in
+mind:
+
+- **WebSocket/HTTP transport:** a raw WebSocket handshake must omit `Origin`
+  (Chromium rejects it with HTTP 403 unless `--remote-allow-origins` allows the
+  origin). Avoid `/json/list` through PHP's default HTTP stream timeout: it can
+  block until `default_socket_timeout` (60 s) despite `Content-Length`. Use
+  pipe/browser-level `Target.getTargets`/`Target.createTarget` discovery or an
+  explicit short timeout.
+- **Command params:** `params` must be a JSON object when present. An empty PHP
+  array encodes as `[]` and is rejected; omit empty params or encode `{}`. The
+  helper does this for you.
+- **Clipboard:** `file://` is a secure context, but `navigator.clipboard`
+  requires document focus. Focus alone is not enough: `writeText` and `readText`
+  still reject with permission errors. Grant `clipboardReadWrite` and
+  `clipboardSanitizedWrite` via `Browser.grantPermissions` for origin `file://`
+  (applies to later `file://` targets) to allow both directions; a real click or
+  `Runtime.evaluate` with `userGesture: true` supplies transient activation for
+  writes only.
+- **Drag and drop:** `DragData.dragOperationsMask` must match the page's
+  `effectAllowed`/`dropEffect` (`Copy=1`, `Move=16`); a mismatch ends with
+  `dragleave`/`dragend` and no `drop`. Use `Input.setInterceptDrags(true)` to
+  capture a real drag as `Input.dragIntercepted`, then replay it with
+  `Input.dispatchDragEvent`.
+- **File chooser/upload:** `Page.setInterceptFileChooserDialog({enabled: true})`
+  suppresses the native dialog and emits `Page.fileChooserOpened` on a real
+  click; pass its `backendNodeId` to `DOM.setFileInputFiles`, then disable
+  interception. `DOM.setFileInputFiles` also works with a node ID from
+  `DOM.getDocument`/`DOM.querySelector`; either path fires trusted
+  `input`/`change` events.
+- **Virtual time:** `Emulation.setVirtualTimePolicy` advances timers under a
+  budget and fires `virtualTimeBudgetExpired` when it expires; the runner's
+  `--virtual-time-budget` flag fast-forwards page timers in the same way. Wait
+  for that event or the resulting DOM state rather than assuming time passed.
+- **Device metrics:** `Emulation.clearDeviceMetricsOverride` restores the base
+  viewport after a frame or short delay; an immediate read can still show the
+  override dimensions. Wait/poll for the expected viewport before asserting
+  viewport or layout metrics.
