@@ -961,6 +961,36 @@ export function testLiveFormattingClosingTokenCaretAndEscapeBoundary(fixture) {
     assertEqual(control.value, '**bold** text');
     assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
     assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'bold text');
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big**');
+    const boundaryRange = window.getSelection().getRangeAt(0);
+    assertTrue(boundaryRange.startContainer.nodeType === Node.TEXT_NODE
+        && boundaryRange.startContainer.nodeValue === '\u200b',
+        'closing live markdown before existing text must leave a sentinel-only caret node');
+    assertEqual(control.value, 'hello **big**world');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+    typeCharacters(editor, 'tail');
+    assertEqual(control.value, 'hello **big**tailworld',
+        'typing after closing live markdown before existing text must stay outside the format');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+    assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'hello bigtailworld');
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big** ');
+    assertEqual(control.value, 'hello **big** world');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big**');
+    pressKey(editor.surface, 'Escape');
+    typeCharacters(editor, ' tail');
+    assertEqual(control.value, 'hello **big** tailworld',
+        'Escape then typing before existing text must stay plain and outside the format');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
 }
 
 export function testBackspaceAfterLiveMarkdownDeletesVisibleCharacter(fixture) {
@@ -1129,6 +1159,51 @@ export function testEscapePreservesInlineCaretAndCreatesFreshPlainParagraph(fixt
     assertEqual(control.value, '**bold**\n\nx');
     assertEqual(editor.surface.querySelectorAll('p')[1]?.querySelector('strong'), null);
 
+    editor.setValue('**bold**\n\n*italic*');
+    selectAcross(editor.surface, 'bold', 'italic');
+    pressKey(editor.surface, 'Escape');
+    const multiBlockFullInput = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'insertText',
+        data: 'X',
+    });
+    editor.surface.dispatchEvent(multiBlockFullInput);
+    assertTrue(multiBlockFullInput.defaultPrevented);
+    assertEqual(control.value, 'X',
+        'plain input replacing a multi-block selection must not add an extra blank block');
+    assertEqual(editor.surface.children.length, 1);
+    assertEqual(editor.surface.querySelector('p')?.textContent, 'X');
+    assertEqual(editor.surface.querySelector('strong, em'), null,
+        'empty format wrappers must be removed after replacing a multi-block selection');
+
+    editor.setValue('**bold**\n\n*italic*');
+    const partialBold = findTextNode(editor.surface, 'bold');
+    const partialItalic = findTextNode(editor.surface, 'italic');
+    const partialRange = document.createRange();
+    partialRange.setStart(partialBold.node, partialBold.index + 2);
+    partialRange.setEnd(partialItalic.node, partialItalic.index + 2);
+    const partialSelection = window.getSelection();
+    partialSelection.removeAllRanges();
+    partialSelection.addRange(partialRange);
+    document.dispatchEvent(new Event('selectionchange'));
+    pressKey(editor.surface, 'Escape');
+    const multiBlockPartialInput = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'insertText',
+        data: 'X',
+    });
+    editor.surface.dispatchEvent(multiBlockPartialInput);
+    assertTrue(multiBlockPartialInput.defaultPrevented);
+    assertEqual(control.value, '**bo**\n\nX\n\n*alic*');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'P|P|P');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'),
+        'bo|X|alic');
+    typeCharacters(editor, 'Y');
+    assertEqual(control.value, '**bo**\n\nXY\n\n*alic*');
+    assertEqual(editor.surface.querySelectorAll('p')[1]?.textContent, 'XY');
+
     editor.setValue('hello **bold** world');
     selectText(editor.surface, 'bold');
     const selectedContainer = window.getSelection().getRangeAt(0).startContainer;
@@ -1230,6 +1305,33 @@ export function testCodeBlockEmptyTypingAndEnterPlacement(fixture) {
     assertEqual(codeElement.querySelector('br'), null,
         'code block input must remove browser <br> artifacts');
     assertEqual(control.value, '```\nabc\n\n```\n\n');
+
+    editor.setValue('```\na\nb\n```');
+    placeCaretInText(editor.surface, 'b');
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, '```\na\n\n```\n\n');
+    const codeAfterLineDelete = editor.surface.querySelector('pre code');
+    assertEqual(codeAfterLineDelete?.textContent.replaceAll('\u200b', ''), 'a\n');
+    const lineDeleteRange = window.getSelection().getRangeAt(0);
+    assertTrue(lineDeleteRange.getClientRects().length > 0,
+        'deleting the last code line character must keep a visible caret on the new line');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '```\na\nX\n```\n\n',
+        'typing after deleting the last character of a code line must use the new line');
+    assertEqual(codeAfterLineDelete?.textContent.replaceAll('\u200b', ''), 'a\nX');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    clickCommand(editor, 'code-block');
+    typeCharacters(editor, 'a');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'b');
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, '```\na\n\n```\n\n');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '```\na\nX\n```\n\n');
 
     editor.setValue('```\ncode\n```');
     const codeWalker = document.createTreeWalker(
