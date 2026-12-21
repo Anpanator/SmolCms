@@ -610,6 +610,68 @@ export function testToolbarSitsAboveTheEditFieldAlignedRight(fixture) {
         'preview styles should be removed');
 }
 
+export function testToolbarButtonsAreExcludedFromTabOrder(fixture) {
+    const before = document.createElement('button');
+    before.type = 'button';
+    before.textContent = 'Before editor';
+    fixture.append(before);
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello');
+    const after = document.createElement('button');
+    after.type = 'button';
+    after.textContent = 'After editor';
+    fixture.append(after);
+
+    const toolbarButtons = [...editor.toolbar.querySelectorAll('button')];
+    assertTrue(toolbarButtons.length > 0, 'the editor toolbar should render buttons');
+    assertEqual(editor.toolbar.getAttribute('role'), 'toolbar');
+    assertEqual(editor.toolbar.getAttribute('aria-label'), 'Formatting');
+    for (const button of toolbarButtons) {
+        assertEqual(button.getAttribute('tabindex'), '-1',
+            'toolbar buttons must not join the sequential Tab order');
+        assertEqual(button.tabIndex, -1);
+        assertEqual(button.type, 'button');
+        assertTrue((button.getAttribute('aria-label') ?? '') !== '',
+            'toolbar buttons should keep their accessible names');
+        assertEqual(button.getAttribute('aria-pressed'), 'false');
+    }
+
+    assertEqual(before.tabIndex, 0);
+    assertEqual(after.tabIndex, 0);
+    assertEqual(control.tabIndex, -1, 'the hidden source control stays out of the Tab order');
+    assertEqual(editor.surface.getAttribute('tabindex'), null,
+        'the edit surface should keep its native sequential focusability');
+    editor.focus();
+    assertEqual(document.activeElement, editor.surface,
+        'the visible edit surface should remain focusable');
+    const tabbable = [...fixture.querySelectorAll(
+        'button, input, textarea, select, a[href], [contenteditable], [tabindex]',
+    )].filter((element) => {
+        const explicitTabIndex = element.getAttribute('tabindex');
+        if (explicitTabIndex !== null) {
+            return Number.parseInt(explicitTabIndex, 10) >= 0;
+        }
+        if (element.disabled || element.getAttribute('aria-hidden') === 'true') {
+            return false;
+        }
+        return element.tabIndex >= 0 || element.isContentEditable;
+    });
+    assertEqual(tabbable.length, 3, 'only the surrounding controls and edit surface should be tabbable');
+    assertTrue(tabbable[0] === before, 'Tab should reach the control before the editor first');
+    assertTrue(tabbable[1] === editor.surface, 'Tab should reach the edit surface after the previous control');
+    assertTrue(tabbable[2] === after, 'Tab should skip every toolbar button and reach the next control');
+    for (const button of toolbarButtons) {
+        assertFalse(tabbable.includes(button), 'no toolbar button should be in the Tab sequence');
+    }
+
+    selectText(editor.surface, 'hello');
+    const boldButton = editor.element.querySelector('[data-wysiwyg-command="bold"]');
+    const mousedown = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+    boldButton.dispatchEvent(mousedown);
+    assertTrue(mousedown.defaultPrevented, 'mouse presses on toolbar buttons must keep focus on the editor');
+    boldButton.click();
+    assertEqual(control.value, '**hello**', 'toolbar buttons must remain clickable');
+}
+
 export function testToolbarOverlayDoesNotDisplaceFieldLabel(fixture) {
     const field = document.createElement('div');
     field.className = 'field';

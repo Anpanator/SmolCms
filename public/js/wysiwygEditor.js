@@ -3599,6 +3599,7 @@ export function attachWysiwygEditor(control, options = {}) {
         button.setAttribute('title', command.title);
         button.setAttribute('aria-pressed', 'false');
         button.setAttribute('data-wysiwyg-command', command.name);
+        button.setAttribute('tabindex', '-1');
         toolbarButtons.set(command.name, button);
         toolbar.append(button);
     }

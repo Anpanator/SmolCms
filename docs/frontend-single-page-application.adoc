@@ -107,10 +107,14 @@ form submission, and the editor serializes edited DOM content back into raw
 markdown so formatting tokens remain reconstructible. Formatting buttons are
 overlaid above the attached field at its right edge, outside the edit field's
 border box and without taking flow space, shifting labels, or overlapping
-label text. Inline buttons (including bold) wrap the marked text with the
-matching tokens and update the visible formatting immediately; the button for
-the formatting active at the caret/selection is highlighted, and Escape
-disables that active formatting mode without changing existing formatted text
+label text. They are click-only controls kept out of the Tab order so
+sequential focus moves between fields and surrounding controls; the editable
+surface remains keyboard-accessible and exposes ARIA labels, pressed state,
+and titles on the toolbar buttons. Inline buttons (including bold) wrap the
+marked text with the matching tokens and update the visible formatting
+immediately; the button for the formatting active at the caret/selection is
+highlighted, and Escape disables that active formatting mode without changing
+existing formatted text
 or moving the caret/selection, so subsequent input stays unformatted. Escape
 in a block format opens a fresh plain paragraph after the block without
 touching existing following text.
