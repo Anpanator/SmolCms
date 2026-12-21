@@ -600,7 +600,8 @@ export function testTypingMarkdownTokensFormatsLiveWhenClosingTokenIsEntered(fix
         assertTrue(editor.surface.querySelector(selector) !== null,
             `typing ${markdown} should format the entered text live`);
         assertEqual(editor.surface.querySelector(selector)?.textContent, visible);
-        assertEqual(editor.surface.textContent, visible, `typing ${markdown} should hide its tokens`);
+        assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), visible,
+            `typing ${markdown} should hide its tokens`);
         assertEqual(control.value, markdown, `typing ${markdown} should preserve raw markdown`);
     }
 
@@ -608,7 +609,7 @@ export function testTypingMarkdownTokensFormatsLiveWhenClosingTokenIsEntered(fix
     editor.surface.textContent = '**direct**';
     editor.surface.dispatchEvent(new Event('input', {bubbles: true}));
     assertEqual(editor.surface.querySelector('strong')?.textContent, 'direct');
-    assertEqual(editor.surface.textContent, 'direct');
+    assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'direct');
     assertEqual(control.value, '**direct**');
 }
 
@@ -645,23 +646,30 @@ export function testActiveFormattingButtonHighlightsAndEscapeDisablesIt(fixture)
         'Escape must preserve existing formatting marks in the raw value');
     assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold',
         'Escape must keep the existing formatted text as-is');
+    assertEqual(window.getSelection().toString(), 'bold',
+        'Escape must preserve the current selection');
     assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
     assertFalse(boldButton.classList.contains('wysiwyg-toolbar-button--active'));
     typeCharacters(editor, 'new');
-    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold',
-        'new input after Escape must not extend the existing bold span');
-    assertEqual(control.value, '**bold**new _italic_',
-        'new input after Escape must be unformatted while existing marks stay intact');
+    assertEqual(control.value, 'new _italic_',
+        'new input after Escape must replace the selection with unformatted text');
+    assertEqual(editor.surface.querySelector('strong'), null);
 
     editor.setValue('**bold** _italic_');
     placeCaretInText(editor.surface, 'italic');
     assertEqual(italicButton.getAttribute('aria-pressed'), 'true',
         'the italic button should highlight for a caret inside italic text');
+    const italicRange = window.getSelection().getRangeAt(0);
+    const italicContainer = italicRange.startContainer;
+    const italicOffset = italicRange.startOffset;
     pressKey(editor.surface, 'Escape');
     assertEqual(control.value, '**bold** _italic_',
         'Escape at a collapsed caret must preserve existing formatting');
     assertEqual(editor.surface.querySelector('em')?.textContent, 'italic');
     assertEqual(italicButton.getAttribute('aria-pressed'), 'false');
+    assertEqual(window.getSelection().getRangeAt(0).startContainer, italicContainer,
+        'Escape at a collapsed caret must not move the caret away');
+    assertEqual(window.getSelection().getRangeAt(0).startOffset, italicOffset);
     typeCharacters(editor, 'yz');
     assertEqual(editor.surface.querySelector('em')?.textContent, 'italic',
         'new input after Escape must not extend the existing italic span');
@@ -692,6 +700,390 @@ export function testEscapeDisablesActiveHeadingFormattingWithoutRemovingIt(fixtu
     assertEqual(editor.surface.querySelector('.wysiwyg-heading')?.textContent, 'Title',
         'new input after Escape must be outside the heading');
     assertEqual(control.value, '# Title\n\nplain');
+}
+
+export function testEnterCreatesPlaceholdersAndKeepsTypingInNewBlocks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello');
+    placeCaretInText(editor.surface, 'hello');
+    const heightBefore = editor.surface.getBoundingClientRect().height;
+    pressKey(editor.surface, 'Enter');
+    const paragraphs = editor.surface.querySelectorAll('p');
+    assertEqual(paragraphs.length, 2);
+    assertTrue(paragraphs[1].querySelector('br[data-wysiwyg-placeholder]') !== null,
+        'Enter at the end of a paragraph must add a placeholder break to the new block');
+    assertTrue(editor.surface.getBoundingClientRect().height > heightBefore,
+        'the new empty paragraph must expand the editor height');
+    typeCharacters(editor, 'world');
+    assertEqual(control.value, 'hello\n\nworld',
+        'typing after Enter must stay in the new paragraph');
+    assertEqual(editor.surface.querySelectorAll('p')[0].textContent, 'hello');
+    assertEqual(editor.surface.querySelectorAll('p')[1].textContent, 'world');
+
+    editor.setValue('hello');
+    placeCaretInText(editor.surface, 'hello', 'start');
+    pressKey(editor.surface, 'Enter');
+    assertTrue(editor.surface.querySelector('p br[data-wysiwyg-placeholder]') !== null,
+        'Enter at the start of a paragraph must create an empty placeholder paragraph');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'x\n\nhello');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'), 'x|hello');
+
+    const followingCases = [
+        ['a\n\nb', 'a', 'a\n\nx\n\nb'],
+        ['a\n\n- one', 'a', 'a\n\nx\n\n- one'],
+        ['# Head\n\nb', 'Head', '# Head\n\nx\n\nb'],
+        ['# Head', 'Head', '# Head\n\nx'],
+        ['> quote', 'quote', '> quote\n> x\n\n'],
+    ];
+    for (const [value, needle, expected] of followingCases) {
+        editor.setValue(value);
+        placeCaretInText(editor.surface, needle);
+        pressKey(editor.surface, 'Enter');
+        typeCharacters(editor, 'x');
+        assertEqual(control.value, expected,
+            `Enter after ${JSON.stringify(value)} must keep typing in the new block`);
+    }
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'x');
+    assertEqual(editor.surface.querySelectorAll('blockquote p').length, 2,
+        'Enter at the end of a quote line must add a paragraph inside the quote');
+    assertEqual(editor.surface.querySelector('blockquote p:last-child')?.textContent, 'x');
+
+    editor.setValue('---');
+    const trailing = editor.surface.querySelector('hr')?.nextElementSibling;
+    assertTrue(trailing !== null && trailing.tagName === 'P');
+    placeCaretInBlock(trailing);
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '---\n\nx',
+        'Enter in a trailing paragraph after a rule must not prepend earlier content');
+    assertEqual(editor.surface.querySelector('hr')?.nextElementSibling?.textContent, '');
+
+    editor.setValue('- parent\n  - child');
+    placeCaretInText(editor.surface, 'parent');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'a');
+    assertEqual(control.value, '- parent\n  - child\n- a',
+        'Enter at the end of a nested-list parent must keep the nested list on the parent');
+    assertEqual(editor.surface.querySelector('ul > li ul > li')?.textContent, 'child');
+    assertEqual([...editor.surface.querySelector('ul').children].map((li) => li.firstChild?.textContent).join('|'),
+        'parent|a');
+
+    editor.setValue('**bold** rest');
+    placeCaretInText(editor.surface, 'bold', 'start');
+    pressKey(editor.surface, 'Enter');
+    assertTrue(editor.surface.querySelector('p br[data-wysiwyg-placeholder]') !== null,
+        'Enter at the start of a formatted block must create an empty placeholder paragraph before it');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'x\n\n**bold** rest');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+    editor.setValue('a\n\n> quote');
+    placeCaretInText(editor.surface, 'quote');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'a\n\n> quote\n> x\n\n',
+        'Enter at the end of a quote line must keep typing inside the quote');
+    assertEqual(editor.surface.querySelector('blockquote p:last-child')?.textContent, 'x');
+
+    editor.setValue('ab');
+    placeCaretInText(editor.surface, 'ab');
+    const abText = editor.surface.querySelector('p').firstChild;
+    const abRange = document.createRange();
+    abRange.selectNodeContents(abText);
+    const abSelection = window.getSelection();
+    abSelection.removeAllRanges();
+    abSelection.addRange(abRange);
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, '', 'deleting all paragraph text must leave an empty raw value');
+    typeCharacters(editor, 'xyz');
+    assertEqual(control.value, 'xyz',
+        'typing into a paragraph emptied by Backspace must not add a leading newline');
+
+    editor.setValue('');
+    editor.surface.replaceChildren(document.createTextNode('x'));
+    const strayRange = document.createRange();
+    strayRange.setStart(editor.surface, 0);
+    strayRange.collapse(true);
+    const straySelection = window.getSelection();
+    straySelection.removeAllRanges();
+    straySelection.addRange(strayRange);
+    editor.surface.focus();
+    editor.surface.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertText',
+        data: 'x',
+    }));
+    typeCharacters(editor, 'yz');
+    assertEqual(control.value, 'xyz',
+        'wrapping stray text must keep typing after the inserted character');
+    assertEqual(editor.surface.querySelector('p')?.textContent, 'xyz');
+
+    editor.setValue('');
+    editor.surface.focus();
+    editor.surface.innerHTML = '';
+    const emptyRange = document.createRange();
+    emptyRange.setStart(editor.surface, 0);
+    emptyRange.collapse(true);
+    const emptySelection = window.getSelection();
+    emptySelection.removeAllRanges();
+    emptySelection.addRange(emptyRange);
+    editor.surface.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        inputType: 'deleteContentBackward',
+    }));
+    assertTrue(editor.surface.querySelector('p') !== null,
+        'an empty surface must get an editable paragraph after Backspace');
+    typeCharacters(editor, 'xyz');
+    assertEqual(control.value, 'xyz',
+        'typing after deleting the last content must preserve character order');
+    assertEqual(editor.surface.querySelector('p')?.textContent, 'xyz');
+}
+
+export function testLiveFormattingClosingTokenCaretAndEscapeBoundary(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const cases = [
+        ['**bold**', 'strong', 'bold', 'bold'],
+        ['*italic*', 'em', 'italic', 'italic'],
+        ['_italic_', 'em', 'italic', 'italic'],
+        ['__under__', 'u', 'under', 'underline'],
+        ['~~strike~~', 's', 'strike', 'strikethrough'],
+        ['||spoiler||', '.wysiwyg-spoiler', 'spoiler', 'spoiler'],
+        ['`code`', 'code.wysiwyg-inline-code', 'code', 'inline-code'],
+    ];
+    for (const [markdown, selector, visible, command] of cases) {
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, markdown);
+        assertEqual(control.value, markdown);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, visible);
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `typing ${markdown} must leave the caret in a visible trailing text node`);
+        const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+        assertEqual(button.getAttribute('aria-pressed'), 'true',
+            `typing ${markdown} must keep the matching active formatting button highlighted`);
+        typeCharacters(editor, ' text');
+        assertEqual(control.value, `${markdown} text`,
+            `plain text after ${markdown} must stay outside the formatting`);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, visible);
+        assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), `${visible} text`);
+    }
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    typeCharacters(editor, '**bold**');
+    const boldButton = editor.element.querySelector('[data-wysiwyg-command="bold"]');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'true');
+    const beforeRange = window.getSelection().getRangeAt(0);
+    const beforeContainer = beforeRange.startContainer;
+    const beforeOffset = beforeRange.startOffset;
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, '**bold**');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    const afterRange = window.getSelection().getRangeAt(0);
+    assertEqual(afterRange.startContainer, beforeContainer,
+        'Escape immediately after a closing token must keep the caret position');
+    assertEqual(afterRange.startOffset, beforeOffset);
+    typeCharacters(editor, ' text');
+    assertEqual(control.value, '**bold** text');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'bold text');
+}
+
+export function testListTypeTogglePreservesCaretSelectionAndToolbarState(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n- two');
+    const ordered = editor.element.querySelector('[data-wysiwyg-command="ordered-list"]');
+    const bullet = editor.element.querySelector('[data-wysiwyg-command="bullet-list"]');
+    placeCaretInText(editor.surface, 'one');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '1. one\n2. two');
+    assertEqual(ordered.getAttribute('aria-pressed'), 'true');
+    assertEqual(bullet.getAttribute('aria-pressed'), 'false');
+    assertEqual(window.getSelection().anchorNode?.nodeValue, 'one');
+    assertEqual(window.getSelection().anchorOffset, 3);
+    typeCharacters(editor, 'a');
+    assertEqual(control.value, '1. onea\n2. two',
+        'typing after switching list type must continue at the preserved caret');
+    clickCommand(editor, 'bullet-list');
+    assertEqual(control.value, '- onea\n- two');
+    assertEqual(bullet.getAttribute('aria-pressed'), 'true');
+    assertEqual(ordered.getAttribute('aria-pressed'), 'false');
+    assertEqual(window.getSelection().anchorNode?.nodeValue, 'onea');
+    assertEqual(window.getSelection().anchorOffset, 4);
+    assertEqual(editor.surface.querySelectorAll('ul, ol').length, 1);
+    typeCharacters(editor, 'b');
+    assertEqual(control.value, '- oneab\n- two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '1. oneab\n2. two');
+    assertEqual(editor.surface.querySelectorAll('ul, ol').length, 1,
+        'consecutive list toggles must not append extra lists');
+
+    editor.setValue('- one\n- two');
+    selectAcross(editor.surface, 'ne', 'tw');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '1. one\n2. two');
+    assertEqual(window.getSelection().toString(), 'ne\ntw',
+        'switching list type must preserve a range selection');
+    clickCommand(editor, 'bullet-list');
+    assertEqual(control.value, '- one\n- two');
+    assertEqual(window.getSelection().toString(), 'ne\ntw');
+
+    editor.setValue('- ');
+    const item = editor.surface.querySelector('li');
+    placeCaretInBlock(item);
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '1. ');
+    assertEqual(editor.surface.querySelectorAll('ol').length, 1);
+    assertEqual(window.getSelection().anchorNode, editor.surface.querySelector('li'));
+    clickCommand(editor, 'bullet-list');
+    assertEqual(control.value, '- ');
+    assertEqual(editor.surface.querySelectorAll('ul, ol').length, 1);
+    assertEqual(window.getSelection().anchorNode, editor.surface.querySelector('li'));
+    assertEqual(bullet.getAttribute('aria-pressed'), 'true');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(window.getSelection().anchorNode?.nodeName, 'P',
+        'Escape on an empty list must move the caret to a fresh plain paragraph');
+    assertEqual(bullet.getAttribute('aria-pressed'), 'false');
+}
+
+export function testEscapePreservesInlineCaretAndCreatesFreshPlainParagraph(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello **bold** world');
+    const boldButton = editor.element.querySelector('[data-wysiwyg-command="bold"]');
+    const textNode = [...editor.surface.querySelector('strong').childNodes][0];
+    const range = document.createRange();
+    range.setStart(textNode, 2);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    editor.surface.focus();
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'true');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, 'hello **bold** world');
+    assertEqual(window.getSelection().getRangeAt(0).startContainer, textNode,
+        'Escape in the middle of bold text must keep the caret in place');
+    assertEqual(window.getSelection().getRangeAt(0).startOffset, 2);
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hello **bo**X**ld** world',
+        'typing after Escape in the middle of bold must insert plain text at the caret');
+    assertEqual(editor.surface.querySelectorAll('strong').length, 2);
+    assertEqual([...editor.surface.querySelectorAll('strong')].map((strong) => strong.textContent).join('|'),
+        'bo|ld');
+
+    editor.setValue('hello **bold** world');
+    placeCaretAtOffset(editor.surface, 'bold', 2);
+    pressKey(editor.surface, 'Escape');
+    const beforeInput = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'insertText',
+        data: 'Z',
+    });
+    editor.surface.dispatchEvent(beforeInput);
+    assertTrue(beforeInput.defaultPrevented,
+        'beforeinput after Escape must intercept typing inside an inline format');
+    assertEqual(control.value, 'hello **bo**Z**ld** world',
+        'beforeinput after Escape must insert plain text at the preserved caret');
+
+    editor.setValue('hello **bold** world');
+    selectText(editor.surface, 'bold');
+    const selectedContainer = window.getSelection().getRangeAt(0).startContainer;
+    const selectedOffset = window.getSelection().getRangeAt(0).startOffset;
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, 'hello **bold** world');
+    assertEqual(window.getSelection().toString(), 'bold',
+        'Escape over a formatted selection must preserve the selection');
+    assertEqual(window.getSelection().getRangeAt(0).startContainer, selectedContainer);
+    assertEqual(window.getSelection().getRangeAt(0).startOffset, selectedOffset);
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hello X world');
+    assertEqual(editor.surface.querySelector('strong'), null);
+
+    const blockCases = [
+        ['one\n\n- two\n\nthree', 'two', 'one\n\n- two\n\nX\n\nthree', 'three', 'bullet-list'],
+        ['# Title\n\nafter', 'Title', '# Title\n\nX\n\nafter', 'after', 'heading'],
+        ['> quoted\n\nafter', 'quoted', '> quoted\n\nX\n\nafter', 'after', 'blockquote'],
+        ['```\ncode\n```\n\nafter', 'code', '```\ncode\n```\n\nX\n\nafter', 'after', 'code-block'],
+    ];
+    for (const [value, needle, expected, nextText, command] of blockCases) {
+        editor.setValue(value);
+        placeCaretInText(editor.surface, needle);
+        const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+        assertEqual(button.getAttribute('aria-pressed'), 'true');
+        pressKey(editor.surface, 'Escape');
+        assertEqual(control.value, value,
+            'Escape must not change the existing markdown before typing');
+        assertEqual(button.getAttribute('aria-pressed'), 'false');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expected,
+            `typing after Escape must use a fresh plain paragraph instead of ${nextText}`);
+        assertTrue([...editor.surface.querySelectorAll('p')].some((p) => p.textContent === nextText),
+            'the existing following paragraph must remain untouched');
+    }
+}
+
+export function testCodeBlockEmptyTypingAndEnterPlacement(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    clickCommand(editor, 'code-block');
+    const emptyCode = editor.surface.querySelector('pre code');
+    assertTrue(emptyCode !== null);
+    assertTrue(emptyCode.contains(window.getSelection().anchorNode),
+        'an empty code block caret must be inside its code element');
+    typeCharacters(editor, 'abc');
+    assertEqual(control.value, '```\nabc\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'abc');
+    assertEqual(editor.surface.querySelector('pre')?.textContent, 'abc',
+        'typing in an empty code block must not place text outside the code element');
+
+    editor.setValue('```\ncode\n```');
+    placeCaretInText(editor.surface, 'code');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'more');
+    assertEqual(control.value, '```\ncode\nmore\n```\n\n',
+        'typing after Enter in a code block must follow the newline');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'code\nmore');
+
+    editor.setValue('```\ncode\n```');
+    placeCaretInText(editor.surface, 'code');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'more');
+    assertEqual(control.value, '```\ncode\nmore\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'code\nmore');
+
+    editor.setValue('```\ncode\n```');
+    const codeWalker = document.createTreeWalker(
+        editor.surface.querySelector('pre code'),
+        NodeFilter.SHOW_TEXT,
+    );
+    let codeText = null;
+    while (codeWalker.nextNode()) {
+        if (codeWalker.currentNode.nodeValue.includes('code')) {
+            codeText = codeWalker.currentNode;
+            break;
+        }
+    }
+    const codeRange = document.createRange();
+    codeRange.selectNodeContents(codeText);
+    const codeSelection = window.getSelection();
+    codeSelection.removeAllRanges();
+    codeSelection.addRange(codeRange);
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, '```\n\n```\n\n');
+    const emptiedCode = editor.surface.querySelector('pre code');
+    assertTrue(emptiedCode !== null, 'deleting code content must keep the code element');
+    assertTrue(emptiedCode.contains(window.getSelection().anchorNode),
+        'an emptied code block must keep the caret inside its code element');
+    typeCharacters(editor, 'xyz');
+    assertEqual(control.value, '```\nxyz\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'xyz');
 }
 
 export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
@@ -1149,7 +1541,7 @@ export function testTypingMarkdownAfterEditingInsideEscapedLiteral(fixture) {
     assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
     assertEqual(editor.surface.querySelector('em'), null,
         'the edited escaped token must stay literal');
-    assertEqual(editor.surface.textContent, 'a *Xliteral* b bold');
+    assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'a *Xliteral* b bold');
 }
 
 export function testHorizontalRuleTypingPreservesListOrderAndNestedInlineOrder(fixture) {

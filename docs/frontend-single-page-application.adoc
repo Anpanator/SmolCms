@@ -111,7 +111,9 @@ label text. Inline buttons (including bold) wrap the marked text with the
 matching tokens and update the visible formatting immediately; the button for
 the formatting active at the caret/selection is highlighted, and Escape
 disables that active formatting mode without changing existing formatted text
-so subsequent input stays unformatted.
+or moving the caret/selection, so subsequent input stays unformatted. Escape
+in a block format opens a fresh plain paragraph after the block without
+touching existing following text.
 Typing markdown tokens directly formats text live once the closing token is
 entered; block buttons create lists, block quotes, code blocks, headings, and
 horizontal rules. The list button moves marked text into a new line as the
