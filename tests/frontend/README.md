@@ -11,9 +11,14 @@ runner imports a file that does not exist, or when the import and registration
 names disagree. Add both lines in filename order when adding a module.
 
 The runner writes structured results into `#test-results`, including totals and
-failures for every module. `tests/Frontend/FrontendTest.php` exposes one
-PHPUnit test per module (`testFrontendModule` with the module name as data set),
-so a failure names the module and can be selected:
+failures for every module. Uncaught errors, unhandled rejections, navigation
+leaks, and `console.error`/`console.assert` failures are recorded in the same
+results format. `tests/Frontend/FrontendTest.php` runs the page through
+`FrontendRunner`, which keeps the fast `--dump-dom` path but captures Chromium
+stderr, exit status, timeout, and runtime diagnostics; it filters noisy
+Chromium/dbus warnings. `tests/Frontend/FrontendTest.php` exposes one PHPUnit
+test per module (`testFrontendModule` with the module name as data set), so a
+failure names the module and can be selected:
 
 ```bash
 vendor/bin/phpunit --filter 'FrontendTest::testFrontendModule.*tagList'

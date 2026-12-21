@@ -14,33 +14,23 @@ use function array_map;
 use function array_sum;
 use function array_values;
 use function basename;
-use function escapeshellarg;
 use function getenv;
 use function glob;
 use function implode;
 use function is_array;
-use function is_executable;
-use function is_file;
-use function is_string;
-use function json_decode;
-use function preg_match;
-use function rawurlencode;
-use function shell_exec;
 use function sort;
 use function sprintf;
-use function str_contains;
 use function trim;
 
 final class FrontendTest extends SimpleTestCase
 {
-    // The suite's settle() helpers advance virtual time; the Projects modules
-    // and computed layout coverage pushed the total past the old 60-second budget.
-    private const CHROMIUM_FLAGS = '--headless=new --no-sandbox --disable-gpu --allow-file-access-from-files --virtual-time-budget=120000 --dump-dom';
     private const MODULE_ENV = 'FRONTEND_MODULE';
 
     /** @var array{total: int, passed: int, failed: int, failures: array<int, array<string, string>>, modules: array<string, array<string, mixed>>}|null */
     private static ?array $results = null;
     private static ?string $runnerProblem = null;
+    /** @var array{stderr:list<string>,uncaught:list<string>,console:list<string>} */
+    private static array $diagnostics = ['stderr' => [], 'uncaught' => [], 'console' => []];
     private static string $selectedModule = '';
 
     public static function setUpBeforeClass(): void
@@ -48,9 +38,10 @@ final class FrontendTest extends SimpleTestCase
         parent::setUpBeforeClass();
         self::$results = null;
         self::$runnerProblem = null;
+        self::$diagnostics = FrontendRunner::emptyDiagnostics();
         self::$selectedModule = trim((string) getenv(self::MODULE_ENV));
 
-        $binary = self::findChromiumBinary();
+        $binary = FrontendRunner::locateChromiumBinary();
         if ($binary === null) {
             self::$runnerProblem = 'No Chromium binary found. Set the CHROMIUM_BINARY environment variable '
                 . 'or install chromium so it can be located via "command -v chromium". '
@@ -58,44 +49,14 @@ final class FrontendTest extends SimpleTestCase
             return;
         }
 
-        $runnerPath = ROOT_DIR . '/tests/frontend/runner.html';
-        if (!is_file($runnerPath)) {
-            self::$runnerProblem = sprintf('The frontend runner is missing: %s', $runnerPath);
-            return;
-        }
-
-        $url = 'file://' . $runnerPath;
-        if (self::$selectedModule !== '') {
-            $url .= '?module=' . rawurlencode(self::$selectedModule);
-        }
-
-        $command = sprintf(
-            '%s %s %s 2>/dev/null',
-            escapeshellarg($binary),
-            self::CHROMIUM_FLAGS,
-            escapeshellarg($url),
+        $outcome = FrontendRunner::run(
+            $binary,
+            ROOT_DIR . '/tests/frontend/runner.html',
+            self::$selectedModule,
         );
-        $output = shell_exec($command);
-        if (!is_string($output) || trim($output) === '') {
-            self::$runnerProblem = 'Chromium did not produce any output.';
-            return;
-        }
-
-        $completed = str_contains($output, 'data-complete="true"');
-        $results = self::parseResults($output);
-        if ($results === null) {
-            self::$runnerProblem = 'The frontend test runner produced no readable test-results JSON. '
-                . 'A syntax error or import failure in the driver script can cause this.';
-            return;
-        }
-
-        self::$results = $results;
-        if (!$completed) {
-            self::$runnerProblem = sprintf(
-                'The frontend test runner did not finish (missing data-complete="true").%s',
-                self::formatFailures($results['failures']),
-            );
-        }
+        self::$results = $outcome['results'];
+        self::$runnerProblem = $outcome['problem'];
+        self::$diagnostics = $outcome['diagnostics'];
     }
 
     /** @return array<string, array{string}> */
@@ -197,26 +158,6 @@ final class FrontendTest extends SimpleTestCase
         return self::$results;
     }
 
-    /** @return array{total: int, passed: int, failed: int, failures: array<int, array<string, string>>, modules: array<string, array<string, mixed>>}|null */
-    private static function parseResults(string $output): ?array
-    {
-        if (preg_match('/<script id="test-results"[^>]*>(.*?)<\/script>/s', $output, $matches) !== 1) {
-            return null;
-        }
-        $results = json_decode($matches[1], true);
-        if (!is_array($results)
-            || !is_array($results['failures'] ?? null)
-            || !is_array($results['modules'] ?? null)
-            || !array_key_exists('total', $results)
-            || !array_key_exists('passed', $results)
-            || !array_key_exists('failed', $results)
-        ) {
-            return null;
-        }
-
-        return $results;
-    }
-
     /** @return array<int, string> */
     private static function discoverTestModules(): array
     {
@@ -226,32 +167,11 @@ final class FrontendTest extends SimpleTestCase
         return $modules;
     }
 
-    private static function findChromiumBinary(): ?string
-    {
-        $envBinary = getenv('CHROMIUM_BINARY');
-        if (is_string($envBinary) && $envBinary !== '' && is_executable($envBinary)) {
-            return $envBinary;
-        }
-        $located = trim((string) shell_exec('command -v chromium 2>/dev/null'));
-        return $located !== '' && is_executable($located) ? $located : null;
-    }
-
     /** @param array<int, array<string, string>> $failures */
     private static function formatFailures(array $failures): string
     {
-        if ($failures === []) {
-            return '';
-        }
-        $lines = ['Frontend test failures:'];
-        foreach ($failures as $failure) {
-            $lines[] = sprintf(
-                '- %s::%s: %s',
-                $failure['module'] ?? 'unknown',
-                $failure['name'] ?? 'unknown',
-                $failure['message'] ?? 'no message',
-            );
-        }
-        return "\n" . implode("\n", $lines);
+        return FrontendRunner::formatFailures($failures)
+            . FrontendRunner::formatDiagnostics(self::$diagnostics);
     }
 
     /** @param array<int, string> $expected @param array<int, string> $actual */

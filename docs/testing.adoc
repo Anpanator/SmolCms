@@ -12,7 +12,10 @@ The dependency-free frontend suite has a matching `*.test.js` module for each
 frontend JavaScript module, including `main.js`. PHPUnit runs it in headless
 Chromium through `tests/frontend/runner.html`; Chromium is required and can be
 selected with `CHROMIUM_BINARY`. No alternate browser or skipped-test path is
-used.
+used. The runner stays on the fast `--dump-dom` path, captures Chromium stderr
+and exit status with a timeout, and records console errors as failures; crashes,
+timeouts, missing files, uncaught JavaScript errors, and console errors are
+reported with filtered diagnostics instead of noisy Chromium/dbus warnings.
 
 Test classes extend `SimpleTestCase` (or `FunctionalTestCase`) rather than
 PHPUnit's `TestCase`. `SimpleTestCase` initializes properties marked with
