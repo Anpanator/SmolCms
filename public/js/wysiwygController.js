@@ -4414,6 +4414,74 @@ function removeBlockByPath(doc, path) {
     return false;
 }
 
+function listItemChainForPath(container, path) {
+    if (!Array.isArray(path) || path.length < 3) {
+        return null;
+    }
+    const relative = path.slice(container.prefix.length);
+    if (relative.length < 3 || relative[1] !== 'items'
+        || typeof relative[0] !== 'number' || typeof relative[2] !== 'number') {
+        return null;
+    }
+    let list = container.blocks[relative[0]];
+    if (list === undefined || list.type !== 'list') {
+        return null;
+    }
+    const chain = [];
+    let position = 1;
+    while (position < relative.length) {
+        if (relative[position] !== 'items'
+            || typeof relative[position + 1] !== 'number') {
+            return null;
+        }
+        const itemIndex = relative[position + 1];
+        const item = list.items?.[itemIndex];
+        if (item === undefined) {
+            return null;
+        }
+        const entry = {
+            list,
+            item,
+            itemIndex,
+            itemsSnapshot: [...(list.items ?? [])],
+        };
+        chain.push(entry);
+        position += 2;
+        if (position >= relative.length) {
+            break;
+        }
+        if (relative[position] !== 'lists'
+            || typeof relative[position + 1] !== 'number') {
+            return null;
+        }
+        const childListIndex = relative[position + 1];
+        const childList = item.children?.[childListIndex];
+        if (childList === undefined || childList.type !== 'list') {
+            return null;
+        }
+        entry.childListIndex = childListIndex;
+        list = childList;
+        position += 2;
+    }
+    return chain;
+}
+
+function extractedListItemPiece(item, inline, children) {
+    const piece = {...item, inline, children};
+    delete piece.source;
+    return piece;
+}
+
+function extractedListBlock(list, items) {
+    const block = {
+        type: 'list',
+        ordered: list.ordered,
+        items,
+    };
+    delete block.source;
+    return block;
+}
+
 function extractListSelectionToBlock(doc, selection, leaf, kind) {
     if (leaf.item === undefined) {
         return null;
@@ -4443,10 +4511,17 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         : extractSelectedText(doc, selection);
 
     const itemsToRemove = [];
-    const partialSegments = [];
+    let removedNestedChain = null;
+    const partialRootSegments = new Map();
+    const partialNestedSegments = [];
     const nonListSegments = [];
     if (collapsed) {
-        itemsToRemove.push({list: leaf.list, item: leaf.item});
+        const chain = listItemChainForPath(container, leaf.path);
+        itemsToRemove.push({list: leaf.list, item: leaf.item, chain});
+        if (Array.isArray(chain) && chain.length > 1
+            && chain[0].itemIndex === splitItemIndex) {
+            removedNestedChain = {chain};
+        }
         deleteSourcesAlongPath(doc, leaf.path);
     } else {
         const {selected} = selectionLeavesInRange(doc, selection);
@@ -4465,9 +4540,37 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
             deleteSourcesAlongPath(doc, segment.leaf.path);
             if (segment.startOffset === 0
                 && segment.endOffset === inlineVisibleLength(segmentLeaf.item.inline ?? [])) {
-                itemsToRemove.push({list: segmentLeaf.list, item: segmentLeaf.item});
+                const chain = listItemChainForPath(container, segmentLeaf.path);
+                itemsToRemove.push({list: segmentLeaf.list, item: segmentLeaf.item, chain});
+                if (Array.isArray(chain) && chain.length > 1
+                    && chain[0].itemIndex === splitItemIndex) {
+                    removedNestedChain = {chain};
+                }
+            } else if (rootList.items.includes(segmentLeaf.item)) {
+                const slice = sliceInline(
+                    segmentLeaf.item.inline ?? [],
+                    segment.startOffset,
+                    segment.endOffset,
+                );
+                partialRootSegments.set(segmentLeaf.item, {
+                    segmentLeaf,
+                    segment,
+                    sliceBefore: slice.before,
+                    sliceAfter: slice.after,
+                });
             } else {
-                partialSegments.push({segmentLeaf, segment});
+                const slice = sliceInline(
+                    segmentLeaf.item.inline ?? [],
+                    segment.startOffset,
+                    segment.endOffset,
+                );
+                partialNestedSegments.push({
+                    segmentLeaf,
+                    segment,
+                    sliceBefore: slice.before,
+                    sliceAfter: slice.after,
+                    chain: listItemChainForPath(container, segmentLeaf.path),
+                });
             }
         }
     }
@@ -4503,13 +4606,48 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         ).inline;
         delete segmentLeaf.node.source;
     }
-    for (const {segmentLeaf, segment} of partialSegments) {
+    const nestedCandidate = partialRootSegments.size === 0
+        ? (partialNestedSegments[partialNestedSegments.length - 1] ?? null)
+        : null;
+    const structuralNestedSegment = nestedCandidate !== null
+        && Array.isArray(nestedCandidate.chain)
+        && nestedCandidate.chain.length > 1
+        && nestedCandidate.chain[0].itemIndex === splitItemIndex
+        ? nestedCandidate
+        : null;
+    for (const partial of partialNestedSegments) {
+        if (partial === structuralNestedSegment) {
+            continue;
+        }
         const result = deleteInlineRange(
-            segmentLeaf.item.inline ?? [],
-            segment.startOffset,
-            segment.endOffset,
+            partial.segmentLeaf.item.inline ?? [],
+            partial.segment.startOffset,
+            partial.segment.endOffset,
         );
-        segmentLeaf.item.inline = result.inline;
+        partial.segmentLeaf.item.inline = result.inline;
+    }
+    for (const partial of partialRootSegments.values()) {
+        const inlineLength = inlineVisibleLength(partial.segmentLeaf.item.inline ?? []);
+        const beforeInline = partial.segment.startOffset > 0
+            ? dirtyInlineEnd(partial.sliceBefore)
+            : [];
+        const afterInline = partial.segment.endOffset < inlineLength
+            ? dirtyInlineStart(partial.sliceAfter)
+            : [];
+        partial.beforeItem = inlineVisibleLength(beforeInline) > 0
+            ? extractedListItemPiece(
+                partial.segmentLeaf.item,
+                beforeInline,
+                [],
+            )
+            : null;
+        partial.afterItem = inlineVisibleLength(afterInline) > 0
+            ? extractedListItemPiece(
+                partial.segmentLeaf.item,
+                afterInline,
+                partial.segmentLeaf.item.children ?? [],
+            )
+            : null;
     }
     for (const {list, item} of itemsToRemove) {
         const index = list.items.indexOf(item);
@@ -4525,6 +4663,155 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         if (remainingChildren.length > 0) {
             delete item.source;
             item.children = [];
+            for (const child of remainingChildren) {
+                delete child.source;
+                promotedLists.push(child);
+            }
+        }
+    }
+    if (structuralNestedSegment !== null) {
+        const chain = structuralNestedSegment.chain;
+        const deepest = chain[chain.length - 1];
+        const item = deepest.item;
+        const list = deepest.list;
+        const inlineLength = inlineVisibleLength(item.inline ?? []);
+        const beforeInline = structuralNestedSegment.segment.startOffset > 0
+            ? dirtyInlineEnd(structuralNestedSegment.sliceBefore)
+            : [];
+        const afterInline = structuralNestedSegment.segment.endOffset < inlineLength
+            ? dirtyInlineStart(structuralNestedSegment.sliceAfter)
+            : [];
+        const beforeItem = inlineVisibleLength(beforeInline) > 0
+            ? extractedListItemPiece(item, beforeInline, [])
+            : null;
+        const afterItem = inlineVisibleLength(afterInline) > 0
+            ? extractedListItemPiece(item, afterInline, item.children ?? [])
+            : null;
+        const tailBlocks = [];
+        const itemIndex = list.items.indexOf(item);
+        if (itemIndex !== -1) {
+            const laterItems = list.items.slice(itemIndex + 1);
+            if (beforeItem !== null) {
+                list.items.splice(itemIndex, 1, beforeItem);
+            } else {
+                list.items.splice(itemIndex, 1);
+            }
+            if (laterItems.length > 0) {
+                list.items.splice(
+                    itemIndex + (beforeItem !== null ? 1 : 0),
+                    laterItems.length,
+                );
+            }
+            if (afterItem !== null) {
+                if (laterItems.length > 0) {
+                    tailBlocks.push(extractedListBlock(list, [afterItem, ...laterItems]));
+                } else {
+                    tailBlocks.push(extractedListBlock(list, [afterItem]));
+                }
+            } else {
+                for (const childList of item.children ?? []) {
+                    if ((childList.items ?? []).length > 0) {
+                        delete childList.source;
+                        tailBlocks.push(childList);
+                    }
+                }
+                if (laterItems.length > 0) {
+                    tailBlocks.push(extractedListBlock(list, laterItems));
+                }
+            }
+        }
+        for (let level = chain.length - 2; level >= 0; level--) {
+            const entry = chain[level];
+            const parentItem = entry.item;
+            const childLists = parentItem.children ?? [];
+            const childListIndex = entry.childListIndex;
+            if (typeof childListIndex === 'number' && childListIndex >= 0) {
+                const laterChildLists = childLists.slice(childListIndex + 1);
+                for (const childList of laterChildLists) {
+                    if ((childList.items ?? []).length > 0) {
+                        delete childList.source;
+                        tailBlocks.push(childList);
+                    }
+                }
+                parentItem.children = childLists.slice(0, childListIndex + 1);
+            }
+            if (level > 0) {
+                const parentList = entry.list;
+                const parentIndex = parentList.items.indexOf(parentItem);
+                if (parentIndex !== -1) {
+                    const laterSiblings = parentList.items.slice(parentIndex + 1);
+                    if (laterSiblings.length > 0) {
+                        parentList.items.splice(parentIndex + 1);
+                        tailBlocks.push(extractedListBlock(parentList, laterSiblings));
+                    }
+                }
+            }
+        }
+        promotedLists.push(...tailBlocks);
+    }
+    if (structuralNestedSegment === null
+        && partialRootSegments.size === 0
+        && removedNestedChain !== null) {
+        const chain = removedNestedChain.chain;
+        const tailBlocks = [];
+        for (let level = chain.length - 1; level >= 0; level--) {
+            const entry = chain[level];
+            if (level === chain.length - 1) {
+                const tailItems = (entry.itemsSnapshot ?? [])
+                    .slice(entry.itemIndex + 1)
+                    .filter((candidate) => (
+                        candidate !== entry.item
+                        && entry.list.items.includes(candidate)
+                    ));
+                if (tailItems.length > 0) {
+                    entry.list.items = entry.list.items.filter((candidate) => (
+                        !tailItems.includes(candidate)
+                    ));
+                    tailBlocks.push(extractedListBlock(entry.list, tailItems));
+                }
+            }
+            if (level > 0) {
+                const parentEntry = chain[level - 1];
+                const parentItem = parentEntry.item;
+                const childLists = parentItem.children ?? [];
+                const childListIndex = parentEntry.childListIndex;
+                if (typeof childListIndex === 'number' && childListIndex >= 0) {
+                    const laterChildLists = childLists.slice(childListIndex + 1);
+                    for (const childList of laterChildLists) {
+                        if ((childList.items ?? []).length > 0) {
+                            delete childList.source;
+                            tailBlocks.push(childList);
+                        }
+                    }
+                    if (laterChildLists.length > 0) {
+                        parentItem.children = childLists.slice(0, childListIndex + 1);
+                    }
+                }
+                if (level > 1) {
+                    const parentList = parentEntry.list;
+                    const laterSiblings = (parentEntry.itemsSnapshot ?? [])
+                        .slice(parentEntry.itemIndex + 1)
+                        .filter((candidate) => parentList.items.includes(candidate));
+                    if (laterSiblings.length > 0) {
+                        parentList.items = parentList.items.filter((candidate) => (
+                            !laterSiblings.includes(candidate)
+                        ));
+                        tailBlocks.push(extractedListBlock(parentList, laterSiblings));
+                    }
+                }
+            }
+        }
+        promotedLists.push(...tailBlocks);
+    }
+    for (const partial of partialRootSegments.values()) {
+        if (partial.afterItem !== null) {
+            continue;
+        }
+        const remainingChildren = (partial.segmentLeaf.item.children ?? []).filter((child) => (
+            (child.items ?? []).length > 0
+        ));
+        if (remainingChildren.length > 0) {
+            partial.segmentLeaf.item.children = [];
             for (const child of remainingChildren) {
                 delete child.source;
                 promotedLists.push(child);
@@ -4573,6 +4860,14 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         const index = originalIndex.get(item);
         if (index === undefined) {
             beforeItems.push(item);
+        } else if (partialRootSegments.has(item)) {
+            const partial = partialRootSegments.get(item);
+            if (partial.beforeItem !== null && index <= splitItemIndex) {
+                beforeItems.push(partial.beforeItem);
+            }
+            if (partial.afterItem !== null) {
+                afterItems.push(partial.afterItem);
+            }
         } else if (index <= splitItemIndex) {
             beforeItems.push(item);
         } else {
@@ -4807,6 +5102,59 @@ function leafFullSelectionSegment(doc, selection) {
     return anchorsEqual(ordered.start, first) && anchorsEqual(ordered.end, last);
 }
 
+function clipboardInlineVisibleText(raw) {
+    const parsed = parseDocument(raw);
+    if (parsed.blocks.length !== 1) {
+        return null;
+    }
+    const block = parsed.blocks[0];
+    if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext') {
+        return inlineVisibleText(block.inline ?? []);
+    }
+    if (block.type === 'codeBlock') {
+        return String(block.content ?? '');
+    }
+    return null;
+}
+
+function lastClipboardInlineNode(nodes) {
+    let last = nodes[nodes.length - 1];
+    while (last !== undefined && Array.isArray(last.children)
+        && last.children.length > 0) {
+        last = last.children[last.children.length - 1];
+    }
+    return last;
+}
+
+function clipboardInlineCandidate(nodes, dirty) {
+    const candidateNodes = dirty ? dirtyInlineStart(dirtyInlineEnd(nodes)) : nodes;
+    const paragraph = createEmptyParagraph();
+    paragraph.inline = candidateNodes;
+    let part = serializeDocument({
+        type: 'document',
+        blocks: [paragraph],
+        prefix: '',
+        suffix: '',
+    });
+    const lastSelected = lastClipboardInlineNode(candidateNodes);
+    if (lastSelected?.type === 'break' && lastSelected.kind === 'hard'
+        && part.endsWith('\\\n')) {
+        part = `${part.slice(0, -2)}\n`;
+    }
+    return part;
+}
+
+function serializeClipboardInline(nodes) {
+    const expected = inlineVisibleText(nodes);
+    const clean = clipboardInlineCandidate(nodes, false);
+    const actual = clipboardInlineVisibleText(clean);
+    if (actual !== null
+        && (actual === expected || actual === expected.replace(/\n+$/, ''))) {
+        return clean;
+    }
+    return clipboardInlineCandidate(nodes, true);
+}
+
 export function selectionToMarkdown(doc, selection) {
     if (selectionIsCollapsed(selection)) {
         return '';
@@ -4870,16 +5218,7 @@ export function selectionToMarkdown(doc, selection) {
             part = String(leaf.node.content ?? '').slice(segment.startOffset, segment.endOffset);
         } else {
             const slice = sliceInline(leaf.node.inline ?? [], segment.startOffset, segment.endOffset);
-            part = serializeInline(slice.selected);
-            let lastSelected = slice.selected[slice.selected.length - 1];
-            while (lastSelected !== undefined && Array.isArray(lastSelected.children)
-                && lastSelected.children.length > 0) {
-                lastSelected = lastSelected.children[lastSelected.children.length - 1];
-            }
-            if (lastSelected?.type === 'break' && lastSelected.kind === 'hard'
-                && part.endsWith('\\\n')) {
-                part = `${part.slice(0, -2)}\n`;
-            }
+            part = serializeClipboardInline(slice.selected);
             const fullLeaf = segment.startOffset === 0
                 && segment.endOffset === inlineVisibleLength(leaf.node.inline ?? []);
             if (fullLeaf && leaf.item === undefined && leaf.block.type === 'heading') {

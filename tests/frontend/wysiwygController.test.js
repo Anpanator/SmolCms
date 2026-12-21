@@ -3489,3 +3489,347 @@ export function testLeadingMultiBacktickSpansStayParagraphsAfterTrailingContentR
         assertEqual(state.document.blocks[0].items.length, 2);
     }
 }
+
+
+export function testPartialCopyCutMarkdownIsSelfContained() {
+    const cases = [
+        ['a --- b', 2, 5, '---', '\\---'],
+        ['a > b', 2, 5, '> b', '\\> b'],
+        ['a # b', 2, 5, '# b', '\\# b'],
+        ['a ## b', 2, 6, '## b', '\\## b'],
+        ['a -# b', 2, 6, '-# b', '\\-# b'],
+        ['a - b', 2, 5, '- b', '\\- b'],
+        ['a + b', 2, 5, '+ b', '\\+ b'],
+        ['a 1. b', 2, 6, '1. b', '1\\. b'],
+        ['a_b_c', 1, 4, '_b_', '\\_b\\_'],
+        ['foo_bar_baz', 3, 8, '_bar_', '\\_bar\\_'],
+        ['a_b_c', 0, 5, 'a_b_c', 'a_b_c'],
+    ];
+    for (const [source, start, end, expectedPlain, expectedMarkdown] of cases) {
+        const state = stateAt(source, [0], start, [0], end);
+        const copied = copySelection(state);
+        assertEqual(copied.plain, expectedPlain, `${source} copy plain`);
+        assertEqual(copied.markdown, expectedMarkdown, `${source} copy markdown`);
+        assertFalse(copied.markdown.includes('\u200b'));
+
+        const pasted = pasteMarkdown(createEditorState(''), copied.markdown);
+        assertRenderRoundTrip(pasted);
+        assertEqual(pasted.document.blocks.length, 1, `${source} paste block count`);
+        assertEqual(pasted.document.blocks[0].type, 'paragraph');
+        const rendered = document.createElement('div');
+        rendered.append(render(pasted.document));
+        assertEqual(rendered.textContent, expectedPlain, `${source} pasted text`);
+        assertEqual(rendered.querySelector('em'), null, `${source} no emphasis`);
+        assertEqual(rendered.querySelector('hr'), null, `${source} no rule`);
+
+        const cut = cutSelection(state);
+        assertEqual(cut.plain, copied.plain);
+        assertEqual(cut.markdown, copied.markdown);
+        const cutPasted = pasteMarkdown(createEditorState(''), cut.markdown);
+        assertRenderRoundTrip(cutPasted);
+        const cutRendered = document.createElement('div');
+        cutRendered.append(render(cutPasted.document));
+        assertEqual(cutRendered.textContent, expectedPlain, `${source} cut pasted text`);
+        assertEqual(cutRendered.querySelector('em'), null);
+        assertEqual(cutRendered.querySelector('hr'), null);
+    }
+
+    let state = stateAt('a --- b', [0], 2, [0], 5);
+    state = cutSelection(state).state;
+    assertEqual(assertRenderRoundTrip(state), 'a  b');
+    state = stateAt('a_b_c', [0], 1, [0], 4);
+    state = cutSelection(state).state;
+    assertEqual(assertRenderRoundTrip(state), 'ac');
+}
+
+export function testDomCopyCutPastePreservesLiteralBlockAndUnderscoreFragments() {
+    const control = document.createElement('textarea');
+    control.value = 'a --- b';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        const makeClipboard = () => ({
+            data: {},
+            setData(type, value) { this.data[type] = value; },
+            getData(type) { return this.data[type] ?? ''; },
+        });
+        const dispatchClipboard = (type, clipboardData) => {
+            const event = new Event(type, {bubbles: true, cancelable: true});
+            Object.defineProperty(event, 'clipboardData', {value: clipboardData});
+            editor.surface.dispatchEvent(event);
+            assertTrue(event.defaultPrevented);
+        };
+
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 2), createAnchor([0], 5));
+        const copyClipboard = makeClipboard();
+        dispatchClipboard('copy', copyClipboard);
+        assertEqual(copyClipboard.data['text/plain'], '\\---');
+        assertEqual(copyClipboard.data['text/markdown'], '\\---');
+        assertEqual(copyClipboard.data['text/x-wysiwyg-plain'], '---');
+
+        editor.setValue('');
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        dispatchClipboard('paste', copyClipboard);
+        let rendered = document.createElement('div');
+        rendered.append(render(parseDocument(control.value)));
+        assertEqual(rendered.textContent, '---');
+        assertEqual(rendered.querySelector('hr'), null);
+
+        editor.setValue('a --- b');
+        editor.setSelection(createAnchor([0], 2), createAnchor([0], 5));
+        const cutClipboard = makeClipboard();
+        dispatchClipboard('cut', cutClipboard);
+        assertEqual(cutClipboard.data['text/plain'], '\\---');
+        assertEqual(cutClipboard.data['text/markdown'], '\\---');
+        assertEqual(cutClipboard.data['text/x-wysiwyg-plain'], '---');
+
+        editor.setValue('');
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        dispatchClipboard('paste', cutClipboard);
+        rendered = document.createElement('div');
+        rendered.append(render(parseDocument(control.value)));
+        assertEqual(rendered.textContent, '---');
+        assertEqual(rendered.querySelector('hr'), null);
+
+        editor.setValue('a_b_c');
+        editor.setSelection(createAnchor([0], 1), createAnchor([0], 4));
+        const underscoreClipboard = makeClipboard();
+        dispatchClipboard('copy', underscoreClipboard);
+        assertEqual(underscoreClipboard.data['text/plain'], '\\_b\\_');
+        assertEqual(underscoreClipboard.data['text/markdown'], '\\_b\\_');
+        assertEqual(underscoreClipboard.data['text/x-wysiwyg-plain'], '_b_');
+
+        editor.setValue('');
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        dispatchClipboard('paste', underscoreClipboard);
+        rendered = document.createElement('div');
+        rendered.append(render(parseDocument(control.value)));
+        assertEqual(rendered.textContent, '_b_');
+        assertEqual(rendered.querySelector('em'), null);
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
+export function testPartialListBlockConversionsPreserveTextOrderAndContent() {
+    for (const command of ['blockquote', 'code-block']) {
+        const selectedNodeText = (container, quoted) => {
+            if (command === 'code-block') {
+                return container.querySelector('pre code')?.textContent;
+            }
+            return container.querySelector(
+                quoted ? 'blockquote blockquote' : 'blockquote',
+            )?.textContent;
+        };
+        for (const [start, end, selectedText] of [
+            [0, 1, 'o'],
+            [1, 2, 'n'],
+            [2, 3, 'e'],
+        ]) {
+            let state = stateAt('- one', [0, 'items', 0], start, [0, 'items', 0], end);
+            state = applyCommand(state, command);
+            assertRenderRoundTrip(state);
+            let rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(rendered.textContent, 'one', `${command} ${start}..${end} order`);
+            assertEqual(
+                selectedNodeText(rendered, false),
+                selectedText,
+                `${command} ${start}..${end} selected content`,
+            );
+
+            const nestedSource = '- one\n  - nested\n- two';
+            state = stateAt(
+                nestedSource,
+                [0, 'items', 0],
+                start,
+                [0, 'items', 0],
+                end,
+            );
+            state = applyCommand(state, command);
+            assertRenderRoundTrip(state);
+            rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(
+                rendered.textContent,
+                'onenestedtwo',
+                `${command} nested ${start}..${end} order`,
+            );
+            assertEqual(
+                selectedNodeText(rendered, false),
+                selectedText,
+                `${command} nested ${start}..${end} selected content`,
+            );
+
+            if (command === 'code-block') {
+                const quoteSource = '> - one\n>   - nested\n> - two';
+                state = stateAt(
+                    quoteSource,
+                    [0, 'children', 0, 'items', 0],
+                    start,
+                    [0, 'children', 0, 'items', 0],
+                    end,
+                );
+                state = applyCommand(state, command);
+                assertRenderRoundTrip(state);
+                rendered = document.createElement('div');
+                rendered.append(render(state.document));
+                assertEqual(
+                    rendered.textContent,
+                    'onenestedtwo',
+                    `${command} quoted ${start}..${end} order`,
+                );
+                assertEqual(
+                    rendered.querySelector('blockquote pre code')?.textContent,
+                    selectedText,
+                    `${command} quoted ${start}..${end} selected content`,
+                );
+            }
+        }
+    }
+}
+
+
+export function testPartialNestedListBlockConversionsPreserveOrder() {
+    for (const command of ['blockquote', 'code-block']) {
+        const blockText = (root) => (command === 'code-block'
+            ? root.querySelector('pre code')?.textContent
+            : root.querySelector('blockquote')?.textContent);
+        for (const selection of [
+            [0, 1, 'n'],
+            [2, 3, 's'],
+            [5, 6, 'd'],
+        ]) {
+            const [start, end, selectedText] = selection;
+            for (const [source, path, expectedText] of [
+                [
+                    '- outer\n  - nested\n- after',
+                    [0, 'items', 0, 'lists', 0, 'items', 0],
+                    'outernestedafter',
+                ],
+                [
+                    '- outer\n  - nested\n  - second\n- after',
+                    [0, 'items', 0, 'lists', 0, 'items', 0],
+                    'outernestedsecondafter',
+                ],
+                [
+                    '- outer\n  - nested\n    - deep\n- after',
+                    [0, 'items', 0, 'lists', 0, 'items', 0],
+                    'outernesteddeepafter',
+                ],
+            ]) {
+                let state = stateAt(source, path, start, path, end);
+                state = applyCommand(state, command);
+                assertRenderRoundTrip(state);
+                const rendered = document.createElement('div');
+                rendered.append(render(state.document));
+                assertEqual(
+                    rendered.textContent,
+                    expectedText,
+                    `${command} ${source} ${start}..${end} order`,
+                );
+                assertEqual(
+                    blockText(rendered),
+                    selectedText,
+                    `${command} ${source} ${start}..${end} selected content`,
+                );
+            }
+        }
+    }
+}
+
+export function testMultiItemPartialListBlockConversionsPreserveOrder() {
+    for (const command of ['blockquote', 'code-block']) {
+        for (const [start, end, selectedText] of [
+            [1, 2, 'ne\ntw'],
+            [0, 2, 'one\ntw'],
+            [1, 3, 'ne\ntwo'],
+        ]) {
+            let state = stateAt('- one\n- two', [0, 'items', 0], start, [0, 'items', 1], end);
+            state = applyCommand(state, command);
+            assertRenderRoundTrip(state);
+            const rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(
+                rendered.textContent.replace(/\n/g, ''),
+                'onetwo',
+                `${command} multi-item ${start}..${end} order`,
+            );
+            if (command === 'code-block') {
+                assertEqual(
+                    rendered.querySelector('pre code')?.textContent,
+                    selectedText,
+                    `${command} multi-item ${start}..${end} selected`,
+                );
+            } else {
+                assertEqual(
+                    rendered.querySelector('blockquote')?.textContent.replace(/\n/g, ''),
+                    selectedText.replace(/\n/g, ''),
+                );
+            }
+        }
+    }
+}
+
+
+export function testMultiItemPartialNestedListBlockConversionsPreserveOrder() {
+    for (const command of ['blockquote', 'code-block']) {
+        const source = '- outer\n  - first\n  - second\n- after';
+        const firstPath = [0, 'items', 0, 'lists', 0, 'items', 0];
+        const secondPath = [0, 'items', 0, 'lists', 0, 'items', 1];
+        let state = stateAt(source, firstPath, 1, secondPath, 2);
+        state = applyCommand(state, command);
+        assertRenderRoundTrip(state);
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(
+            rendered.textContent.replace(/\n/g, ''),
+            'outerfirstsecondafter',
+            `${command} nested multi-item order`,
+        );
+        if (command === 'code-block') {
+            assertEqual(
+                rendered.querySelector('pre code')?.textContent,
+                'irst\nse',
+                `${command} nested multi-item selected`,
+            );
+        }
+    }
+}
+
+
+export function testFullNestedListItemBlockConversionsPreserveLaterSiblings() {
+    for (const command of ['blockquote', 'code-block']) {
+        for (const [source, path, selectedText, expectedText] of [
+            [
+                '- outer\n  - nested\n  - second\n- after',
+                [0, 'items', 0, 'lists', 0, 'items', 0],
+                'nested',
+                'outernestedsecondafter',
+            ],
+            [
+                '- outer\n  - parent\n    - deep\n  - sibling\n- after',
+                [0, 'items', 0, 'lists', 0, 'items', 0, 'lists', 0, 'items', 0],
+                'deep',
+                'outerparentdeepsiblingafter',
+            ],
+        ]) {
+            let state = stateAt(source, path, 0, path, selectedText.length);
+            state = applyCommand(state, command);
+            assertRenderRoundTrip(state);
+            const rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(
+                rendered.textContent.replace(/\n/g, ''),
+                expectedText,
+                `${command} full nested order`,
+            );
+            const block = command === 'code-block'
+                ? rendered.querySelector('pre code')
+                : rendered.querySelector('blockquote');
+            assertEqual(block?.textContent, selectedText);
+        }
+    }
+}

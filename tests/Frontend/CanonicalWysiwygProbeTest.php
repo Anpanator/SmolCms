@@ -294,6 +294,56 @@ JS);
             self::assertSame(['one', 'two'], $pasted['items']);
             self::assertFalse(str_contains((string) $pasted['html'], "\u{200b}"));
             self::assertFalse(str_contains((string) $pasted['value'], "\u{200b}"));
+
+            // Partial literal marker/underscore fragments copy as
+            // self-contained markdown and paste back as visible text.
+            self::mountEditor($page, 'a --- b');
+            self::selectRange($page, [0], 2, [0], 5);
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            $markerClipboard = $page->evaluate('navigator.clipboard.readText()');
+            self::assertIsString($markerClipboard);
+            self::assertSame('\\---', $markerClipboard);
+            self::mountEditor($page, '');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value !== ""',
+                'literal marker paste to commit',
+            );
+            $markerPasted = $page->evaluate(<<<'JS'
+({
+    text: window.__canonical.editor.surface.textContent,
+    hr: window.__canonical.editor.surface.querySelector('hr') !== null,
+})
+JS);
+            self::assertIsArray($markerPasted);
+            self::assertSame('---', $markerPasted['text']);
+            self::assertFalse($markerPasted['hr']);
+
+            self::mountEditor($page, 'a_b_c');
+            self::selectRange($page, [0], 1, [0], 4);
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            $underscoreClipboard = $page->evaluate('navigator.clipboard.readText()');
+            self::assertIsString($underscoreClipboard);
+            self::assertSame('\\_b\\_', $underscoreClipboard);
+            self::mountEditor($page, '');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value !== ""',
+                'literal underscore paste to commit',
+            );
+            $underscorePasted = $page->evaluate(<<<'JS'
+({
+    text: window.__canonical.editor.surface.textContent,
+    em: window.__canonical.editor.surface.querySelector('em') !== null,
+})
+JS);
+            self::assertIsArray($underscorePasted);
+            self::assertSame('_b_', $underscorePasted['text']);
+            self::assertFalse($underscorePasted['em']);
         } finally {
             $browser->close();
         }
