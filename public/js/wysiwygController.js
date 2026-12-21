@@ -1400,6 +1400,17 @@ function applyInlineCommandToInline(inline, start, end, command) {
 
 function materializeBlockEscape(documentModel, selection) {
     const topIndex = selection.anchor.path[0] ?? 0;
+    const topBlock = documentModel.blocks[topIndex];
+    if (topBlock?.type === 'blockquote' && topBlock.kind === 'multiline'
+        && topBlock.contentDoc?.blocks !== undefined) {
+        const children = topBlock.contentDoc.blocks;
+        const paragraph = createEmptyParagraph();
+        paragraph.gapBefore = '\n\n';
+        children.push(paragraph);
+        delete topBlock.source;
+        const newPath = [topIndex, 'children', children.length - 1];
+        return createSelection(createAnchor(newPath, 0), createAnchor(newPath, 0));
+    }
     const existingNext = documentModel.blocks[topIndex + 1];
     if (existingNext !== undefined && existingNext.type === 'paragraph'
         && inlineVisibleLength(existingNext.inline ?? []) === 0) {
@@ -1419,6 +1430,19 @@ function materializeBlockEscape(documentModel, selection) {
     }
     const newPath = [insertIndex];
     return createSelection(createAnchor(newPath, 0), createAnchor(newPath, 0));
+}
+
+function appendTrailingEmptyParagraph(documentModel) {
+    const paragraph = createEmptyParagraph();
+    paragraph.gapBefore = '\n\n';
+    const lastBlock = documentModel.blocks[documentModel.blocks.length - 1];
+    if (lastBlock?.type === 'blockquote' && lastBlock.kind === 'multiline'
+        && lastBlock.contentDoc?.blocks !== undefined) {
+        lastBlock.contentDoc.blocks.push(paragraph);
+        delete lastBlock.source;
+        return;
+    }
+    documentModel.blocks.push(paragraph);
 }
 
 function selectionLeavesInRange(doc, selection) {
@@ -4512,6 +4536,50 @@ function locateInlineCaretAcrossLines(nodes, caretOffset) {
     };
 }
 
+function parsedBlockPlainText(block) {
+    switch (block.type) {
+        case 'paragraph':
+        case 'heading':
+        case 'subtext':
+            return inlineVisibleText(block.inline ?? []);
+        case 'codeBlock':
+            return String(block.content ?? '');
+        case 'hr':
+            return '';
+        case 'blockquote':
+            return block.contentDoc === undefined
+                ? ''
+                : parsedDocumentPlainText(block.contentDoc);
+        case 'list': {
+            const items = block.items ?? [];
+            return items.map((item) => {
+                const parts = [inlineVisibleText(item.inline ?? [])];
+                for (const child of item.children ?? []) {
+                    parts.push(parsedBlockPlainText(child));
+                }
+                return parts.join('\n');
+            }).join('\n');
+        }
+        default:
+            return '';
+    }
+}
+
+function parsedDocumentPlainText(documentModel) {
+    let output = documentModel.prefix ?? '';
+    const blocks = documentModel.blocks ?? [];
+    for (let index = 0; index < blocks.length; index++) {
+        if (index > 0) {
+            output += typeof blocks[index].gapBefore === 'string'
+                ? blocks[index].gapBefore
+                : '\n\n';
+        }
+        output += parsedBlockPlainText(blocks[index]);
+    }
+    output += documentModel.suffix ?? '';
+    return output;
+}
+
 export function pasteMarkdown(state, markdown) {
     const text = String(markdown ?? '').replace(/\r\n?/g, '\n');
     if (text === '') {
@@ -4555,12 +4623,7 @@ export function pasteMarkdown(state, markdown) {
     if (leaf.kind === 'code') {
         const content = String(leaf.node.content ?? '');
         const plain = pastedLeaves.length > 0
-            ? `${pastedDoc.prefix ?? ''}${
-                selectionToPlainText(pastedDoc, createSelection(
-                    createAnchor(pastedLeaves[0].path, 0),
-                    createAnchor(pastedLeaves[pastedLeaves.length - 1].path, pastedLeaves[pastedLeaves.length - 1].length),
-                ))
-            }${pastedDoc.suffix ?? ''}`
+            ? parsedDocumentPlainText(pastedDoc)
             : text;
         const startOffset = ordered.start.offset;
         const nextContent = content.slice(0, startOffset) + plain + content.slice(startOffset);
@@ -4609,9 +4672,7 @@ export function pasteMarkdown(state, markdown) {
                 if ((nextDoc.suffix ?? '') === '') {
                     nextDoc.suffix = '\n';
                 } else if (nextDoc.suffix === '\n') {
-                    const trailing = createEmptyParagraph();
-                    trailing.gapBefore = '\n\n';
-                    nextDoc.blocks.push(trailing);
+                    appendTrailingEmptyParagraph(nextDoc);
                     nextDoc.suffix = '';
                 } else {
                     nextDoc.suffix = `${nextDoc.suffix ?? ''}\n`;
@@ -4727,9 +4788,7 @@ export function pasteMarkdown(state, markdown) {
             if ((nextDoc.suffix ?? '') === '') {
                 nextDoc.suffix = '\n';
             } else if (nextDoc.suffix === '\n') {
-                const trailing = createEmptyParagraph();
-                trailing.gapBefore = '\n\n';
-                nextDoc.blocks.push(trailing);
+                appendTrailingEmptyParagraph(nextDoc);
                 nextDoc.suffix = '';
             } else {
                 nextDoc.suffix = `${nextDoc.suffix ?? ''}\n`;

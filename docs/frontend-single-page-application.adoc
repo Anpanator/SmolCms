@@ -232,55 +232,59 @@ as a horizontal-rule-only value) synthesize an editable paragraph in
 `createEditorState` and after every committed paste or cross-block deletion;
 for a trailing multiline `>>>` blockquote the leaf is added inside the quote's
 content document because top-level blocks after `>>>` would be swallowed on
-reparse. Shift+Enter at a paragraph or list-item boundary records a pending line
-break until surrounding text or a paste makes it internal, so no orphaned
-leading/trailing break nodes are stored in the document; inserting, pasting, or
-deleting text into a pair of consecutive soft/hard breaks splits the paragraph
-along the resulting blank line instead of leaving consecutive break nodes in
-one block, and boundary breaks are trimmed consistently. Typing preserves loaded
-soft/hard break nodes and applies live block conversions: `---` becomes a
-horizontal rule outside code,
-and a closing triple-backtick fence turns the surrounded paragraph text into a
-fenced code block followed by an editable paragraph; live block conversion and
-boundary editing trim orphaned soft/hard break nodes at block boundaries so
-rendered DOM, model, and serialized markdown remain equivalent. Inline toolbar
-formatting removes and replaces existing same-command wrappers instead of
-nesting them, splits at soft/hard breaks so each line serializes as valid
-parseable markdown, and keeps mixed formatted/plain selections round-tripping
-between the model and raw markdown. Multi-line heading and subtext content
-from toolbar conversions or cross-block edits split into a heading/subtext
-plus following paragraphs instead of creating multi-line heading or subtext
-blocks, and the horizontal-rule command honours ordered single- and
-multi-block selections in either direction while trimming boundary breaks and
-canonicalizing leftover leaves. Typing inside inline code or link containers
-keeps the text in those nodes, pending inline-code formatting inserts a code
-node, and active formatting reports code/link contexts. Nested list toolbar toggling, item merges, empty-item removal,
-outdenting, and empty-parent exits preserve child lists as valid standalone or
-reattached blocks; Delete/Backspace boundaries merge adjacent inline and code
-blocks symmetrically in both directions without dropping next-block content
-(including adjacent code blocks), non-text blocks remain intact, and Enter on
-an empty list item leaves list mode without inserting paragraphs into list
-children. Block toolbar commands honour the
-ordered selection range in either selection direction and convert every
-selected list, including selections spanning multiple root lists: emptied
-lists are dropped, modified lists and ancestors have their sources invalidated,
-zero-length leading segments do not inject blank lines into extracted text,
-and partially selected items are canonicalized. The code-block command
-converts whole selected blocks so unselected text is preserved, and unwrapping
-code blocks inside quotes keeps the selection on the correct child at its full
-container path. Cross-leaf selection deletion and block paste traverse nested
-lists and quote containers deterministically; recursive deletion across
-different child block kinds inside a quote invalidates the enclosing quote
-source, and unaffected blocks are preserved without duplication. Paste
-normalizes CR/CRLF line endings to LF before parsing, preserves the
-single-trailing-newline policy in inline and code-block targets (including
-pasted document prefixes/suffixes), splits pasted newlines inside headings or
-subtext into following paragraph blocks instead of creating multi-line
-headings, preserves canonical block gaps even when the insert point is at the
-end of a trailing quote, and drag-over/drop handlers cancel every surface drag
-while unsupported HTML and file payloads are ignored. Maxlength checks are
-atomic: a transaction whose resulting markdown would exceed the limit is
-rejected without changing the model, DOM, selection, or pending Escape state.
+reparse. Pending block-escape materialization and trailing-newline paste targets
+for a trailing multiline `>>>` quote also create their new paragraph inside the
+quote's content document rather than appending an unrepresentable top-level
+block after it. Shift+Enter at a paragraph or list-item boundary records a
+pending line break until surrounding text or a paste makes it internal, so no
+orphaned leading/trailing break nodes are stored in the document; inserting,
+pasting, or deleting text into a pair of consecutive soft/hard breaks splits
+the paragraph along the resulting blank line instead of leaving consecutive
+break nodes in one block, and boundary breaks are trimmed consistently. Typing
+preserves loaded soft/hard break nodes and applies live block conversions:
+`---` becomes a horizontal rule outside code, and a closing triple-backtick
+fence turns the surrounded paragraph text into a fenced code block followed by
+an editable paragraph; live block conversion and boundary editing trim orphaned
+soft/hard break nodes at block boundaries so rendered DOM, model, and serialized
+markdown remain equivalent. Inline toolbar formatting removes and replaces
+existing same-command wrappers instead of nesting them, splits at soft/hard
+breaks so each line serializes as valid parseable markdown, and keeps mixed
+formatted/plain selections round-tripping between the model and raw markdown.
+Multi-line heading and subtext content from toolbar conversions or cross-block
+edits split into a heading/subtext plus following paragraphs instead of
+creating multi-line heading or subtext blocks, and the horizontal-rule command
+honours ordered single- and multi-block selections in either direction while
+trimming boundary breaks and canonicalizing leftover leaves. Typing inside
+inline code or link containers keeps the text in those nodes, pending
+inline-code formatting inserts a code node, and active formatting reports
+code/link contexts. Nested list toolbar toggling, item merges, empty-item
+removal, outdenting, and empty-parent exits preserve child lists as valid
+standalone or reattached blocks; Delete/Backspace boundaries merge adjacent
+inline and code blocks symmetrically in both directions without dropping
+next-block content (including adjacent code blocks), non-text blocks remain
+intact, and Enter on an empty list item leaves list mode without inserting
+paragraphs into list children. Block toolbar commands honour the ordered
+selection range in either selection direction and convert every selected list,
+including selections spanning multiple root lists: emptied lists are dropped,
+modified lists and ancestors have their sources invalidated, zero-length
+leading segments do not inject blank lines into extracted text, and partially
+selected items are canonicalized. The code-block command converts whole
+selected blocks so unselected text is preserved, and unwrapping code blocks
+inside quotes keeps the selection on the correct child at its full container
+path. Cross-leaf selection deletion and block paste traverse nested lists and
+quote containers deterministically; recursive deletion across different child
+block kinds inside a quote invalidates the enclosing quote source, and
+unaffected blocks are preserved without duplication. Paste normalizes CR/CRLF
+line endings to LF before parsing, preserves the single-trailing-newline policy
+in inline targets, reconstructs code-block paste text with every leading,
+trailing, repeated, and empty-block newline gap intact, splits pasted newlines
+inside headings or subtext into following paragraph blocks instead of creating
+multi-line headings, preserves canonical block gaps even when the insert point
+is at the end of a trailing quote, and drag-over/drop handlers cancel every
+surface drag while unsupported HTML and file payloads are ignored. Maxlength
+checks are atomic: a transaction whose resulting markdown would exceed the
+limit is rejected without changing the model, DOM, selection, or pending
+Escape state.
 Copy/cut writes sentinel-free markdown to `text/plain` and `text/markdown`;
 plain and markdown copies separate sibling blockquote children with canonical
 blank-line (`\n\n`) separators while keeping single newlines only between

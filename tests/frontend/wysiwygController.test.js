@@ -2370,6 +2370,92 @@ export function testCodeBlockPastePreservesTrailingNewlines() {
     assertEqual(state.document.blocks[0].content, 'codea\n');
 }
 
+export function testCodeBlockPastePreservesBlankLinesAndEmptyBlocks() {
+    let state = stateAt('```\ncode\n```', [0], 2);
+    state = pasteMarkdown(state, '\n\n');
+    assertEqual(assertRenderRoundTrip(state), '```\nco\n\nde\n```');
+    assertEqual(state.document.blocks[0].content, 'co\n\nde');
+
+    state = stateAt('```\ncode\n```', [0], 2);
+    state = pasteMarkdown(state, 'a\n\n');
+    assertEqual(assertRenderRoundTrip(state), '```\ncoa\n\nde\n```');
+    assertEqual(state.document.blocks[0].content, 'coa\n\nde');
+
+    state = stateAt('```\ncode\n```', [0], 2);
+    state = pasteMarkdown(state, '\n\na');
+    assertEqual(assertRenderRoundTrip(state), '```\nco\n\nade\n```');
+    assertEqual(state.document.blocks[0].content, 'co\n\nade');
+
+    state = stateAt('```\ncode\n```', [0], 2);
+    state = pasteMarkdown(state, 'a\n\n\nb');
+    assertEqual(assertRenderRoundTrip(state), '```\ncoa\n\n\nbde\n```');
+    assertEqual(state.document.blocks[0].content, 'coa\n\n\nbde');
+}
+
+export function testTrailingMultilineQuoteEscapeAndTrailingNewlinePasteStayInsideQuote() {
+    let state = createEditorState('>>> multi');
+    state = applyEscape(state);
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '>>> multi\n\nX');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 2);
+    assertEqual(
+        state.document.blocks[0].contentDoc.blocks
+            .map((block) => inlineVisibleText(block.inline ?? []))
+            .join('|'),
+        'multi|X',
+    );
+
+    state = createEditorState('>>> multi');
+    state = applyEscape(state);
+    state = pasteMarkdown(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '>>> multi\n\nX');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 2);
+
+    for (const source of ['>>>', '>>> ---']) {
+        state = createEditorState(source);
+        state = applyEscape(state);
+        state = insertText(state, 'X');
+        assertRenderRoundTrip(state);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'blockquote');
+        assertEqual(state.document.blocks[0].kind, 'multiline');
+    }
+
+    state = stateAt('>>> multi\n', [0, 'children', 0], 5);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), '>>> multia\n\n\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 2);
+    assertEqual(
+        inlineVisibleText(state.document.blocks[0].contentDoc.blocks[0].inline),
+        'multia',
+    );
+    assertEqual(
+        inlineVisibleText(state.document.blocks[0].contentDoc.blocks[1].inline),
+        '',
+    );
+
+    state = stateAt('>>> multi\n', [0, 'children', 0], 5);
+    state = pasteMarkdown(state, 'a\n\nb\n');
+    assertEqual(assertRenderRoundTrip(state), '>>> multi\n\na\n\nb\n\n\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 4);
+    assertEqual(
+        state.document.blocks[0].contentDoc.blocks
+            .map((block) => inlineVisibleText(block.inline ?? []))
+            .join('|'),
+        'multi|a|b|',
+    );
+
+    state = stateAt('>>> \n', [0, 'children', 0], 0);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), '>>> a\n\n\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 2);
+}
+
 export function testQuoteChildCopySelectionUsesBlockSeparators() {
     const source = '> one\n>\n> two';
     let state = stateAt(source, [0, 'children', 0], 1, [0, 'children', 1], 2);
