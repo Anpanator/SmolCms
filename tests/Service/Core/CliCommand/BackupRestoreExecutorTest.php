@@ -61,13 +61,31 @@ class BackupRestoreExecutorTest extends SimpleTestCase
 
     private function createUnixSocket(string $path): void
     {
-        $server = stream_socket_server('unix://' . $path);
-        if ($server === false) {
-            throw new RuntimeException("Could not create Unix socket: $path");
+        $directory = dirname($path);
+        $previousDirectory = getcwd();
+        if ($previousDirectory === false) {
+            throw new RuntimeException('Could not determine the current working directory.');
         }
-        fclose($server);
+        if (!chdir($directory)) {
+            throw new RuntimeException("Could not change to socket directory: $directory");
+        }
+        try {
+            // Bind through a short relative name so the fixture works in
+            // arbitrarily deep checkouts where the absolute path exceeds the
+            // Unix socket address length limit.
+            $server = stream_socket_server('unix://' . basename($path));
+            if ($server === false) {
+                throw new RuntimeException("Could not create Unix socket: $path");
+            }
+            fclose($server);
+        } finally {
+            if (!chdir($previousDirectory)) {
+                throw new RuntimeException("Could not restore the working directory: $previousDirectory");
+            }
+        }
         clearstatcache(true, $path);
-        if (!file_exists($path) && !is_link($path)) {
+        $stat = lstat($path);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0140000) {
             throw new RuntimeException("Unix socket file was not created: $path");
         }
     }
