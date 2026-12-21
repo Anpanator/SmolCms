@@ -4571,6 +4571,215 @@ export function testBackspaceDeleteAfterSoftBreakAndPastedNewlineNormalize(fixtu
     assertHeightParity('pasted soft-break text with Backspace and typing');
 }
 
+export function testEscapedLiteralTokensSurviveLiveFormattingWithSoftBreaks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [raw, needle, expected] of [
+        ['a \\*lit\\* b\nc', 'c', 'a \\*lit\\* b\nc '],
+        ['line \\_x\\_ \nline2 tail', 'tail', 'line \\_x\\_ \nline2 tail '],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        typeCharacters(editor, ' ');
+        assertEqual(control.value, expected,
+            'live formatting must preserve escapes before a soft line break');
+        assertEqual(editor.surface.querySelector('em'), null,
+            'escaped literal tokens must not become emphasis');
+        assertTrue(editor.surface.querySelector('p')?.innerHTML.includes('<br>'),
+            'the soft line break must stay a break element');
+        assertHeightParity(`typing a space after an escaped literal in ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('a \\*lit\\* b\nc');
+    placeCaretInText(editor.surface, 'c', 'end');
+    typeCharacters(editor, ' **x**');
+    assertEqual(control.value, 'a \\*lit\\* b\nc **x**');
+    assertEqual(editor.surface.querySelectorAll('em').length, 0,
+        'closing markdown on the second line must not turn escaped stars into emphasis');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'x');
+    assertHeightParity('closing markdown after an escaped literal on a soft-broken line');
+}
+
+export function testCtrlBackspaceDeleteAcrossSoftBreaksKeepsVisibleCaret(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    const cases = [
+        ['alpha\nbeta', 'alpha\\\n', 'alpha\nx'],
+        ['> alpha\n> beta', '> alpha\\\n>\n\n', '> alpha\n> x\n\n'],
+        ['**alpha\nbeta**', '**alpha**\\\n', '**alpha**\nx'],
+        ['- alpha\n  beta', '- alpha\\\n  ', '- alpha\n  x'],
+    ];
+    for (const [raw, expectedAfter, expectedAfterX] of cases) {
+        for (const [key, position] of [['Backspace', 'end'], ['Delete', 'start']]) {
+            editor.setValue(raw);
+            placeCaretInText(editor.surface, 'beta', position);
+            const beforeHeight = editor.surface.getBoundingClientRect().height;
+            pressKey(editor.surface, key, {ctrlKey: true});
+            assertEqual(control.value, expectedAfter,
+                `Ctrl+${key} across a soft break must delete only the adjacent word`);
+            assertEqual(editor.surface.querySelectorAll('br:not([data-wysiwyg-placeholder])').length, 1,
+                'word deletion across a soft break must keep a single break');
+            assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null,
+                'word deletion across a soft break must add a placeholder');
+            assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - beforeHeight) <= 1,
+                'word deletion across a soft break must keep the two-line height');
+            const range = window.getSelection().getRangeAt(0);
+            assertTrue(range.collapsed && range.getClientRects().length > 0,
+                `Ctrl+${key} across a soft break must leave a visible caret`);
+            typeCharacters(editor, 'x');
+            assertEqual(control.value, expectedAfterX);
+            assertHeightParity(`Ctrl+${key} across a soft break in ${JSON.stringify(raw)}`);
+        }
+    }
+}
+
+export function testArrowRightAtTrailingSentinelStaysAfterBreakOrFormat(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [raw, expected] of [
+        ['code', 'code\nx'],
+        ['**code**', '**code**\nx'],
+        ['- code', '- code\n  x'],
+        ['> code', '> code\n> x\n\n'],
+        ['`code`', '`code`\nx'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, 'code', 'end');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pressKey(editor.surface, 'ArrowRight');
+        typeCharacters(editor, 'x');
+        assertEqual(control.value, expected,
+            'ArrowRight at a trailing soft-break sentinel must keep typing on the new line');
+        assertHeightParity(`ArrowRight after Shift+Enter in ${JSON.stringify(raw)}`);
+    }
+    editor.setValue('**code**');
+    placeCaretInText(editor.surface, 'code', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'ArrowRight');
+    typeCharacters(editor, 'x');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'code',
+        'typing after ArrowRight at a trailing break sentinel must stay outside the format');
+    editor.setValue('`code`');
+    placeCaretInText(editor.surface, 'code', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'ArrowRight');
+    typeCharacters(editor, 'x');
+    assertEqual(editor.surface.querySelector('code')?.textContent, 'code',
+        'typing after ArrowRight at a trailing inline-code break sentinel must stay outside the code span');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    typeCharacters(editor, '**bold**');
+    pressKey(editor.surface, 'ArrowRight');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '**bold**X',
+        'ArrowRight at a live closing-markdown sentinel must keep typing outside the format');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertHeightParity('ArrowRight after live closing markdown');
+}
+
+export function testBlockPasteIntoSoftBrokenParagraphNormalizesSplitAndSingleLinePaste(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('alpha\nbeta');
+    placeCaretInText(editor.surface, 'beta', 'start');
+    pasteIntoEditor(editor, 'X\nY');
+    assertEqual(control.value, 'alpha\n\nX\nY\n\nbeta');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.innerHTML).join('|'),
+        'alpha|X<br>Y|beta');
+    assertHeightParity('block paste into a soft-broken paragraph');
+
+    editor.setValue('- alpha\n  beta');
+    placeCaretInText(editor.surface, 'beta', 'start');
+    pasteIntoEditor(editor, 'X\nY');
+    assertEqual(control.value, '- alpha\n\nX\nY\n\n- beta');
+    assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.innerHTML).join('|'),
+        'alpha|beta');
+    assertHeightParity('block paste into a soft-broken list item');
+
+    for (const [position, expected] of [['start', 'alpha\nXbeta'], ['end', 'alpha\nbetaX']]) {
+        editor.setValue('alpha\nbeta');
+        placeCaretInText(editor.surface, 'beta', position);
+        pasteIntoEditor(editor, 'X');
+        assertEqual(control.value, expected);
+        assertEqual(editor.surface.querySelector('p')?.innerHTML, 'alpha<br>' + expected.slice(6),
+            'single-line paste in a soft-broken paragraph must keep a break element');
+        assertHeightParity(`single-line paste at the ${position} of a soft-broken line`);
+    }
+
+    editor.setValue('alpha\nbeta');
+    placeCaretInText(editor.surface, 'beta', 'end');
+    typeCharacters(editor, ' ');
+    assertEqual(control.value, 'alpha\nbeta ');
+    assertEqual(editor.surface.querySelector('p')?.innerHTML, 'alpha<br>beta ',
+        'typing at the end of a soft-broken paragraph must not leave a literal newline node');
+    assertHeightParity('typing a space at the end of a soft-broken paragraph');
+}
+
+export function testEnterAtStartOfInlineCodeSecondLinePrunesEmptyCodeAndBreak(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('`co`\n`de`');
+    placeCaretInText(editor.surface, 'de', 'start');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '`co`\n\n`de`');
+    let firstParagraph = editor.surface.querySelector('p');
+    assertEqual(firstParagraph.querySelectorAll('code').length, 1);
+    assertEqual(firstParagraph.querySelector('code')?.textContent, 'co');
+    assertEqual(firstParagraph.querySelector('br'), null,
+        'Enter at the start of the second inline-code line must remove the trailing break');
+    let range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'Enter before an inline-code second line must leave a visible caret');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '`co`\n\n`xde`');
+    assertHeightParity('Enter at the start of the second inline-code line');
+
+    editor.setValue('`code`');
+    placeCaretAtOffset(editor.surface, 'code', 2);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '`co`\n`de`');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '`co`\n\n`de`');
+    firstParagraph = editor.surface.querySelector('p');
+    assertEqual(firstParagraph.querySelectorAll('code').length, 1);
+    assertEqual(firstParagraph.querySelector('code')?.textContent, 'co');
+    assertEqual(firstParagraph.querySelector('br'), null);
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '`co`\n\n`xde`');
+    assertHeightParity('Enter after splitting an inline-code span at a soft break');
+}
+
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
     const initialDescription = '**Ship** it\n\n```js\nconst x = 1;\n```';
     let detail = taskDetail({description: initialDescription, revision: 1});
