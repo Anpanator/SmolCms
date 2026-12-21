@@ -116,13 +116,22 @@ in a block format opens a fresh plain paragraph after the block without
 touching existing following text.
 Typing markdown tokens directly formats text live once the closing token is
 entered; block buttons create lists, block quotes, code blocks, headings, and
-horizontal rules. The list button moves marked text into a new line as the
-first list item. Inside lists, Enter at the end adds an item, Shift+Enter inserts a line
-break in the same item, and Enter on an empty item removes it and returns to
-normal paragraph editing. Generated block quotes and code blocks are followed
-by an editable newline/paragraph so the caret can leave them with arrow keys
-or a click. Typing substitutes `<-`, `<->`, and `->` with arrow symbols and
-turns `---` into a horizontal rule; substitutions do not run inside code.
+horizontal rules. Enter on a plain line beginning with `#`, `##`, or `###`
+converts it to a heading, and Enter on a line beginning with `1.` or a bullet
+marker converts it to an ordered or unordered list with a fresh next item.
+Enter in an empty paragraph adds a blank paragraph, so successive Enter presses
+create multiple newlines that round-trip through raw markdown. The list button
+moves marked text into a new line as the first list item. Inside lists, Enter
+at the end adds an item, Shift+Enter inserts a line break in the same item, and
+Enter on an empty item removes it and returns to normal paragraph editing.
+Backspace at the start of a paragraph after a list merges the paragraph into
+the last item, and Backspace in an empty list item deletes the item and moves
+to the previous item (or the next item for an empty first item, leaving list
+mode when it was the only item). Generated block quotes and code blocks are
+followed by an editable newline/paragraph so the caret can leave them with
+arrow keys or a click. Typing substitutes `<-`, `<->`, and `->` with arrow
+symbols and turns `---` into a horizontal rule; substitutions do not run
+inside code.
 Labels, validation state, error associations, and maxlength apply to the
 visible edit surface, and preserved task-panel refreshes restore surface focus
 and caret position. Unmatched tokens stay literal and formatting applies as

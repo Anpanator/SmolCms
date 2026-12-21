@@ -360,10 +360,12 @@ formatting is highlighted and Escape disables the active formatting mode
 without altering existing formatted text or moving the caret/selection, so new
 input stays unformatted; block formatting opens a fresh plain paragraph after
 the block. Typing markdown tokens applies formatting live once a closing token
-is entered, typing supports arrow substitutions and `---` horizontal rules,
-lists handle
-Enter/Shift+Enter as described in the frontend guide, and saved comment bodies
-render the same safe Discord-style markdown subset.
+is entered, pressing Enter after a typed markdown heading or list line creates
+that block, successive Enter presses in empty paragraphs preserve blank lines,
+typing supports arrow substitutions and `---` horizontal rules, lists handle
+Enter/Shift+Enter and Backspace at list-item boundaries as described in the
+frontend guide, and saved comment bodies render the same safe Discord-style
+markdown subset.
 
 === Board and search
 

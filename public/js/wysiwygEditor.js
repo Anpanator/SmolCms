@@ -6569,6 +6569,101 @@ export function attachWysiwygEditor(control, options = {}) {
         return true;
     }
 
+    function mergeParagraphIntoPreviousList(block, list) {
+        const items = [...list.querySelectorAll('li')];
+        const target = items.length > 0 ? items[items.length - 1] : null;
+        if (target === null) {
+            return false;
+        }
+        const moved = [];
+        for (const child of [...block.childNodes]) {
+            if (child instanceof Element && child.tagName === 'BR'
+                && child.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+                continue;
+            }
+            if (child.nodeType === Node.TEXT_NODE
+                && (child.nodeValue ?? '').replaceAll(ZERO_WIDTH_SPACE, '') === '') {
+                continue;
+            }
+            moved.push(child);
+        }
+        if (moved.length === 0) {
+            block.remove();
+            placeCaretInBlockEndVisible(target);
+            refreshTextNodeSourceMetadata(surface);
+            stripZeroWidthSentinels();
+            return true;
+        }
+        const nestedList = [...target.childNodes].find((child) => isListElement(child)) ?? null;
+        for (const child of [...target.childNodes]) {
+            if (child instanceof Element && child.tagName === 'BR'
+                && child.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+                child.remove();
+            }
+        }
+        for (const node of moved) {
+            if (nestedList !== null) {
+                target.insertBefore(node, nestedList);
+            } else {
+                target.append(node);
+            }
+        }
+        block.remove();
+        pruneEmptyInlineWrappers(target);
+        const firstMoved = moved.find((node) => node.isConnected) ?? null;
+        const firstText = firstMoved !== null ? firstTextNodeWithin(firstMoved) : null;
+        if (firstText !== null) {
+            placeCaret(firstText, 0);
+        } else {
+            placeCaretInBlockEndVisible(target);
+        }
+        refreshTextNodeSourceMetadata(surface);
+        stripZeroWidthSentinels();
+        return true;
+    }
+
+    function deleteEmptyListItem(item) {
+        if (!isListItemEmpty(item)) {
+            return false;
+        }
+        const list = item.parentElement;
+        if (!(list instanceof Element) || !isListElement(list)) {
+            return false;
+        }
+        const previousItem = item.previousElementSibling;
+        const nextItem = item.nextElementSibling;
+        if (previousItem instanceof Element && previousItem.tagName === 'LI') {
+            item.remove();
+            placeCaretInBlockEndVisible(previousItem);
+            refreshTextNodeSourceMetadata(surface);
+            stripZeroWidthSentinels();
+            return true;
+        }
+        if (nextItem instanceof Element && nextItem.tagName === 'LI') {
+            item.remove();
+            placeCaretInBlockStartVisible(nextItem);
+            refreshTextNodeSourceMetadata(surface);
+            stripZeroWidthSentinels();
+            return true;
+        }
+        const parentItem = list.parentElement instanceof Element && list.parentElement.tagName === 'LI'
+            ? list.parentElement
+            : null;
+        if (parentItem !== null) {
+            list.remove();
+            placeCaretInBlockEndVisible(parentItem);
+            refreshTextNodeSourceMetadata(surface);
+            stripZeroWidthSentinels();
+            return true;
+        }
+        const paragraph = createEditableParagraph();
+        list.replaceWith(paragraph);
+        placeCaretInBlockStartVisible(paragraph);
+        refreshTextNodeSourceMetadata(surface);
+        stripZeroWidthSentinels();
+        return true;
+    }
+
     function handleCollapsedDeleteBoundary(block, range) {
         if (!blockCaretAtInlineEnd(block, range)) {
             return null;
@@ -6609,9 +6704,16 @@ export function attachWysiwygEditor(control, options = {}) {
         if (!atStart) {
             return null;
         }
+        if (block.tagName === 'LI' && deleteEmptyListItem(block)) {
+            return 'handled';
+        }
         const previous = adjacentBlockElement(block, -1);
         if (previous === null) {
             return block.tagName === 'LI' || closestList(block, surface) !== null ? 'block' : null;
+        }
+        if (isSimpleInlineParagraph(block) && isListElement(previous)
+            && mergeParagraphIntoPreviousList(block, previous)) {
+            return 'handled';
         }
         if (isEmptyBlockquoteElement(previous) && block.tagName === 'P'
             && isSimpleInlineParagraph(block)) {
@@ -6781,7 +6883,7 @@ export function attachWysiwygEditor(control, options = {}) {
             ensurePlaceholder(activeBlock);
             placeCaretAtStart(activeBlock);
         } else {
-            handleEnter(range);
+            handleEnter(range, !hadSelection);
         }
         ensureTrailingEditableBlock(surface);
         if (snapshot !== null && !maxLengthAllowsRaw(serializeSurface(surface), previousRawBeforeEnter)) {
@@ -7359,7 +7461,7 @@ export function attachWysiwygEditor(control, options = {}) {
         saveSelection();
     }
 
-    function handleEnter(range) {
+    function handleEnter(range, allowMarkdownBlock = false) {
         const block = closestEditableBlock(range.startContainer, surface);
         if (block === null) {
             const paragraph = createEditableParagraph();
@@ -7375,12 +7477,65 @@ export function attachWysiwygEditor(control, options = {}) {
             handleListEnter(block, range);
             return;
         }
+        if (allowMarkdownBlock && isSimpleInlineParagraph(block)
+            && blockCaretAtInlineEnd(block, range)
+            && convertMarkdownBlockOnEnter(block)) {
+            return;
+        }
         if (isSimpleInlineParagraph(block) && blockIsEmptyForCleanup(block)) {
             ensurePlaceholder(block);
-            ensureVisibleCaretInEmptyBlock();
+            const paragraph = createEditableParagraph();
+            block.after(paragraph);
+            placeCaretInBlockStartVisible(paragraph);
             return;
         }
         splitParagraphAtRange(block, range);
+    }
+
+    function convertMarkdownBlockOnEnter(block) {
+        if (!(block instanceof Element) || block.tagName !== 'P') {
+            return false;
+        }
+        if (block.classList.contains('wysiwyg-heading')
+            || block.classList.contains('wysiwyg-subtext')
+            || isInsideCode(block, surface)) {
+            return false;
+        }
+        const source = serializeInlineSourceChildren(block);
+        if (source === '' || source.includes('\n')) {
+            return false;
+        }
+        const heading = HEADING_PATTERN.exec(source);
+        if (heading !== null && heading[2].trim() !== '') {
+            const level = heading[1].length;
+            const element = makeElement('p', `wysiwyg-heading wysiwyg-heading--${level}`);
+            element.setAttribute('role', 'heading');
+            element.setAttribute('aria-level', String(level));
+            appendInlineNodes(element, heading[2]);
+            block.replaceWith(element);
+            const paragraph = createEditableParagraph();
+            element.after(paragraph);
+            placeCaretInBlockStartVisible(paragraph);
+            refreshTextNodeSourceMetadata(surface);
+            return true;
+        }
+        const listMatch = /^([-*]|\d+\.) +(.*)$/.exec(source);
+        if (listMatch === null || listMatch[2].trim() === '') {
+            return false;
+        }
+        const list = makeElement(/\d+\./.test(listMatch[1]) ? 'ol' : 'ul', 'wysiwyg-list');
+        const item = document.createElement('li');
+        appendInlineNodes(item, listMatch[2]);
+        ensurePlaceholder(item);
+        list.append(item);
+        block.replaceWith(list);
+        placeCaretInBlockEndVisible(item);
+        const itemRange = readRangeInSurface();
+        if (itemRange !== null) {
+            handleListEnter(item, itemRange);
+        }
+        refreshTextNodeSourceMetadata(surface);
+        return true;
     }
 
     function handleListEnter(item, range) {

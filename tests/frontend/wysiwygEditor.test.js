@@ -831,9 +831,9 @@ export function testEnterCreatesPlaceholdersAndKeepsTypingInNewBlocks(fixture) {
     placeCaretInBlock(trailing);
     pressKey(editor.surface, 'Enter');
     typeCharacters(editor, 'x');
-    assertEqual(control.value, '---\n\nx',
-        'Enter in a trailing paragraph after a rule must not prepend earlier content');
-    assertEqual(editor.surface.querySelector('hr')?.nextElementSibling?.textContent, 'x');
+    assertEqual(control.value, '---\n\n\n\nx',
+        'Enter in a trailing paragraph after a rule must add a blank paragraph without prepending earlier content');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'), '|x');
 
     editor.setValue('- parent\n  - child');
     placeCaretInText(editor.surface, 'parent');
@@ -1850,7 +1850,6 @@ export function testDeleteAndBackspaceAtBlockBoundariesPreserveBlocksAndData(fix
     const backspaceCases = [
         ['```\ncode\n```\n\nafter', 'pre', 'code'],
         ['> quoted\n\nafter', 'blockquote', 'quoted'],
-        ['- item\n\nafter', 'ul > li', 'item'],
         ['# Head\n\nafter', '.wysiwyg-heading', 'Head'],
     ];
     for (const [value, selector, remaining] of backspaceCases) {
@@ -1862,6 +1861,14 @@ export function testDeleteAndBackspaceAtBlockBoundariesPreserveBlocksAndData(fix
         assertEqual(editor.surface.querySelector(selector)?.textContent, remaining);
         assertEqual([...editor.surface.querySelectorAll('p')].at(-1)?.textContent, 'after');
     }
+
+    editor.setValue('- item\n\nafter');
+    placeCaretInText(editor.surface, 'after', 'start');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- itemafter',
+        'Backspace at the start of a paragraph after a list must merge it into the last list item');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0);
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'itemafter');
 
     for (const key of ['Delete', 'Backspace']) {
         editor.setValue('```\nabc\n```\n\nafter');
@@ -3906,33 +3913,56 @@ export function testRepeatedShiftEnterKeepsSinglePlaceholderAndMatchingHeight(fi
     assertTrue(control.value.includes('- one\n  L1\n  L2'));
 }
 
-export function testEnterDoesNotAccumulateUnrepresentableEmptyParagraphs(fixture) {
+export function testEnterCreatesSuccessiveNewlines(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertVisibleCaret = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${label} must leave a visible caret`);
+    };
+
     placeCaretInBlock(editor.surface.querySelector('p'));
     pressKey(editor.surface, 'Enter');
-    assertEqual(editor.surface.querySelectorAll('p').length, 1,
-        'Enter in an empty field must keep one editable paragraph');
+    assertEqual(editor.surface.querySelectorAll('p').length, 2,
+        'Enter in an empty field must add a second editable paragraph');
+    assertEqual(control.value, '\n\n', 'Enter in an empty field must create a blank line');
+    assertVisibleCaret('Enter in an empty field');
     typeCharacters(editor, 'abc');
-    assertEqual(control.value, 'abc');
-    assertEqual(editor.surface.querySelectorAll('p').length, 1);
-    assertEqual(editor.surface.querySelector('p')?.textContent, 'abc');
-    const liveHeight = editor.surface.getBoundingClientRect().height;
+    assertEqual(control.value, '\n\nabc');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'), '|abc');
+    assertHeightParity('empty-field Enter followed by typing');
+
+    editor.setValue('hi');
+    placeCaretInText(editor.surface, 'hi', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, 'hi\n\n');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, 'hi\n\n\n\n',
+        'successive Enter presses must create multiple successive newlines');
+    assertTrue(editor.surface.querySelectorAll('p').length >= 3);
+    assertVisibleCaret('successive Enter presses');
+    const repeatedHeight = editor.surface.getBoundingClientRect().height;
     editor.setValue(control.value);
-    assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
-        'empty-field Enter followed by typing must match the rendered raw height');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'),
+        'hi||', 'multiple successive newlines must round-trip through the parser');
+    assertTrue(Math.abs(repeatedHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'multiple successive newlines must keep their rendered height');
 
     editor.setValue('hi');
     placeCaretInText(editor.surface, 'hi', 'end');
     pressKey(editor.surface, 'Enter');
     pressKey(editor.surface, 'Enter');
     typeCharacters(editor, 'X');
-    assertEqual(control.value, 'hi\n\nX');
+    assertEqual(control.value, 'hi\n\n\n\nX');
     assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'),
-        'hi|X', 'repeated Enter must not leave an inactive empty paragraph between blocks');
-    const threeBlockHeight = editor.surface.getBoundingClientRect().height;
-    editor.setValue(control.value);
-    assertTrue(Math.abs(threeBlockHeight - editor.surface.getBoundingClientRect().height) <= 1,
-        'Enter followed by typing must match the rendered raw height');
+        'hi||X', 'typing after successive Enter presses must stay in the final paragraph');
+    assertHeightParity('successive Enter presses followed by typing');
 }
 
 export function testToolbarFormattingWhitespaceAroundInlineCodeIsIgnored(fixture) {
@@ -4068,9 +4098,10 @@ export function testQuoteAndSpecialBlockEmptyParagraphsStayRoundTrippable(fixtur
     pressKey(editor.surface, 'Enter');
     pressKey(editor.surface, 'Enter');
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '> quote\n>\n> X\n\n');
+    assertEqual(control.value, '> quote\n>\n>\n>\n> X\n\n',
+        'successive Enter presses inside a blockquote must create multiple empty quote paragraphs');
     assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent).join('|'),
-        'quote|X', 'repeated Enter inside a blockquote must not leave an inactive empty paragraph');
+        'quote||X', 'repeated Enter inside a blockquote must keep its blank quote line');
     assertHeightParity('repeated Enter inside a blockquote');
 
     editor.setValue('> quote');
@@ -4083,9 +4114,9 @@ export function testQuoteAndSpecialBlockEmptyParagraphsStayRoundTrippable(fixtur
     assertHeightParity('single Enter inside a blockquote');
 
     for (const [raw, expected] of [
-        ['> quote', '> quote\n\nX'],
-        ['---', '---\n\nX'],
-        ['```\ncode\n```', '```\ncode\n```\n\nX'],
+        ['> quote', '> quote\n\n\n\n\n\nX'],
+        ['---', '---\n\n\n\n\n\nX'],
+        ['```\ncode\n```', '```\ncode\n```\n\n\n\n\n\nX'],
     ]) {
         editor.setValue(raw);
         placeCaretInBlock(editor.surface.lastElementChild);
@@ -4093,9 +4124,9 @@ export function testQuoteAndSpecialBlockEmptyParagraphsStayRoundTrippable(fixtur
         pressKey(editor.surface, 'Enter');
         typeCharacters(editor, 'X');
         assertEqual(control.value, expected,
-            'Enter in a trailing paragraph after a special block must not keep an inactive empty paragraph');
-        assertEqual([...editor.surface.children].filter((child) => child.tagName === 'P').length, 1,
-            'only the active paragraph should remain after a special block');
+            'successive Enter presses in a trailing paragraph after a special block must create blank paragraphs');
+        assertEqual([...editor.surface.children].filter((child) => child.tagName === 'P').length, 3,
+            'the active and two blank paragraphs should remain after a special block');
         assertHeightParity(`trailing paragraph after ${raw}`);
     }
 }
@@ -6545,6 +6576,196 @@ export async function testTaskPanelRendersDeeplyNestedBlockquotesWithoutBreaking
     } finally {
         restore();
     }
+}
+
+export function testEnterConvertsTypedMarkdownHeadingsAndLists(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertVisibleCaret = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(window.getSelection().rangeCount > 0 && range.collapsed
+            && range.getClientRects().length > 0,
+            `${label} must leave a visible caret`);
+    };
+
+    for (const [typed, expectedPrefix, selector] of [
+        ['- first item', '- first item\n- ', 'ul.wysiwyg-list'],
+        ['* first item', '- first item\n- ', 'ul.wysiwyg-list'],
+        ['1. first item', '1. first item\n2. ', 'ol.wysiwyg-list'],
+    ]) {
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, typed);
+        assertEqual(control.value, typed[0] === '-' ? '\\- first item'
+            : (typed[0] === '*' ? '\\* first item' : '1\\. first item'),
+        'typing a markdown list line must stay escaped in a paragraph until Enter');
+        pressKey(editor.surface, 'Enter');
+        assertEqual(control.value, expectedPrefix,
+            `Enter after typing ${JSON.stringify(typed)} must create a markdown list`);
+        assertEqual(editor.serialize(), expectedPrefix,
+            `Enter after typing ${JSON.stringify(typed)} must keep serialization synchronized`);
+        const list = editor.surface.querySelector(selector);
+        assertTrue(list !== null, `Enter after typing ${JSON.stringify(typed)} must create ${selector}`);
+        const items = [...list.querySelectorAll(':scope > li')];
+        assertEqual(items.length, 2);
+        assertEqual(items[0].textContent, 'first item');
+        assertEqual(items[1].textContent.replaceAll('\u200b', ''), '');
+        assertTrue(items[1].querySelector('br[data-wysiwyg-placeholder]') !== null);
+        assertVisibleCaret(`Enter after typed list ${JSON.stringify(typed)}`);
+        typeCharacters(editor, 'second');
+        const completed = expectedPrefix.endsWith('2. ')
+            ? '1. first item\n2. second'
+            : '- first item\n- second';
+        assertEqual(control.value, completed);
+        editor.setValue(completed);
+        assertEqual([...editor.surface.querySelectorAll(`${selector} > li`)]
+            .map((li) => li.textContent).join('|'), 'first item|second',
+        'converted lists must round-trip through the parser');
+        assertHeightParity(`converted list ${JSON.stringify(typed)}`);
+    }
+
+    for (const [marker, level] of [['#', 1], ['##', 2], ['###', 3]]) {
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, `${marker} Headline ${level}`);
+        pressKey(editor.surface, 'Enter');
+        const heading = editor.surface.querySelector(`.wysiwyg-heading--${level}`);
+        assertTrue(heading !== null, `Enter after typing ${marker} Headline must create a level-${level} heading`);
+        assertEqual(heading.textContent, `Headline ${level}`);
+        assertEqual(heading.getAttribute('role'), 'heading');
+        assertEqual(heading.getAttribute('aria-level'), String(level));
+        const expected = `${marker} Headline ${level}\n\n`;
+        assertEqual(control.value, expected,
+            `Enter after typing ${marker} Headline must serialize as markdown`);
+        assertEqual(editor.serialize(), expected);
+        const nextParagraph = [...editor.surface.querySelectorAll('p')].at(-1);
+        assertTrue(nextParagraph !== null && nextParagraph !== heading
+            && nextParagraph.querySelector('br[data-wysiwyg-placeholder]') !== null);
+        assertTrue(nextParagraph.contains(window.getSelection().anchorNode));
+        assertVisibleCaret(`Enter after typed heading ${marker}`);
+        typeCharacters(editor, 'next');
+        assertEqual(control.value, `${expected}next`);
+        editor.setValue(control.value);
+        assertEqual(editor.surface.querySelector(`.wysiwyg-heading--${level}`)?.textContent,
+            `Headline ${level}`, 'converted headings must round-trip through the parser');
+        assertEqual(editor.surface.querySelectorAll('.wysiwyg-heading').length, 1);
+        assertHeightParity(`converted heading ${marker}`);
+    }
+}
+
+export function testBackspaceAfterListAndInEmptyListItems(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertVisibleCaret = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${label} must leave a visible caret`);
+    };
+    const emptyItemsText = () => [...editor.surface.querySelectorAll('li')]
+        .map((li) => li.textContent.replaceAll('\u200b', '')).join('|');
+
+    editor.setValue('- item\n\nafter');
+    placeCaretInText(editor.surface, 'after', 'start');
+    let event = pressKey(editor.surface, 'Backspace');
+    assertTrue(event.defaultPrevented,
+        'Backspace at the start of a paragraph after a list must be handled');
+    assertEqual(control.value, '- itemafter',
+        'Backspace at the start of a paragraph after a list must merge it into the last item');
+    assertEqual(editor.serialize(), '- itemafter');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0);
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'itemafter');
+    assertVisibleCaret('merging a paragraph after a list');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- itemXafter',
+        'the caret must land at the merged paragraph start inside the list item');
+    assertHeightParity('merging a paragraph after a list');
+
+    editor.setValue('1. one\n\n');
+    placeCaretInBlock([...editor.surface.querySelectorAll('p')].at(-1));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '1. one',
+        'Backspace in an empty paragraph after an ordered list must move into the list');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0);
+    assertEqual(editor.surface.querySelector('ol > li')?.textContent, 'one');
+    assertVisibleCaret('backspace into an ordered list');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '1. oneX');
+
+    for (const [raw, expected, caretText] of [
+        ['- one\n- ', '- one', 'one'],
+        ['1. one\n2. ', '1. one', 'one'],
+    ]) {
+        editor.setValue(raw);
+        const emptyItem = [...editor.surface.querySelectorAll('li')].at(-1);
+        placeCaretInBlock(emptyItem);
+        event = pressKey(editor.surface, 'Backspace');
+        assertTrue(event.defaultPrevented,
+            `Backspace in an empty list item of ${JSON.stringify(raw)} must be handled`);
+        assertEqual(control.value, expected,
+            `Backspace in an empty list item of ${JSON.stringify(raw)} must delete the item`);
+        assertEqual(editor.serialize(), expected);
+        assertEqual(editor.surface.querySelectorAll('li').length, 1);
+        assertEqual(editor.surface.querySelector('li')?.textContent, caretText);
+        assertVisibleCaret(`deleting an empty list item of ${JSON.stringify(raw)}`);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, `${expected}X`,
+            'Backspace in an empty trailing list item must move the caret to the previous item end');
+        assertHeightParity(`deleting an empty list item of ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('- one\n- \n- two');
+    placeCaretInBlock([...editor.surface.querySelectorAll('li')][1]);
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- one\n- two');
+    assertEqual(emptyItemsText(), 'one|two');
+    assertTrue(window.getSelection().anchorNode?.parentElement?.textContent.startsWith('one'),
+        'deleting a middle empty list item must move the caret to the previous item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- oneX\n- two');
+
+    editor.setValue('- \n- one');
+    placeCaretInBlock(editor.surface.querySelector('li'));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- one',
+        'deleting an empty first list item must keep the remaining list');
+    assertEqual(editor.surface.querySelectorAll('li').length, 1);
+    assertVisibleCaret('deleting an empty first list item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- Xone',
+        'deleting an empty first list item must place the caret at the next item start');
+
+    editor.setValue('- ');
+    placeCaretInBlock(editor.surface.querySelector('li'));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '',
+        'deleting the only empty list item must leave list mode');
+    assertEqual(editor.surface.querySelector('ul, ol'), null);
+    assertTrue(editor.surface.querySelector('p') !== null);
+    assertVisibleCaret('deleting the only empty list item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'X');
+    assertHeightParity('deleting the only empty list item');
+
+    editor.setValue('- parent\n  - ');
+    placeCaretInBlock(editor.surface.querySelector('ul > li ul > li'));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- parent',
+        'deleting the only empty nested list item must leave the nested list');
+    assertEqual(editor.surface.querySelector('ul > li ul'), null);
+    assertVisibleCaret('deleting the only empty nested list item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- parentX');
+    assertHeightParity('deleting an empty nested list item');
 }
 
 export function testWysiwygStylesDefineEditorSurfaceToolbarAndMonospaceCode() {
