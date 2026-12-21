@@ -92,6 +92,14 @@ function findBacktickClose(text, from, runLength) {
         while (text[index + run] === '`') {
             run++;
         }
+        let backslashes = 0;
+        for (let cursor = index - 1; cursor >= 0 && text[cursor] === '\\'; cursor--) {
+            backslashes++;
+        }
+        if (backslashes % 2 === 1) {
+            position = index + run;
+            continue;
+        }
         if (run === runLength) {
             return index;
         }
@@ -437,6 +445,23 @@ function buildTextSourceMetadata(source) {
     return {rendered, source, pieces};
 }
 
+function selectionOffsetInTextNode(node, strippedLength) {
+    const selection = window.getSelection();
+    if (selection === null || selection.rangeCount === 0) {
+        return null;
+    }
+    const range = selection.getRangeAt(0);
+    if (!range.collapsed || range.startContainer !== node) {
+        return null;
+    }
+    const raw = node.nodeValue ?? '';
+    let offset = range.startOffset;
+    if (raw.includes(ZERO_WIDTH_SPACE)) {
+        offset = raw.slice(0, offset).replaceAll(ZERO_WIDTH_SPACE, '').length;
+    }
+    return Math.max(0, Math.min(offset, strippedLength));
+}
+
 function refreshTextNodeSourceMetadata(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const nodes = [];
@@ -453,15 +478,39 @@ function refreshTextNodeSourceMetadata(root) {
             || current.endsWith(oldRendered) || current.includes(oldRendered)) {
             continue;
         }
-        let prefix = 0;
-        const minimumLength = Math.min(oldRendered.length, current.length);
-        while (prefix < minimumLength && oldRendered[prefix] === current[prefix]) {
-            prefix++;
+        const caretOffset = selectionOffsetInTextNode(node, current.length);
+        let prefix = null;
+        let suffix = null;
+        if (caretOffset !== null && current.length > oldRendered.length) {
+            const insertedLength = current.length - oldRendered.length;
+            const candidate = caretOffset - insertedLength;
+            if (candidate >= 0 && candidate <= oldRendered.length
+                && current.slice(0, candidate) === oldRendered.slice(0, candidate)
+                && current.slice(caretOffset) === oldRendered.slice(candidate)) {
+                prefix = candidate;
+                suffix = oldRendered.length - candidate;
+            }
+        } else if (caretOffset !== null && current.length < oldRendered.length) {
+            const removedLength = oldRendered.length - current.length;
+            const candidate = caretOffset;
+            if (candidate >= 0 && candidate <= current.length
+                && current.slice(0, candidate) === oldRendered.slice(0, candidate)
+                && current.slice(candidate) === oldRendered.slice(candidate + removedLength)) {
+                prefix = candidate;
+                suffix = current.length - candidate;
+            }
         }
-        let suffix = 0;
-        while (suffix < oldRendered.length - prefix && suffix < current.length - prefix
-            && oldRendered[oldRendered.length - 1 - suffix] === current[current.length - 1 - suffix]) {
-            suffix++;
+        if (prefix === null) {
+            prefix = 0;
+            const minimumLength = Math.min(oldRendered.length, current.length);
+            while (prefix < minimumLength && oldRendered[prefix] === current[prefix]) {
+                prefix++;
+            }
+            suffix = 0;
+            while (suffix < oldRendered.length - prefix && suffix < current.length - prefix
+                && oldRendered[oldRendered.length - 1 - suffix] === current[current.length - 1 - suffix]) {
+                suffix++;
+            }
         }
         const oldPieces = metadata.pieces ?? buildTextSourceMetadata(metadata.source).pieces;
         const prefixPieces = oldPieces.slice(0, prefix);
@@ -771,7 +820,21 @@ function isBlockStart(lines, index, depth) {
 function parseBlocks(text, depth = 0) {
     const lines = text.split('\n');
     const nodes = [];
+    if (!lines.some((line) => line.trim() !== '')) {
+        return nodes;
+    }
     let index = 0;
+    let leadingBlankCount = 0;
+    while (leadingBlankCount < lines.length && lines[leadingBlankCount].trim() === '') {
+        leadingBlankCount++;
+    }
+    if (leadingBlankCount >= 2 && leadingBlankCount % 2 === 0) {
+        const leadingEmptyCount = leadingBlankCount / 2;
+        for (let count = 0; count < leadingEmptyCount; count++) {
+            nodes.push(createParagraph(['']));
+        }
+        index = leadingBlankCount;
+    }
 
     while (index < lines.length) {
         const line = lines[index];
@@ -780,8 +843,23 @@ function parseBlocks(text, depth = 0) {
             while (nextNonBlank < lines.length && lines[nextNonBlank].trim() === '') {
                 nextNonBlank++;
             }
-            const leadingLineBreak = index === 0
-                && nextNonBlank < lines.length
+            if (nextNonBlank >= lines.length) {
+                const trailingEmptyCount = Math.floor((nextNonBlank - index) / 2);
+                for (let count = 0; count < trailingEmptyCount; count++) {
+                    nodes.push(createParagraph(['']));
+                }
+                index = nextNonBlank;
+                continue;
+            }
+            if (index > 0 || nodes.length > 0) {
+                const emptyCount = Math.floor((nextNonBlank - index - 1) / 2);
+                for (let count = 0; count < emptyCount; count++) {
+                    nodes.push(createParagraph(['']));
+                }
+                index = nextNonBlank;
+                continue;
+            }
+            const leadingLineBreak = nextNonBlank < lines.length
                 && !isBlockStart(lines, nextNonBlank, depth);
             if (!leadingLineBreak) {
                 index++;
@@ -900,7 +978,7 @@ function escapeLineStart(line) {
     return line;
 }
 
-function escapeInlineText(text) {
+function escapeInlineText(text, forcedChars = null) {
     const withoutZeroWidth = text.replaceAll(ZERO_WIDTH_SPACE, '');
     return withoutZeroWidth.split('\n').map((line) => {
         let escaped = '';
@@ -915,7 +993,9 @@ function escapeInlineText(text) {
             } else if (character === '_') {
                 const intraword = isAlphaNumeric(previous) && isAlphaNumeric(next);
                 escaped += intraword ? '_' : '\\_';
-            } else if ((character === '~' || character === '|') && (previous === character || next === character)) {
+            } else if ((character === '~' || character === '|')
+                && ((forcedChars !== null && forcedChars.has(character))
+                    || previous === character || next === character)) {
                 escaped += `\\${character}`;
             } else {
                 escaped += character;
@@ -1095,11 +1175,50 @@ function serializeInlineNode(node, sourceMode = false) {
 }
 
 function serializeInlineChildren(parent, sourceMode = false) {
-    let output = '';
-    for (const child of parent.childNodes) {
-        output += serializeInlineNode(child, sourceMode);
+    const children = [...parent.childNodes];
+    const pieces = children.map((child) => serializeInlineNode(child, sourceMode));
+    if (!sourceMode) {
+        for (let index = 0; index < children.length; index++) {
+            const child = children[index];
+            if (child.nodeType !== Node.TEXT_NODE) {
+                continue;
+            }
+            const piece = pieces[index];
+            if (piece === '') {
+                continue;
+            }
+            let previousChar = '';
+            for (let cursor = index - 1; cursor >= 0; cursor--) {
+                if (pieces[cursor] !== '') {
+                    previousChar = pieces[cursor].slice(-1);
+                    break;
+                }
+            }
+            let nextChar = '';
+            for (let cursor = index + 1; cursor < pieces.length; cursor++) {
+                if (pieces[cursor] !== '') {
+                    nextChar = pieces[cursor][0] ?? '';
+                    break;
+                }
+            }
+            const forcedChars = new Set();
+            const first = piece[0];
+            const last = piece[piece.length - 1];
+            if ((first === '~' || first === '|') && previousChar === first) {
+                forcedChars.add(first);
+            }
+            if ((last === '~' || last === '|') && nextChar === last) {
+                forcedChars.add(last);
+            }
+            if (forcedChars.size > 0) {
+                pieces[index] = escapeInlineText(
+                    substituteArrows(child.nodeValue ?? ''),
+                    forcedChars,
+                );
+            }
+        }
     }
-    return output;
+    return pieces.join('');
 }
 
 function escapeHardBreaks(content) {
@@ -1518,9 +1637,12 @@ function serializeSurface(surface, sourceMode = false) {
         }
     }
     flushInlineRun();
-    const meaningfulBlocks = blocks.filter(
-        (block, index) => block !== '' || index === blocks.length - 1,
-    );
+    const meaningfulBlocks = blocks.filter((block, index) => {
+        if (block !== '' || index === 0 || index === blocks.length - 1) {
+            return true;
+        }
+        return blocks[index - 1] !== '---';
+    });
     return meaningfulBlocks.join('\n\n');
 }
 
@@ -1968,8 +2090,8 @@ function ensureCodeBlockEditable(pre) {
     if (code.children.length === 0 && raw === ZERO_WIDTH_SPACE) {
         return;
     }
-    if (raw.replaceAll(ZERO_WIDTH_SPACE, '') === ''
-        && code.querySelector('img, hr') === null) {
+    const clean = raw.replaceAll(ZERO_WIDTH_SPACE, '');
+    if (clean === '' && code.querySelector('img, hr') === null) {
         const selection = window.getSelection();
         let caretInside = false;
         if (selection !== null && selection.rangeCount > 0) {
@@ -1980,6 +2102,19 @@ function ensureCodeBlockEditable(pre) {
         code.replaceChildren(text);
         if (caretInside) {
             placeCaret(text, 1);
+        }
+        return;
+    }
+    if (clean.endsWith('\n') && !raw.endsWith(`\n${ZERO_WIDTH_SPACE}`)) {
+        let lastText = null;
+        const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            lastText = walker.currentNode;
+        }
+        if (lastText !== null && (lastText.nodeValue ?? '').endsWith('\n')) {
+            lastText.nodeValue = `${lastText.nodeValue}${ZERO_WIDTH_SPACE}`;
+        } else {
+            code.append(document.createTextNode(ZERO_WIDTH_SPACE));
         }
     }
 }

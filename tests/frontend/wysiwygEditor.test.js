@@ -5007,6 +5007,161 @@ export function testClearingParagraphBlockquoteAndNestedListParentNormalizesLive
         'clearing the nested-list parent must match the reloaded height');
 }
 
+export function testTypingMarkdownImmediatelyBeforeEscapedLiteralTokens(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [raw, visible, typed, expected, selector, expectedText] of [
+        ['a \\*b\\*', 'a *b*', '**bold**', 'a **bold**\\*b\\*', 'strong', 'bold'],
+        ['a \\*b\\*', 'a *b*', '*x*', 'a *x*\\*b\\*', 'em', 'x'],
+        ['a \\_b\\_', 'a _b_', '_x_', 'a _x_\\_b\\_', 'em', 'x'],
+        ['a \\~b\\~', 'a ~b~', '~~x~~', 'a ~~x~~\\~b\\~', 's', 'x'],
+        ['a \\|b\\|', 'a |b|', '||x||', 'a ||x||\\|b\\|', '.wysiwyg-spoiler', 'x'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretAtOffset(editor.surface, visible, 2);
+        typeCharacters(editor, typed);
+        assertEqual(control.value, expected,
+            `typing ${JSON.stringify(typed)} before an escaped literal must format and keep the literal escaped`);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, expectedText);
+        assertHeightParity(`typing ${JSON.stringify(typed)} before escaped literal ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('a \\`b\\`');
+    placeCaretAtOffset(editor.surface, 'a `b`', 2);
+    typeCharacters(editor, '`');
+    assertEqual(control.value, 'a \\`\\`b\\`');
+    assertEqual(editor.surface.querySelector('code'), null,
+        'a single typed backtick before escaped literal backticks must not corrupt them into code');
+    assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'a ``b`');
+    assertHeightParity('typing a single backtick before escaped literal backticks');
+
+    editor.setValue('a \\`b\\`');
+    placeCaretAtOffset(editor.surface, 'a `b`', 2);
+    typeCharacters(editor, '`x`');
+    assertEqual(control.value, 'a `x`\\`b\\`');
+    assertEqual(editor.surface.querySelector('code')?.textContent, 'x',
+        'typing a backtick-x-backtick span before escaped literal backticks must create inline code');
+    assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'a x`b`');
+    assertHeightParity('typing inline code before escaped literal backticks');
+}
+
+export function testClearingLastParagraphAndQuoteParagraphsMatchesReload(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const deleteNatively = () => {
+        editor.surface.focus();
+        document.execCommand('delete');
+    };
+
+    editor.setValue('a\n\nb');
+    placeCaretInText(editor.surface, 'b', 'end');
+    deleteNatively();
+    assertEqual(control.value, 'a\n\n');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent.replaceAll('\u200b', '')).join('|'),
+        'a|');
+    assertHeightParity('clearing the last paragraph');
+
+    editor.setValue('a\n\nb\n\nc');
+    placeCaretInText(editor.surface, 'c', 'end');
+    deleteNatively();
+    assertEqual(control.value, 'a\n\nb\n\n');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent.replaceAll('\u200b', '')).join('|'),
+        'a|b|');
+    assertHeightParity('clearing the last paragraph after two paragraphs');
+
+    editor.setValue('# title\n\nfirst');
+    placeCaretInText(editor.surface, 'first', 'end');
+    for (let index = 0; index < 5; index++) {
+        deleteNatively();
+    }
+    assertEqual(control.value, '# title\n\n');
+    assertEqual(editor.surface.querySelectorAll('p').length, 2);
+    assertTrue(editor.surface.querySelector('.wysiwyg-heading') !== null);
+    assertHeightParity('clearing the last paragraph after a heading');
+
+    editor.setValue('> a\n>\n> b');
+    placeCaretInText(editor.surface, 'b', 'end');
+    deleteNatively();
+    assertEqual(control.value, '> a\n>\n>\n\n');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')]
+        .map((p) => p.textContent.replaceAll('\u200b', '')).join('|'), 'a|');
+    assertHeightParity('clearing the last paragraph of a multi-paragraph quote');
+
+    editor.setValue('> a\n>\n> b\n\npara');
+    placeCaretInText(editor.surface, 'b', 'end');
+    deleteNatively();
+    assertEqual(control.value, '> a\n>\n>\n\npara');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')]
+        .map((p) => p.textContent.replaceAll('\u200b', '')).join('|'), 'a|');
+    assertEqual(editor.surface.querySelector('blockquote')?.nextElementSibling?.textContent, 'para');
+    assertHeightParity('clearing the last quote paragraph before a trailing paragraph');
+}
+
+export function testEnterCreatedEmptyBlocksRoundTripThroughRaw(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, 'a\n\n');
+    assertEqual(editor.surface.querySelectorAll('p').length, 2);
+    assertHeightParity('Enter at the end of a paragraph');
+
+    editor.setValue('# title');
+    placeCaretInText(editor.surface, 'title', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '# title\n\n');
+    assertEqual(editor.surface.querySelectorAll('p').length, 2);
+    assertHeightParity('Enter at the end of a heading');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'start');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '\n\na');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent.replaceAll('\u200b', '')).join('|'),
+        '|a');
+    assertHeightParity('Enter at the start of a paragraph');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '> quote\n>\n>\n\n');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')]
+        .map((p) => p.textContent.replaceAll('\u200b', '')).join('|'), 'quote|');
+    assertHeightParity('Enter at the end of a quote paragraph');
+
+    editor.setValue('```\ncode\n```');
+    placeCaretInText(editor.surface, 'code', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '```\ncode\n\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent.replaceAll('\u200b', ''), 'code\n');
+    assertHeightParity('Enter at the end of a fenced code block');
+
+    editor.setValue('a\n\nb');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, 'a\n\n\n\nb');
+    assertEqual(editor.surface.querySelectorAll('p').length, 3);
+    assertHeightParity('Enter between two paragraphs');
+}
+
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
     const initialDescription = '**Ship** it\n\n```js\nconst x = 1;\n```';
     let detail = taskDetail({description: initialDescription, revision: 1});
