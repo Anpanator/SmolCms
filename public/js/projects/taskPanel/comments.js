@@ -248,7 +248,7 @@ export function createCommentsController(ctx) {
             ],
         });
         const bodyEditor = attachWysiwygEditor(bodyInput, {
-            previewLabel: 'Formatted comment preview',
+            ariaLabel: 'Comment',
         });
         form.addEventListener('submit', (event) => {
             event.preventDefault();
@@ -585,14 +585,14 @@ export function createCommentsController(ctx) {
                 }),
             ],
         });
-        attachWysiwygEditor(input, {previewLabel: 'Formatted comment edit preview'});
+        const editEditor = attachWysiwygEditor(input, {ariaLabel: 'Edit comment'});
         form.addEventListener('submit', (event) => {
             event.preventDefault();
             void saveComment(comment, input.value, save);
         });
         cancel.addEventListener('click', () => void load());
         item.replaceChildren(form);
-        input.focus();
+        editEditor.focus();
     }
 
     async function addComment(value, button) {

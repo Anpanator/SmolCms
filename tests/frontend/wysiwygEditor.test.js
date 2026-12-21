@@ -18,10 +18,10 @@ function renderContainer(source, fixture = null) {
     return container;
 }
 
-function createAttachedEditor(fixture, tag = 'textarea', value = '') {
+function createAttachedEditor(fixture, tag = 'textarea', value = '', options = {}) {
     const control = document.createElement(tag);
     control.className = 'field-input test-wysiwyg-control';
-    control.id = `test-wysiwyg-${tag}`;
+    control.id = `test-wysiwyg-${tag}-${Math.random().toString(36).slice(2)}`;
     control.name = 'body';
     if (tag === 'textarea') {
         control.rows = 3;
@@ -30,13 +30,125 @@ function createAttachedEditor(fixture, tag = 'textarea', value = '') {
     }
     control.value = value;
     fixture.append(control);
-    const editor = attachWysiwygEditor(control);
+    const editor = attachWysiwygEditor(control, options);
     return {control, editor};
 }
 
 function inputValue(control, value) {
     control.value = value;
     control.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+function findTextNode(root, needle, occurrence = 0) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const index = node.nodeValue.indexOf(needle);
+        if (index !== -1) {
+            if (seen === occurrence) {
+                return {node, index};
+            }
+            seen++;
+        }
+    }
+    throw new Error(`Text ${JSON.stringify(needle)} not found in ${root.textContent}`);
+}
+
+function focusEditable(root) {
+    const editable = root instanceof Element && root.isContentEditable
+        ? root
+        : (root instanceof Element ? root.closest('[contenteditable="true"]') : null);
+    if (editable !== null && editable !== undefined) {
+        editable.focus({preventScroll: true});
+    }
+}
+
+function selectText(root, needle, occurrence = 0) {
+    focusEditable(root);
+    const {node, index} = findTextNode(root, needle, occurrence);
+    const range = document.createRange();
+    range.setStart(node, index);
+    range.setEnd(node, index + needle.length);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    return range;
+}
+
+function placeCaretInText(root, needle, position = 'end', occurrence = 0) {
+    focusEditable(root);
+    const {node, index} = findTextNode(root, needle, occurrence);
+    const offset = position === 'start' ? index : index + needle.length;
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    return range;
+}
+
+function placeCaretInBlock(block, offset = 0) {
+    focusEditable(block);
+    const range = document.createRange();
+    range.setStart(block, offset);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    return range;
+}
+
+function insertSurfaceText(editor, text) {
+    editor.surface.focus();
+    let inserted = false;
+    try {
+        inserted = document.execCommand('insertText', false, text);
+    } catch {
+        inserted = false;
+    }
+    if (!inserted) {
+        const selection = window.getSelection();
+        if (selection !== null && selection.rangeCount > 0) {
+            const range = selection.getRangeAt(0);
+            range.deleteContents();
+            const node = document.createTextNode(text);
+            range.insertNode(node);
+            const after = document.createRange();
+            after.setStartAfter(node);
+            after.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(after);
+        }
+        editor.surface.dispatchEvent(new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertText',
+            data: text,
+        }));
+    }
+}
+
+function pressKey(surface, key, options = {}) {
+    const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...options,
+    });
+    surface.dispatchEvent(event);
+    return event;
+}
+
+function clickCommand(editor, command) {
+    const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+    assertTrue(button !== null, `the ${command} toolbar button should exist`);
+    button.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+    button.click();
+    return button;
 }
 
 function findMainStylesheet() {
@@ -167,6 +279,32 @@ export function testMarkdownRendersBlocksListsLinksAndCodeBlocks() {
     assertTrue(unsafe.textContent.includes('[bad](javascript:alert(1))'));
 }
 
+export function testMarkdownSupportsHorizontalRulesArrowsAndMultilineLists() {
+    const rule = renderContainer('above\n\n---\n\nbelow');
+    assertEqual(rule.querySelectorAll('hr.wysiwyg-hr').length, 1);
+    assertEqual(rule.children[0].textContent, 'above');
+    assertEqual(rule.children[1].tagName, 'HR');
+    assertEqual(rule.children[2].textContent, 'below');
+
+    const arrows = renderContainer('a <- b <-> c -> d');
+    assertEqual(arrows.textContent, 'a ← b ↔ c → d');
+
+    const code = renderContainer('`->`');
+    assertEqual(code.querySelector('code.wysiwyg-inline-code')?.textContent, '->');
+    const blockCode = renderContainer('```\n<-\n```');
+    assertEqual(blockCode.querySelector('pre code')?.textContent, '<-');
+
+    const link = renderContainer('[arrow](https://example.com/a->b)');
+    assertEqual(link.querySelector('a')?.getAttribute('href'), 'https://example.com/a->b');
+
+    const multiline = renderContainer('- one\n  two\n- three');
+    const items = [...multiline.querySelectorAll('ul > li')];
+    assertEqual(items.length, 2);
+    assertTrue(items[0].textContent.includes('one'));
+    assertTrue(items[0].textContent.includes('two'));
+    assertEqual(items[1].textContent, 'three');
+}
+
 export function testMarkdownEscapingAndBackslashes() {
     const escaped = renderContainer(
         '\\*not italic\\* \\*\\*not bold\\*\\* \\_\\_not underline\\_\\_ '
@@ -240,44 +378,58 @@ export function testDeeplyNestedBlockquotesAreBoundedAndNeverThrow(fixture) {
     assertTrue(view.textContent.includes('> '), 'quote markers beyond the cap stay literal text');
 }
 
-export function testEditorAttachesToInputsAndRendersLiveWhileTyping(fixture) {
-    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+export function testEditorReplacesPreviewWithFormattedEditableField(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '**bold** and *italic*');
     assertTrue(editor.element.classList.contains('wysiwyg-editor'));
     assertTrue(editor.element.hasAttribute('data-wysiwyg-editor'));
+    assertEqual(editor.element.querySelector('.wysiwyg-preview'), null, 'there must be no separate preview');
+    assertTrue(editor.surface.hasAttribute('contenteditable'));
+    assertEqual(editor.surface.getAttribute('contenteditable'), 'true');
+    assertEqual(editor.surface.getAttribute('role'), 'textbox');
+    assertEqual(editor.surface.getAttribute('aria-multiline'), 'true');
     assertEqual(control.parentElement, editor.element);
+    assertTrue(control.classList.contains('wysiwyg-source'), 'the source control is kept hidden');
     assertEqual(editor.element.querySelector('textarea'), control);
-    assertEqual(editor.preview.hidden, true, 'an empty control hides the preview');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'italic');
+    assertEqual(editor.surface.textContent, 'bold and italic', 'formatting tokens are hidden');
+    assertEqual(control.value, '**bold** and *italic*', 'the control keeps the raw markdown');
     assertEqual(getWysiwygEditor(control), editor);
     assertEqual(createWysiwygEditor(control), editor, 'attaching twice reuses the same editor');
-
-    inputValue(control, '**bold**');
-    assertEqual(editor.preview.hidden, false);
-    assertEqual(editor.content.querySelector('strong')?.textContent, 'bold');
-    assertEqual(control.value, '**bold**', 'the input keeps the raw markdown');
+    assertEqual(editor.toolbar.getAttribute('role'), 'toolbar');
+    assertTrue(editor.toolbar.querySelector('[data-wysiwyg-command="bold"]') !== null);
 
     inputValue(control, '**bo');
-    assertEqual(editor.content.querySelector('strong'), null, 'unclosed bold does not format');
-    assertEqual(editor.content.textContent, '**bo');
+    assertEqual(editor.surface.querySelector('strong'), null, 'unclosed bold does not format');
+    assertEqual(editor.surface.textContent, '**bo');
 
     inputValue(control, '> quote');
-    assertEqual(editor.content.querySelector('blockquote.wysiwyg-blockquote')?.textContent, 'quote');
+    assertEqual(editor.surface.querySelector('blockquote.wysiwyg-blockquote')?.textContent, 'quote');
 
     editor.setValue('');
     assertEqual(control.value, '');
-    assertEqual(editor.preview.hidden, true);
-    assertEqual(editor.content.childNodes.length, 0);
+    assertEqual(editor.surface.textContent, '');
+}
+
+export function testEditorSupportsTextInputsAndSurfaceTyping(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello');
+    assertEqual(editor.surface.textContent, 'hello');
+    placeCaretInText(editor.surface, 'hello');
+    insertSurfaceText(editor, ' world');
+    assertEqual(editor.surface.textContent, 'hello world');
+    assertEqual(control.value, 'hello world', 'surface edits sync raw markdown to the control');
 
     const input = document.createElement('input');
     input.type = 'text';
     input.value = '~~gone~~';
     fixture.append(input);
-    const inputEditor = attachWysiwygEditor(input, {label: 'Result'});
+    const inputEditor = attachWysiwygEditor(input, {ariaLabel: 'Result'});
     assertEqual(inputEditor.element.querySelector('input'), input);
-    assertEqual(inputEditor.preview.querySelector('.wysiwyg-preview-label').textContent, 'Result');
-    assertEqual(inputEditor.content.querySelector('s')?.textContent, 'gone');
+    assertEqual(inputEditor.surface.getAttribute('aria-label'), 'Result');
+    assertEqual(inputEditor.surface.querySelector('s')?.textContent, 'gone');
     input.value = '||hidden||';
     input.dispatchEvent(new Event('input', {bubbles: true}));
-    assertEqual(inputEditor.content.querySelector('.wysiwyg-spoiler')?.textContent, 'hidden');
+    assertEqual(inputEditor.surface.querySelector('.wysiwyg-spoiler')?.textContent, 'hidden');
 
     const parent = inputEditor.element.parentElement;
     const nextSibling = inputEditor.element.nextSibling;
@@ -317,35 +469,248 @@ export function testEditorRollsBackWrapperWhenInitialRenderThrows(fixture) {
     delete control.value;
 }
 
-export function testTypingAppliesCodeBlockWhenClosingFenceAppears(fixture) {
-    const {control, editor} = createAttachedEditor(fixture);
-    inputValue(control, '```');
-    assertEqual(editor.content.querySelector('pre.wysiwyg-code-block'), null,
-        'the first triple-backtick does nothing');
-    assertEqual(editor.content.textContent, '```');
+export function testToolbarSitsOnTopOfTheEditFieldAlignedRight() {
+    const {editor} = createAttachedEditor(document.createElement('div'), 'textarea', 'text');
+    const toolbar = editor.toolbar;
+    assertEqual(toolbar.parentElement, editor.element);
+    assertFalse(toolbar.contains(editor.surface), 'the toolbar must not be inside the editable surface');
+    assertTrue(editor.surface.parentElement === editor.element);
+    const rules = collectRules(findMainStylesheet());
+    const editorRule = findRule(rules, '.wysiwyg-editor', 'position:relative');
+    assertTrue(editorRule !== undefined, 'the editor wrapper should anchor the toolbar');
+    const toolbarRule = findRule(rules, '.wysiwyg-toolbar', 'position:absolute');
+    assertTrue(toolbarRule !== undefined, 'the toolbar should overlay the edit field');
+    assertTrue(toolbarRule.text.includes('right:') && toolbarRule.text.includes('justify-content:flex-end'),
+        'toolbar buttons should align to the right edge');
+    assertTrue(findRule(rules, '.wysiwyg-toolbar-button') !== undefined,
+        'toolbar buttons should have dedicated styling');
+    assertTrue(findRule(rules, '.wysiwyg-surface') !== undefined,
+        'the unified edit field should have dedicated styling');
+    assertTrue(findRule(rules, '.wysiwyg-preview') === undefined,
+        'preview styles should be removed');
+}
 
-    inputValue(control, '```code');
-    assertEqual(editor.content.querySelector('pre.wysiwyg-code-block'), null,
-        'an unmatched opening fence still stays literal');
+export function testBoldButtonWrapsMarkedTextAndAppliesFormattingImmediately(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello world');
+    const button = editor.element.querySelector('[data-wysiwyg-command="bold"]');
+    assertEqual(button.getAttribute('aria-label'), 'Bold');
+    assertEqual(button.getAttribute('type'), 'button');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'bold');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'world');
+    assertEqual(control.value, 'hello **world**');
+    assertEqual(editor.surface.textContent, 'hello world', 'bold tokens stay hidden');
+    assertTrue(editor.surface.querySelector('strong') !== null, 'formatting applies immediately');
 
-    inputValue(control, '```code```');
-    const pre = editor.content.querySelector('pre.wysiwyg-code-block');
-    assertEqual(pre?.querySelector('code')?.textContent, 'code');
-    assertEqual(editor.content.textContent, 'code');
-    const fontFamily = getComputedStyle(pre).fontFamily.toLowerCase();
-    assertTrue(fontFamily.includes('monospace'), 'code blocks should render in a monospace font');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'bold');
+    assertEqual(editor.surface.querySelector('strong'), null, 'clicking bold again removes formatting');
+    assertEqual(control.value, 'hello world');
+}
 
-    inputValue(control, '```js\nconst x = 1;');
-    assertEqual(editor.content.querySelector('pre.wysiwyg-code-block'), null,
-        'a multiline fence stays literal until its closing fence arrives');
-    inputValue(control, '```js\nconst x = 1;\n```');
-    const multiline = editor.content.querySelector('pre.wysiwyg-code-block');
-    assertEqual(multiline?.querySelector('code')?.textContent, 'const x = 1;');
-    assertEqual(multiline?.getAttribute('data-language'), 'js');
+export function testInlineToolbarButtonsReconstructMarkdownTokens(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'sample');
+    const cases = [
+        ['italic', '*sample*', 'em'],
+        ['underline', '__sample__', 'u'],
+        ['strikethrough', '~~sample~~', 's'],
+        ['spoiler', '||sample||', '.wysiwyg-spoiler'],
+        ['inline-code', '`sample`', 'code'],
+    ];
+    for (const [command, raw, selector] of cases) {
+        editor.setValue('sample');
+        selectText(editor.surface, 'sample');
+        clickCommand(editor, command);
+        assertEqual(control.value, raw, `${command} should produce the matching markdown token`);
+        assertTrue(editor.surface.querySelector(selector) !== null, `${command} should render immediately`);
+    }
+}
 
-    inputValue(control, '`inline` and **bold**');
-    assertEqual(editor.content.querySelector('code.wysiwyg-inline-code')?.textContent, 'inline');
-    assertEqual(editor.content.querySelector('strong')?.textContent, 'bold');
+export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'before selected after');
+    selectText(editor.surface, 'selected');
+    clickCommand(editor, 'bullet-list');
+    const children = [...editor.surface.children];
+    assertEqual(children.map((node) => node.tagName).join('|'), 'P|UL|P');
+    assertEqual(children[0].textContent, 'before');
+    assertEqual(children[1].querySelector('li')?.textContent, 'selected');
+    assertEqual(children[2].textContent, 'after');
+    assertEqual(control.value, 'before\n\n- selected\n\nafter');
+
+    editor.setValue('one item');
+    placeCaretInText(editor.surface, 'one item');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(editor.surface.querySelector('ol.wysiwyg-list > li')?.textContent, 'one item');
+    assertEqual(control.value, '1. one item');
+}
+
+export function testEditingPreservesFormattingTokensWhenSerializing(fixture) {
+    const raw = '**bold** _italic_ __under__ ~~strike~~ ||secret|| `code` '
+        + '[docs](https://example.com) end';
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'italic');
+    assertEqual(editor.surface.querySelector('u')?.textContent, 'under');
+    assertEqual(editor.surface.querySelector('s')?.textContent, 'strike');
+    assertEqual(editor.surface.querySelector('.wysiwyg-spoiler')?.textContent, 'secret');
+    assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'code');
+    assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href'), 'https://example.com');
+    placeCaretInText(editor.surface, 'end');
+    insertSurfaceText(editor, '!');
+    assertEqual(
+        control.value,
+        '**bold** _italic_ __under__ ~~strike~~ ||secret|| `code` '
+            + '[docs](https://example.com) end!',
+    );
+}
+
+export function testHeadingAndHorizontalRuleToolbarButtons(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'Title');
+    placeCaretInText(editor.surface, 'Title');
+    clickCommand(editor, 'heading');
+    assertEqual(editor.surface.querySelector('.wysiwyg-heading')?.textContent, 'Title');
+    assertEqual(control.value, '# Title');
+    clickCommand(editor, 'heading');
+    assertEqual(editor.surface.querySelector('.wysiwyg-heading'), null);
+    assertEqual(control.value, 'Title');
+
+    placeCaretInText(editor.surface, 'Title');
+    clickCommand(editor, 'horizontal-rule');
+    assertEqual(editor.surface.querySelectorAll('hr.wysiwyg-hr').length, 1);
+    assertEqual(control.value, 'Title\n\n---\n\n');
+}
+
+export function testLoadedQuotesAndCodeBlocksHaveTrailingEditableLine(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '> quoted');
+    const quote = editor.surface.querySelector('blockquote.wysiwyg-blockquote');
+    assertTrue(quote !== null);
+    assertTrue(quote.nextElementSibling !== null && quote.nextElementSibling.tagName === 'P',
+        'a rendered quote block ends with an editable line');
+    assertEqual(control.value, '> quoted');
+
+    editor.setValue('```\ncode\n```');
+    const pre = editor.surface.querySelector('pre.wysiwyg-code-block');
+    assertTrue(pre !== null);
+    assertTrue(pre.nextElementSibling !== null && pre.nextElementSibling.tagName === 'P',
+        'a rendered code block ends with an editable line');
+    assertEqual(control.value, '```\ncode\n```');
+}
+
+export function testListKeyboardCreatesItemsLineBreaksAndLeavesEmptyItems(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n- two');
+    assertEqual(editor.surface.querySelectorAll('ul > li').length, 2);
+
+    placeCaretInText(editor.surface, 'one');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(editor.surface.querySelectorAll('ul > li').length, 3);
+    const items = [...editor.surface.querySelectorAll('ul > li')];
+    assertEqual(items[0].textContent, 'one');
+    assertEqual(items[1].textContent, '');
+    assertEqual(items[2].textContent, 'two');
+    insertSurfaceText(editor, 'new');
+    assertEqual(editor.surface.querySelectorAll('ul > li')[1].textContent, 'new');
+    assertEqual(control.value, '- one\n- new\n- two');
+
+    placeCaretInText(editor.surface, 'one');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(editor.surface.querySelectorAll('ul > li').length, 3,
+        'Shift+Enter must not create a new list item');
+    assertTrue(editor.surface.querySelector('ul > li')?.querySelector('br') !== null,
+        'Shift+Enter inserts a line break in the same list item');
+    insertSurfaceText(editor, 'continued');
+    assertTrue(editor.surface.querySelector('ul > li')?.textContent.includes('continued'));
+    assertTrue(control.value.includes('- one\n  continued'),
+        `raw markdown keeps the list line break (got ${JSON.stringify(control.value)})`);
+
+    editor.setValue('- item\n- ');
+    const secondItem = [...editor.surface.querySelectorAll('ul > li')][1];
+    placeCaretInBlock(secondItem);
+    pressKey(editor.surface, 'Enter');
+    assertEqual(editor.surface.querySelectorAll('ul > li').length, 1);
+    assertEqual(editor.surface.querySelector('ul')?.nextElementSibling?.tagName, 'P');
+    insertSurfaceText(editor, 'normal');
+    assertEqual(control.value, '- item\n\nnormal');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'item');
+
+    editor.setValue('- ');
+    const onlyItem = editor.surface.querySelector('ul > li');
+    placeCaretInBlock(onlyItem);
+    pressKey(editor.surface, 'Enter');
+    assertEqual(editor.surface.querySelector('ul'), null, 'an empty only item leaves list mode');
+    insertSurfaceText(editor, 'plain');
+    assertEqual(control.value, 'plain');
+}
+
+export function testBlockquoteAndCodeBlockButtonsGenerateTrailingEditableLine(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'quoted text');
+    selectText(editor.surface, 'quoted text');
+    clickCommand(editor, 'blockquote');
+    assertEqual(editor.surface.querySelector('blockquote.wysiwyg-blockquote')?.textContent, 'quoted text');
+    assertEqual(control.value, '> quoted text\n\n');
+    const quoteTrailing = editor.surface.querySelector('blockquote').nextElementSibling;
+    assertTrue(quoteTrailing !== null && quoteTrailing.tagName === 'P',
+        'a newline paragraph must follow the generated quote block');
+    placeCaretInBlock(quoteTrailing);
+    insertSurfaceText(editor, 'after');
+    assertEqual(control.value, '> quoted text\n\nafter');
+
+    editor.setValue('const x = 1;');
+    selectText(editor.surface, 'const x = 1;');
+    clickCommand(editor, 'code-block');
+    assertEqual(editor.surface.querySelector('pre.wysiwyg-code-block code')?.textContent, 'const x = 1;');
+    assertEqual(control.value, '```\nconst x = 1;\n```\n\n');
+    const codeTrailing = editor.surface.querySelector('pre').nextElementSibling;
+    assertTrue(codeTrailing !== null && codeTrailing.tagName === 'P',
+        'a newline paragraph must follow the generated code block');
+    placeCaretInBlock(codeTrailing);
+    insertSurfaceText(editor, 'after code');
+    assertEqual(control.value, '```\nconst x = 1;\n```\n\nafter code');
+}
+
+export function testTextSubstitutionsTurnArrowsAndCreateHorizontalRules(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    insertSurfaceText(editor, 'a -> b <- c <-> d');
+    assertEqual(editor.surface.textContent, 'a → b ← c ↔ d');
+    assertEqual(control.value, 'a → b ← c ↔ d');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    insertSurfaceText(editor, '<');
+    insertSurfaceText(editor, '-');
+    insertSurfaceText(editor, '>');
+    assertEqual(editor.surface.textContent, '↔');
+    assertEqual(control.value, '↔');
+
+    editor.setValue('above');
+    placeCaretInText(editor.surface, 'above');
+    insertSurfaceText(editor, '---');
+    assertEqual(editor.surface.querySelectorAll('hr.wysiwyg-hr').length, 1);
+    assertEqual(editor.surface.children[0].textContent, 'above');
+    assertEqual(editor.surface.children[1].tagName, 'HR');
+    assertEqual(control.value, 'above\n\n---\n\n');
+    const trailing = editor.surface.children[2];
+    assertEqual(trailing.tagName, 'P');
+    placeCaretInBlock(trailing);
+    insertSurfaceText(editor, 'below');
+    assertEqual(control.value, 'above\n\n---\n\nbelow');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    insertSurfaceText(editor, '---');
+    assertEqual(editor.surface.querySelectorAll('hr.wysiwyg-hr').length, 1);
+    assertEqual(editor.surface.children[0].tagName, 'HR');
+    assertEqual(editor.surface.children[1].tagName, 'P');
+    assertEqual(control.value, '---\n\n');
+
+    editor.setValue('code');
+    selectText(editor.surface, 'code');
+    clickCommand(editor, 'code-block');
+    insertSurfaceText(editor, '->');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'code->',
+        'substitutions must not run inside code blocks');
+    assertTrue(control.value.includes('code->'));
+    assertFalse(control.value.includes('code→'));
 }
 
 export function testMarkdownRenderingIsSafeAgainstHostileInput(fixture) {
@@ -362,6 +727,19 @@ export function testMarkdownRenderingIsSafeAgainstHostileInput(fixture) {
     assertTrue(view.textContent.includes('<img src=x onerror='), 'raw HTML stays visible as text');
     assertTrue(view.textContent.includes('javascript:alert(1)'));
     assertEqual(view.querySelector('strong')?.textContent, 'bold');
+}
+
+export function testEditorRenderingIsSafeAgainstHostileInput(fixture) {
+    const hostile = '<img src=x onerror="window.__wysiwygEditorHostile = 1"> '
+        + '<script>window.__wysiwygEditorHostile = 1</script> '
+        + '[bad](javascript:alert(1)) **bold**';
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', hostile);
+    assertNoMarkup(editor.surface, 'the editor surface must never inject raw HTML');
+    assertEqual(window.__wysiwygEditorHostile, undefined);
+    assertEqual(editor.surface.querySelectorAll('a').length, 0);
+    assertTrue(editor.surface.textContent.includes('<img src=x onerror='));
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(control.value, hostile);
 }
 
 export function testMarkdownHandlesEdgeCases() {
@@ -420,18 +798,19 @@ export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(f
         const section = panel.element.querySelector('[data-task-section="description"]');
         const editor = section.querySelector('.wysiwyg-editor');
         const description = section.querySelector('textarea[name="description"]');
+        const surface = section.querySelector('.wysiwyg-surface');
         assertTrue(editor !== null, 'the description should use the reusable editor');
+        assertEqual(section.querySelector('.wysiwyg-preview'), null, 'the description has no preview');
         assertEqual(description.parentElement, editor);
+        assertTrue(description.classList.contains('wysiwyg-source'));
         assertEqual(description.value, initialDescription);
-        assertEqual(editor.querySelector('.wysiwyg-preview strong')?.textContent, 'Ship');
-        assertEqual(editor.querySelector('.wysiwyg-preview pre code')?.textContent, 'const x = 1;');
+        assertEqual(surface.querySelector('strong')?.textContent, 'Ship');
+        assertEqual(surface.querySelector('pre code')?.textContent, 'const x = 1;');
 
         const updated = '> **Quoted** note\n\n- one\n- two';
         inputValue(description, updated);
-        const preview = editor.querySelector('.wysiwyg-preview');
-        assertEqual(preview.hidden, false);
-        assertEqual(preview.querySelector('blockquote strong')?.textContent, 'Quoted');
-        assertEqual(preview.querySelectorAll('ul > li').length, 2);
+        assertEqual(surface.querySelector('blockquote strong')?.textContent, 'Quoted');
+        assertEqual(surface.querySelectorAll('ul > li').length, 2);
         assertEqual(description.value, updated, 'the editor keeps the raw markdown in the textarea');
 
         const descriptionForm = section.querySelector('.project-task-description-form');
@@ -441,6 +820,42 @@ export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(f
         assertEqual(patches[0].description, updated);
         assertEqual(patches[0].revision, 1);
         assertTrue(fetchMock.calls.length > 0);
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskDescriptionSurfaceEditsSyncRawForSaving(fixture) {
+    let detail = taskDetail({description: 'Draft', revision: 1});
+    const patches = [];
+    const {panel, restore} = await mountPanel(fixture, (url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101' && options.method === 'PATCH') {
+            const body = JSON.parse(options.body);
+            patches.push(body);
+            detail = {...detail, ...body, revision: body.revision + 1};
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        const section = panel.element.querySelector('[data-task-section="description"]');
+        const description = section.querySelector('textarea[name="description"]');
+        const editor = getWysiwygEditor(description);
+        assertTrue(editor !== null);
+        placeCaretInText(editor.surface, 'Draft');
+        insertSurfaceText(editor, ' changed');
+        assertEqual(description.value, 'Draft changed');
+        await submitForm(section.querySelector('.project-task-description-form'));
+        await settle();
+        assertEqual(patches.length, 1);
+        assertEqual(patches[0].description, 'Draft changed');
     } finally {
         restore();
     }
@@ -488,19 +903,20 @@ export async function testTaskCommentsRenderMarkdownAndUseEditors(fixture) {
         const form = panel.element.querySelector('.project-task-comment-form');
         const composer = form.querySelector('textarea[name="body"]');
         const composerEditor = form.querySelector('.wysiwyg-editor');
+        const composerSurface = form.querySelector('.wysiwyg-surface');
         assertTrue(composerEditor !== null, 'the comment composer should use the reusable editor');
+        assertEqual(form.querySelector('.wysiwyg-preview'), null);
         assertEqual(composer.parentElement, composerEditor);
-        assertEqual(composerEditor.querySelector('.wysiwyg-preview').hidden, true);
+        assertEqual(composerSurface.textContent, '');
 
         inputValue(composer, '**New** comment');
-        assertEqual(composerEditor.querySelector('.wysiwyg-preview strong')?.textContent, 'New');
+        assertEqual(composerSurface.querySelector('strong')?.textContent, 'New');
         await submitForm(form);
         await settle();
         assertEqual(posted.length, 1);
         assertEqual(posted[0], '**New** comment');
         assertEqual(composer.value, '', 'the composer clears after adding');
-        assertEqual(composerEditor.querySelector('.wysiwyg-preview').hidden, true,
-            'the preview hides again after the composer clears');
+        assertEqual(composerSurface.textContent, '', 'the composer surface clears after adding');
         const items = panel.element.querySelectorAll('.project-task-comment');
         assertEqual(items.length, 2);
         assertEqual(items[1].querySelector('.project-task-comment-body strong')?.textContent, 'New');
@@ -509,14 +925,15 @@ export async function testTaskCommentsRenderMarkdownAndUseEditors(fixture) {
         const editForm = panel.element.querySelector('.project-task-comment-edit-form');
         assertTrue(editForm !== null);
         const editEditor = editForm.querySelector('.wysiwyg-editor');
+        const editSurface = editForm.querySelector('.wysiwyg-surface');
         const editInput = editForm.querySelector('textarea');
         assertTrue(editEditor !== null, 'comment editing should use the reusable editor');
         assertEqual(editInput.value, markdownBody);
-        assertEqual(editEditor.querySelector('.wysiwyg-preview strong')?.textContent, 'Bold');
-        assertEqual(editEditor.querySelector('.wysiwyg-preview blockquote')?.textContent, 'quoted');
+        assertEqual(editSurface.querySelector('strong')?.textContent, 'Bold');
+        assertEqual(editSurface.querySelector('blockquote')?.textContent, 'quoted');
 
         inputValue(editInput, '> edited comment');
-        assertEqual(editEditor.querySelector('.wysiwyg-preview blockquote')?.textContent, 'edited comment');
+        assertEqual(editSurface.querySelector('blockquote')?.textContent, 'edited comment');
         await submitForm(editForm);
         await settle();
         assertEqual(patched.length, 1);
@@ -546,7 +963,7 @@ export async function testTaskPanelRendersDeeplyNestedBlockquotesWithoutBreaking
         const editor = panel.element.querySelector('.project-task-description-field .wysiwyg-editor');
         assertTrue(editor !== null, 'the description editor should attach for deeply nested quotes');
         assertTrue(editor.querySelectorAll('blockquote.wysiwyg-blockquote').length <= 8);
-        assertTrue(editor.querySelector('.wysiwyg-preview').textContent.includes('deep comment'));
+        assertTrue(editor.querySelector('.wysiwyg-surface').textContent.includes('deep comment'));
 
         const commentBody = panel.element.querySelector('.project-task-comment-body');
         assertTrue(commentBody !== null, 'a deeply nested quote comment must still render');
@@ -559,18 +976,26 @@ export async function testTaskPanelRendersDeeplyNestedBlockquotesWithoutBreaking
         );
 
         inputValue(description, '> '.repeat(2600) + 'typed');
-        assertTrue(editor.querySelector('.wysiwyg-preview').textContent.includes('typed'));
+        assertTrue(editor.querySelector('.wysiwyg-surface').textContent.includes('typed'));
     } finally {
         restore();
     }
 }
 
-export function testWysiwygStylesDefinePreviewEditorAndMonospaceCode() {
+export function testWysiwygStylesDefineEditorSurfaceToolbarAndMonospaceCode() {
     const rules = collectRules(findMainStylesheet());
-    assertTrue(findRule(rules, '.wysiwyg-editor', 'display:flex') !== undefined,
-        'the editor wrapper should lay out the control and preview');
-    assertTrue(findRule(rules, '.wysiwyg-preview[hidden]', 'display:none') !== undefined,
-        'the hidden preview must not take space');
+    assertTrue(findRule(rules, '.wysiwyg-editor', 'position:relative') !== undefined,
+        'the editor wrapper should anchor the toolbar');
+    assertTrue(findRule(rules, '.wysiwyg-source', 'position:absolute') !== undefined,
+        'the original control should be hidden while keeping form value semantics');
+    assertTrue(findRule(rules, '.wysiwyg-surface', 'min-height:') !== undefined,
+        'the unified edit field should style the editable surface');
+    assertTrue(findRule(rules, '.wysiwyg-toolbar', 'position:absolute') !== undefined,
+        'the toolbar should sit on top of the edit field');
+    assertTrue(findRule(rules, '.wysiwyg-toolbar', 'justify-content:flex-end') !== undefined,
+        'the toolbar should align buttons to the right edge');
+    assertTrue(findRule(rules, '.wysiwyg-hr') !== undefined,
+        'horizontal rules should be styled');
     const codeRule = findRule(rules, '.wysiwyg-code-block', 'font-family:');
     assertTrue(codeRule !== undefined && codeRule.text.includes('monospace'),
         'code blocks should use a monospace font');

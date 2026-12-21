@@ -99,25 +99,39 @@ labels from the generated `auditActionLabels.js`, which mirrors
 === WYSIWYG markdown editor
 
 `public/js/wysiwygEditor.js` exports a reusable `attachWysiwygEditor(control)`
-component that wraps an existing `textarea` or `input` in place and renders a
-live formatted preview beside it. The control stays the source of truth for
-raw markdown, validation, drafts, auto-save, and form submission, and its
-preview updates on every input event. Unmatched tokens stay literal and
-formatting applies as soon as the closing token is present; for example the
-first triple-backtick fence does nothing, while the second turns the
-surrounded text into a monospace code block.
+component that replaces an existing `textarea` or `input` visually with one
+contenteditable edit field displaying formatted text without its markdown
+tokens. There is no separate preview. The original control stays in the DOM as
+the hidden source of truth for raw markdown, validation, drafts, auto-save, and
+form submission, and the editor serializes edited DOM content back into raw
+markdown so formatting tokens remain reconstructible. Formatting buttons sit
+inside the top-right edge of the attached field; inline buttons (including
+bold) wrap the marked text with the matching tokens and update the visible
+formatting immediately, while block buttons create lists, block quotes, code
+blocks, headings, and horizontal rules. The list button moves marked text into
+a new line as the first list item. Inside lists, Enter at the end adds an item,
+Shift+Enter inserts a line break in the same item, and Enter on an empty item
+removes it and returns to normal paragraph editing. Generated block quotes and
+code blocks are followed by an editable newline/paragraph so the caret can
+leave them with arrow keys or a click. Typing substitutes `<-`, `<->`, and
+`->` with arrow symbols and turns `---` into a horizontal rule; substitutions
+do not run inside code. Unmatched tokens stay literal and formatting applies
+as soon as the closing token is present; for example the first
+triple-backtick fence does nothing, while the second turns the surrounded text
+into a monospace code block.
 
 `renderMarkdown()` builds DOM nodes directly (never `innerHTML`) for the
 Discord-style subset: bold, italic, underline, strikethrough, spoilers, inline
 code, code blocks, single-line and `>>>` multi-line block quotes, headers,
-subtext, nested lists, and safe `http`/`https`/`mailto` masked links. Raw HTML
-always stays text. A backslash escapes a markdown token and `\\` renders one
-normal backslash; backslashes inside code stay literal. Block quotes display a
-small double-quote symbol at their top-left corner via CSS, and nesting is
-capped at eight levels so hostile within-limit input cannot exhaust the call
-stack or create unbounded DOM depth. The task panel
-attaches the editor to the description, comment composer, and comment edit
-fields, and renders saved comment bodies with the same safe markdown renderer.
+subtext, nested and multi-line lists, horizontal rules, and safe
+`http`/`https`/`mailto` masked links. Raw HTML always stays text. A backslash
+escapes a markdown token and `\\` renders one normal backslash; backslashes
+inside code stay literal. Block quotes display a small double-quote symbol at
+their top-left corner via CSS, and nesting is capped at eight levels so
+hostile within-limit input cannot exhaust the call stack or create unbounded
+DOM depth. The task panel attaches the editor to the description, comment
+composer, and comment edit fields, and renders saved comment bodies with the
+same safe markdown renderer.
 
 The session layer owns authentication failure handling. `api.js` exposes
 `createApiClient()` for an isolated request transport carrying its own CSRF

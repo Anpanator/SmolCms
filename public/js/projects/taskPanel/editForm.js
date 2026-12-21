@@ -67,7 +67,7 @@ export function createEditForm({
         errorElement: descriptionError,
     });
     const descriptionEditor = attachWysiwygEditor(descriptionControl, {
-        previewLabel: 'Formatted description preview',
+        ariaLabel: 'Description',
     });
     const priorityControl = el('input', {
         className: 'field-input project-task-field-control',

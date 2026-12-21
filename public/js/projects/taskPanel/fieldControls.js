@@ -4,11 +4,17 @@
  */
 import {el} from '../../dom.js';
 import {VALIDATION_CONTRACT} from '../../validationContract.js';
+import {getWysiwygEditor} from '../../wysiwygEditor.js';
 import {displayDate, isChecked} from './normalize.js';
 
 const TASK_TEXT_FIELD_MAX_LENGTH = VALIDATION_CONTRACT.limits.taskTextFieldMax;
 
 export function resizeDescription(control) {
+    const editor = getWysiwygEditor(control);
+    if (editor !== null) {
+        editor.resize();
+        return;
+    }
     control.style.height = 'auto';
     control.style.height = `${control.scrollHeight}px`;
 }
