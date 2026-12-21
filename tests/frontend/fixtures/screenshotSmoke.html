@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SmolCms screenshot smoke fixture</title>
+    <link rel="stylesheet" href="../../../public/css/main.css">
+</head>
+<body>
+<div id="smoke-root"></div>
+<script>
+    window.__screenshotSmokeErrors = [];
+    window.addEventListener('error', (event) => {
+        window.__screenshotSmokeErrors.push(event.message || String(event.error));
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+        window.__screenshotSmokeErrors.push(String(event.reason));
+    });
+    window.__screenshotSmokeState = {
+        status: 'loading',
+        errors: window.__screenshotSmokeErrors,
+        requests: [],
+        unexpectedRequests: [],
+    };
+</script>
+<script type="module" src="./screenshotSmoke.js"></script>
+</body>
+</html>

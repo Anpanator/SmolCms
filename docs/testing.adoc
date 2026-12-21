@@ -105,6 +105,13 @@ the intercepted move DragData (mask 16) back through `Input.dispatchDragEvent`.
 failures to verify user-facing error messages and retry/reload recovery; it
 does not change the default runner.
 
+`ScreenshotSmokeTest` renders the home view in the app shell, the project
+board, the task panel, and the WYSIWYG editor through
+`tests/frontend/fixtures/screenshotSmoke.html` with mocked API responses. It
+checks key rendered content, `Page.getLayoutMetrics`, and non-blank
+`Page.captureScreenshot` PNG dimensions without pixel diffing or joining the
+fast `runner.html` module suite.
+
 Build fixtures through entity services and the shared helpers
 (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
 `FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL tests
