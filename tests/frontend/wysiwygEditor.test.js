@@ -5412,12 +5412,15 @@ export function testBlockFormatEscapeKeepsDocumentConsistentAndCaretVisible(fixt
     placeCaretInText(editor.surface, 'two', 'end');
     pressKey(editor.surface, 'Escape');
     pressKey(editor.surface, 'ArrowUp');
+    placeCaretInText(editor.surface, 'one', 'end');
     typeCharacters(editor, 'X');
+    assertEqual(control.value, '- oneX\n- two',
+        'typing after navigating away from a list Escape must edit the navigated list item');
     assertEqual(editor.surface.querySelectorAll('p').length, 0,
         'navigating after Escape in a list must not leave a phantom empty paragraph');
     assertFalse(control.value.endsWith('\n\n'),
         'typing after navigating away from a list Escape must not persist a trailing blank block');
-    assertHeightParity('typing after ArrowUp following Escape in a list');
+    assertHeightParity('typing after navigating away from a list Escape');
 }
 
 export function testBlockCommandsOnEmptyFieldRoundTripWithVisibleCaret(fixture) {
@@ -5978,6 +5981,285 @@ export function testRejectedMaxlengthPasteAfterBlockEscapePreservesState(fixture
         assertHeightParity(reuseControl, reuseEditor, 'rejected trailing-blank paste after block Escape');
     } finally {
         reuseEditor.destroy();
+    }
+}
+
+export function testRejectedMaxlengthTypingAfterBlockEscapeKeepsPendingState(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const dispatchInsert = (editor, data) => {
+        const event = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertText',
+            data,
+        });
+        editor.surface.dispatchEvent(event);
+        return event;
+    };
+    const pressed = (editor, command) => editor.element
+        .querySelector(`[data-wysiwyg-command="${command}"]`)
+        .getAttribute('aria-pressed');
+
+    const headingControl = document.createElement('textarea');
+    headingControl.setAttribute('maxlength', '13');
+    headingControl.value = '# Title\n\naf';
+    fixture.append(headingControl);
+    const headingEditor = attachWysiwygEditor(headingControl);
+    try {
+        placeCaretInText(headingEditor.surface, 'Title', 'end');
+        pressKey(headingEditor.surface, 'Escape');
+        assertEqual(pressed(headingEditor, 'heading'), 'false');
+        const xEvent = dispatchInsert(headingEditor, 'X');
+        assertTrue(xEvent.defaultPrevented,
+            'maxlength-rejected typing after block Escape must be intercepted');
+        assertEqual(headingControl.value, '# Title\n\naf');
+        assertEqual(headingEditor.serialize(), '# Title\n\naf');
+        assertEqual(pressed(headingEditor, 'heading'), 'false',
+            'a rejected typed character must keep the block-format Escape suppressed');
+        assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+        dispatchInsert(headingEditor, 'Y');
+        assertEqual(headingControl.value, '# Title\n\naf',
+            'a second rejected typed character must still target the pending plain paragraph');
+        assertEqual(headingEditor.serialize(), '# Title\n\naf');
+        assertEqual(pressed(headingEditor, 'heading'), 'false');
+        assertEqual(headingEditor.surface.querySelectorAll('p').length, 2);
+        assertHeightParity(headingControl, headingEditor,
+            'rejected typed characters after heading Escape');
+    } finally {
+        headingEditor.destroy();
+    }
+
+    const listControl = document.createElement('textarea');
+    listControl.setAttribute('maxlength', '4');
+    listControl.value = '- ';
+    fixture.append(listControl);
+    const listEditor = attachWysiwygEditor(listControl);
+    try {
+        placeCaretInBlock(listEditor.surface.querySelector('li'));
+        pressKey(listEditor.surface, 'Escape');
+        assertEqual(pressed(listEditor, 'bullet-list'), 'false');
+        assertTrue(dispatchInsert(listEditor, 'X').defaultPrevented);
+        assertEqual(listControl.value, '- ');
+        assertEqual(listEditor.serialize(), '- ');
+        assertEqual(pressed(listEditor, 'bullet-list'), 'false');
+        assertTrue(dispatchInsert(listEditor, 'Y').defaultPrevented);
+        assertEqual(listControl.value, '- ',
+            'rejected typing after empty-list Escape must stay out of the list item');
+        assertEqual(listEditor.serialize(), '- ');
+        assertEqual(listEditor.surface.querySelectorAll('p').length, 0);
+        assertHeightParity(listControl, listEditor,
+            'rejected typed characters after empty-list Escape');
+    } finally {
+        listEditor.destroy();
+    }
+
+    const pasteControl = document.createElement('textarea');
+    pasteControl.setAttribute('maxlength', '13');
+    pasteControl.value = '# Title\n\naf';
+    fixture.append(pasteControl);
+    const pasteEditor = attachWysiwygEditor(pasteControl);
+    try {
+        placeCaretInText(pasteEditor.surface, 'Title', 'end');
+        pressKey(pasteEditor.surface, 'Escape');
+        pasteIntoEditor(pasteEditor, '12345678901234567890');
+        assertEqual(pasteControl.value, '# Title\n\naf');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false');
+        assertTrue(dispatchInsert(pasteEditor, 'X').defaultPrevented);
+        assertEqual(pasteControl.value, '# Title\n\naf');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false',
+            'rejected typing after a rejected paste must keep Heading suppressed');
+        pressKey(pasteEditor.surface, 'Backspace');
+        assertEqual(pasteControl.value, '# Title\n\naf',
+            'Backspace after rejected typing must not delete the heading character');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false');
+        assertTrue(dispatchInsert(pasteEditor, 'Y').defaultPrevented);
+        assertEqual(pasteControl.value, '# Title\n\naf',
+            'typing after rejected typing and Backspace must still target the plain paragraph');
+        assertEqual(pasteEditor.serialize(), '# Title\n\naf');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false');
+        assertHeightParity(pasteControl, pasteEditor,
+            'rejected paste then rejected typing after heading Escape');
+    } finally {
+        pasteEditor.destroy();
+    }
+}
+
+export function testBackspaceDeleteAfterBlockEscapePreservesPendingPlainParagraph(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertNoBlockActive = (editor, label) => {
+        for (const command of ['heading', 'bullet-list', 'blockquote', 'code-block']) {
+            const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+            assertEqual(button.getAttribute('aria-pressed'), 'false',
+                `${label} must keep ${command} inactive`);
+        }
+    };
+
+    for (const [label, raw, needle, key, expected] of [
+        ['heading-backspace', '# Title\n\nafter', 'Title', 'Backspace', '# Title\n\nX\n\nafter'],
+        ['heading-delete', '# Title\n\nafter', 'Title', 'Delete', '# Title\n\nX\n\nafter'],
+        ['list-backspace', '- one\n- two', 'two', 'Backspace', '- one\n- two\n\nX'],
+        ['list-delete', '- one\n- two', 'two', 'Delete', '- one\n- two\n\nX'],
+        ['quote-backspace', '> quoted\n\nafter', 'quoted', 'Backspace', '> quoted\n\nX\n\nafter'],
+        ['code-backspace', '```\ncode\n```\n\nafter', 'code', 'Backspace', '```\ncode\n```\n\nX\n\nafter'],
+    ]) {
+        const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            pressKey(editor.surface, key);
+            assertEqual(control.value, raw, `${label} must leave the raw value unchanged`);
+            assertEqual(editor.serialize(), raw, `${label} must keep serialization synchronized`);
+            assertNoBlockActive(editor, `${label} no-op`);
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, expected,
+                `${label} must keep the pending plain paragraph for subsequent typing`);
+            assertEqual(editor.serialize(), expected);
+            assertNoBlockActive(editor, `${label} typing`);
+            assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+            assertHeightParity(control, editor, label);
+        } finally {
+            editor.destroy();
+        }
+    }
+}
+
+export function testEnterAfterBlockEscapeContinuesPlainParagraph(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertNoBlockActive = (editor, label) => {
+        for (const command of ['heading', 'bullet-list', 'blockquote', 'code-block']) {
+            const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+            assertEqual(button.getAttribute('aria-pressed'), 'false',
+                `${label} must keep ${command} inactive`);
+        }
+    };
+
+    for (const [label, raw, needle, shift, expected, expectedListItems] of [
+        ['list-enter', '- one\n- two', 'two', false, '- one\n- two\n\n', 2],
+        ['list-shift-enter', '- one\n- two', 'two', true, '- one\n- two\n\n', 2],
+        ['list-trailing-enter', '- one\n- two\n\n', 'two', false, '- one\n- two\n\n', 2],
+        ['quote-enter', '> quoted', 'quoted', false, '> quoted\n\n', 0],
+        ['quote-shift-enter', '> quoted', 'quoted', true, '> quoted\n\n', 0],
+        ['quote-after-enter', '> quoted\n\nafter', 'quoted', false, '> quoted\n\n\n\nafter', 0],
+        ['code-enter', '```\ncode\n```', 'code', false, '```\ncode\n```\n\n', 0],
+        ['code-shift-enter', '```\ncode\n```', 'code', true, '```\ncode\n```\n\n', 0],
+        ['code-after-enter', '```\ncode\n```\n\nafter', 'code', false, '```\ncode\n```\n\n\n\nafter', 0],
+        ['heading-after-enter', '# Title\n\nafter', 'Title', false, '# Title\n\n\n\nafter', 0],
+    ]) {
+        const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            pressKey(editor.surface, 'Enter', shift ? {shiftKey: true} : {});
+            assertEqual(control.value, expected,
+                `${label} must continue in a fresh plain paragraph after the block`);
+            assertEqual(editor.serialize(), expected);
+            assertNoBlockActive(editor, label);
+            const range = window.getSelection().getRangeAt(0);
+            assertTrue(range.collapsed && range.getClientRects().length > 0,
+                `${label} must leave a visible caret in the plain paragraph`);
+            assertEqual(editor.surface.querySelectorAll('li').length, expectedListItems);
+            assertEqual(editor.surface.querySelectorAll('blockquote p').length,
+                raw.startsWith('> ') ? 1 : 0);
+            if (raw.startsWith('```')) {
+                assertEqual(editor.surface.querySelector('pre code')?.textContent, 'code',
+                    `${label} must not insert a newline into the code block`);
+            }
+            assertHeightParity(control, editor, label);
+        } finally {
+            editor.destroy();
+        }
+    }
+
+    const maxControl = document.createElement('textarea');
+    maxControl.setAttribute('maxlength', '8');
+    maxControl.value = '# Title';
+    fixture.append(maxControl);
+    const maxEditor = attachWysiwygEditor(maxControl);
+    try {
+        placeCaretInText(maxEditor.surface, 'Title', 'end');
+        pressKey(maxEditor.surface, 'Escape');
+        pressKey(maxEditor.surface, 'Enter');
+        assertEqual(maxControl.value, '# Title',
+            'a maxlength-rejected Enter after block Escape must keep the raw value');
+        assertEqual(maxEditor.serialize(), '# Title');
+        assertEqual(maxEditor.surface.children.length, 1);
+        assertNoBlockActive(maxEditor, 'maxlength-rejected Enter');
+        assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+        pressKey(maxEditor.surface, 'Backspace');
+        assertEqual(maxControl.value, '# Title',
+            'a rejected Enter must restore the pending Escape state');
+        assertHeightParity(maxControl, maxEditor, 'maxlength-rejected Enter after block Escape');
+    } finally {
+        maxEditor.destroy();
+    }
+}
+
+export function testNoOpArrowKeysAfterBlockEscapePreservePendingState(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertNoBlockActive = (editor, label) => {
+        for (const command of ['heading', 'bullet-list', 'blockquote', 'code-block']) {
+            const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+            assertEqual(button.getAttribute('aria-pressed'), 'false',
+                `${label} must keep ${command} inactive`);
+        }
+    };
+
+    for (const [label, raw, needle, arrow, expected] of [
+        ['list-arrow-down', '- one\n- two', 'two', 'ArrowDown', '- one\n- two\n\nX'],
+        ['heading-arrow-down', '# Title', 'Title', 'ArrowDown', '# Title\n\nX'],
+        ['heading-arrow-up', '# Title', 'Title', 'ArrowUp', '# Title\n\nX'],
+    ]) {
+        const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            pressKey(editor.surface, arrow);
+            assertEqual(control.value, raw, `${label} must leave the raw value unchanged`);
+            assertEqual(editor.serialize(), raw);
+            assertNoBlockActive(editor, `${label} after arrow`);
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, expected,
+                `${label} must keep the pending plain paragraph for typing`);
+            assertEqual(editor.serialize(), expected);
+            assertNoBlockActive(editor, `${label} typing`);
+            assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+            assertHeightParity(control, editor, label);
+        } finally {
+            editor.destroy();
+        }
+    }
+
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '# Title');
+    try {
+        placeCaretInText(editor.surface, 'Title', 'end');
+        pressKey(editor.surface, 'Escape');
+        placeCaretInText(editor.surface, 'Title', 'start');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '# XTitle',
+            'an actual selection change after block Escape must clear the pending state');
+        assertEqual(editor.serialize(), '# XTitle');
+    } finally {
+        editor.destroy();
     }
 }
 

@@ -5049,11 +5049,17 @@ export function attachWysiwygEditor(control, options = {}) {
                 event.preventDefault();
                 const snapshot = pendingInputSnapshot;
                 pendingInputSnapshot = null;
-                if (!insertPendingBlockEscapeText(String(event.data))
-                    && snapshot !== null && restoreSurfaceSnapshot(snapshot)) {
-                    updateLayout();
-                    syncValidation();
-                    saveSelection();
+                const pendingEscapeState = capturePendingBlockEscapeState(pendingBlockEscape);
+                if (!insertPendingBlockEscapeText(String(event.data))) {
+                    if (snapshot !== null && restoreSurfaceSnapshot(snapshot)) {
+                        restorePendingBlockEscapeState(pendingEscapeState);
+                        updateLayout();
+                        syncValidation();
+                        saveSelection();
+                    } else if (pendingEscapeState !== null) {
+                        restorePendingBlockEscapeState(pendingEscapeState);
+                        saveSelection();
+                    }
                 }
                 return;
             } else {
@@ -6635,7 +6641,6 @@ export function attachWysiwygEditor(control, options = {}) {
         }
         if (pendingBlockEscape !== null) {
             if (key === 'Backspace' || key === 'Delete') {
-                pendingBlockEscape = null;
                 event.preventDefault();
                 saveSelection();
                 return;
@@ -6644,8 +6649,13 @@ export function attachWysiwygEditor(control, options = {}) {
                 && key.toLowerCase() === 'v';
             const isModifierKey = key === 'Control' || key === 'Meta'
                 || key === 'Shift' || key === 'Alt';
+            const isNavigationKey = key === 'ArrowLeft' || key === 'ArrowRight'
+                || key === 'ArrowUp' || key === 'ArrowDown'
+                || key === 'Home' || key === 'End'
+                || key === 'PageUp' || key === 'PageDown';
             const isPrintable = key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
-            if (!isPrintable && !isPasteShortcut && !isModifierKey) {
+            if (!isPrintable && !isPasteShortcut && !isModifierKey
+                && !isNavigationKey && key !== 'Enter') {
                 pendingBlockEscape = null;
             }
         }
@@ -6747,6 +6757,31 @@ export function attachWysiwygEditor(control, options = {}) {
         let range = getOrRestoreRange();
         const previousRawBeforeEnter = String(control.value ?? '');
         const snapshot = maxLength !== null ? captureSurfaceSnapshot(range) : null;
+        const pendingEscapeForEnter = pendingBlockEscape !== null
+            && range !== null
+            && rangesHaveSameBoundaries(range, pendingBlockEscape.range)
+            ? pendingBlockEscape
+            : null;
+        if (pendingBlockEscape !== null && pendingEscapeForEnter === null) {
+            pendingBlockEscape = null;
+        }
+        if (pendingEscapeForEnter !== null) {
+            const pendingEscapeState = capturePendingBlockEscapeState(pendingEscapeForEnter);
+            materializePendingBlockEscapeTarget();
+            ensureTrailingEditableBlock(surface);
+            if (snapshot !== null
+                && !maxLengthAllowsRaw(serializeSurface(surface), previousRawBeforeEnter)) {
+                restoreSurfaceSnapshot(snapshot);
+                restorePendingBlockEscapeState(pendingEscapeState);
+                restoreDisabledFormatState(previousDisabledFormat);
+                updateLayout();
+                syncValidation();
+                saveSelection();
+                return;
+            }
+            syncFromSurface();
+            return;
+        }
         const hadSelection = !range.collapsed;
         let activeBlock = null;
         if (hadSelection) {
