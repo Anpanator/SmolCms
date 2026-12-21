@@ -29,6 +29,16 @@ function stateAt(source, path, offset, focusPath = path, focusOffset = offset) {
     };
 }
 
+function assertRenderRoundTrip(state) {
+    const raw = serializeDocument(state.document);
+    const fromState = document.createElement('div');
+    fromState.append(render(state.document));
+    const fromRaw = document.createElement('div');
+    fromRaw.append(render(parseDocument(raw)));
+    assertEqual(fromState.innerHTML, fromRaw.innerHTML, `render must match parse for ${raw}`);
+    return raw;
+}
+
 export function testCreateStateParsesAndRoundTrips() {
     const state = createEditorState('*italic* and **bold**\n\n- one\n- two\n');
     assertEqual(serializeDocument(state.document), '*italic* and **bold**\n\n- one\n- two\n');
@@ -328,7 +338,7 @@ export function testUndoRedoAfterLiveMarkdownAndCommands() {
     }
     state = {...state, selection: createSelection(createAnchor([0], 0), createAnchor([0], 4))};
     state = applyCommand(state, 'italic');
-    assertEqual(serializeDocument(state.document), '***bold***');
+    assertEqual(serializeDocument(state.document), '_**bold**_');
     state = undo(state);
     assertEqual(serializeDocument(state.document), '**bold**');
     state = undo(state);
@@ -336,7 +346,7 @@ export function testUndoRedoAfterLiveMarkdownAndCommands() {
     state = redo(state);
     assertEqual(serializeDocument(state.document), '**bold**');
     state = redo(state);
-    assertEqual(serializeDocument(state.document), '***bold***');
+    assertEqual(serializeDocument(state.document), '_**bold**_');
 }
 
 export function testAttachCanonicalEditorIntegratesControlAccessibilityAndEvents() {
@@ -1104,7 +1114,7 @@ export function testBackwardBlockCommandsAndMultiListConversion() {
         ['bullet-list', '- one\n- two'],
         ['ordered-list', '1. one\n2. two'],
         ['blockquote', '> one\n>\n> two\n\n'],
-        ['code-block', '```\nne\ntw\n```\n\n'],
+        ['code-block', '```\none\ntwo\n```\n\n'],
     ];
     for (const [command, expected] of cases) {
         let forward = stateAt('one\n\ntwo', [0], 1, [1], 2);
@@ -1444,4 +1454,212 @@ export function testInlineFormattingAcrossLineBreaksRoundTrips() {
         'a|b',
     );
     assertFalse(rendered.textContent.includes('`'));
+}
+
+export function testMixedInlineFormattingMergesAndRoundTrips() {
+    let state = stateAt('**ab**cd', [0], 1, [0], 4);
+    state = applyCommand(state, 'bold');
+    assertEqual(assertRenderRoundTrip(state), '**abcd**');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelectorAll('strong').length, 1);
+    assertEqual(rendered.querySelector('strong')?.textContent, 'abcd');
+
+    state = stateAt('**ab**cd', [0], 0, [0], 4);
+    state = applyCommand(state, 'italic');
+    assertEqual(assertRenderRoundTrip(state), '_**ab**cd_');
+    rendered = document.createElement('div');
+    rendered.append(render(parseDocument(serializeDocument(state.document))));
+    assertEqual(rendered.querySelector('em strong')?.textContent, 'ab');
+    assertEqual(rendered.querySelector('em')?.textContent, 'abcd');
+
+    state = stateAt('**a**\nb', [0], 0, [0], 3);
+    state = applyCommand(state, 'bold');
+    assertEqual(assertRenderRoundTrip(state), '**a**\n**b**');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(
+        [...rendered.querySelectorAll('strong')].map((node) => node.textContent).join('|'),
+        'a|b',
+    );
+    assertFalse(serializeDocument(state.document).includes('****'));
+
+    state = stateAt('**ab**cd', [0], 0, [0], 3);
+    state = applyCommand(state, 'bold');
+    assertEqual(assertRenderRoundTrip(state), '**abc**d');
+
+    state = stateAt('*ab*', [0], 0, [0], 2);
+    state = applyCommand(state, 'bold');
+    assertEqual(assertRenderRoundTrip(state), '***ab***');
+
+    state = stateAt('**a**\nb', [0], 0, [0], 3);
+    state = applyCommand(state, 'italic');
+    assertEqual(assertRenderRoundTrip(state), '_**a**_\n*b*');
+
+    state = stateAt('__ab__cd', [0], 0, [0], 4);
+    state = applyCommand(state, 'italic');
+    assertEqual(assertRenderRoundTrip(state), '*__ab__cd*');
+}
+
+export function testCodeBlockBoundaryDeleteForwardAndBackwardMergeContent() {
+    let state = stateAt('```\ncode\n```\n\nnext', [0], 4);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), '```\ncodenext\n```');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].content, 'codenext');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 4);
+
+    state = stateAt('```\ncode\n```\n\n# Head', [0], 4);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), '```\ncodeHead\n```');
+
+    state = stateAt('```\ncode\n```\n\n-# Note', [0], 4);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), '```\ncodeNote\n```');
+
+    state = stateAt('```\na\n```\n\n```\nb\n```', [0], 1);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), '```\nab\n```');
+
+    state = stateAt('```\ncode\n```\n\nnext', [1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '```\ncodenext\n```');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 4);
+
+    state = stateAt('```\na\n```\n\n```\nb\n```', [1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '```\nab\n```');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 1);
+}
+
+export function testCodeBlockCommandPreservesUnselectedBlocksAndQuoteSelection() {
+    let state = stateAt('hello world', [0], 0, [0], 5);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '```\nhello world\n```\n\n');
+    assertEqual(state.document.blocks[0].content, 'hello world');
+
+    state = stateAt('one\n\ntwo', [0], 1, [1], 2);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '```\none\ntwo\n```\n\n');
+    assertEqual(state.document.blocks[0].content, 'one\ntwo');
+
+    state = stateAt('> before\n>\n> ```\n> code\n> ```', [0, 'children', 1], 2);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '> before\n>\n> code');
+    assertEqual(state.selection.anchor.path.join(','), '0,children,1');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('> outer\n>\n> > ```\n> > code\n> > ```', [0, 'children', 1, 'children', 0], 2);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '> outer\n>\n> > code');
+    assertEqual(state.selection.anchor.path.join(','), '0,children,1,children,0');
+    assertEqual(state.selection.anchor.offset, 0);
+}
+
+export function testOrphanedBreakNodesAreTrimmedAtBlockBoundaries() {
+    let state = stateAt('a', [0], 1);
+    state = insertLineBreak(state);
+    for (const character of '---') {
+        state = insertText(state, character);
+    }
+    assertEqual(assertRenderRoundTrip(state), 'a\n\n---\n\n');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'paragraph,hr,paragraph');
+
+    state = stateAt('a' + '\\' + '\n' + 'b', [0], 2);
+    for (const character of '---') {
+        state = insertText(state, character);
+    }
+    assertEqual(assertRenderRoundTrip(state), 'a\n\n---\n\nb');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'paragraph,hr,paragraph');
+
+    state = stateAt('a\nb', [0], 1);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), 'b');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('a\nb', [0], 2);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), 'a');
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 1);
+
+    state = stateAt('a\nb\n\nc', [0], 2, [1], 1);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), 'a');
+}
+
+export function testPasteNormalizesCrLfCrTrailingNewlines() {
+    for (const suffix of ['\n', '\r\n', '\r']) {
+        let state = stateAt('a', [0], 1);
+        state = pasteMarkdown(state, `b${suffix}`);
+        assertEqual(serializeDocument(state.document), 'ab\n');
+        assertEqual(state.document.suffix, '\n');
+    }
+
+    let state = stateAt('x', [0], 1);
+    state = pasteMarkdown(state, 'a\r\n\r\nb\r\n');
+    assertEqual(assertRenderRoundTrip(state), 'x\n\na\n\nb\n');
+    assertEqual(state.document.suffix, '\n');
+
+    state = createEditorState('');
+    state = pasteMarkdown(state, 'b\r\n');
+    assertEqual(serializeDocument(state.document), 'b\n');
+    assertEqual(state.document.suffix, '\n');
+}
+
+export function testDragAndDropCancelsUnsupportedHtmlAndFilePayloads() {
+    const control = document.createElement('textarea');
+    control.value = 'safe';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 4));
+        const makeDragEvent = (type, types, data = {}) => {
+            const event = new Event(type, {bubbles: true, cancelable: true});
+            Object.defineProperty(event, 'dataTransfer', {
+                value: {
+                    types,
+                    dropEffect: 'none',
+                    getData(mime) {
+                        return data[mime] ?? '';
+                    },
+                },
+            });
+            return event;
+        };
+
+        const supportedOver = makeDragEvent('dragover', ['text/plain']);
+        editor.surface.dispatchEvent(supportedOver);
+        assertTrue(supportedOver.defaultPrevented);
+        assertEqual(supportedOver.dataTransfer.dropEffect, 'copy');
+
+        const htmlOver = makeDragEvent('dragover', ['text/html']);
+        editor.surface.dispatchEvent(htmlOver);
+        assertTrue(htmlOver.defaultPrevented);
+
+        const fileOver = makeDragEvent('dragover', ['Files']);
+        editor.surface.dispatchEvent(fileOver);
+        assertTrue(fileOver.defaultPrevented);
+
+        const htmlDrop = makeDragEvent('drop', ['text/html'], {
+            'text/html': '<img src=x onerror=window.__dropXss=1>',
+        });
+        editor.surface.dispatchEvent(htmlDrop);
+        assertTrue(htmlDrop.defaultPrevented);
+        assertEqual(control.value, 'safe');
+        assertEqual(window.__dropXss, undefined);
+
+        const fileDrop = makeDragEvent('drop', ['Files']);
+        editor.surface.dispatchEvent(fileDrop);
+        assertTrue(fileDrop.defaultPrevented);
+        assertEqual(control.value, 'safe');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
 }

@@ -548,3 +548,81 @@ export function testDirtyInlineWrappersAndCodeSplitAcrossLineBreaks() {
 
     assertEqual(serializeInline([{type: 'code', text: 'a\nb'}]), '`a`\n`b`');
 }
+
+export function testDirtyNestedWrappersSerializeValidRoundTrippingMarkdown() {
+    const emphasisAroundStrong = [{
+        type: 'emphasis',
+        marker: '*',
+        children: [
+            {type: 'strong', children: [{type: 'text', text: 'ab'}]},
+            {type: 'text', text: 'cd'},
+        ],
+    }];
+    const emphasisRaw = serializeInline(emphasisAroundStrong);
+    assertEqual(emphasisRaw, '_**ab**cd_');
+    const reparsedEmphasis = parseDocument(emphasisRaw);
+    assertEqual(inlineVisibleText(reparsedEmphasis.blocks[0].inline), 'abcd');
+    const renderedEmphasis = document.createElement('div');
+    renderedEmphasis.append(render(parseDocument(emphasisRaw)));
+    assertEqual(renderedEmphasis.querySelector('em strong')?.textContent, 'ab');
+    assertEqual(renderedEmphasis.querySelector('em')?.textContent, 'abcd');
+    assertFalse(renderedEmphasis.textContent.includes('*'));
+
+    const strongAroundEmphasis = [{
+        type: 'strong',
+        marker: '**',
+        children: [
+            {type: 'emphasis', children: [{type: 'text', text: 'a'}]},
+            {type: 'text', text: 'b'},
+        ],
+    }];
+    const strongRaw = serializeInline(strongAroundEmphasis);
+    assertEqual(strongRaw, '***a*b**');
+    const renderedStrong = document.createElement('div');
+    renderedStrong.append(render(parseDocument(strongRaw)));
+    assertEqual(renderedStrong.querySelector('strong em')?.textContent, 'a');
+    assertEqual(renderedStrong.querySelector('strong')?.textContent, 'ab');
+    assertFalse(renderedStrong.textContent.includes('*'));
+
+    const underscoreNested = [{
+        type: 'underline',
+        marker: '__',
+        children: [{
+            type: 'emphasis',
+            marker: '_',
+            children: [{type: 'text', text: 'a'}],
+        }],
+    }];
+    const underscoreRaw = serializeInline(underscoreNested);
+    assertEqual(underscoreRaw, '___a___');
+    const renderedUnderscore = document.createElement('div');
+    renderedUnderscore.append(render(parseDocument(underscoreRaw)));
+    assertEqual(renderedUnderscore.querySelector('u em')?.textContent, 'a');
+    assertFalse(renderedUnderscore.textContent.includes('_'));
+
+    const duplicatedStrong = [{
+        type: 'strong',
+        marker: '**',
+        children: [
+            {type: 'strong', marker: '**', children: [{type: 'text', text: 'a'}]},
+            {type: 'text', text: 'b'},
+        ],
+    }];
+    assertEqual(serializeInline(duplicatedStrong), '**ab**');
+
+    for (const [type, marker, text, query] of [
+        ['strike', '~~', '~a~', 's'],
+        ['spoiler', '||', '|a|', 'span.wysiwyg-spoiler'],
+    ]) {
+        const node = [{type, marker, children: [{type: 'text', text}]}];
+        const expected = `${marker}\\${marker[0]}a\\${marker[0]}${marker}`;
+        const raw = serializeInline(node);
+        assertEqual(raw, expected);
+        const reparsed = parseDocument(raw);
+        assertEqual(inlineVisibleText(reparsed.blocks[0].inline), text);
+        const rendered = document.createElement('div');
+        rendered.append(render(reparsed));
+        assertEqual(rendered.querySelector(query)?.textContent, text);
+        assertFalse(rendered.textContent.includes(marker));
+    }
+}

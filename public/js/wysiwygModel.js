@@ -595,6 +595,63 @@ export function serializeCodeSpan(content) {
     return `${fence}${body}${fence}`;
 }
 
+function flattenSameTypeWrappers(nodes, type) {
+    const flattened = [];
+    for (const node of nodes ?? []) {
+        if (node !== null && typeof node === 'object' && node.type === type
+            && Array.isArray(node.children)) {
+            flattened.push(...flattenSameTypeWrappers(node.children, type));
+        } else {
+            flattened.push(node);
+        }
+    }
+    return flattened;
+}
+
+function hasUnescapedTrailingCharacter(content, character) {
+    if (!content.endsWith(character)) {
+        return false;
+    }
+    let slashes = 0;
+    for (let index = content.length - 2; index >= 0 && content[index] === '\\'; index--) {
+        slashes++;
+    }
+    return slashes % 2 === 0;
+}
+
+function escapeRunBoundary(content, marker) {
+    if (marker.length !== 2 || (marker[0] !== '~' && marker[0] !== '|')) {
+        return content;
+    }
+    const character = marker[0];
+    let escaped = content;
+    if (escaped.startsWith(character)) {
+        escaped = `\\${escaped}`;
+    }
+    if (hasUnescapedTrailingCharacter(escaped, character)) {
+        escaped = `${escaped.slice(0, -1)}\\${character}`;
+    }
+    return escaped;
+}
+
+function wrapperMarkerForLine(node, content) {
+    const fallback = defaultMarkerForType(node.type);
+    let marker = typeof node.marker === 'string' && node.marker !== ''
+        ? node.marker
+        : fallback;
+    if (node.type === 'emphasis') {
+        if (marker !== '*' && marker !== '_') {
+            marker = '*';
+        }
+        if (marker === '*' && content.startsWith('*')) {
+            marker = '_';
+        } else if (marker === '_' && content.startsWith('_')) {
+            marker = '*';
+        }
+    }
+    return marker;
+}
+
 function serializeInlineNode(node) {
     if (isCleanInline(node)) {
         return node.source;
@@ -622,10 +679,14 @@ function serializeInlineNode(node) {
         case 'underline':
         case 'strike':
         case 'spoiler': {
-            const marker = node.marker ?? defaultMarkerForType(node.type);
-            const inner = serializeInline(node.children ?? []);
+            const children = flattenSameTypeWrappers(node.children ?? [], node.type);
+            const inner = serializeInline(children);
             if (!inner.includes('\n')) {
-                return `${marker}${inner}${marker}`;
+                if (inner === '') {
+                    return '';
+                }
+                const marker = wrapperMarkerForLine(node, inner);
+                return `${marker}${escapeRunBoundary(inner, marker)}${marker}`;
             }
             const lines = inner.split('\n');
             return lines.map((line, index) => {
@@ -639,7 +700,8 @@ function serializeInlineNode(node) {
                 if (content === '') {
                     return trailingHard ? '\\' : '';
                 }
-                const wrapped = `${marker}${content}${marker}`;
+                const marker = wrapperMarkerForLine(node, content);
+                const wrapped = `${marker}${escapeRunBoundary(content, marker)}${marker}`;
                 return trailingHard ? `${wrapped}\\` : wrapped;
             }).join('\n');
         }
