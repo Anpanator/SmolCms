@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Project;
 
 use DateTime;
+use SmolCms\Data\Business\Service;
+use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Persistence\TaskCommentEntity;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Project\Exception\ProjectForbiddenException;
@@ -20,6 +23,7 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
+use SmolCms\TestUtils\TestServices\ControllableClock;
 use SmolCms\TestUtils\UserFixtureTrait;
 
 class TaskCommentServiceTest extends FunctionalTestCase
@@ -39,6 +43,29 @@ class TaskCommentServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private Clock $clock;
+
+    private ControllableClock $controllableClock;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        self::registerTestServices(
+            new Service(
+                identifier: Clock::class,
+                class: ControllableClock::class,
+            ),
+        );
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        self::assertInstanceOf(ControllableClock::class, $this->clock);
+        $this->controllableClock = $this->clock;
+    }
 
     public function testCreateListUpdateAndDeleteComment(): void
     {
@@ -118,9 +145,14 @@ class TaskCommentServiceTest extends FunctionalTestCase
         );
         $taskId = $task['id'];
 
-        $this->waitForFreshSecond();
+        $this->controllableClock->setNow(new DateTime('2026-01-02 03:04:05.100000'));
         $comment = $this->taskCommentService->createComment($owner->getId(), $taskId, 'Original');
         self::assertNotNull($comment);
+        self::assertSame('2026-01-02 03:04:05', $comment['created']);
+        self::assertSame('2026-01-02 03:04:05', $comment['updated']);
+        self::assertFalse($comment['edited']);
+
+        $this->controllableClock->setNow(new DateTime('2026-01-02 03:04:05.900000'));
         $updated = $this->taskCommentService->updateComment(
             $owner->getId(),
             $taskId,
@@ -135,6 +167,21 @@ class TaskCommentServiceTest extends FunctionalTestCase
         self::assertNotNull($reloaded);
         self::assertSame($updated, $reloaded[0]);
 
+        $this->controllableClock->setNow(new DateTime('2026-01-02 03:04:06.200000'));
+        $later = $this->taskCommentService->updateComment(
+            $owner->getId(),
+            $taskId,
+            $comment['id'],
+            'Later-second edit',
+        );
+        self::assertNotNull($later);
+        self::assertSame($comment['created'], $later['created']);
+        self::assertSame('2026-01-02 03:04:06', $later['updated']);
+        self::assertTrue($later['edited']);
+        $reloadedWithLaterEdit = $this->taskCommentService->listComments($owner->getId(), $taskId);
+        self::assertNotNull($reloadedWithLaterEdit);
+        self::assertSame($later, $reloadedWithLaterEdit[0]);
+
         $past = new DateTime('2000-01-01 12:00:00.900000');
         $oldComment = new TaskCommentEntity(
             id: null,
@@ -145,6 +192,7 @@ class TaskCommentServiceTest extends FunctionalTestCase
             updated: $past,
         );
         $this->taskCommentEntityService->saveAsNew($oldComment);
+        $this->controllableClock->setNow(new DateTime('2026-01-02 03:04:07.300000'));
         $oldUpdated = $this->taskCommentService->updateComment(
             $owner->getId(),
             $taskId,
@@ -152,10 +200,57 @@ class TaskCommentServiceTest extends FunctionalTestCase
             'Later edit',
         );
         self::assertNotNull($oldUpdated);
+        self::assertSame('2000-01-01 12:00:00', $oldUpdated['created']);
+        self::assertSame('2026-01-02 03:04:07', $oldUpdated['updated']);
         self::assertTrue($oldUpdated['edited']);
-        $reloadedWithLaterEdit = $this->taskCommentService->listComments($owner->getId(), $taskId);
-        self::assertNotNull($reloadedWithLaterEdit);
-        self::assertSame($oldUpdated, $reloadedWithLaterEdit[1]);
+        $reloadedWithOldEdit = $this->taskCommentService->listComments($owner->getId(), $taskId);
+        self::assertNotNull($reloadedWithOldEdit);
+        self::assertSame($oldUpdated, $reloadedWithOldEdit[1]);
+    }
+
+    public function testDecisionTimestampsUseInjectedClock(): void
+    {
+        $owner = $this->createUserFixture('decision-clock-owner', 'Decision Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'CLK');
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Clock decision task',
+            '',
+            5,
+            [$fixture['project']->getId()],
+        );
+        $taskId = $task['id'];
+
+        $this->controllableClock->setNow(new DateTime('2026-02-03 04:05:06.123456'));
+        $comment = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Clock decision',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($comment);
+        self::assertSame('2026-02-03 04:05:06', $comment['created']);
+        self::assertNull($comment['decision']['decidedAt']);
+        $decision = $this->taskCommentEntityService->findDecisionForComment($comment['id']);
+        self::assertNotNull($decision);
+        self::assertSame(
+            '2026-02-03 04:05:06',
+            $decision->getCreated()->format(DateTimeFormat::SQL),
+        );
+
+        $this->controllableClock->setNow(new DateTime('2026-02-03 04:05:09.654321'));
+        $resolved = $this->taskCommentService->resolveDecision(
+            $owner->getId(),
+            $taskId,
+            $comment['id'],
+            $comment['decision']['options'][0]['id'],
+            null,
+        );
+        self::assertNotNull($resolved);
+        self::assertSame('2026-02-03 04:05:09', $resolved['decision']['decidedAt']);
+        $reloaded = $this->taskCommentService->listComments($owner->getId(), $taskId);
+        self::assertNotNull($reloaded);
+        self::assertSame($resolved, $reloaded[0]);
     }
 
     public function testAuthorOnlyEditAndDeleteWhileMembersCanReadAndAdd(): void
@@ -724,13 +819,5 @@ class TaskCommentServiceTest extends FunctionalTestCase
         self::assertTrue($this->taskService->deleteTask($owner->getId(), $taskId));
         self::assertSame([], $this->taskCommentEntityService->findForTask($taskId));
         self::assertNull($this->taskCommentEntityService->findDecisionForComment($taskDecision['id']));
-    }
-
-    private function waitForFreshSecond(): void
-    {
-        $microseconds = (int)(new DateTime())->format('u');
-        if ($microseconds > 100_000) {
-            usleep(1_050_000 - $microseconds);
-        }
     }
 }

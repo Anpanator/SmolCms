@@ -18,6 +18,7 @@ use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\EntityService;
 use SmolCms\Service\DB\QueryBuilder;
@@ -42,6 +43,7 @@ readonly class TaskCommentService extends EntityService
         private TaskService              $taskService,
         private TaskCommentEntityService $taskCommentEntityService,
         private UserService              $userService,
+        private Clock                    $clock,
     )
     {
         parent::__construct($pdo, $caseConverter, $queryBuilder, $entityAttributeProcessor);
@@ -76,7 +78,7 @@ readonly class TaskCommentService extends EntityService
         }
         $body = $this->normalizeBody($body);
         $normalizedDecision = $this->normalizeDecision($decision);
-        $now = new DateTime();
+        $now = $this->clock->now();
         $comment = new TaskCommentEntity(
             id: null,
             taskId: $taskId,
@@ -115,7 +117,7 @@ readonly class TaskCommentService extends EntityService
         }
 
         $comment->setBody($this->normalizeBody($body));
-        $comment->setUpdated(new DateTime());
+        $comment->setUpdated($this->clock->now());
         $this->taskCommentEntityService->update($comment);
 
         return $this->buildComments([$comment], $actorId)[0];
@@ -203,7 +205,7 @@ readonly class TaskCommentService extends EntityService
                 $decision,
                 (int)$chosenOption->getId(),
                 $actorId,
-                new DateTime(),
+                $this->clock->now(),
             )) {
                 throw new ProjectTaskConflictException('This decision has already been resolved.');
             }
