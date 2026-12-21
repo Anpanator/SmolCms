@@ -39,8 +39,13 @@ and other PHPUnit issues as failures.
 
 Use `#[Mock(...)]` and `#[Stub(...)]` properties typed as `Type|MockObject`;
 functional tests use `#[Autowire]` and call `parent::setUpBeforeClass()` before
-`registerTestServices(...)`. Build fixtures through entity services and the
-shared helpers (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
+`registerTestServices(...)`. For test-only Chrome DevTools Protocol coverage
+(trusted input, evaluation, browser events), `SmolCms\TestUtils\Chromium\ChromiumBrowser`
+under `tests/TestUtils/Chromium/` launches headless Chromium over
+`--remote-debugging-pipe` with a unique scratch profile under `~/tmp` and
+cleans up the process and profile in `close()`. The default `FrontendTest`
+suite keeps using the fast `runner.html` path. Build fixtures through entity
+services and the shared helpers (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
 `FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL tests
 (including the consolidated `init_sqlite.sql` and `init.sql` script checks),
 CLI migration and backup tests, SQLite trigger fault injection, and concurrency
