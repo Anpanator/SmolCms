@@ -40,6 +40,7 @@ and other PHPUnit issues as failures.
 Use `#[Mock(...)]` and `#[Stub(...)]` properties typed as `Type|MockObject`;
 functional tests use `#[Autowire]` and call `parent::setUpBeforeClass()` before
 `registerTestServices(...)`. For test-only Chrome DevTools Protocol coverage
+For test-only Chrome DevTools Protocol coverage
 (trusted input, evaluation, browser events), use
 `SmolCms\TestUtils\Chromium\ChromiumBrowser` under `tests/TestUtils/Chromium/`;
 do not add another browser automation framework. It launches headless Chromium
@@ -50,7 +51,15 @@ a launched browser in `try/finally` and call `close()`: it asks Chromium to
 exit, falls back to terminating/killing the process, closes the pipes, and
 removes the profile, so even failing tests leave no processes or profiles
 behind. A shutdown handler is only a last-resort cleanup. The default
-`FrontendTest` suite keeps using the fast `runner.html` path. See
+`FrontendTest` suite keeps using the fast `runner.html` path.
+`ChromiumEmulationTest` uses the helper on
+`tests/frontend/fixtures/chromiumEmulation.html` for targeted browser condition
+checks: `Emulation.setEmulatedMedia` (`prefers-color-scheme` and
+`prefers-reduced-motion`), `Emulation.setTimezoneOverride`, and
+`Emulation.setLocaleOverride` verify explicit theme/color-scheme behavior,
+theme-menu usability under reduced motion, verbatim SQL date display across
+extreme time zones, and locale-sensitive tag ordering. The app currently has
+no dedicated `prefers-reduced-motion` CSS branch. See
 `tests/frontend/README.md` for verified headless Chromium/CDP quirks (transport,
 clipboard, drag-and-drop, file upload, virtual time, and viewport changes).
 Build fixtures through entity services and the shared helpers

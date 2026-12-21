@@ -1,0 +1,317 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Frontend;
+
+use SmolCms\TestUtils\Chromium\CdpPage;
+use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\SimpleTestCase;
+
+use function json_encode;
+use function strtr;
+
+/**
+ * Focused CDP emulation checks against the real fixture page, stylesheet, and
+ * app modules. These stay out of the fast runner.html module list.
+ */
+final class ChromiumEmulationTest extends SimpleTestCase
+{
+    public function testExplicitThemeAndReducedMotionUnderEmulatedMedia(): void
+    {
+        $themeModule = self::jsString(self::moduleUrl('theme.js'));
+        $browser = ChromiumBrowser::launch();
+        try {
+            $page = self::openFixture($browser);
+            $page->sendCommand('Emulation.setEmulatedMedia', [
+                'features' => [
+                    ['name' => 'prefers-color-scheme', 'value' => 'dark'],
+                    ['name' => 'prefers-reduced-motion', 'value' => 'reduce'],
+                ],
+            ]);
+
+            $result = $page->evaluate(<<<JS
+(async () => {
+    const {applyTheme} = await import($themeModule);
+    const root = document.documentElement;
+    const snapshot = (theme) => {
+        applyTheme(theme);
+        return {
+            attribute: root.dataset.theme,
+            inlineColorScheme: root.style.colorScheme,
+            computedColorScheme: getComputedStyle(root).colorScheme,
+            bodyColorScheme: getComputedStyle(document.body).colorScheme,
+            backgroundVariable: getComputedStyle(root).getPropertyValue('--color-bg').trim(),
+            bodyBackground: getComputedStyle(document.body).backgroundColor,
+        };
+    };
+    const fixture = document.getElementById('test-fixture');
+    const item = document.createElement('li');
+    item.className = 'nav-item has-submenu';
+    const trigger = document.createElement('button');
+    trigger.className = 'nav-link nav-submenu-trigger';
+    trigger.type = 'button';
+    trigger.textContent = 'Theme';
+    const submenu = document.createElement('ul');
+    submenu.className = 'submenu';
+    const entry = document.createElement('li');
+    entry.className = 'submenu-item';
+    entry.textContent = 'Dark';
+    submenu.append(entry);
+    item.append(trigger, submenu);
+    fixture.replaceChildren(item);
+    trigger.focus();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const submenuStyle = getComputedStyle(submenu);
+    const submenuSnapshot = {
+        visibility: submenuStyle.visibility,
+        opacity: submenuStyle.opacity,
+        focused: document.activeElement === trigger,
+    };
+    item.remove();
+    return {
+        media: {
+            dark: matchMedia('(prefers-color-scheme: dark)').matches,
+            light: matchMedia('(prefers-color-scheme: light)').matches,
+            reduce: matchMedia('(prefers-reduced-motion: reduce)').matches,
+            noPreference: matchMedia('(prefers-reduced-motion: no-preference)').matches,
+        },
+        light: snapshot('light'),
+        dark: snapshot('dark'),
+        submenu: submenuSnapshot,
+    };
+})()
+JS);
+
+            self::assertIsArray($result);
+            self::assertSame(
+                ['dark' => true, 'light' => false, 'reduce' => true, 'noPreference' => false],
+                $result['media'],
+            );
+            self::assertSame(self::themeSnapshot('light', '#f4f1ea', 'rgb(244, 241, 234)'), $result['light']);
+            self::assertSame(self::themeSnapshot('dark', '#1b1e23', 'rgb(27, 30, 35)'), $result['dark']);
+            self::assertSame(
+                ['visibility' => 'visible', 'opacity' => '1', 'focused' => true],
+                $result['submenu'],
+                'The theme submenu must stay usable under emulated dark and reduced-motion preferences.',
+            );
+
+            $page->sendCommand('Emulation.setEmulatedMedia', [
+                'features' => [
+                    ['name' => 'prefers-color-scheme', 'value' => 'light'],
+                    ['name' => 'prefers-reduced-motion', 'value' => 'no-preference'],
+                ],
+            ]);
+            $opposite = $page->evaluate(<<<JS
+(async () => {
+    const {applyTheme} = await import($themeModule);
+    const root = document.documentElement;
+    const snapshot = (theme) => {
+        applyTheme(theme);
+        return {
+            attribute: root.dataset.theme,
+            inlineColorScheme: root.style.colorScheme,
+            computedColorScheme: getComputedStyle(root).colorScheme,
+            bodyColorScheme: getComputedStyle(document.body).colorScheme,
+            backgroundVariable: getComputedStyle(root).getPropertyValue('--color-bg').trim(),
+            bodyBackground: getComputedStyle(document.body).backgroundColor,
+        };
+    };
+    return {
+        media: {
+            dark: matchMedia('(prefers-color-scheme: dark)').matches,
+            reduce: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        },
+        dark: snapshot('dark'),
+        light: snapshot('light'),
+    };
+})()
+JS);
+
+            self::assertIsArray($opposite);
+            self::assertSame(['dark' => false, 'reduce' => false], $opposite['media']);
+            self::assertSame(self::themeSnapshot('dark', '#1b1e23', 'rgb(27, 30, 35)'), $opposite['dark']);
+            self::assertSame(self::themeSnapshot('light', '#f4f1ea', 'rgb(244, 241, 234)'), $opposite['light']);
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testEmulatedTimezonesKeepDisplayedDatesVerbatim(): void
+    {
+        $script = <<<'JS'
+(async () => {
+    const {createUserProfileView} = await import(__USER_PROFILE__);
+    const {createImageDetails} = await import(__IMAGE_DETAILS__);
+    const profile = __PROFILE__;
+    const originalFetch = window.fetch;
+    window.fetch = async (url) => {
+        if (url === '/api/user/profile?id=2') {
+            return new Response(JSON.stringify(profile), {
+                status: 200,
+                headers: {'Content-Type': 'application/json'},
+            });
+        }
+        throw new Error('unexpected fetch ' + url);
+    };
+    const fixture = document.getElementById('test-fixture');
+    let view = null;
+    try {
+        view = createUserProfileView({
+            session: {getUser: () => null},
+            query: new URLSearchParams('id=2'),
+        });
+        fixture.replaceChildren(view);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const registered = [...view.querySelectorAll('.user-profile-detail')]
+            .find((item) => item.querySelector('dt')?.textContent === 'Registered');
+        const actionTime = view.querySelector('.user-profile-mod-actions time');
+        const imageDetails = createImageDetails();
+        imageDetails.update({
+            id: 18,
+            status: 'accepted',
+            uploadDate: '2026-10-12 23:45:00',
+            uploaderId: 2,
+            uploader: 'Timezone User',
+            width: 640,
+            height: 480,
+            format: 'JPEG',
+            fileSize: 1024,
+        });
+        const uploaded = [...imageDetails.metadata.querySelectorAll('.image-meta-item')]
+            .find((item) => item.querySelector('dt')?.textContent === 'Uploaded');
+        const instant = new Date('2026-10-12T23:45:00Z');
+        return {
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            offset: instant.getTimezoneOffset(),
+            localDay: instant.getDate(),
+            registered: registered?.querySelector('dd')?.textContent ?? null,
+            actionTime: actionTime?.textContent ?? null,
+            actionDatetime: actionTime?.getAttribute('datetime') ?? null,
+            uploaded: uploaded?.querySelector('dd')?.textContent ?? null,
+        };
+    } finally {
+        window.fetch = originalFetch;
+        fixture.replaceChildren();
+        view?.remove();
+    }
+})()
+JS;
+        $script = strtr($script, [
+            '__USER_PROFILE__' => self::jsString(self::moduleUrl('views/userProfile.js')),
+            '__IMAGE_DETAILS__' => self::jsString(self::moduleUrl('imageDetails.js')),
+            '__PROFILE__' => json_encode([
+                'user' => [
+                    'id' => 2,
+                    'displayName' => 'Timezone User',
+                    'accessLevel' => 300,
+                    'registerDate' => '2026-10-12 23:45:00',
+                ],
+                'approvedTagSuggestions' => 0,
+                'recentUploads' => [],
+                'modActions' => [[
+                    'id' => 5,
+                    'actionType' => 1,
+                    'context' => 'Checked date display',
+                    'time' => '2026-10-12 23:45:00',
+                ]],
+            ], JSON_THROW_ON_ERROR),
+        ]);
+
+        $browser = ChromiumBrowser::launch();
+        try {
+            $page = self::openFixture($browser);
+            foreach ([
+                'Pacific/Kiritimati' => ['offset' => -840, 'localDay' => 13],
+                'America/Los_Angeles' => ['offset' => 420, 'localDay' => 12],
+            ] as $zone => $expected) {
+                $page->sendCommand('Emulation.setTimezoneOverride', ['timezoneId' => $zone]);
+                $result = $page->evaluate($script);
+
+                self::assertIsArray($result);
+                self::assertSame($zone, $result['timeZone']);
+                self::assertSame($expected['offset'], $result['offset']);
+                self::assertSame($expected['localDay'], $result['localDay']);
+                self::assertSame('2026-10-12 23:45:00', $result['registered']);
+                self::assertStringContainsString('2026-10-12 23:45:00', (string) $result['actionTime']);
+                self::assertSame('2026-10-12 23:45:00', $result['actionDatetime']);
+                self::assertSame('2026-10-12 23:45:00', $result['uploaded']);
+            }
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testEmulatedLocalesDriveLocaleSensitiveTagOrdering(): void
+    {
+        $script = strtr(<<<'JS'
+(async () => {
+    const {createTagList} = await import(__TAG_LIST__);
+    const fixture = document.getElementById('test-fixture');
+    const list = createTagList({session: {getUser: () => null}});
+    try {
+        list.update({id: 7, tags: ['z', 'ä', 'a', 'ä']});
+        fixture.replaceChildren(list.element);
+        return {
+            locale: Intl.DateTimeFormat().resolvedOptions().locale,
+            date: new Intl.DateTimeFormat().format(new Date('2026-10-12T12:00:00Z')),
+            order: [...list.element.querySelectorAll('.tags-link')].map((link) => link.textContent),
+        };
+    } finally {
+        fixture.replaceChildren();
+    }
+})()
+JS, [
+            '__TAG_LIST__' => self::jsString(self::moduleUrl('tagList.js')),
+        ]);
+
+        $browser = ChromiumBrowser::launch();
+        try {
+            $page = self::openFixture($browser);
+            foreach ([
+                'en-US' => ['order' => ['a', 'ä', 'z'], 'date' => '10/12/2026'],
+                'sv-SE' => ['order' => ['a', 'z', 'ä'], 'date' => '2026-10-12'],
+            ] as $locale => $expected) {
+                $page->sendCommand('Emulation.setLocaleOverride', ['locale' => $locale]);
+                $result = $page->evaluate($script);
+
+                self::assertIsArray($result);
+                self::assertSame($locale, $result['locale']);
+                self::assertSame($expected['date'], $result['date']);
+                self::assertSame($expected['order'], $result['order']);
+            }
+        } finally {
+            $browser->close();
+        }
+    }
+
+    /** @return array<string, string> */
+    private static function themeSnapshot(string $theme, string $background, string $bodyBackground): array
+    {
+        return [
+            'attribute' => $theme,
+            'inlineColorScheme' => $theme,
+            'computedColorScheme' => $theme,
+            'bodyColorScheme' => $theme,
+            'backgroundVariable' => $background,
+            'bodyBackground' => $bodyBackground,
+        ];
+    }
+
+    private static function openFixture(ChromiumBrowser $browser): CdpPage
+    {
+        $page = $browser->createPage();
+        $page->navigate('file://' . ROOT_DIR . '/tests/frontend/fixtures/chromiumEmulation.html');
+        return $page;
+    }
+
+    private static function moduleUrl(string $path): string
+    {
+        return 'file://' . ROOT_DIR . '/public/js/' . $path;
+    }
+
+    private static function jsString(string $value): string
+    {
+        return json_encode($value, JSON_THROW_ON_ERROR);
+    }
+}
