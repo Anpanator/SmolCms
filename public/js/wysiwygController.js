@@ -576,6 +576,7 @@ function snapshotOf(state) {
 }
 
 function commitState(state, nextDocument, nextSelection, extras = {}) {
+    normalizeMultilineQuotes(nextDocument);
     ensureEditableLeaf(nextDocument);
     canonicalizeDocumentWhitespaceSuffix(nextDocument);
     canonicalizeDirtyInlineLeaves(nextDocument);
@@ -1403,12 +1404,28 @@ function materializeBlockEscape(documentModel, selection) {
     const topBlock = documentModel.blocks[topIndex];
     if (topBlock?.type === 'blockquote' && topBlock.kind === 'multiline'
         && topBlock.contentDoc?.blocks !== undefined) {
-        const children = topBlock.contentDoc.blocks;
+        const quotes = [topBlock];
+        let children = topBlock.contentDoc.blocks;
+        const path = [topIndex, 'children'];
+        while (true) {
+            const lastIndex = children.length - 1;
+            const last = children[lastIndex];
+            if (last?.type === 'blockquote' && last.kind === 'multiline'
+                && last.contentDoc?.blocks !== undefined) {
+                quotes.push(last);
+                path.push(lastIndex, 'children');
+                children = last.contentDoc.blocks;
+            } else {
+                break;
+            }
+        }
         const paragraph = createEmptyParagraph();
         paragraph.gapBefore = '\n\n';
         children.push(paragraph);
-        delete topBlock.source;
-        const newPath = [topIndex, 'children', children.length - 1];
+        for (const quote of quotes) {
+            delete quote.source;
+        }
+        const newPath = [...path, children.length - 1];
         return createSelection(createAnchor(newPath, 0), createAnchor(newPath, 0));
     }
     const existingNext = documentModel.blocks[topIndex + 1];
@@ -1435,14 +1452,50 @@ function materializeBlockEscape(documentModel, selection) {
 function appendTrailingEmptyParagraph(documentModel) {
     const paragraph = createEmptyParagraph();
     paragraph.gapBefore = '\n\n';
-    const lastBlock = documentModel.blocks[documentModel.blocks.length - 1];
-    if (lastBlock?.type === 'blockquote' && lastBlock.kind === 'multiline'
+    const quotes = [];
+    let blocks = documentModel.blocks;
+    let lastBlock = blocks[blocks.length - 1];
+    while (lastBlock?.type === 'blockquote' && lastBlock.kind === 'multiline'
         && lastBlock.contentDoc?.blocks !== undefined) {
-        lastBlock.contentDoc.blocks.push(paragraph);
-        delete lastBlock.source;
-        return;
+        quotes.push(lastBlock);
+        blocks = lastBlock.contentDoc.blocks;
+        lastBlock = blocks[blocks.length - 1];
     }
-    documentModel.blocks.push(paragraph);
+    blocks.push(paragraph);
+    for (const quote of quotes) {
+        delete quote.source;
+    }
+}
+
+function normalizeMultilineQuoteBlocks(blocks) {
+    for (let index = 0; index < blocks.length; index++) {
+        const block = blocks[index];
+        if (block?.type !== 'blockquote' || block.contentDoc?.blocks === undefined) {
+            continue;
+        }
+        normalizeMultilineQuoteBlocks(block.contentDoc.blocks);
+        if (block.kind !== 'multiline' || index >= blocks.length - 1) {
+            continue;
+        }
+        const following = blocks.splice(index + 1);
+        const contentDoc = block.contentDoc;
+        const oldContent = serializeDocument(contentDoc);
+        const extraNewline = oldContent.endsWith('\n') ? '\n' : '';
+        const oldSuffix = typeof contentDoc.suffix === 'string' ? contentDoc.suffix : '';
+        contentDoc.suffix = '';
+        if (following.length > 0) {
+            const first = following[0];
+            const firstGap = typeof first.gapBefore === 'string' ? first.gapBefore : '\n\n';
+            first.gapBefore = `${oldSuffix}${extraNewline}${firstGap}`;
+            contentDoc.blocks.push(...following);
+        }
+        delete block.source;
+        normalizeMultilineQuoteBlocks(contentDoc.blocks);
+    }
+}
+
+function normalizeMultilineQuotes(documentModel) {
+    normalizeMultilineQuoteBlocks(documentModel.blocks ?? []);
 }
 
 function selectionLeavesInRange(doc, selection) {
@@ -4004,24 +4057,78 @@ function convertListSelectionToCodeBlock(doc, selection, leaf) {
 }
 
 function pruneEmptyChildLists(list) {
+    let changed = false;
     for (const item of list.items ?? []) {
+        const previousChildren = item.children ?? [];
         const remaining = [];
-        for (const child of item.children ?? []) {
-            pruneEmptyChildLists(child);
+        for (const child of previousChildren) {
+            const childChanged = pruneEmptyChildLists(child);
+            if (childChanged || (child.items ?? []).length === 0) {
+                changed = true;
+                delete child.source;
+            }
             if ((child.items ?? []).length > 0) {
                 remaining.push(child);
+            } else {
+                changed = true;
             }
         }
-        item.children = remaining;
+        if (remaining.length !== previousChildren.length) {
+            item.children = remaining;
+            changed = true;
+        }
     }
+    if (changed) {
+        delete list.source;
+    }
+    return changed;
+}
+
+function pruneEmptyListBlocks(blocks) {
+    let changed = false;
+    for (let index = blocks.length - 1; index >= 0; index--) {
+        const block = blocks[index];
+        if (block?.type === 'list') {
+            const nestedChanged = pruneEmptyChildLists(block);
+            if ((block.items ?? []).length === 0) {
+                blocks.splice(index, 1);
+                changed = true;
+            } else if (nestedChanged) {
+                changed = true;
+            }
+        } else if (block?.type === 'blockquote' && block.contentDoc?.blocks !== undefined) {
+            const innerChanged = pruneEmptyListBlocks(block.contentDoc.blocks);
+            if (innerChanged) {
+                delete block.source;
+                if (block.contentDoc.blocks.length === 0) {
+                    block.contentDoc.blocks.push(createEmptyParagraph());
+                }
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
+function pruneEmptyListsThroughout(documentModel) {
+    pruneEmptyListBlocks(documentModel.blocks ?? []);
 }
 
 function extractListSelectionToBlock(doc, selection, leaf, kind) {
-    if (leaf.item === undefined || leaf.path[1] !== 'items') {
+    if (leaf.item === undefined) {
         return null;
     }
-    const topIndex = leaf.path[0];
-    const rootList = doc.blocks[topIndex];
+    const container = resolveWritableBlockContainer(doc, leaf.path);
+    if (container === null) {
+        return null;
+    }
+    const relativePath = container.relativePath;
+    if (relativePath.length < 3 || relativePath[1] !== 'items'
+        || typeof relativePath[2] !== 'number') {
+        return null;
+    }
+    const topIndex = relativePath[0];
+    const rootList = container.blocks[topIndex];
     if (rootList === undefined || rootList.type !== 'list') {
         return null;
     }
@@ -4029,7 +4136,7 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
     const collapsed = anchorsEqual(ordered.start, ordered.end);
     const originalItems = [...rootList.items];
     const originalIndex = new Map(originalItems.map((item, index) => [item, index]));
-    const splitItemIndex = typeof leaf.path[2] === 'number' ? leaf.path[2] : 0;
+    const splitItemIndex = relativePath[2];
     const topGap = rootList.gapBefore ?? '\n\n';
     const text = collapsed
         ? inlineVisibleText(leaf.item.inline ?? [])
@@ -4037,11 +4144,7 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
 
     const itemsToRemove = [];
     const partialSegments = [];
-    const affectedRootIndices = new Set();
-    const affectedRootLists = new Map();
     if (collapsed) {
-        affectedRootIndices.add(topIndex);
-        affectedRootLists.set(topIndex, rootList);
         itemsToRemove.push({list: leaf.list, item: leaf.item});
         deleteSourcesAlongPath(doc, leaf.path);
     } else {
@@ -4053,12 +4156,6 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
             const segmentLeaf = locateLeaf(doc, segment.leaf.path);
             if (segmentLeaf === null || segmentLeaf.item === undefined) {
                 continue;
-            }
-            const rootIndex = segment.leaf.path[0];
-            const rootCandidate = doc.blocks[rootIndex];
-            affectedRootIndices.add(rootIndex);
-            if (rootCandidate?.type === 'list') {
-                affectedRootLists.set(rootIndex, rootCandidate);
             }
             deleteSourcesAlongPath(doc, segment.leaf.path);
             if (segment.startOffset === 0
@@ -4081,12 +4178,6 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         const index = list.items.indexOf(item);
         if (index !== -1) {
             list.items.splice(index, 1);
-        }
-    }
-    for (const rootIndex of affectedRootIndices) {
-        const candidate = doc.blocks[rootIndex];
-        if (candidate?.type === 'list') {
-            pruneEmptyChildLists(candidate);
         }
     }
 
@@ -4157,27 +4248,17 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
             gapBefore: '\n\n',
         });
     }
-    doc.blocks.splice(topIndex, 1, ...replacement);
-    let newBlockIndex = topIndex + (beforeItems.length > 0 ? 1 : 0);
-    for (const [rootIndex, listObject] of affectedRootLists) {
-        if (rootIndex === topIndex) {
-            continue;
-        }
-        const currentIndex = doc.blocks.indexOf(listObject);
-        if (currentIndex !== -1 && (listObject.items ?? []).length === 0) {
-            doc.blocks.splice(currentIndex, 1);
-            if (currentIndex < newBlockIndex) {
-                newBlockIndex--;
-            }
-        }
-    }
+    container.blocks.splice(topIndex, 1, ...replacement);
+    pruneEmptyListsThroughout(doc);
+    const newBlockIndex = container.blocks.indexOf(newBlock);
     let trailingIndex = null;
-    if (!hasAfter && newBlockIndex === doc.blocks.length - 1) {
-        trailingIndex = ensureTrailingParagraphAfter(doc, newBlockIndex);
+    if (!hasAfter && newBlockIndex === container.blocks.length - 1) {
+        trailingIndex = ensureTrailingParagraphAfter(doc, newBlockIndex, container.blocks);
     }
+    const newBlockPath = [...container.prefix, newBlockIndex];
     const nextSelection = kind === 'blockquote'
-        ? selectionAtLeaf([newBlockIndex, 'children', 0], 0)
-        : selectionAtLeaf([newBlockIndex], text.length);
+        ? selectionAtLeaf([...newBlockPath, 'children', 0], 0)
+        : selectionAtLeaf(newBlockPath, text.length);
     return {selection: nextSelection, trailingIndex};
 }
 

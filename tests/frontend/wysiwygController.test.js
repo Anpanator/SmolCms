@@ -2476,3 +2476,126 @@ export function testQuoteChildCopySelectionUsesBlockSeparators() {
     assertEqual(copied.plain, 'ne\ntw');
     assertEqual(copied.markdown, 'ne\ntw');
 }
+
+
+export function testMultilineQuotesRemainLastAtAllNestingDepths() {
+    let state = stateAt('a', [0], 0);
+    state = pasteMarkdown(state, '>>> q');
+    assertEqual(assertRenderRoundTrip(state), '>>> q\n\na');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].kind, 'multiline');
+    assertEqual(
+        state.document.blocks[0].contentDoc.blocks
+            .map((block) => inlineVisibleText(block.inline ?? []))
+            .join('|'),
+        'q|a',
+    );
+
+    state = stateAt('> one\n>\n> two', [0, 'children', 0], 0);
+    state = pasteMarkdown(state, '>>> q');
+    assertEqual(assertRenderRoundTrip(state), '> >>> q\n>\n> one\n>\n> two');
+    const outer = state.document.blocks[0];
+    assertEqual(outer.contentDoc.blocks.length, 1);
+    assertEqual(outer.contentDoc.blocks[0].kind, 'multiline');
+    assertEqual(
+        outer.contentDoc.blocks[0].contentDoc.blocks
+            .map((block) => inlineVisibleText(block.inline ?? []))
+            .join('|'),
+        'q|one|two',
+    );
+
+    for (const usePaste of [false, true]) {
+        state = stateAt('>>> a\n>>> b', [0, 'children', 1, 'children', 0], 1);
+        state = applyEscape(state);
+        state = usePaste ? pasteMarkdown(state, 'X') : insertText(state, 'X');
+        assertEqual(assertRenderRoundTrip(state), '>>> a\n>>> b\n\nX');
+        assertEqual(state.document.blocks.length, 1);
+        const children = state.document.blocks[0].contentDoc.blocks;
+        assertEqual(children.length, 2);
+        assertEqual(children[1].kind, 'multiline');
+        assertEqual(
+            children[1].contentDoc.blocks
+                .map((block) => inlineVisibleText(block.inline ?? []))
+                .join('|'),
+            'b|X',
+        );
+    }
+}
+
+export function testAmbiguousSingleNewlineBlockBoundariesAreCanonicalized() {
+    let state = stateAt('- a\n> q', [0, 'items', 0], 0);
+    state = applyCommand(state, 'blockquote');
+    assertEqual(assertRenderRoundTrip(state), '> a\n\n> q');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'blockquote,blockquote');
+
+    state = stateAt('a\n> q', [0], 0);
+    state = applyCommand(state, 'bullet-list');
+    state = applyCommand(state, 'blockquote');
+    assertEqual(assertRenderRoundTrip(state), '> a\n\n> q');
+
+    state = stateAt('- b\na', [1], 0);
+    state = insertText(state, '  ');
+    assertEqual(assertRenderRoundTrip(state), '- b\n\n  a');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'list,paragraph');
+
+    for (const [source, expected] of [
+        ['- b\n\n  # h', '- b\n\n  # Xh'],
+        ['- b\n\n  -# h', '- b\n\n  -# Xh'],
+    ]) {
+        state = stateAt(source, [1], 0);
+        state.document.blocks[1].gapBefore = '\n';
+        state = insertText(state, 'X');
+        assertEqual(assertRenderRoundTrip(state), expected);
+    }
+
+    state = createEditorState('- b\na');
+    assertEqual(serializeDocument(state.document), '- b\na');
+    state = createEditorState('  - b\n a');
+    assertEqual(serializeDocument(state.document), '  - b\n a');
+}
+
+export function testCrossContainerListCommandsPruneEmptyNestedLists() {
+    let state = stateAt(
+        '- a\n\n> - q',
+        [0, 'items', 0],
+        1,
+        [1, 'children', 0, 'items', 0],
+        1,
+    );
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '- a\n\n```\nq\n```\n\n>');
+    let quote = state.document.blocks[2];
+    assertEqual(quote.type, 'blockquote');
+    assertEqual(quote.contentDoc.blocks.length, 1);
+    assertEqual(quote.contentDoc.blocks[0].type, 'paragraph');
+    assertEqual(quote.contentDoc.blocks[0].inline.length, 0);
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('blockquote ul'), null);
+
+    state = stateAt(
+        '- a\n\n> - q',
+        [0, 'items', 0],
+        1,
+        [1, 'children', 0, 'items', 0],
+        1,
+    );
+    state = applyCommand(state, 'blockquote');
+    assertEqual(assertRenderRoundTrip(state), '- a\n\n> q\n\n>');
+    quote = state.document.blocks[2];
+    assertEqual(quote.type, 'blockquote');
+    assertEqual(quote.contentDoc.blocks.length, 1);
+    assertEqual(quote.contentDoc.blocks[0].type, 'paragraph');
+}
+
+export function testCodeBlockCommandConvertsQuoteContainedList() {
+    let state = stateAt('> - a\n> - b', [0, 'children', 0, 'items', 0], 1);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '> ```\n> a\n> ```\n>\n> - b');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].type, 'blockquote');
+    const children = state.document.blocks[0].contentDoc.blocks;
+    assertEqual(children.map((block) => block.type).join(','), 'codeBlock,list');
+    assertEqual(children[0].content, 'a');
+    assertEqual(inlineVisibleText(children[1].items[0].inline), 'b');
+}

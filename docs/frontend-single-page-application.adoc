@@ -200,7 +200,9 @@ transitions keep single newlines (including CR/CRLF) when decreasing
 indentation or changed list orderedness keeps the boundary unambiguous;
 structural block edits use canonical `\n\n` separators only where a single
 newline cannot separate the adjacent block kinds (such as consecutive
-paragraphs or same-depth same-kind lists). A single trailing newline is kept
+paragraphs, adjacent blockquotes, same-depth same-kind lists, or a list
+followed by an indented leaf block) while untouched clean single-newline
+sources stay byte-exact. A single trailing newline is kept
 as the document suffix rather than becoming an extra paragraph.
 
 `render(model)` builds the documented Discord-style subset directly with DOM
@@ -234,9 +236,12 @@ for a trailing multiline `>>>` blockquote the leaf is added inside the quote's
 content document because top-level blocks after `>>>` would be swallowed on
 reparse. Pending block-escape materialization and trailing-newline paste targets
 for a trailing multiline `>>>` quote also create their new paragraph inside the
-quote's content document rather than appending an unrepresentable top-level
-block after it. Shift+Enter at a paragraph or list-item boundary records a
-pending line break until surrounding text or a paste makes it internal, so no
+deepest trailing quote content document at any nesting depth rather than
+appending an unrepresentable sibling block; commit normalization absorbs any
+blocks that end up following a multiline `>>>` quote into its content document
+so a multiline quote is always the last block in its container. Shift+Enter at a
+paragraph or list-item boundary records a pending line break until surrounding
+text or a paste makes it internal, so no
 orphaned leading/trailing break nodes are stored in the document; inserting,
 pasting, or deleting text into a pair of consecutive soft/hard breaks splits
 the paragraph along the resulting blank line instead of leaving consecutive
@@ -264,8 +269,10 @@ inline and code blocks symmetrically in both directions without dropping
 next-block content (including adjacent code blocks), non-text blocks remain
 intact, and Enter on an empty list item leaves list mode without inserting
 paragraphs into list children. Block toolbar commands honour the ordered
-selection range in either selection direction and convert every selected list,
-including selections spanning multiple root lists: emptied lists are dropped,
+selection range in either selection direction and convert every selected list
+in any container, including quote-contained lists and selections spanning
+multiple root lists or containers: emptied list blocks are pruned recursively
+in every container, emptied quote content keeps a placeholder paragraph,
 modified lists and ancestors have their sources invalidated, zero-length
 leading segments do not inject blank lines into extracted text, and partially
 selected items are canonicalized. The code-block command converts whole

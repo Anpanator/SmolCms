@@ -2184,8 +2184,28 @@ function rootListIndentLength(list) {
     return typeof indent === 'string' ? indent.length : 0;
 }
 
+function blockLeadingSpaceCount(block) {
+    switch (block.type) {
+        case 'paragraph': {
+            const match = /^( *)/.exec(serializeInline(block.inline ?? []));
+            return match === null ? 0 : match[1].length;
+        }
+        case 'heading':
+        case 'subtext':
+        case 'blockquote':
+        case 'codeBlock':
+        case 'hr':
+            return /^( *)/.exec(block.leading ?? '')[1].length;
+        default:
+            return 0;
+    }
+}
+
 function singleNewlineSeparatesBlocks(previous, block) {
     if (previous.type === 'paragraph' && block.type === 'paragraph') {
+        return false;
+    }
+    if (previous.type === 'blockquote' && block.type === 'blockquote') {
         return false;
     }
     if (previous.type === 'list' && block.type === 'list') {
@@ -2196,6 +2216,9 @@ function singleNewlineSeparatesBlocks(previous, block) {
         }
         return nextIndent === previousIndent
             && Boolean(previous.ordered) !== Boolean(block.ordered);
+    }
+    if (previous.type === 'list') {
+        return blockLeadingSpaceCount(block) <= rootListIndentLength(previous);
     }
     return true;
 }
