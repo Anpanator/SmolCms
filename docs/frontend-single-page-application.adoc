@@ -106,11 +106,12 @@ the hidden source of truth for raw markdown, validation, drafts, auto-save, and
 form submission, and the editor serializes edited DOM content back into raw
 markdown so formatting tokens remain reconstructible. Formatting buttons are
 overlaid above the attached field at its right edge, outside the edit field's
-border box and without taking flow space or shifting labels. Inline buttons
-(including bold) wrap the marked text with the matching tokens and update the
-visible formatting immediately; the button for the formatting active at the
-caret/selection is highlighted, and Escape disables that active formatting mode
-without changing existing formatted text so subsequent input stays unformatted.
+border box and without taking flow space, shifting labels, or overlapping
+label text. Inline buttons (including bold) wrap the marked text with the
+matching tokens and update the visible formatting immediately; the button for
+the formatting active at the caret/selection is highlighted, and Escape
+disables that active formatting mode without changing existing formatted text
+so subsequent input stays unformatted.
 Typing markdown tokens directly formats text live once the closing token is
 entered; block buttons create lists, block quotes, code blocks, headings, and
 horizontal rules. The list button moves marked text into a new line as the

@@ -347,14 +347,14 @@ Task descriptions and comment bodies use the shared WYSIWYG markdown editor
 from the frontend shell. The description, comment composer, and comment edit
 fields directly show formatted text without markdown tokens, with formatting
 buttons overlaid above each field aligned to its right edge without shifting
-labels, while raw markdown stays in the original control for saving, drafts,
-and revision conflicts. The button for active formatting is highlighted and
-Escape disables the active formatting mode without altering existing formatted
-text, so new input stays unformatted; typing markdown tokens applies formatting
-live once a closing token is entered, typing supports arrow substitutions and
-`---` horizontal rules, lists handle Enter/Shift+Enter as described in the
-frontend guide, and saved comment bodies render the same safe Discord-style
-markdown subset.
+labels or overlapping label text, while raw markdown stays in the original
+control for saving, drafts, and revision conflicts. The button for active
+formatting is highlighted and Escape disables the active formatting mode
+without altering existing formatted text, so new input stays unformatted;
+typing markdown tokens applies formatting live once a closing token is entered,
+typing supports arrow substitutions and `---` horizontal rules, lists handle
+Enter/Shift+Enter as described in the frontend guide, and saved comment bodies
+render the same safe Discord-style markdown subset.
 
 === Board and search
 

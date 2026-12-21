@@ -950,6 +950,297 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     assertEqual(control.value, '```\na\nb\n```\n\n');
 }
 
+export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n- two\n\n> a\n> b\n\n',
+        'multiple nested list items must convert once without duplicating or corrupting the outer list');
+    assertEqual(editor.surface.querySelector('blockquote ul'), null,
+        'a nested list selection must not leave a list inside the quote');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent).join('|'),
+        'a|b');
+    assertEqual([...editor.surface.querySelectorAll('ul > li')].map((li) => li.firstChild?.textContent).join('|'),
+        'one|two');
+
+    editor.setValue('- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n- two\n\n```\na\nb\n```\n\n',
+        'multiple nested list items must convert to a code block without duplication');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'a\nb');
+    assertEqual(editor.surface.querySelector('ul pre'), null);
+
+    editor.setValue('- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- one\n  1. a\n  2. b\n- two',
+        'multiple nested list items must keep the nested list structure when changing list type');
+    assertEqual([...editor.surface.querySelectorAll('ul > li > ol > li')].map((li) => li.textContent).join('|'),
+        'a|b');
+
+    editor.setValue('- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '- one\n  - **a**\n  - **b**\n- two',
+        'bold on multiple nested list items must wrap only the item content');
+    assertEqual(editor.surface.querySelectorAll('strong').length, 2);
+    assertEqual(editor.surface.querySelector('strong li, li > strong > ul'), null,
+        'inline formatting must not wrap list elements or nested lists');
+    assertEqual([...editor.surface.querySelectorAll('ul ul li')].map((li) => li.textContent).join('|'),
+        'a|b');
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'one', 'nested');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- two\n\n> one\n> nested\n\n',
+        'a parent-plus-nested selection must convert each selected content block once');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+    assertEqual(editor.surface.querySelector('blockquote ul'), null);
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'onenested');
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'one', 'nested');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- two\n\n```\none\nnested\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'one\nnested');
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'one', 'nested');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '1. one\n  1. nested\n2. two',
+        'list conversion for a parent-plus-nested selection must remain a valid nested list');
+    assertEqual(editor.surface.querySelectorAll('ol.wysiwyg-list').length, 2);
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'one', 'nested');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '- **one**\n  - **nested**\n- two',
+        'bold on a parent-plus-nested selection must format both content blocks');
+    assertEqual(editor.surface.querySelectorAll('strong').length, 2);
+    assertEqual(editor.surface.querySelector('strong li, li > strong > ul'), null);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n\n> nested\n> two\n\n',
+        'a nested-to-top-level selection must convert both blocks once');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+    assertEqual(editor.surface.querySelector('blockquote ul'), null);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n\n```\nnested\ntwo\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'nested\ntwo');
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '1. one\n  1. nested\n2. two');
+    assertEqual(editor.surface.querySelectorAll('ol.wysiwyg-list').length, 2);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '- one\n  - **nested**\n- **two**');
+    assertEqual(editor.surface.querySelectorAll('strong').length, 2);
+    assertEqual(editor.surface.querySelector('strong li, li > strong > ul'), null);
+
+    editor.setValue('- one\n  - hello world\n  - foo bar\n- two');
+    selectAcross(editor.surface, 'lo', 'foo');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n  - hel\n  - bar\n- two\n\n> lo world\n> foo\n\n',
+        'partial nested sibling selection must keep unselected fragments in place');
+    assertEqual([...editor.surface.querySelectorAll('ul ul li')].map((li) => li.textContent).join('|'),
+        'hel|bar');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent).join('|'),
+        'lo world|foo');
+}
+
+export function testTypingMarkdownInNestedListsAndPreservingEscapedLiterals(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- item\n  - nested');
+    placeCaretInText(editor.surface, 'item');
+    typeCharacters(editor, ' **bold**');
+    assertEqual(control.value, '- item **bold**\n  - nested',
+        'live formatting in a list item must preserve its nested list');
+    assertEqual(editor.surface.querySelector('ul > li strong')?.textContent, 'bold');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    const cases = [
+        ['\\*literal\\*', '*literal*', '\\*literal\\* **bold**'],
+        ['\\`not code\\`', '`not code`', '\\`not code\\` **bold**'],
+        ['\\[label\\](https://example.com)', '[label](https://example.com)',
+            '\\[label\\](https://example.com) **bold**'],
+    ];
+    for (const [raw, visible, expected] of cases) {
+        editor.setValue(raw);
+        assertEqual(editor.surface.textContent, visible,
+            `escaped source ${raw} should render literal text`);
+        placeCaretInText(editor.surface, visible);
+        typeCharacters(editor, ' **bold**');
+        assertEqual(control.value, expected,
+            `typing markdown after escaped text must preserve ${raw}`);
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+        assertEqual(editor.surface.querySelector('em, code, a'), null,
+            `escaped literal text from ${raw} must stay literal`);
+        assertTrue(editor.surface.textContent.startsWith(visible));
+    }
+}
+
+export function testHorizontalRulesInListsCreateValidDom(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- item');
+    placeCaretInText(editor.surface, 'item');
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '- item\n\n---\n\n',
+        'typing --- in a list item must create a horizontal rule outside the list');
+    assertEqual(editor.surface.querySelector('ul hr'), null);
+    assertEqual(editor.surface.querySelector('ul')?.nextElementSibling?.tagName, 'HR');
+    insertSurfaceText(editor, 'below');
+    assertEqual(control.value, '- item\n\n---\n\nbelow');
+    assertEqual(editor.surface.querySelector('hr.wysiwyg-hr')?.nextElementSibling?.textContent, 'below');
+
+    editor.setValue('- item');
+    placeCaretInText(editor.surface, 'item', 'start');
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '---\n\nitem',
+        'typing --- at the start of a list item must preserve the item text');
+    assertEqual(editor.surface.querySelector('hr.wysiwyg-hr')?.nextElementSibling?.textContent, 'item');
+
+    editor.setValue('- abcd');
+    placeCaretAtOffset(editor.surface, 'abcd', 2);
+    typeCharacters(editor, '---');
+    assertEqual(control.value, '- ab\n\n---\n\ncd',
+        'typing --- in the middle of a list item must split around the rule');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'ab');
+    assertEqual(editor.surface.querySelector('hr.wysiwyg-hr')?.nextElementSibling?.textContent, 'cd');
+
+    editor.setValue('- one\n- two');
+    placeCaretInText(editor.surface, 'one');
+    clickCommand(editor, 'horizontal-rule');
+    assertEqual(control.value, '- one\n- two\n\n---\n\n',
+        'the horizontal line button in a list must insert the rule outside the list');
+    assertEqual(editor.surface.querySelector('ul hr, ul p'), null);
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'UL|HR|P');
+    insertSurfaceText(editor, 'after');
+    assertEqual(control.value, '- one\n- two\n\n---\n\nafter',
+        'the caret must move to the trailing editable paragraph after the rule');
+}
+
+export function testEmptyNestedListItemEnterLeavesListMode(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- parent\n  - ');
+    const nestedItem = editor.surface.querySelector('ul ul li');
+    assertTrue(nestedItem !== null, 'the fixture should contain an empty nested list item');
+    placeCaretInBlock(nestedItem);
+    pressKey(editor.surface, 'Enter');
+    assertEqual(editor.surface.querySelector('ul ul'), null,
+        'the empty nested list must be removed after leaving it');
+    assertEqual(editor.surface.querySelector('ul li p'), null,
+        'the trailing paragraph must not be inserted inside the list');
+    insertSurfaceText(editor, 'plain');
+    assertEqual(control.value, '- parent\n\nplain',
+        'typing after leaving an empty nested item must create a normal paragraph');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'parent');
+    assertEqual(editor.surface.querySelector('ul')?.nextElementSibling?.textContent, 'plain');
+
+    editor.setValue('- \n  - ');
+    const emptyNested = editor.surface.querySelector('ul ul li');
+    placeCaretInBlock(emptyNested);
+    pressKey(editor.surface, 'Enter');
+    assertEqual(editor.surface.querySelector('ul'), null,
+        'leaving the only empty nested item must remove the now-empty outer list');
+    insertSurfaceText(editor, 'plain');
+    assertEqual(control.value, 'plain');
+}
+
+export function testToolbarInlineFormatsDoNotSetNullClass(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello world');
+    const cases = [
+        ['bold', 'strong', '**world**'],
+        ['italic', 'em', '*world*'],
+        ['underline', 'u', '__world__'],
+        ['strikethrough', 's', '~~world~~'],
+    ];
+    for (const [command, selector, expected] of cases) {
+        editor.setValue('hello world');
+        selectText(editor.surface, 'world');
+        clickCommand(editor, command);
+        const formatted = editor.surface.querySelector(selector);
+        assertTrue(formatted !== null, `${command} should create ${selector}`);
+        assertFalse(formatted.hasAttribute('class'),
+            `${command} must not add a class attribute or class="null"`);
+        assertEqual(formatted.className, '');
+        assertEqual(control.value, `hello ${expected}`);
+    }
+}
+
+export function testToolbarStaysClearOfFieldLabelsAtTaskPanelWidth(fixture) {
+    const panel = document.createElement('aside');
+    panel.className = 'project-task-panel';
+    panel.style.position = 'static';
+    panel.style.width = '430px';
+    panel.style.minWidth = '430px';
+    panel.style.maxHeight = 'none';
+    panel.style.overflow = 'visible';
+
+    const field = document.createElement('div');
+    field.className = 'field';
+    const descriptionLabel = document.createElement('label');
+    descriptionLabel.className = 'field-label';
+    descriptionLabel.setAttribute('for', 'task-panel-description');
+    descriptionLabel.textContent = 'Description';
+    const descriptionControl = document.createElement('textarea');
+    descriptionControl.className = 'field-input';
+    descriptionControl.id = 'task-panel-description';
+    descriptionControl.value = 'text';
+    field.append(descriptionLabel, descriptionControl);
+    panel.append(field);
+
+    const commentForm = document.createElement('form');
+    commentForm.className = 'project-task-inline-form project-task-comment-form';
+    const commentLabel = document.createElement('label');
+    commentLabel.className = 'field-label';
+    commentLabel.setAttribute('for', 'task-panel-comment');
+    commentLabel.textContent = 'Add a comment';
+    const commentControl = document.createElement('textarea');
+    commentControl.className = 'field-input';
+    commentControl.id = 'task-panel-comment';
+    commentControl.value = 'text';
+    commentForm.append(commentLabel, commentControl);
+    panel.append(commentForm);
+    fixture.append(panel);
+
+    const labelRectBefore = descriptionLabel.getBoundingClientRect();
+    const descriptionEditor = attachWysiwygEditor(descriptionControl);
+    const commentEditor = attachWysiwygEditor(commentControl);
+    const labelRectAfter = descriptionLabel.getBoundingClientRect();
+    assertTrue(Math.abs(labelRectBefore.top - labelRectAfter.top) <= 0.5
+        && Math.abs(labelRectBefore.height - labelRectAfter.height) <= 0.5,
+    'attaching the editor at 430px must not shift the field label geometry');
+
+    for (const [editor, label] of [
+        [descriptionEditor, descriptionLabel],
+        [commentEditor, commentLabel],
+    ]) {
+        const labelRange = document.createRange();
+        labelRange.selectNodeContents(label);
+        const labelTextRect = labelRange.getBoundingClientRect();
+        const toolbarRect = editor.toolbar.getBoundingClientRect();
+        const surfaceRect = editor.surface.getBoundingClientRect();
+        const wrapperRect = editor.element.getBoundingClientRect();
+        assertTrue(labelTextRect.width > 0 && toolbarRect.height > 0,
+            'the label text and toolbar must be laid out');
+        assertTrue(toolbarRect.bottom <= surfaceRect.top + 0.5,
+            'the toolbar must remain outside/above the edit surface at 430px');
+        assertTrue(Math.abs(wrapperRect.height - surfaceRect.height) <= 1,
+            'the toolbar must not add flow height at 430px');
+        assertTrue(toolbarRect.left >= labelTextRect.right + 0.5,
+            `the toolbar (left ${toolbarRect.left}) must stay clear of the ${label.textContent} label text (right ${labelTextRect.right})`);
+    }
+}
+
 export function testLabelsFocusSurfaceAndValidationStateMirrors(fixture) {
     const field = document.createElement('div');
     field.className = 'field';
