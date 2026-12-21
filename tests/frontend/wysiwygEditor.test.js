@@ -2444,10 +2444,10 @@ export function testListKeyboardCreatesItemsLineBreaksAndLeavesEmptyItems(fixtur
     assertEqual(editor.surface.querySelectorAll('ul > li').length, 3);
     const items = [...editor.surface.querySelectorAll('ul > li')];
     assertEqual(items[0].textContent, 'one');
-    assertEqual(items[1].textContent, '');
+    assertEqual(items[1].textContent.replaceAll('\u200b', ''), '');
     assertEqual(items[2].textContent, 'two');
     insertSurfaceText(editor, 'new');
-    assertEqual(editor.surface.querySelectorAll('ul > li')[1].textContent, 'new');
+    assertEqual(editor.surface.querySelectorAll('ul > li')[1].textContent.replaceAll('\u200b', ''), 'new');
     assertEqual(control.value, '- one\n- new\n- two');
 
     placeCaretInText(editor.surface, 'one');
@@ -4188,7 +4188,7 @@ export function testConsecutiveAndBoundaryShiftEnterBreaksRoundTrip(fixture) {
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     pressKey(editor.surface, 'Enter');
     typeCharacters(editor, 'x');
-    assertEqual(control.value, 'a\\\n\n\nx');
+    assertEqual(control.value, 'a\n\nx');
     assertHeightParity('trailing Shift+Enter break before a new paragraph');
 
     editor.setValue('> quote');
@@ -4196,7 +4196,7 @@ export function testConsecutiveAndBoundaryShiftEnterBreaksRoundTrip(fixture) {
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     pressKey(editor.surface, 'Enter');
     typeCharacters(editor, 'x');
-    assertEqual(control.value, '> quote\\\n>\n>\n> x\n\n');
+    assertEqual(control.value, '> quote\n>\n> x\n\n');
     assertHeightParity('trailing Shift+Enter break in a quote paragraph');
 
     editor.setValue('');
@@ -4281,6 +4281,156 @@ export function testBackspaceAfterClearingTypedParagraphDropsEmptyBlock(fixture)
     range = window.getSelection().getRangeAt(0);
     assertTrue(range.collapsed && range.getClientRects().length > 0,
         'Backspace after Shift+Enter must keep a visible caret in the empty paragraph');
+}
+
+export function testEnterAtStartOfShiftEnterSecondLineTrimsBreakAndShowsCaret(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('xa');
+    placeCaretAtOffset(editor.surface, 'xa', 1);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'x\na');
+    assertEqual(editor.surface.querySelector('p')?.innerHTML, 'x<br>a');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, 'x\n\na');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'), 'x|a');
+    assertEqual(editor.surface.querySelector('p')?.querySelector('br'), null,
+        'splitting at the start of the second visual line must consume the trailing break');
+    let range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'splitting at the start of the second visual line must leave a visible caret');
+    typeCharacters(editor, 'b');
+    assertEqual(control.value, 'x\n\nba');
+    assertHeightParity('Enter at the start of a Shift+Enter second line');
+
+    editor.setValue('- one');
+    placeCaretAtOffset(editor.surface, 'one', 2);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '- on\n  e');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '- on\n- e');
+    assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent).join('|'), 'on|e');
+    assertEqual(editor.surface.querySelector('li')?.querySelector('br'), null,
+        'splitting a list item at the start of its second visual line must consume the trailing break');
+    range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'splitting a list item at the start of the second visual line must leave a visible caret');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- on\n- Xe');
+    assertHeightParity('Enter at the start of a list item Shift+Enter second line');
+}
+
+export function testShiftEnterInFormattedTextMovesEdgeBreakOutAndKeepsPlaceholder(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('**b**');
+    placeCaretInText(editor.surface, 'b', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '**b**\\\n');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'b');
+    assertEqual(editor.surface.querySelector('strong')?.querySelector('br'), null,
+        'a trailing Shift+Enter break must live outside the formatted wrapper');
+    assertTrue(editor.surface.querySelector('p > br:not([data-wysiwyg-placeholder])') !== null);
+    assertTrue(editor.surface.querySelector('p > br[data-wysiwyg-placeholder]') !== null);
+    let range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'Shift+Enter at the end of formatted text must leave a visible caret');
+    pressKey(editor.surface, 'ArrowLeft');
+    range = window.getSelection().getRangeAt(0);
+    assertEqual(range.startContainer.nodeValue, 'b');
+    assertEqual(range.startOffset, 1, 'ArrowLeft must move the caret to the end of the formatted line');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '**bx**\\\n');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bx');
+    assertEqual(editor.surface.querySelector('strong')?.querySelector('br'), null);
+    assertTrue(editor.surface.querySelector('p > br[data-wysiwyg-placeholder]') !== null,
+        'typing on the formatted line must keep the placeholder for the second line');
+    assertTrue(editor.surface.getBoundingClientRect().height >= 64,
+        'the two-line formatted field must stay expanded');
+    assertHeightParity('Shift+Enter and typing in formatted text');
+}
+
+export function testListEnterAtStartAndBoundaryBackspaceKeepCaretAndRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('- one');
+    placeCaretInText(editor.surface, 'one', 'start');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '- \n- one');
+    assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent.replaceAll('\u200b', '')).join('|'),
+        '|one');
+    let range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'Enter at the start of a list item must leave a visible caret in the new item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- X\n- one');
+    assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent).join('|'), 'X|one');
+    assertHeightParity('Enter at the start of a list item');
+
+    editor.setValue('- one');
+    placeCaretInText(editor.surface, 'one', 'start');
+    pressKey(editor.surface, 'Enter');
+    pressKey(editor.surface, 'ArrowLeft');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- \n- one');
+    assertEqual(editor.surface.querySelectorAll('.wysiwyg-surface div, .wysiwyg-surface > div').length, 0);
+    assertEqual(editor.surface.querySelectorAll('li').length, 2);
+    range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'ArrowLeft and Backspace in the empty first list item must keep a visible caret');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '- x\n- one');
+    assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent).join('|'), 'x|one');
+    assertHeightParity('ArrowLeft and Backspace in an empty list item');
+}
+
+export function testEmptyHardBreakBeforeNestedListRoundTripsWithoutSentinelLine(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('- p\n  - c');
+    placeCaretInText(editor.surface, 'p', 'start');
+    editor.surface.focus();
+    document.execCommand('forwardDelete');
+    assertEqual(control.value, '- \\\n  \n  - c');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '- \\\n  \n  - c\n- ');
+    const firstItem = editor.surface.querySelector('ul > li');
+    assertEqual(firstItem?.querySelector('ul > li')?.textContent, 'c');
+    assertEqual([...firstItem.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.nodeValue).join(''), '',
+        'no sentinel-only text node may remain before the nested list');
+    const range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'Enter after the hard-break line must leave a visible caret');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '- \\\n  \n  - c\n- x');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent.replaceAll('\u200b', ''), 'c');
+    assertHeightParity('empty hard-break line before a nested list');
 }
 
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
