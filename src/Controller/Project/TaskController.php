@@ -28,6 +28,9 @@ use SmolCms\Service\Project\TaskService;
 
 readonly class TaskController
 {
+    private const string TASK_IDENTIFIER_DESCRIPTION =
+        'Positive numeric task ID or canonical globally unique Project ID.';
+
     public function __construct(
         private TaskService             $taskService,
         private TaskCommentService      $taskCommentService,
@@ -90,25 +93,31 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getAction(
         EmptyRequest $request,
-        #[OpenApiProperty(description: 'Positive numeric task ID or canonical globally unique Project ID.')]
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
         string       $taskId,
     ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $numericTaskId = self::parsePositiveInt($taskId);
-        $task = $numericTaskId === null
-            ? $this->taskService->getTaskByProjectId($actor->id, $taskId)
-            : $this->taskService->getTask($actor->id, $numericTaskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
+        if ($taskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+
+        $task = $this->taskService->getTask($actor->id, $taskId);
         return $task === null
             ? new Response(HttpStatus::NOT_FOUND)
             : new JsonResponse($task);
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function updateAction(TaskUpdateRequest $request, string $taskId): Response
+    public function updateAction(
+        TaskUpdateRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string            $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         if ($taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -128,10 +137,14 @@ readonly class TaskController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function deleteAction(EmptyRequest $request, string $taskId): Response
+    public function deleteAction(
+        EmptyRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string       $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         if ($taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -140,10 +153,14 @@ readonly class TaskController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function addProjectAction(TaskProjectRequest $request, string $taskId): Response
+    public function addProjectAction(
+        TaskProjectRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string             $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         if ($taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -156,10 +173,14 @@ readonly class TaskController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function removeProjectAction(TaskProjectRequest $request, string $taskId): Response
+    public function removeProjectAction(
+        TaskProjectRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string             $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         if ($taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -172,43 +193,64 @@ readonly class TaskController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function addDependencyAction(TaskDependencyRequest $request, string $taskId): Response
+    public function addDependencyAction(
+        TaskDependencyRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string                $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
-        if ($taskId === null) {
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
+        if ($taskId === null || $request->dependsOnTaskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+        $dependsOnTaskId = $this->taskService->resolveTaskId($actor->id, $request->dependsOnTaskId);
+        if ($dependsOnTaskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
 
         return new JsonResponse($this->taskService->addDependency(
             $actor->id,
             $taskId,
-            (int)$request->dependsOnTaskId,
+            $dependsOnTaskId,
         ));
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function removeDependencyAction(TaskDependencyRequest $request, string $taskId): Response
+    public function removeDependencyAction(
+        TaskDependencyRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string                $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
-        if ($taskId === null) {
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
+        if ($taskId === null || $request->dependsOnTaskId === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+        $dependsOnTaskId = $this->taskService->resolveTaskId($actor->id, $request->dependsOnTaskId);
+        if ($dependsOnTaskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
 
         return new JsonResponse($this->taskService->removeDependency(
             $actor->id,
             $taskId,
-            (int)$request->dependsOnTaskId,
+            $dependsOnTaskId,
         ));
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function updateStateAction(TaskStateRequest $request, string $projectId, string $taskId): Response
+    public function updateStateAction(
+        TaskStateRequest $request,
+        string           $projectId,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string           $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
         $projectId = self::parsePositiveInt($projectId);
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         if ($projectId === null || $taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -227,29 +269,31 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getCommentsAction(
         EmptyRequest $request,
-        #[OpenApiProperty(description: 'Positive numeric task ID or canonical globally unique Project ID.')]
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
         string       $taskId,
     ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $numericTaskId = self::parsePositiveInt($taskId);
-        $resolvedTaskId = $numericTaskId
-            ?? $this->taskService->getTaskIdByProjectId($actor->id, $taskId);
-        if ($resolvedTaskId === null) {
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
+        if ($taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        $comments = $this->taskCommentService->listComments($actor->id, $resolvedTaskId);
+        $comments = $this->taskCommentService->listComments($actor->id, $taskId);
         return $comments === null
             ? new Response(HttpStatus::NOT_FOUND)
             : new JsonResponse(['comments' => $comments]);
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function createCommentAction(TaskCommentRequest $request, string $taskId): Response
+    public function createCommentAction(
+        TaskCommentRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
+        string             $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         if ($taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -268,12 +312,13 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function resolveDecisionAction(
         TaskCommentDecisionResolveRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
         string                            $taskId,
         string                            $commentId,
     ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         $commentId = self::parsePositiveInt($commentId);
         if ($taskId === null || $commentId === null) {
             return new Response(HttpStatus::NOT_FOUND);
@@ -294,12 +339,13 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function updateCommentAction(
         TaskCommentUpdateRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
         string                   $taskId,
         string                   $commentId,
     ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         $commentId = self::parsePositiveInt($commentId);
         if ($taskId === null || $commentId === null) {
             return new Response(HttpStatus::NOT_FOUND);
@@ -319,12 +365,13 @@ readonly class TaskController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function deleteCommentAction(
         EmptyRequest $request,
+        #[OpenApiProperty(description: self::TASK_IDENTIFIER_DESCRIPTION)]
         string       $taskId,
         string       $commentId,
     ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
+        $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         $commentId = self::parsePositiveInt($commentId);
         if ($taskId === null || $commentId === null) {
             return new Response(HttpStatus::NOT_FOUND);

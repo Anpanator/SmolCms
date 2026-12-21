@@ -79,13 +79,14 @@ controllers or request classes). The generated file is not tracked. Project
 task Shorts and displayed Project IDs are globally unique case-insensitively.
 A schema migration stops for manual audit when existing duplicates or
 inconsistent memberships are found; it does not rename Shorts or rewrite public
-Project IDs. `GET /api/projects/tasks/{taskId}` accepts a numeric task ID or the
-displayed Project ID (case-insensitively); the requested membership must be
-visible to the actor, and both forms return the same filtered task detail.
-`GET /api/projects/tasks/{taskId}/comments` accepts the same two identifier
-forms with the same requested-membership visibility rule. Task comments may
-carry a one-time decision; see <<_comments>> for the payload and resolution
-endpoint.
+Project IDs. Every task endpoint that takes a task ID (including task detail,
+updates, deletion, state transitions, membership and dependency changes, and
+comment routes) accepts a positive numeric task ID or the displayed Project ID
+(case-insensitively); the requested membership must be visible to the actor.
+Request-body task references accept the same two forms. Unknown, malformed,
+overflow, or invisible lookups return the same empty `404` response, and both
+forms produce the same filtered visible result. Task comments may carry a
+one-time decision; see <<_comments>> for the payload and resolution endpoint.
 
 == Security and operations
 

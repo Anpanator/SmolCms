@@ -47,15 +47,18 @@ Project IDs (including case variants), or memberships whose Project ID does not
 match the current Short and sequence. It never renames Shorts, rewrites public
 Project IDs, or chooses a surviving row; resolve the data and retry.
 
-`GET /api/projects/tasks/{taskId}` accepts either a positive numeric task ID or
-the displayed `{taskShort}-{sequence}` Project ID, matched case-insensitively.
-The Project ID lookup is global, but the membership carrying that exact ID must
-belong to a project visible to the actor. Unknown, malformed, or invisible
-lookups return the same empty `404` response as numeric task lookups. Both forms
-return the same task-detail object, with memberships, fields, and related tasks
-filtered to the actor's visible projects. `GET /api/projects/tasks/{taskId}/comments`
-accepts the same two identifier forms under the same requested-membership
-visibility rule; comment write routes still take only numeric task IDs.
+Every task-scoped API route that takes a task ID accepts either a positive
+numeric task ID or the displayed `{taskShort}-{sequence}` Project ID, matched
+case-insensitively: task detail, update, deletion, state transitions,
+membership and dependency changes, and comment list/write/decision routes.
+Task references in request bodies (`dependsOnTaskId` and task-creation
+`dependencyIds`) accept the same two forms. The Project ID lookup is global, but
+the membership carrying that exact ID must belong to a project visible to the
+actor. Unknown, malformed, overflow, or invisible lookups return the same empty
+`404` response as numeric task lookups; syntactically invalid request-body
+identifiers fail validation with `400`. Both forms return the same filtered
+result, with memberships, fields, and related tasks limited to the actor's
+visible projects.
 
 Removing a task from a project checks and deletes the membership in one
 immediate transaction, so concurrent removals cannot drop the last membership;
@@ -103,7 +106,8 @@ dependency draft has no separate Add dependency button; Enter, a suggestion
 click, or valid raw-ID entry applies it immediately. The Projects add form keeps
 its explicit Add project submit. Raw input remains available:
 only trimmed decimal digits forming a positive safe integer are accepted, with
-leading zeros normalized; displayed names and Project IDs are not mutation IDs.
+leading zeros normalized; the panel does not treat displayed names or Project
+IDs as raw draft input even though API endpoints accept Project IDs.
 Current and already-linked targets are omitted from suggestions, using the
 latest memberships after every action-owned refresh. Success closes and clears
 the submitted draft and refreshes the task; failure keeps the open
@@ -326,9 +330,9 @@ Comments show their author and timestamps and are shared across every project
 the task belongs to. Only the author can edit or delete a comment; deleting the
 task deletes its comments. The API exposes
 `GET`/`POST /api/projects/tasks/{taskId}/comments` and
-`PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`. The list
-route accepts either the numeric task ID or the displayed Project ID; the write
-routes accept numeric task IDs only.
+`PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`. Every
+comment route accepts either the numeric task ID or the displayed Project ID
+under the same requested-membership visibility rule.
 The `edited` flag is derived from the persisted second-resolution `created` and
 `updated` timestamps, so an immediate edit response and a later reload agree.
 An edit within the same second as creation leaves both timestamps equal and

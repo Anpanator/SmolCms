@@ -114,7 +114,7 @@ readonly class TaskService extends EntityService
         }
 
         $initialStates = $this->normalizeInitialStates($initialStates, $projectIds);
-        $dependencyIds = $this->normalizeTaskIds($dependencyIds, 'dependencyIds');
+        $dependencyIds = $this->normalizeTaskIdentifiers($actorId, $dependencyIds, 'dependencyIds');
         foreach ($dependencyIds as $dependencyId) {
             $this->requireVisibleTask($dependencyId, $visibleProjects);
         }
@@ -217,6 +217,24 @@ readonly class TaskService extends EntityService
         return $resolved === null
             ? null
             : $this->requireTaskId($resolved[0]);
+    }
+
+    /**
+     * Resolves a positive numeric task ID or a displayed Project ID to a task ID.
+     * Numeric identifiers are returned for the caller's usual visibility check;
+     * Project IDs require the requested membership to be visible to the actor.
+     * Malformed, overflow, unknown, or invisible identifiers return null.
+     */
+    public function resolveTaskId(int $actorId, int|string $taskIdentifier): ?int
+    {
+        if (is_int($taskIdentifier)) {
+            return $taskIdentifier > 0 ? $taskIdentifier : null;
+        }
+        $numericTaskId = self::parseNumericId($taskIdentifier);
+        if ($numericTaskId !== null) {
+            return $numericTaskId > 0 ? $numericTaskId : null;
+        }
+        return $this->getTaskIdByProjectId($actorId, $taskIdentifier);
     }
 
     /**
@@ -693,11 +711,7 @@ readonly class TaskService extends EntityService
      */
     private function resolveVisibleTaskByProjectId(int $actorId, string $projectIdValue): ?array
     {
-        if (preg_match(self::PROJECT_ID_PATTERN, $projectIdValue, $matches) !== 1) {
-            return null;
-        }
-        $sequence = self::parseNumericId($matches[2]);
-        if ($sequence === null || $sequence < 1) {
+        if (self::parseProjectIdSequence($projectIdValue) === null) {
             return null;
         }
 
@@ -1353,15 +1367,49 @@ readonly class TaskService extends EntityService
         return array_values($normalized);
     }
 
-    /** @param array<int|string, mixed> $taskIds @return list<int> */
-    private function normalizeTaskIds(array $taskIds, string $name): array
+    private static function parseProjectIdSequence(string $projectIdValue): ?int
+    {
+        if (preg_match(self::PROJECT_ID_PATTERN, $projectIdValue, $matches) !== 1) {
+            return null;
+        }
+        $sequence = self::parseNumericId($matches[2]);
+        return $sequence !== null && $sequence > 0 ? $sequence : null;
+    }
+
+    /** @param array<int|string, mixed> $taskIdentifiers @return list<int> */
+    private function normalizeTaskIdentifiers(int $actorId, array $taskIdentifiers, string $name): array
     {
         $normalized = [];
-        foreach ($taskIds as $taskId) {
-            $taskId = $this->normalizePositiveId($taskId, $name);
+        foreach ($taskIdentifiers as $identifier) {
+            $taskId = $this->normalizeTaskIdentifier($actorId, $identifier, $name);
             $normalized[$taskId] = $taskId;
         }
         return array_values($normalized);
+    }
+
+    private function normalizeTaskIdentifier(int $actorId, mixed $identifier, string $name): int
+    {
+        if (is_int($identifier)) {
+            if ($identifier > 0) {
+                return $identifier;
+            }
+            throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
+        }
+        if (!is_string($identifier) || $identifier === '') {
+            throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
+        }
+        $numericTaskId = self::parseNumericId(trim($identifier));
+        if ($numericTaskId !== null) {
+            if ($numericTaskId > 0) {
+                return $numericTaskId;
+            }
+            throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
+        }
+        if (self::parseProjectIdSequence($identifier) === null) {
+            throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
+        }
+        return $this->getTaskIdByProjectId($actorId, $identifier)
+            ?? throw new ProjectTaskNotFoundException('Task not found.');
     }
 
     /**

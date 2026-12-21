@@ -269,6 +269,64 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         self::assertArrayHasKey('404', $operation['responses']);
     }
 
+    public function testAllTaskScopedOperationsDocumentNumericAndProjectIdIdentifiers(): void
+    {
+        $spec = $this->generator->generate();
+        $description = 'Positive numeric task ID or canonical globally unique Project ID.';
+        $operations = [
+            '/api/projects/tasks/{taskId}' => ['get', 'patch', 'delete'],
+            '/api/projects/tasks/{taskId}/projects' => ['post'],
+            '/api/projects/tasks/{taskId}/projects/remove' => ['post'],
+            '/api/projects/tasks/{taskId}/dependencies' => ['post'],
+            '/api/projects/tasks/{taskId}/dependencies/remove' => ['post'],
+            '/api/projects/{projectId}/tasks/{taskId}/state' => ['post'],
+            '/api/projects/tasks/{taskId}/comments' => ['get', 'post'],
+            '/api/projects/tasks/{taskId}/comments/{commentId}' => ['patch', 'delete'],
+            '/api/projects/tasks/{taskId}/comments/{commentId}/decision' => ['post'],
+        ];
+        foreach ($operations as $path => $methods) {
+            foreach ($methods as $method) {
+                $operation = $spec['paths'][$path][$method];
+                $taskParameters = array_values(array_filter(
+                    $operation['parameters'] ?? [],
+                    static fn(array $parameter): bool => $parameter['name'] === 'taskId',
+                ));
+                self::assertCount(1, $taskParameters, "$method $path");
+                self::assertSame('path', $taskParameters[0]['in'], "$method $path");
+                self::assertSame($description, $taskParameters[0]['description'] ?? null, "$method $path");
+            }
+        }
+
+        $dependency = $spec['components']['schemas']['TaskDependencyRequest']['properties']['dependsOnTaskId'];
+        self::assertSame($description, $dependency['description']);
+        self::assertSame('oneOf', array_key_first($dependency));
+        self::assertSame(
+            [
+                ['type' => 'integer', 'minimum' => 1],
+                ['type' => 'string'],
+            ],
+            $dependency['oneOf'],
+        );
+        self::assertSame(
+            ['dependsOnTaskId'],
+            $spec['components']['schemas']['TaskDependencyRequest']['required'],
+        );
+
+        $dependencyIds = $spec['components']['schemas']['TaskCreateRequest']['properties']['dependencyIds'];
+        self::assertSame(
+            'Optional task IDs; each may be a positive numeric task ID or canonical globally unique Project ID.',
+            $dependencyIds['description'],
+        );
+        self::assertSame('array', $dependencyIds['type']);
+        self::assertSame(
+            [
+                ['type' => 'integer', 'minimum' => 1],
+                ['type' => 'string'],
+            ],
+            $dependencyIds['items']['oneOf'],
+        );
+    }
+
     public function testResponsesCoverSuccessAndErrorCases(): void
     {
         $spec = $this->generator->generate();

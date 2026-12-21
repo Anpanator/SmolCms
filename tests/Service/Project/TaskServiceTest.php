@@ -1392,6 +1392,128 @@ class TaskServiceTest extends FunctionalTestCase
         );
     }
 
+    public function testResolveTaskIdSupportsNumericAndRequestedVisibleProjectIds(): void
+    {
+        $owner = $this->createUserFixture('task-resolve-owner', 'Task Test User');
+        $member = $this->createUserFixture('task-resolve-member', 'Task Test User');
+        $stranger = $this->createUserFixture('task-resolve-stranger', 'Task Test User');
+        $visible = $this->createProjectFixture($owner->getId(), 'RVP', nextTaskNumber: 2);
+        $hidden = $this->createProjectFixture($owner->getId(), 'RHP', nextTaskNumber: 4);
+        $visibleProjectId = IdTestUtils::requireId($visible['project']->getId());
+        $hiddenProjectId = IdTestUtils::requireId($hidden['project']->getId());
+        $this->addProjectMemberFixture($visibleProjectId, $member->getId());
+        $shared = $this->taskService->createTask(
+            $owner->getId(),
+            'Shared resolve task',
+            '',
+            5,
+            [$visibleProjectId, $hiddenProjectId],
+        );
+        $taskId = IdTestUtils::requireId($shared['id']);
+
+        foreach ([$owner, $member] as $actor) {
+            self::assertSame($taskId, $this->taskService->resolveTaskId($actor->getId(), $taskId));
+            self::assertSame($taskId, $this->taskService->resolveTaskId($actor->getId(), (string)$taskId));
+            self::assertSame($taskId, $this->taskService->resolveTaskId($actor->getId(), 'RVP-2'));
+            self::assertSame($taskId, $this->taskService->resolveTaskId($actor->getId(), 'rvp-2'));
+        }
+        self::assertSame($taskId, $this->taskService->resolveTaskId($owner->getId(), 'RHP-4'));
+        self::assertNull($this->taskService->resolveTaskId($member->getId(), 'RHP-4'));
+        self::assertNull($this->taskService->resolveTaskId($stranger->getId(), 'RVP-2'));
+        self::assertNull($this->taskService->resolveTaskId($stranger->getId(), 'RHP-4'));
+        self::assertSame($taskId, $this->taskService->resolveTaskId($stranger->getId(), $taskId));
+        self::assertNull($this->taskService->getTask($stranger->getId(), $taskId));
+
+        $overflow = str_repeat('9', strlen((string)PHP_INT_MAX) + 1);
+        foreach ([
+            0,
+            -1,
+            '0',
+            '000',
+            'abc',
+            'RVP-',
+            'RVP-0',
+            'RVP-02',
+            'RVP-1.2',
+            'RVP-999',
+            'RVP-' . $overflow,
+            $overflow,
+        ] as $identifier) {
+            self::assertNull(
+                $this->taskService->resolveTaskId($owner->getId(), is_int($identifier) ? $identifier : (string)$identifier),
+                var_export($identifier, true),
+            );
+        }
+    }
+
+    public function testCreateTaskResolvesProjectIdDependenciesWithRequestedVisibility(): void
+    {
+        $owner = $this->createUserFixture('task-dep-id-owner', 'Task Test User');
+        $member = $this->createUserFixture('task-dep-id-member', 'Task Test User');
+        $visible = $this->createProjectFixture($owner->getId(), 'DVP', nextTaskNumber: 3);
+        $hidden = $this->createProjectFixture($owner->getId(), 'DHP', nextTaskNumber: 5);
+        $visibleProjectId = IdTestUtils::requireId($visible['project']->getId());
+        $hiddenProjectId = IdTestUtils::requireId($hidden['project']->getId());
+        $this->addProjectMemberFixture($visibleProjectId, $member->getId());
+        $blocker = $this->taskService->createTask(
+            $owner->getId(),
+            'Visible blocker',
+            '',
+            5,
+            [$visibleProjectId, $hiddenProjectId],
+        );
+        $blockerId = IdTestUtils::requireId($blocker['id']);
+
+        $created = $this->taskService->createTask(
+            $owner->getId(),
+            'Depends by Project ID',
+            '',
+            5,
+            [$visibleProjectId],
+            dependencyIds: ['dvp-3', 'DHP-5'],
+        );
+        self::assertSame([$blockerId], array_column($created['dependencies'], 'id'));
+
+        $memberCreated = $this->taskService->createTask(
+            $member->getId(),
+            'Member depends by Project ID',
+            '',
+            5,
+            [$visibleProjectId],
+            dependencyIds: ['DVP-3'],
+        );
+        self::assertSame([$blockerId], array_column($memberCreated['dependencies'], 'id'));
+
+        $countBefore = $this->taskService->search($owner->getId(), [])['total'];
+        $this->assertThrowsNotFound(fn() => $this->taskService->createTask(
+            $member->getId(),
+            'Hidden dependency',
+            '',
+            5,
+            [$visibleProjectId],
+            dependencyIds: ['DHP-5'],
+        ));
+        $this->assertThrowsNotFound(fn() => $this->taskService->createTask(
+            $owner->getId(),
+            'Unknown dependency',
+            '',
+            5,
+            [$visibleProjectId],
+            dependencyIds: ['DVP-999'],
+        ));
+        foreach (['abc', 'DVP-03', '0', '-1', str_repeat('9', strlen((string)PHP_INT_MAX) + 1)] as $malformed) {
+            $this->assertThrowsValidation(fn() => $this->taskService->createTask(
+                $owner->getId(),
+                'Malformed dependency',
+                '',
+                5,
+                [$visibleProjectId],
+                dependencyIds: [$malformed],
+            ));
+        }
+        self::assertSame($countBefore, $this->taskService->search($owner->getId(), [])['total']);
+    }
+
     private function assertThrowsValidation(callable $operation): void
     {
         $this->assertThrows(ProjectTaskValidationException::class, $operation);
