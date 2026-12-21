@@ -1146,15 +1146,58 @@ function isStandaloneInlineCodeSpanLine(line) {
         && line.endsWith(` ${fence}`);
 }
 
-function lineStartsWithInlineCodeSpan(line) {
-    const leading = /^( {0,3})/.exec(line);
-    const content = line.slice(leading === null ? 0 : leading[1].length);
+function inlineCodeLineInfo(line) {
+    const leading = /^( *)/.exec(line);
+    const leadingText = leading === null ? '' : leading[1];
+    const content = line.slice(leadingText.length);
     const parsed = parseInline(content);
-    return parsed[0]?.type === 'code';
+    const first = parsed[0];
+    if (first?.type !== 'code' || !content.startsWith(first.source)) {
+        return null;
+    }
+    return {
+        leading: leadingText,
+        first,
+        rest: content.slice(first.source.length),
+    };
+}
+
+function lineWouldParseAsFence(line) {
+    return parseFenceAt([{
+        text: line,
+        start: 0,
+        contentEnd: line.length,
+        end: line.length,
+    }], 0) !== null;
+}
+
+function paddedInlineCodeSource(node) {
+    const source = node.source;
+    const markerLength = node.markerLength;
+    if (typeof source !== 'string' || !Number.isInteger(markerLength) || markerLength < 3) {
+        return null;
+    }
+    const fence = '`'.repeat(markerLength);
+    if (source.length < markerLength * 2
+        || !source.startsWith(fence) || !source.endsWith(fence)) {
+        return null;
+    }
+    const inner = source.slice(markerLength, source.length - markerLength);
+    return `${fence} ${inner} ${fence}`;
 }
 
 function escapeLineStart(line) {
-    if (isStandaloneInlineCodeSpanLine(line) || lineStartsWithInlineCodeSpan(line)) {
+    if (isStandaloneInlineCodeSpanLine(line)) {
+        return line;
+    }
+    const inlineCode = inlineCodeLineInfo(line);
+    if (inlineCode !== null) {
+        if (lineWouldParseAsFence(line)) {
+            const padded = paddedInlineCodeSource(inlineCode.first);
+            if (padded !== null) {
+                return `${inlineCode.leading}${padded}${inlineCode.rest}`;
+            }
+        }
         return line;
     }
     const fence = /^( *)(`{3,})/.exec(line);

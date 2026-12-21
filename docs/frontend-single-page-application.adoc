@@ -174,14 +174,20 @@ empty block quotes and CR/CRLF/LF line endings, while canonical code spans
 choose the smallest delimiter run absent from their content with space
 padding, so leading/trailing backticks round-trip; when that delimiter is
 three or more backticks, padding and parser disambiguation keep a line-start
-span inline instead of letting it collide with code-fence syntax. Edited
+span inline instead of letting it collide with code-fence syntax. Untouched
+line-leading multi-backtick inline spans keep their retained source while
+trailing inline content remains, but an edit that removes or isolates that
+trailing content rewrites the leading span to padded canonical delimiter form
+so paragraphs, quotes, and list continuations stay inline code lines instead
+of reparsing as single-line code blocks. Edited
 single-line code blocks fall back to a safe multiline fence when content
 becomes multi-line, backtick-edged, or starts with a space, and dirty
 paragraph and list-item continuation lines escape parsed block markers
 (headings, subtext, quote markers, ordered and bullet lists, horizontal rules,
 and code fences) at any indentation, except lines beginning with a valid
-inline-code span (including canonical multi-backtick spans followed by other
-inline content), so soft breaks stay text and leading code tokens survive.
+inline-code span (including canonical or retained multi-backtick spans followed
+by other inline content), so soft breaks stay text and leading code tokens
+survive.
 Line-start code-fence escaping escapes every leading backtick in the run for
 literal fence text so later inline formatting and code tokens are not
 corrupted, and a paragraph ending in an odd-length run of literal

@@ -781,3 +781,33 @@ export function testDirtyMultilineQuoteTrailingEmptyChildrenRoundTrip() {
         assertEqual(serializeDocument(reparsed), serialized);
     }
 }
+
+export function testEditedLeadingMultiBacktickCodeLinesStayParagraphs() {
+    for (const [source, expected] of [
+        ['```a```x', '``` a ```'],
+        ['````a````x', '```` a ````'],
+        ['```a`b```x', '``` a`b ```'],
+        ['```a``` x', '``` a ```'],
+    ]) {
+        const documentModel = parseDocument(source);
+        assertEqual(serialize(documentModel), source);
+        const block = documentModel.blocks[0];
+        const code = block.inline[0];
+        delete block.source;
+        block.inline = [code];
+
+        const serialized = serializeDocument(documentModel);
+        assertEqual(serialized, expected, `${source} edited serialization`);
+        const reparsed = parseDocument(serialized);
+        assertEqual(reparsed.blocks.length, 1);
+        assertEqual(reparsed.blocks[0].type, 'paragraph');
+        assertEqual(reparsed.blocks[0].inline[0].type, 'code');
+        assertEqual(reparsed.blocks[0].inline[0].text, code.text);
+
+        const fromModel = document.createElement('div');
+        fromModel.append(render(documentModel));
+        const fromRaw = document.createElement('div');
+        fromRaw.append(render(reparsed));
+        assertEqual(fromModel.innerHTML, fromRaw.innerHTML, `${source} render equality`);
+    }
+}

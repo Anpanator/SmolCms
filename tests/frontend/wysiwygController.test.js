@@ -3322,3 +3322,170 @@ export function testPasteTrailingNewlineNormalizesCrLfAndWhitespaceSuffixes() {
     assertEqual(serializeDocument(state.document), 'X\n\n');
     assertEqual(state.document.blocks.length, 2);
 }
+
+export function testLeadingMultiBacktickSpansStayParagraphsAfterTrailingContentRemoval() {
+    for (const [source, padded] of [
+        ['```a```x', '``` a ```'],
+        ['````a````x', '```` a ````'],
+        ['```a`b```x', '``` a`b ```'],
+    ]) {
+        const parsed = parseDocument(source);
+        const firstCode = parsed.blocks[0].inline.find((node) => node.type === 'code');
+        const codeText = firstCode.text;
+        const visibleOffset = inlineVisibleText([firstCode]).length;
+        const totalVisible = inlineVisibleText(parsed.blocks[0].inline).length;
+
+        let state = stateAt(source, [0], visibleOffset);
+        state = deleteForward(state);
+        assertRenderRoundTrip(state);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'paragraph');
+        assertEqual(serializeDocument(state.document), padded, `${source} deleteForward`);
+        let rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('code')?.textContent, codeText);
+        assertEqual(rendered.querySelector('pre'), null);
+
+        state = stateAt(source, [0], totalVisible);
+        state = deleteBackward(state);
+        assertRenderRoundTrip(state);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'paragraph');
+        assertEqual(serializeDocument(state.document), padded, `${source} deleteBackward`);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('code')?.textContent, codeText);
+
+        state = stateAt(source, [0], visibleOffset);
+        state = insertLineBreak(state);
+        assertRenderRoundTrip(state);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'paragraph');
+        assertEqual(serializeDocument(state.document), `${padded}\nx`, `${source} linebreak`);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('code')?.textContent, codeText);
+        assertEqual(rendered.querySelectorAll('br').length, 1);
+
+        state = stateAt(source, [0], visibleOffset);
+        state = pressEnter(state);
+        assertRenderRoundTrip(state);
+        assertEqual(
+            state.document.blocks.map((block) => block.type).join(','),
+            'paragraph,paragraph',
+        );
+        assertEqual(serializeDocument(state.document), `${padded}\n\nx`);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('code')?.textContent, codeText);
+        assertEqual(rendered.querySelector('pre'), null);
+    }
+
+    let state = stateAt('```a``` x', [0], 3);
+    state = deleteBackward(state);
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), '``` a ``` ');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('code')?.textContent, 'a');
+    assertEqual(rendered.textContent, 'a ');
+
+    state = stateAt('````a```` x', [0], 3);
+    state = deleteBackward(state);
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), '```` a ```` ');
+
+    state = stateAt('  ```a```x', [0], 3);
+    state = deleteForward(state);
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), '  ``` a ```');
+
+    state = stateAt('```a```**b**', [0], 1);
+    state = insertLineBreak(state);
+    assertRenderRoundTrip(state);
+    assertEqual(serializeDocument(state.document), '``` a ```\n**b**');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('code')?.textContent, 'a');
+    assertEqual(rendered.querySelector('strong')?.textContent, 'b');
+
+    state = stateAt('> ```a```x', [0, 'children', 0], 1);
+    state = deleteForward(state);
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'paragraph');
+    assertEqual(serializeDocument(state.document), '> ``` a ```');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('blockquote code')?.textContent, 'a');
+    assertEqual(rendered.querySelector('blockquote pre'), null);
+
+    state = stateAt('> ```a```x', [0, 'children', 0], 1);
+    state = insertLineBreak(state);
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'paragraph');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('blockquote code')?.textContent, 'a');
+    assertEqual(rendered.querySelector('blockquote pre'), null);
+
+    state = stateAt('> ````a````x', [0, 'children', 0], 1);
+    state = pressEnter(state);
+    assertRenderRoundTrip(state);
+    assertEqual(
+        state.document.blocks[0].contentDoc.blocks.map((block) => block.type).join(','),
+        'paragraph,paragraph',
+    );
+
+    state = stateAt('>>> ```a```x', [0, 'children', 0], 1);
+    state = deleteForward(state);
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'paragraph');
+    assertEqual(serializeDocument(state.document), '>>> ``` a ```');
+
+    state = stateAt('>>> ```a```x', [0, 'children', 0], 1);
+    state = insertLineBreak(state);
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'paragraph');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('blockquote code')?.textContent, 'a');
+    assertEqual(rendered.querySelectorAll('br').length, 1);
+
+    state = stateAt('>>> ```a```x', [0, 'children', 0], 1);
+    state = pressEnter(state);
+    assertRenderRoundTrip(state);
+    assertEqual(
+        state.document.blocks[0].contentDoc.blocks.map((block) => block.type).join(','),
+        'paragraph,paragraph',
+    );
+
+    for (const source of [
+        '- one\n  ```a```x',
+        '- one\n  ````a````x',
+    ]) {
+        const ticks = source.includes('````') ? 4 : 3;
+        const padded = `${'`'.repeat(ticks)} a ${'`'.repeat(ticks)}`;
+        const boundary = 5;
+        state = stateAt(source, [0, 'items', 0], boundary);
+        state = deleteForward(state);
+        assertRenderRoundTrip(state);
+        assertEqual(serializeDocument(state.document), `- one\n  ${padded}`);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('code')?.textContent, 'a');
+
+        state = stateAt(source, [0, 'items', 0], boundary);
+        state = insertLineBreak(state);
+        assertRenderRoundTrip(state);
+        assertEqual(serializeDocument(state.document), `- one\n  ${padded}\n  x`);
+        assertEqual(state.document.blocks[0].items[0].inline.filter((node) => node.type === 'code').length, 1);
+
+        state = stateAt(source, [0, 'items', 0], boundary);
+        state = pressEnter(state);
+        assertRenderRoundTrip(state);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].items.length, 2);
+    }
+}
