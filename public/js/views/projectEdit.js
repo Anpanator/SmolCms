@@ -316,7 +316,7 @@ export function createProjectEditView({
 
     async function loadProjects() {
         try {
-            const data = await get(RoutePath.API_PROJECTS);
+            const data = await get(RoutePath.API_PROJECTS, {signal});
             if (isStale()) {
                 return;
             }
@@ -350,7 +350,7 @@ export function createProjectEditView({
             loadingStatus.hidden = false;
         }
         try {
-            const data = await get(projectApiPath(RoutePath.API_PROJECT, {projectId}));
+            const data = await get(projectApiPath(RoutePath.API_PROJECT, {projectId}), {signal});
             if (isStale()) {
                 return;
             }

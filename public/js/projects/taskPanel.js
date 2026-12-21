@@ -27,6 +27,7 @@ export {TASK_AUTO_SAVE_DELAY_MS} from './taskPanel/savePolicy.js';
  *   clearTimeoutFn?: (timerId: *) => void,
  *   nowFn?: () => number,
  *   eventTarget?: EventTarget,
+ *   signal?: AbortSignal|null,
  * }} [options]
  * @returns {{element: HTMLElement, close: (options?: *) => Promise<boolean>,
  *   keepOpen: () => boolean, cancel: () => void, flush: (options?: *) => Promise<boolean>,

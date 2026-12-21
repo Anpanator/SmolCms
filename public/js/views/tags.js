@@ -104,6 +104,7 @@ export function createTagsView({
 
     const search = createSearchView({
         initialTags: initialQuery,
+        signal,
         onSearch(searchTags) {
             paginatedTable.setQuery(firstSearchSegment(searchTags));
         },
@@ -208,13 +209,13 @@ export function createTagsView({
         tableBody,
         listMessage,
         pagination,
-        fetchPage({page: pageNumber, query: queryText}) {
+        fetchPage({page: pageNumber, query: queryText, signal: requestSignal}) {
             const queryParams = new URLSearchParams();
             queryParams.set('page', String(pageNumber));
             if (queryText !== '') {
                 queryParams.set('q', queryText);
             }
-            return get(`${TAGS_URL}?${queryParams}`);
+            return get(`${TAGS_URL}?${queryParams}`, {signal: requestSignal ?? signal});
         },
         getItems: (data) => data?.tags,
         renderRow: (tag) => createTagRow(tag, canDeleteTags, deleteTag),
@@ -238,7 +239,7 @@ export function createTagsView({
     async function refreshCategories(preferredCategory = categorySelectField.input.value) {
         const requestId = ++categoryRequestId;
         try {
-            const data = await get(CATEGORIES_URL);
+            const data = await get(CATEGORIES_URL, {signal});
             if (signal?.aborted || requestId !== categoryRequestId) {
                 return;
             }

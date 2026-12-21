@@ -211,11 +211,14 @@ export function createActionsMenuController(ctx) {
             clearMessage(ctx.message);
             ctx.save.startDelete();
             await request(ctx.api.deleteTask(ctx.taskId), {method: 'DELETE'});
+            if (ctx.lifecycle.closed || ctx.signal.aborted) {
+                return;
+            }
             ctx.lifecycle.notifyChanged();
             ctx.save.markDeleteSucceeded();
             ctx.lifecycle.finalizeClose(true);
         } catch (error) {
-            if (!ctx.lifecycle.closed) {
+            if (!ctx.lifecycle.closed && !ctx.signal.aborted) {
                 ctx.save.markDeleteFailed();
                 ctx.handleError(error);
             }

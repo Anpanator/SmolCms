@@ -292,7 +292,7 @@ export function createProjectSearchView({
 
     async function loadProjects() {
         try {
-            const data = await get(RoutePath.API_PROJECTS);
+            const data = await get(RoutePath.API_PROJECTS, {signal});
             if (isStale()) {
                 return;
             }
@@ -358,7 +358,7 @@ export function createProjectSearchView({
             children: 'Loading project fields…',
         }));
         try {
-            const data = await get(projectApiPath(RoutePath.API_PROJECT, {projectId}));
+            const data = await get(projectApiPath(RoutePath.API_PROJECT, {projectId}), {signal});
             if (isStale() || request !== customFieldsRequestId) {
                 return;
             }
@@ -522,7 +522,7 @@ export function createProjectSearchView({
         let requestedPage = pageNumber;
         try {
             while (true) {
-                const data = await get(buildSearchUrl(filters, requestedPage));
+                const data = await get(buildSearchUrl(filters, requestedPage), {signal});
                 if (isStale() || request !== requestId) {
                     return;
                 }
@@ -646,6 +646,7 @@ export function createProjectSearchView({
         const newPanel = createTaskPanel({
             taskId: task.id,
             projectId: currentFilters?.projectId ?? null,
+            signal,
             onDeleteStart: () => {
                 if (panel === newPanel) {
                     panelActionId++;

@@ -168,12 +168,12 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
     }
 
     const moderationQueue = createModerationQueue({
-        fetchQueue: async () => {
-            const data = await get(QUEUE_URL);
+        fetchQueue: async ({signal: requestSignal} = {}) => {
+            const data = await get(QUEUE_URL, {signal: requestSignal ?? signal});
             return Array.isArray(data?.suggestions) ? data.suggestions : [];
         },
-        fetchDetails: async (_suggestion, imageId) => {
-            const data = await get(`${IMAGE_DETAIL_URL}?id=${imageId}`);
+        fetchDetails: async (_suggestion, imageId, {signal: requestSignal} = {}) => {
+            const data = await get(`${IMAGE_DETAIL_URL}?id=${imageId}`, {signal: requestSignal ?? signal});
             return data?.image ?? null;
         },
         submitAction: (action, suggestion) => postJson(

@@ -1,4 +1,5 @@
 /** Shared page/query state and asynchronous rendering for paginated tables. */
+import {isAbortError} from './api.js';
 import {clearMessage, messageForStatus, showMessage} from './forms.js';
 
 /**
@@ -21,7 +22,7 @@ export function parsePositiveInteger(value, fallback) {
  *   tableBody: HTMLTableSectionElement,
  *   listMessage: HTMLElement,
  *   pagination: {loading: (page: number) => void, update: (state: {page: number, total: number, perPage: number}) => void},
- *   fetchPage: (state: {page: number, query: string}) => Promise<object>,
+ *   fetchPage: (state: {page: number, query: string, signal?: AbortSignal|null}) => Promise<object>,
  *   getItems: (data: object) => Array<*>,
  *   renderRow: (item: *) => Node,
  *   renderStatusRow: (text: string) => Node,
@@ -75,7 +76,7 @@ export function createPaginatedTable({
         pagination.loading(requestedPage);
 
         try {
-            const data = await fetchPage({page: requestedPage, query: requestedQuery});
+            const data = await fetchPage({page: requestedPage, query: requestedQuery, signal});
             if (isStale() || request !== requestId) {
                 return;
             }
@@ -103,7 +104,7 @@ export function createPaginatedTable({
             }
             tableBody.replaceChildren(...items.map(renderRow));
         } catch (error) {
-            if (isStale() || request !== requestId) {
+            if (isStale() || request !== requestId || isAbortError(error)) {
                 return;
             }
             showMessage(listMessage, messageForStatus(error?.status ?? 0));

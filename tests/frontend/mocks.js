@@ -132,6 +132,14 @@ export function mockXhr(handler) {
             this.responseText = body === null ? '' : typeof body === 'string' ? body : JSON.stringify(body);
             this.events.emit('load');
         }
+
+        abort() {
+            if (this.aborted === true) {
+                return;
+            }
+            this.aborted = true;
+            this.events.emit('abort');
+        }
     }
 
     MockXMLHttpRequest.calls = calls;

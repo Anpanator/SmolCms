@@ -154,12 +154,12 @@ export function createReviewView({session, signal = null, onCleanup = () => {}})
     }
 
     const moderationQueue = createModerationQueue({
-        fetchQueue: async () => {
-            const data = await get(QUEUE_URL);
+        fetchQueue: async ({signal: requestSignal} = {}) => {
+            const data = await get(QUEUE_URL, {signal: requestSignal ?? signal});
             return Array.isArray(data?.images) ? data.images : [];
         },
-        fetchDetails: async (_image, imageId) => {
-            const data = await get(`${IMAGE_DETAIL_URL}?id=${imageId}`);
+        fetchDetails: async (_image, imageId, {signal: requestSignal} = {}) => {
+            const data = await get(`${IMAGE_DETAIL_URL}?id=${imageId}`, {signal: requestSignal ?? signal});
             return data?.image ?? null;
         },
         submitAction: (action, image) => postJson(

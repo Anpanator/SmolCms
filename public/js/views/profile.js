@@ -74,7 +74,7 @@ export function createProfileView({session, signal = null}) {
     const approvedTagSuggestionsInput = approvedTagSuggestionsField?.querySelector('input') ?? null;
 
     function loadProfileData() {
-        return get(RoutePath.API_PROFILE)
+        return get(RoutePath.API_PROFILE, {signal})
             .then((data) => {
                 if (signal?.aborted) {
                     return;

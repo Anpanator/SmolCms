@@ -53,7 +53,7 @@ export function createUserProfileView({
 
     async function loadProfile() {
         try {
-            const data = await get(`${RoutePath.API_USER_PROFILE}?id=${profileId}`);
+            const data = await get(`${RoutePath.API_USER_PROFILE}?id=${profileId}`, {signal});
             if (signal?.aborted) {
                 return;
             }

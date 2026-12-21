@@ -349,7 +349,7 @@ export function createSaveController(ctx) {
     }
 
     function isCurrentContentSave(entry) {
-        return !ctx.lifecycle.closed && ctx.element.isConnected
+        return !ctx.lifecycle.closed && !ctx.signal.aborted && ctx.element.isConnected
             && entry.id === saveRequestId
             && entry.lifecycle === lifecycleId
             && ctx.taskDetail.currentEditForm === entry.form;
@@ -638,7 +638,7 @@ export function createSaveController(ctx) {
 
     async function overwriteWithDraft() {
         const editForm = ctx.taskDetail.currentEditForm;
-        if (ctx.lifecycle.closed || conflictBusy || editForm === null) {
+        if (ctx.lifecycle.closed || ctx.signal.aborted || conflictBusy || editForm === null) {
             return;
         }
         const currentRequest = ++ctx.mutations.requestId;
@@ -648,8 +648,8 @@ export function createSaveController(ctx) {
         let succeeded = false;
         let latestFetched = false;
         try {
-            const data = await get(ctx.api.task(ctx.taskId));
-            if (ctx.lifecycle.closed || currentRequest !== ctx.mutations.requestId
+            const data = await get(ctx.api.task(ctx.taskId), {signal: ctx.signal});
+            if (ctx.lifecycle.closed || ctx.signal.aborted || currentRequest !== ctx.mutations.requestId
                 || ctx.taskDetail.currentEditForm !== editForm) {
                 return;
             }
@@ -669,7 +669,8 @@ export function createSaveController(ctx) {
                 showConflict();
             }
         } catch (error) {
-            if (ctx.lifecycle.closed || currentRequest !== ctx.mutations.requestId) {
+            if (ctx.lifecycle.closed || ctx.signal.aborted
+                || currentRequest !== ctx.mutations.requestId) {
                 return;
             }
             if (error?.status === 409) {
@@ -692,7 +693,7 @@ export function createSaveController(ctx) {
     }
 
     async function loadLatestAfterDiscard() {
-        if (ctx.lifecycle.closed || conflictBusy) {
+        if (ctx.lifecycle.closed || ctx.signal.aborted || conflictBusy) {
             return;
         }
         const currentRequest = ++ctx.mutations.requestId;
@@ -702,8 +703,9 @@ export function createSaveController(ctx) {
         invalidateContentWork();
         clearMessage(ctx.message);
         try {
-            const data = await get(ctx.api.task(ctx.taskId));
-            if (ctx.lifecycle.closed || currentRequest !== ctx.mutations.requestId) {
+            const data = await get(ctx.api.task(ctx.taskId), {signal: ctx.signal});
+            if (ctx.lifecycle.closed || ctx.signal.aborted
+                || currentRequest !== ctx.mutations.requestId) {
                 return;
             }
             if (generation !== editGeneration) {
@@ -715,7 +717,8 @@ export function createSaveController(ctx) {
             }
             ctx.taskDetail.applyTask(data);
         } catch (error) {
-            if (ctx.lifecycle.closed || currentRequest !== ctx.mutations.requestId) {
+            if (ctx.lifecycle.closed || ctx.signal.aborted
+                || currentRequest !== ctx.mutations.requestId) {
                 return;
             }
             ctx.handleError(error);

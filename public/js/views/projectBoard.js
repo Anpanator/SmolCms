@@ -209,7 +209,7 @@ export function createProjectBoardView({
     async function loadSidebar() {
         const currentRequest = ++sidebarRequestId;
         try {
-            const data = await get(RoutePath.API_PROJECTS);
+            const data = await get(RoutePath.API_PROJECTS, {signal});
             if (signal?.aborted || currentRequest !== sidebarRequestId) {
                 return;
             }
@@ -278,7 +278,7 @@ export function createProjectBoardView({
             if (!silent) {
                 board.setLoading();
             }
-            const data = await get(boardUrl(projectId, 0, filters));
+            const data = await get(boardUrl(projectId, 0, filters), {signal});
             if (signal?.aborted || currentRequest !== boardRequestId
                 || (silent && !contentRefresh && board.isBusy())) {
                 return;
@@ -320,7 +320,7 @@ export function createProjectBoardView({
 
     async function loadColumnPage(offset, isCurrentRender = () => true) {
         try {
-            const data = await get(boardUrl(projectId, offset, filters));
+            const data = await get(boardUrl(projectId, offset, filters), {signal});
             return signal?.aborted || !isCurrentRender() ? null : data;
         } catch (error) {
             if (signal?.aborted || !isCurrentRender()) {
@@ -423,6 +423,7 @@ export function createProjectBoardView({
         const newPanel = createTaskPanel({
             taskId: parsedTaskId,
             projectId,
+            signal,
             onOpenTask: openRelatedTask,
             onDeleteStart: () => {
                 if (panel === newPanel) {

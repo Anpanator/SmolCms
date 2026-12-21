@@ -5688,3 +5688,92 @@ export async function testNormalizeColumnPageExtractsCanonicalStateColumn() {
     assertDeepEqual(normalizeColumnPage(payload), {tasks: [], hasMore: false},
         'a missing state id must not fall back to the Done column');
 }
+
+export async function testBoardAndPanelReadsUseViewSignalAndAbortOnCleanup() {
+    const controller = new AbortController();
+    const boardDeferred = deferred();
+    const detailDeferred = deferred();
+    const commentsDeferred = deferred();
+    const cleanups = [];
+    const fetchMock = mockFetch((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return boardDeferred.promise;
+        }
+        if (path === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            return detailDeferred.promise;
+        }
+        if (path === '/api/projects/tasks/101/comments') {
+            return commentsDeferred.promise;
+        }
+        return {status: 204};
+    });
+    const restore = useFetch(fetchMock);
+    const view = createProjectBoardView({
+        session: {getUser: () => testUser()},
+        navigate: () => {},
+        query: new URLSearchParams({project: '1', task: '101'}),
+        signal: controller.signal,
+        onCleanup: (cleanup) => cleanups.push(cleanup),
+    });
+    document.getElementById('test-fixture').append(view);
+    try {
+        await settle(2);
+        const sidebarCall = fetchMock.calls.find((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects'
+        ));
+        const boardCall = fetchMock.calls.find((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/1/board'
+        ));
+        const detailCall = fetchMock.calls.find((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101'
+        ));
+        assertTrue(sidebarCall !== undefined, 'the sidebar should load projects');
+        assertEqual(sidebarCall.options.signal, controller.signal,
+            'sidebar project reads should use the view signal');
+        assertTrue(boardCall !== undefined, 'the board should load its columns');
+        assertEqual(boardCall.options.signal, controller.signal,
+            'board reads should use the view signal');
+        assertTrue(detailCall !== undefined, 'opening a task should load its detail');
+        assertTrue(detailCall.options.signal instanceof AbortSignal,
+            'the task panel detail read should receive a signal');
+        assertEqual(detailCall.options.signal.aborted, false);
+
+        detailDeferred.resolve({status: 200, body: boardTaskDetail()});
+        await settle();
+        const commentsCall = fetchMock.calls.find((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/projects/tasks/101/comments'
+        ));
+        assertTrue(commentsCall !== undefined, 'the task panel should load comments');
+        assertTrue(commentsCall.options.signal instanceof AbortSignal,
+            'the task panel comments read should receive a signal');
+
+        for (const cleanup of cleanups.splice(0).reverse()) {
+            cleanup();
+        }
+        controller.abort();
+        assertEqual(detailCall.options.signal.aborted, true,
+            'cleanup should abort the panel read signal');
+        boardDeferred.resolve({status: 500, body: null});
+        commentsDeferred.resolve({status: 500, body: null});
+        await settle();
+
+        const boardMessage = view.querySelector('.project-board-content .form-message');
+        assertEqual(boardMessage?.hidden, true,
+            'a stale board error after cleanup must not show an error banner');
+        assertEqual(view.querySelector('.project-task-panel'), null,
+            'cleanup should remove the task panel');
+    } finally {
+        boardDeferred.resolve({status: 200, body: boardResponse()});
+        detailDeferred.resolve({status: 200, body: boardTaskDetail()});
+        commentsDeferred.resolve({status: 200, body: {comments: []}});
+        for (const cleanup of cleanups.splice(0).reverse()) {
+            cleanup();
+        }
+        view.remove();
+        restore();
+    }
+}

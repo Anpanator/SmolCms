@@ -114,13 +114,13 @@ export function createAuditLogView({
         tableBody,
         listMessage,
         pagination,
-        fetchPage({page: pageNumber, query: queryText}) {
+        fetchPage({page: pageNumber, query: queryText, signal: requestSignal}) {
             const queryParams = new URLSearchParams();
             queryParams.set('page', String(pageNumber));
             if (queryText !== '') {
                 queryParams.set('q', queryText);
             }
-            return get(`${AUDIT_LOG_URL}?${queryParams}`);
+            return get(`${AUDIT_LOG_URL}?${queryParams}`, {signal: requestSignal ?? signal});
         },
         getItems: (data) => data?.entries,
         renderRow: createAuditLogRow,

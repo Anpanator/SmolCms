@@ -8740,3 +8740,81 @@ export async function testNormalizeCommentsUsesCanonicalCommentAndDecisionShapes
     assertEqual(legacy[0].decision.decidedByDisplayName, '');
     assertEqual(legacy[0].decision.decidedAt, '');
 }
+
+export async function testPanelReadsReceivePanelSignalAndTeardownAbortsThem() {
+    let detailSignal = null;
+    let commentsSignal = null;
+    const commentsResponse = deferred();
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            detailSignal = options.signal;
+            return {status: 200, body: taskDetail()};
+        }
+        if (parsed.pathname === '/api/projects/tasks/101/comments') {
+            commentsSignal = options.signal;
+            return commentsResponse.promise;
+        }
+        return {status: 204};
+    }, {settleTurns: 2});
+    try {
+        assertTrue(detailSignal instanceof AbortSignal, 'the task detail GET should receive an AbortSignal');
+        assertEqual(commentsSignal, detailSignal, 'comments and detail reads should share the panel signal');
+        assertEqual(detailSignal.aborted, false);
+        const commentsCall = pathCalls(fetchMock, '/api/projects/tasks/101/comments')[0];
+        assertEqual(commentsCall.options.signal, commentsSignal,
+            'the comments GET should forward the panel signal to fetch');
+
+        panel.cancel();
+        assertEqual(detailSignal.aborted, true, 'panel teardown should abort its outstanding reads');
+        commentsResponse.resolve({status: 200, body: {comments: [taskComment({body: 'Late comment'})]}});
+        await settle();
+
+        assertEqual(panel.element.isConnected, false, 'a late read must not resurrect a closed panel');
+        assertEqual(panel.element.querySelector('.project-task-comment')?.textContent, undefined);
+    } finally {
+        commentsResponse.resolve({status: 200, body: {comments: []}});
+        await settle();
+        restore();
+    }
+}
+
+export async function testExternalViewSignalAbortsPanelReadsAndClosesThePanel() {
+    const controller = new AbortController();
+    const detailResponse = deferred();
+    let detailSignal = null;
+    let teardowns = 0;
+    const {panel, restore} = await mountPanel((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/projects/tasks/101' && (options.method ?? 'GET') === 'GET') {
+            detailSignal = options.signal;
+            return detailResponse.promise;
+        }
+        return {status: 204};
+    }, {
+        settleTurns: 2,
+        panelOptions: {
+            signal: controller.signal,
+            onTeardown: () => {
+                teardowns++;
+            },
+        },
+    });
+    try {
+        assertTrue(detailSignal instanceof AbortSignal, 'panel detail GET should receive a panel signal');
+        assertEqual(detailSignal.aborted, false);
+        controller.abort();
+        assertEqual(detailSignal.aborted, true, 'an external view abort should abort panel reads');
+        assertEqual(teardowns, 1, 'an external view abort should tear down the panel');
+        assertEqual(panel.element.isConnected, false);
+
+        detailResponse.resolve({status: 500, body: null});
+        await settle();
+        assertEqual(panel.element.querySelector('.form-message')?.hidden, true,
+            'a late failed panel read must not show an error banner');
+    } finally {
+        detailResponse.resolve({status: 200, body: taskDetail()});
+        await settle();
+        restore();
+    }
+}

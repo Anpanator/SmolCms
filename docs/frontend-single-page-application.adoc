@@ -56,10 +56,24 @@ old content. Cleanup failures are logged and never block navigation. `main.js`
 supplies `closeAllModals()` as that hook, so normal navigation, popstate, and
 application teardown cannot leave a page-scoped modal or its document keydown
 listener behind; a modal opened by the new view is created after the hook.
-Views check `signal.aborted` after awaits before writing to the DOM. The
-lifecycle suppresses stale effects only; it does not cancel in-flight HTTP
-requests, so a 401 from an abandoned view still reaches the global login
-redirect once.
+Views check `signal.aborted` after awaits before writing to the DOM. View read
+requests forward that signal to `api.js` (initial loads, polling, search,
+queue/detail reads, and task panel detail/comment reads), and shared
+`paginatedTable`/`moderationQueue` callbacks receive the signal as well so
+navigation cancels fetch and response-body work instead of only ignoring its
+result. The task panel owns a read `AbortController` aborted on close/teardown
+and linked to the view signal. An intentional abort rejects with `ApiAbortError`
+(an `ApiError` with status `0` and name `AbortError`, recognized by
+`isAbortError()`), does not trigger the unauthorized handler, and suppresses
+error banners/messages in views and shared components.
+
+In-flight mutations are deliberately not cancelled by teardown: they omit the
+view signal so the server completes an already-started write instead of
+leaving an ambiguous partial operation, while post-await `signal.aborted`/closed
+checks prevent stale UI updates or error banners. A 401 response from an
+abandoned view still reaches the global login redirect once when the response
+was already received; only a request actually cancelled by its signal skips
+that handler. The task panel's `pagehide` save keeps using `keepalive`.
 
 Public profiles are available at `/user?id=<id>`; visitors can view any
 profile, while the signed-in user's own profile links to the `/settings`
@@ -69,7 +83,11 @@ their public profiles when the user ID is available.
 `api.js`, `router.js`, and `session.js` handle HTTP, history navigation, and
 session state. The SPA uses same-origin requests and the browser's HttpOnly
 session cookie for authentication; `ApiError.status` carries HTTP failures to
-views, which map status codes to user-facing messages. Page modules live in
+views, which map status codes to user-facing messages. `get()` accepts request
+options, and `postJson()`, `patchJson()`, `postForm()`, and
+`postFormWithProgress()` accept an optional trailing options object (including
+`signal`) while preserving their existing call signatures; the XHR upload
+helper aborts its request when the signal aborts. Page modules live in
 `views/`; shared helpers include `paginatedTable.js`, `moderationQueue.js`,
 `imageMetadata.js`, `tagLinks.js`, `tagNames.js`, and `searchForm.js`.
 `accessLevel.js` exports `hasAccessLevel()`, and `validation.js` repeats the
@@ -95,8 +113,8 @@ closes every open modal, so a dialog from the abandoned page cannot survive on
 top of the login view; the router's navigation teardown hook provides the same
 guarantee for ordinary navigation. A 401 from the login endpoint is a rejected credential,
 not a stale session, so it does not clear or redirect the current session. Response-body and network failures are converted
-to `ApiError` inside `api.js`; views never receive an unhandled rejection from
-the request wrappers.
+to `ApiError` inside `api.js`; aborted requests become `ApiAbortError`; views
+never receive an unhandled rejection from the request wrappers.
 
 Framework error responses have empty bodies, so a 409 has no machine-readable
 conflict type. `forms.js` therefore requires the operation that knows the

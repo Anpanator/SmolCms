@@ -281,15 +281,16 @@ export function createCommentsController(ctx) {
         const currentRequest = ++commentsRequestId;
         elements.status.hidden = false;
         elements.status.textContent = 'Loading comments…';
+        const isStale = () => ctx.lifecycle.closed || ctx.signal.aborted;
         try {
-            const data = await get(ctx.api.comments(ctx.taskId));
-            if (ctx.lifecycle.closed || currentRequest !== commentsRequestId || commentsElements !== elements) {
+            const data = await get(ctx.api.comments(ctx.taskId), {signal: ctx.signal});
+            if (isStale() || currentRequest !== commentsRequestId || commentsElements !== elements) {
                 return;
             }
             comments = normalizeComments(data);
             renderComments(elements);
         } catch (error) {
-            if (ctx.lifecycle.closed || currentRequest !== commentsRequestId || commentsElements !== elements) {
+            if (isStale() || currentRequest !== commentsRequestId || commentsElements !== elements) {
                 return;
             }
             elements.list.hidden = true;
@@ -521,10 +522,15 @@ export function createCommentsController(ctx) {
         clearMessage(ctx.message);
         try {
             await postJson(ctx.api.commentDecision(ctx.taskId, comment.id), body);
+            if (ctx.lifecycle.closed || ctx.signal.aborted) {
+                return;
+            }
             showMessage(ctx.message, 'Decision saved.', 'success');
             await load();
         } catch (error) {
-            ctx.handleError(error, 'This decision has already been resolved.');
+            if (!ctx.lifecycle.closed && !ctx.signal.aborted) {
+                ctx.handleError(error, 'This decision has already been resolved.');
+            }
         } finally {
             if (table.isConnected) {
                 setDecisionControlsDisabled(table, false);
@@ -599,6 +605,9 @@ export function createCommentsController(ctx) {
         try {
             const payload = decision === null ? {body} : {body, decision};
             await postJson(ctx.api.comments(ctx.taskId), payload);
+            if (ctx.lifecycle.closed || ctx.signal.aborted) {
+                return;
+            }
             if (commentsElements?.bodyInput?.isConnected) {
                 commentsElements.bodyInput.value = '';
             }
@@ -606,7 +615,9 @@ export function createCommentsController(ctx) {
             showMessage(ctx.message, decision === null ? 'Comment added.' : 'Decision comment added.', 'success');
             await load();
         } catch (error) {
-            ctx.handleError(error);
+            if (!ctx.lifecycle.closed && !ctx.signal.aborted) {
+                ctx.handleError(error);
+            }
         } finally {
             if (button.isConnected) {
                 button.disabled = false;
@@ -630,10 +641,15 @@ export function createCommentsController(ctx) {
                 method: 'PATCH',
                 body: {body},
             });
+            if (ctx.lifecycle.closed || ctx.signal.aborted) {
+                return;
+            }
             showMessage(ctx.message, 'Comment updated.', 'success');
             await load();
         } catch (error) {
-            ctx.handleError(error);
+            if (!ctx.lifecycle.closed && !ctx.signal.aborted) {
+                ctx.handleError(error);
+            }
             if (button.isConnected) {
                 button.disabled = false;
             }
@@ -651,15 +667,20 @@ export function createCommentsController(ctx) {
                 confirmLabel: 'Delete comment',
                 cancelLabel: 'Keep comment',
             });
-            if (!(await dialog.result)) {
+            if (!(await dialog.result) || ctx.lifecycle.closed || ctx.signal.aborted) {
                 return;
             }
             clearMessage(ctx.message);
             await request(ctx.api.commentDelete(ctx.taskId, comment.id), {method: 'DELETE'});
+            if (ctx.lifecycle.closed || ctx.signal.aborted) {
+                return;
+            }
             showMessage(ctx.message, 'Comment deleted.', 'success');
             await load();
         } catch (error) {
-            ctx.handleError(error);
+            if (!ctx.lifecycle.closed && !ctx.signal.aborted) {
+                ctx.handleError(error);
+            }
         } finally {
             if (button.isConnected) {
                 button.disabled = false;

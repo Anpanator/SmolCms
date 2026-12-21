@@ -78,13 +78,14 @@ export function createTaskDetailController(ctx) {
             }
             return failed ? false : supersededReadResult();
         };
+        const isStale = () => ctx.lifecycle.closed || ctx.signal.aborted;
         if (!keepState) {
             ctx.save.hideConflict();
             ctx.showStatus('Loading task…');
         }
         try {
-            const data = await get(ctx.api.task(ctx.taskId));
-            if (ctx.lifecycle.closed || !ctx.element.isConnected) {
+            const data = await get(ctx.api.task(ctx.taskId), {signal: ctx.signal});
+            if (isStale() || !ctx.element.isConnected) {
                 return false;
             }
             if (currentRequest !== ctx.mutations.requestId) {
@@ -93,7 +94,7 @@ export function createTaskDetailController(ctx) {
             if (keepState) {
                 // The action fallback started with an older snapshot. Drain and
                 // recapture edits made while its GET was pending before rendering.
-                if (!(await ctx.save.flushForMutation()) || ctx.lifecycle.closed || !ctx.element.isConnected) {
+                if (!(await ctx.save.flushForMutation()) || isStale() || !ctx.element.isConnected) {
                     return false;
                 }
                 if (currentRequest !== ctx.mutations.requestId) {
@@ -114,7 +115,7 @@ export function createTaskDetailController(ctx) {
             }
             return applyTask(data, keepState ? preserved : null, currentRequest);
         } catch (error) {
-            if (ctx.lifecycle.closed || !ctx.element.isConnected) {
+            if (isStale() || !ctx.element.isConnected) {
                 return false;
             }
             if (currentRequest !== ctx.mutations.requestId) {
@@ -126,7 +127,7 @@ export function createTaskDetailController(ctx) {
     }
 
     function applyTask(data, preserved = null, operationId = ctx.mutations.requestId) {
-        if (ctx.lifecycle.closed || operationId !== ctx.mutations.requestId) {
+        if (ctx.lifecycle.closed || ctx.signal.aborted || operationId !== ctx.mutations.requestId) {
             return false;
         }
         const keepState = preserved !== null && typeof preserved === 'object';
@@ -181,7 +182,7 @@ export function createTaskDetailController(ctx) {
 
     function renderTask(preserved = null, operationId = ctx.mutations.requestId) {
         const task = currentTask;
-        if (task === null || operationId !== ctx.mutations.requestId) {
+        if (task === null || ctx.signal.aborted || operationId !== ctx.mutations.requestId) {
             return;
         }
         if (ctx.drafts.hasPendingActionDraft()) {

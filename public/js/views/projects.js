@@ -123,7 +123,7 @@ export function createProjectsView({navigate = () => {}, signal = null} = {}) {
         clearMessage(listMessage);
         groups.hidden = true;
         try {
-            const data = await get(RoutePath.API_PROJECTS);
+            const data = await get(RoutePath.API_PROJECTS, {signal});
             if (signal?.aborted) {
                 return;
             }
@@ -258,7 +258,9 @@ export function createProjectsView({navigate = () => {}, signal = null} = {}) {
                 'That slug is already taken. Choose another slug.',
             );
         } finally {
-            createButton.disabled = false;
+            if (!signal?.aborted) {
+                createButton.disabled = false;
+            }
         }
     }
 }

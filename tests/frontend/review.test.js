@@ -576,3 +576,51 @@ export async function testActionButtonsAreDisabledWhileRequestIsRunning() {
         restore();
     }
 }
+
+export async function testReviewQueueAndDetailReadsUseViewSignalAndAbortWithoutErrorUI() {
+    const controller = new AbortController();
+    const fetchMock = mockFetch((url, options = {}) => {
+        if (url === '/api/session') {
+            return sessionResponse(testUser({accessLevel: 500}));
+        }
+        if (url === QUEUE_URL) {
+            return {status: 200, body: QUEUE};
+        }
+        if (url.startsWith('/api/image/detail')) {
+            return new Promise((_resolve, reject) => {
+                options.signal?.addEventListener('abort', () => {
+                    reject(new DOMException('The operation was aborted.', 'AbortError'));
+                });
+            });
+        }
+        return defaultResponse(url);
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const session = createSession({onUnauthorized: () => {}});
+    await session.load();
+    const view = createReviewView({session, signal: controller.signal});
+    const hotkeyHandler = attachHotkeyHandler(view);
+    try {
+        await settle();
+        const queueCall = fetchMock.calls.find((call) => call.url === QUEUE_URL);
+        const detailCall = fetchMock.calls.find((call) => call.url.startsWith('/api/image/detail'));
+        assertTrue(queueCall !== undefined, 'the review queue should be requested');
+        assertEqual(queueCall.options.signal, controller.signal,
+            'queue fetches should forward the view signal');
+        assertTrue(detailCall !== undefined, 'selecting a queued image should request its details');
+        assertEqual(detailCall.options.signal, controller.signal,
+            'detail fetches should forward the view signal');
+
+        controller.abort();
+        await settle();
+
+        assertEqual(view.querySelector('.form-message')?.hidden, true,
+            'an aborted detail load must not show an error message');
+        assertEqual(view.querySelectorAll('.review-item').length, 2,
+            'an aborted detail load should leave the queue visible');
+    } finally {
+        hotkeyHandler.destroy();
+        session.dispose();
+        restoreFetch();
+    }
+}

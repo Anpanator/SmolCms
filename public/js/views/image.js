@@ -37,6 +37,7 @@ export function createImageView({
     const imageId = parseImageId(query.get('id'));
     const search = createSearchView({
         onSearch: (tags) => navigate(buildHomePath(tags)),
+        signal,
     });
     onCleanup(() => search.close());
     const status = createMessageBox();
@@ -45,11 +46,13 @@ export function createImageView({
     const tagList = createTagList({
         session,
         status,
+        signal,
         onRefresh: () => loadImage(imageId, state, applyImage),
         onChange: (currentId, tags) => quickTags?.updateImage(currentId, tags),
     });
     quickTags = createQuickTagsView({
         status,
+        signal,
         onTagAdded: (tagName) => tagList.addTag(tagName),
         onTagRemoved: (tagName) => tagList.removeTag(tagName),
     });
@@ -82,7 +85,7 @@ export function createImageView({
         className: 'layout image-layout',
         attributes: {tabindex: '-1', 'aria-label': 'Image view'},
     });
-    const quickTagsToggle = createQuickTagsToggle({session, quickTags, layout: page, status});
+    const quickTagsToggle = createQuickTagsToggle({session, quickTags, layout: page, status, signal});
 
     const sidebar = el('aside', {
         className: 'sidebar image-sidebar',
@@ -202,7 +205,7 @@ export function createImageView({
         navigationPending = true;
         setNavigationDisabled(true);
         try {
-            const data = await get(`${NEIGHBOR_URL}?id=${fromId}&direction=${direction}`);
+            const data = await get(`${NEIGHBOR_URL}?id=${fromId}&direction=${direction}`, {signal});
             if (signal?.aborted) {
                 return;
             }
@@ -261,7 +264,7 @@ export function createImageView({
      */
     async function findPreviousImageId(id) {
         try {
-            const data = await get(`${NEIGHBOR_URL}?id=${id}&direction=previous`);
+            const data = await get(`${NEIGHBOR_URL}?id=${id}&direction=previous`, {signal});
             return parseNeighborId(data);
         } catch {
             return null;
@@ -294,7 +297,7 @@ async function loadImage(id, {imageDetails, tagList, status, signal}, onImage) {
         return;
     }
     try {
-        const data = await get(`${DETAIL_URL}?id=${id}`);
+        const data = await get(`${DETAIL_URL}?id=${id}`, {signal});
         if (signal?.aborted) {
             return;
         }

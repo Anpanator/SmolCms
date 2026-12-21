@@ -76,6 +76,7 @@ export function createLifecycleController(ctx) {
         }
         closeGeneration++;
         closed = true;
+        ctx.abortReads();
         ctx.actions.close();
         ctx.save.notifyDeleteFinished();
         ctx.save.finalizeForClose();

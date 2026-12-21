@@ -2,6 +2,7 @@
  * Runtime wiring for one task panel: shared panel context, explicit state
  * controllers, static listener binding, and the public panel API.
  */
+import {isAbortError} from '../../api.js';
 import {el} from '../../dom.js';
 import {messageForStatus, showMessage} from '../../forms.js';
 import {createActionsMenuController} from './actionsMenu.js';
@@ -29,12 +30,24 @@ export function createTaskPanelRuntime({options, elements, api}) {
         clearTimeoutFn = (timerId) => window.clearTimeout(timerId),
         nowFn = () => Date.now(),
         eventTarget = window,
+        signal: externalSignal = null,
     } = options;
 
+    const readController = new AbortController();
+    let detachExternalSignal = () => {};
+    const abortReads = () => {
+        detachExternalSignal();
+        detachExternalSignal = () => {};
+        if (!readController.signal.aborted) {
+            readController.abort();
+        }
+    };
     const autoSuggestInstances = new Set();
     const ctx = {
         taskId,
         projectId,
+        signal: readController.signal,
+        abortReads,
         onOpenTask,
         onClose,
         onTeardown,
@@ -64,6 +77,9 @@ export function createTaskPanelRuntime({options, elements, api}) {
             autoSuggestInstances.clear();
         },
         handleError(error, conflictMessage = 'This change conflicts with the task\u2019s current state.') {
+            if (ctx.lifecycle.closed || ctx.signal.aborted || isAbortError(error)) {
+                return false;
+            }
             showMessage(elements.message, messageForStatus(error?.status ?? 0, conflictMessage));
             return true;
         },
@@ -71,6 +87,9 @@ export function createTaskPanelRuntime({options, elements, api}) {
             elements.body.replaceChildren(el('p', {className: 'project-task-status', children: text}));
         },
         handleDetailReadError(error) {
+            if (ctx.lifecycle.closed || ctx.signal.aborted || isAbortError(error)) {
+                return false;
+            }
             const handled = ctx.handleError(error);
             // Reconciliation can take over after loadTask() displayed a loading
             // read. Terminal rendering belongs to that visible read state, not to
@@ -118,6 +137,18 @@ export function createTaskPanelRuntime({options, elements, api}) {
     });
     elements.closeDiscardButton.addEventListener('click', () => void ctx.lifecycle.confirmDiscardChanges());
     ctx.save.attachUnloadListeners();
+    if (externalSignal !== null && externalSignal !== undefined) {
+        const onExternalAbort = () => {
+            ctx.abortReads();
+            ctx.lifecycle.cancel();
+        };
+        if (externalSignal.aborted) {
+            onExternalAbort();
+        } else {
+            externalSignal.addEventListener('abort', onExternalAbort, {once: true});
+            detachExternalSignal = () => externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+    }
     void ctx.taskDetail.loadTask();
 
     return {

@@ -26,6 +26,7 @@ let nextTagListId = 1;
  *   status?: HTMLParagraphElement,
  *   onRefresh?: () => (void|Promise<void>),
  *   onChange?: (imageId: number|null, tags: string[]) => void,
+ *   signal?: AbortSignal|null,
  * }} [options]
  * @returns {{
  *   element: HTMLDivElement,
@@ -41,6 +42,7 @@ export function createTagList({
     status = createMessageBox(),
     onRefresh = () => {},
     onChange = () => {},
+    signal = null,
 } = {}) {
     const list = el('ul', {className: 'tags'});
     const element = el('div', {className: 'tag-view tag-editor', children: list});
@@ -102,7 +104,12 @@ export function createTagList({
             children: 'Add',
         });
         const row = el('div', {className: 'tag-add-row', children: [field, button]});
-        const tagSuggestions = attachTagSuggestions({input: tagInput, suggestions, container: element});
+        const tagSuggestions = attachTagSuggestions({
+            input: tagInput,
+            suggestions,
+            container: element,
+            signal,
+        });
 
         tagInput.addEventListener('keydown', (event) => {
             if (event.key === 'Enter') {
@@ -181,6 +188,9 @@ export function createTagList({
 
         try {
             const data = await postJson(ADD_TAGS_URL, {imageId: requestedImageId, tags: rawInput});
+            if (signal?.aborted) {
+                return;
+            }
             const applied = uniqueTagNames(data?.applied);
             const unknown = uniqueTagNames(data?.unknown);
             if (imageId === requestedImageId) {
@@ -194,10 +204,14 @@ export function createTagList({
                 await handleUnknownTags(requestedImageId, unknown);
             }
         } catch (error) {
-            showApiError(error);
+            if (!signal?.aborted) {
+                showApiError(error);
+            }
         } finally {
             isPending = false;
-            updateControls();
+            if (!signal?.aborted) {
+                updateControls();
+            }
         }
     }
 
@@ -214,6 +228,9 @@ export function createTagList({
             cancelLabel: 'Discard',
         });
         const confirmed = await dialog.result;
+        if (signal?.aborted) {
+            return;
+        }
         if (!confirmed) {
             showMessage(status, `Unknown tags were discarded: ${unknown.join(', ')}.`, 'info');
             return;
@@ -221,9 +238,14 @@ export function createTagList({
 
         try {
             await postJson(SUGGEST_TAGS_URL, {imageId: requestedImageId, tags: unknown.join(', ')});
+            if (signal?.aborted) {
+                return;
+            }
             showMessage(status, `Tags submitted for review: ${unknown.join(', ')}.`, 'success');
         } catch (error) {
-            showApiError(error);
+            if (!signal?.aborted) {
+                showApiError(error);
+            }
         }
     }
 
@@ -241,18 +263,24 @@ export function createTagList({
                 confirmLabel: 'Remove tag',
                 cancelLabel: 'Keep tag',
             });
-            if (!(await dialog.result)) {
+            if (!(await dialog.result) || signal?.aborted) {
                 return;
             }
 
             clearMessage(status);
             await postJson(REMOVE_TAG_URL, {imageId: requestedImageId, tag});
+            if (signal?.aborted) {
+                return;
+            }
             if (imageId === requestedImageId) {
                 tags = tags.filter((currentTag) => currentTag !== tag);
                 render();
             }
             showMessage(status, `Removed tag: ${tag}.`, 'success');
         } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
             if (error?.status === 409) {
                 showMessage(status, TAGME_CONFLICT_MESSAGE);
                 return;
@@ -263,13 +291,18 @@ export function createTagList({
                 } catch {
                     // The page's refresh handler owns any display error.
                 }
+                if (signal?.aborted) {
+                    return;
+                }
                 showMessage(status, REMOVE_NOT_FOUND_MESSAGE);
                 return;
             }
             showApiError(error);
         } finally {
             isPending = false;
-            updateControls();
+            if (!signal?.aborted) {
+                updateControls();
+            }
         }
     }
 

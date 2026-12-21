@@ -1,4 +1,17 @@
-import {ApiError, createApiClient, get, patchJson, postForm, postFormWithProgress, postJson, request, setCsrfToken, setUnauthorizedHandler} from '../../public/js/api.js';
+import {
+    ApiAbortError,
+    ApiError,
+    createApiClient,
+    get,
+    isAbortError,
+    patchJson,
+    postForm,
+    postFormWithProgress,
+    postJson,
+    request,
+    setCsrfToken,
+    setUnauthorizedHandler,
+} from '../../public/js/api.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
 import {assertDeepEqual, assertEqual, assertRejects, assertTrue} from './assert.js';
 import {mockFetch, mockXhr, useFetch, useXhr} from './mocks.js';
@@ -70,6 +83,125 @@ export async function testAbortSignalIsForwardedOnlyWhenProvided() {
         await get('/api/projects/tasks/suggest?q=def');
         assertEqual(fetchMock.calls[0].options.signal, controller.signal);
         assertEqual(fetchMock.calls[1].options.signal, undefined);
+    } finally {
+        restore();
+    }
+}
+
+export async function testMutationHelpersForwardOptionsAndAbortSignal() {
+    const fetchMock = mockFetch(() => ({status: 200, body: {ok: true}}));
+    const restore = useFetch(fetchMock);
+    try {
+        const controller = new AbortController();
+        await postJson('/api/a', {value: 1}, {signal: controller.signal, keepalive: true});
+        await patchJson('/api/b', {value: 2}, {signal: controller.signal});
+        await postForm('/api/c', new FormData(), {signal: controller.signal});
+
+        assertEqual(fetchMock.calls[0].options.method, 'POST');
+        assertEqual(fetchMock.calls[0].options.signal, controller.signal);
+        assertEqual(fetchMock.calls[0].options.keepalive, true);
+        assertEqual(fetchMock.calls[1].options.method, 'PATCH');
+        assertEqual(fetchMock.calls[1].options.signal, controller.signal);
+        assertEqual(fetchMock.calls[2].options.method, 'POST');
+        assertEqual(fetchMock.calls[2].options.signal, controller.signal);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAbortedRequestsRejectWithApiAbortError() {
+    const unauthorized = [];
+    setUnauthorizedHandler((url) => unauthorized.push(url));
+    let fetchCalls = 0;
+    const fetchMock = mockFetch((_url, options = {}) => {
+        fetchCalls++;
+        return new Promise((_resolve, reject) => {
+            options.signal?.addEventListener('abort', () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+        });
+    });
+    const restore = useFetch(fetchMock);
+    try {
+        const preAborted = new AbortController();
+        preAborted.abort();
+        const preError = await assertRejects(() => get('/api/pre-aborted', {signal: preAborted.signal}));
+        assertTrue(preError instanceof ApiAbortError, 'a pre-aborted request should reject with ApiAbortError');
+        assertTrue(preError instanceof ApiError, 'ApiAbortError should remain an ApiError');
+        assertTrue(isAbortError(preError), 'isAbortError should recognize ApiAbortError');
+        assertEqual(preError.status, 0);
+        assertEqual(preError.name, 'AbortError');
+        assertEqual(fetchCalls, 0, 'an already aborted signal must not call fetch');
+
+        const controller = new AbortController();
+        const pending = get('/api/in-flight', {signal: controller.signal});
+        assertEqual(fetchMock.calls[0].options.signal, controller.signal);
+        controller.abort();
+        const error = await assertRejects(() => pending);
+        assertTrue(error instanceof ApiAbortError, 'an in-flight abort should reject with ApiAbortError');
+        assertEqual(error.status, 0);
+        assertEqual(error.body, null);
+        assertEqual(fetchCalls, 1);
+        assertDeepEqual(unauthorized, [], 'an intentional abort must not trigger the unauthorized handler');
+    } finally {
+        setUnauthorizedHandler(null);
+        restore();
+    }
+}
+
+export async function testAbortedBodyReadRejectsWithApiAbortError() {
+    const controller = new AbortController();
+    const restore = useFetch(() => ({
+        ok: true,
+        status: 200,
+        text: async () => {
+            controller.abort();
+            throw new DOMException('The operation was aborted.', 'AbortError');
+        },
+    }));
+    try {
+        const error = await assertRejects(() => get('/api/body', {signal: controller.signal}));
+        assertTrue(error instanceof ApiAbortError, 'an aborted response body read should reject with ApiAbortError');
+        assertTrue(isAbortError(error));
+    } finally {
+        restore();
+    }
+}
+
+export async function testMultipartProgressSupportsAbortSignal() {
+    const xhrMock = mockXhr(() => new Promise(() => {}));
+    const restore = useXhr(xhrMock);
+    try {
+        const controller = new AbortController();
+        const pending = postFormWithProgress(
+            '/upload-image',
+            new FormData(),
+            () => {},
+            {signal: controller.signal},
+        );
+        assertEqual(xhrMock.calls.length, 1);
+        controller.abort();
+        const error = await assertRejects(() => pending);
+        assertTrue(error instanceof ApiAbortError, 'aborting an XHR upload should reject with ApiAbortError');
+        assertEqual(error.status, 0);
+        assertEqual(xhrMock.calls[0].aborted, true, 'the signal should abort the underlying XMLHttpRequest');
+    } finally {
+        restore();
+    }
+}
+
+export async function testMultipartProgressAcceptsOptionsObjectAsThirdArgument() {
+    const xhrMock = mockXhr(() => ({status: 201, body: {ok: true}}));
+    const restore = useXhr(xhrMock);
+    try {
+        const controller = new AbortController();
+        const progressEvents = [];
+        await postFormWithProgress('/upload-image', new FormData(), {
+            signal: controller.signal,
+            onUploadProgress: (event) => progressEvents.push(event.loaded),
+        });
+        assertEqual(xhrMock.calls.length, 1);
+        assertEqual(progressEvents.length, 0);
     } finally {
         restore();
     }

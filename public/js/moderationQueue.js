@@ -1,9 +1,10 @@
 /** Shared queue selection, detail-loading, keyboard, and moderation actions. */
+import {isAbortError} from './api.js';
 
 /**
  * @param {{
- *   fetchQueue: () => Promise<Array<*>>,
- *   fetchDetails: (item: *, imageId: *) => Promise<object|null>,
+ *   fetchQueue: (options?: {signal?: AbortSignal|null}) => Promise<Array<*>>,
+ *   fetchDetails: (item: *, imageId: *, options?: {signal?: AbortSignal|null}) => Promise<object|null>,
  *   submitAction: (action: string, item: *) => Promise<*>,
  *   primaryAction?: string,
  *   secondaryAction?: string,
@@ -79,14 +80,14 @@ export function createModerationQueue({
     async function load() {
         const request = ++queueRequestId;
         try {
-            const loadedItems = await fetchQueue();
+            const loadedItems = await fetchQueue({signal});
             if (isStale() || request !== queueRequestId) {
                 return;
             }
             items = Array.isArray(loadedItems) ? loadedItems : [];
             render();
         } catch (error) {
-            if (isStale() || request !== queueRequestId) {
+            if (isStale() || request !== queueRequestId || isAbortError(error)) {
                 return;
             }
             onQueueError(error);
@@ -146,7 +147,7 @@ export function createModerationQueue({
 
     async function loadDetails(item, imageId, itemId, request) {
         try {
-            const details = await fetchDetails(item, imageId);
+            const details = await fetchDetails(item, imageId, {signal});
             if (isStale() || request !== detailRequestId || getItemId(activeItem) !== itemId) {
                 return;
             }
@@ -160,7 +161,8 @@ export function createModerationQueue({
             }
             onDetailsLoaded(item, details);
         } catch (error) {
-            if (isStale() || request !== detailRequestId || getItemId(activeItem) !== itemId) {
+            if (isStale() || request !== detailRequestId || getItemId(activeItem) !== itemId
+                || isAbortError(error)) {
                 return;
             }
             loadingImageId = null;

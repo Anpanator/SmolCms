@@ -99,3 +99,61 @@ export async function testModerationQueueActionErrorsRefreshUnlessForbiddenOrUna
         assertEqual(errorMessages[0], status);
     }
 }
+
+export async function testModerationQueuePassesSignalAndSuppressesAbortedQueueErrors() {
+    const controller = new AbortController();
+    let receivedSignal = null;
+    const queueErrors = [];
+    const {queue, rendered} = createQueue({
+        fetchQueue: (options = {}) => {
+            receivedSignal = options.signal;
+            return new Promise((_resolve, reject) => {
+                options.signal?.addEventListener('abort', () => {
+                    reject(new DOMException('The operation was aborted.', 'AbortError'));
+                });
+            });
+        },
+        fetchDetails: async () => null,
+        submitAction: async () => {},
+        options: {
+            signal: controller.signal,
+            onQueueError: (error) => queueErrors.push(error),
+        },
+    });
+
+    const pending = queue.load();
+    assertEqual(receivedSignal, controller.signal, 'fetchQueue should receive the component signal');
+    controller.abort();
+    await pending;
+
+    assertEqual(rendered.length, 0, 'an aborted queue load must not render');
+    assertEqual(queueErrors.length, 0, 'an aborted queue load must not report an error');
+}
+
+export async function testModerationQueuePassesSignalAndSuppressesAbortedDetailErrors() {
+    const controller = new AbortController();
+    let detailsSignal = null;
+    const detailsErrors = [];
+    const {queue, details} = createQueue({
+        fetchQueue: async () => [{id: 7}],
+        fetchDetails: (_item, _imageId, options = {}) => {
+            detailsSignal = options.signal;
+            return new Promise((_resolve, reject) => {
+                options.signal?.addEventListener('abort', () => {
+                    reject(new DOMException('The operation was aborted.', 'AbortError'));
+                });
+            });
+        },
+        submitAction: async () => {},
+        callbacks: {onDetailsError: (error) => detailsErrors.push(error)},
+        options: {signal: controller.signal},
+    });
+
+    await queue.load();
+    assertEqual(detailsSignal, controller.signal, 'fetchDetails should receive the component signal');
+    controller.abort();
+    await settle();
+
+    assertEqual(details.length, 0, 'an aborted detail load must not apply stale details');
+    assertEqual(detailsErrors.length, 0, 'an aborted detail load must not report an error');
+}

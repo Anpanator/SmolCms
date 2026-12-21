@@ -20,6 +20,7 @@ let nextQuickTagsId = 1;
  *   status?: HTMLParagraphElement,
  *   onTagAdded?: (tagName: string) => void,
  *   onTagRemoved?: (tagName: string) => void,
+ *   signal?: AbortSignal|null,
  * }} [options]
  * @returns {{element: HTMLElement, load: () => Promise<void>, updateImage: (imageId: number|null, tags: string[]) => void}}
  */
@@ -27,6 +28,7 @@ export function createQuickTagsView({
     status = createMessageBox(),
     onTagAdded = () => {},
     onTagRemoved = () => {},
+    signal = null,
 } = {}) {
     const id = `quick-tags-${nextQuickTagsId++}`;
     const userRecentGroup = createTagGroup(id, 'user-recent', 'Your recent');
@@ -63,15 +65,15 @@ export function createQuickTagsView({
         clearMessage(status);
         render();
         try {
-            const data = await get(QUICK_TAGS_URL);
-            if (currentRequestId !== requestId) {
+            const data = await get(QUICK_TAGS_URL, {signal});
+            if (signal?.aborted || currentRequestId !== requestId) {
                 return;
             }
             lists = normalizeLists(data);
             loading = false;
             render();
         } catch (error) {
-            if (currentRequestId !== requestId) {
+            if (signal?.aborted || currentRequestId !== requestId) {
                 return;
             }
             lists = {global: [], userMostUsed: [], userRecent: []};
@@ -92,15 +94,15 @@ export function createQuickTagsView({
         const currentRequestId = ++requestId;
         refreshPromise = (async () => {
             try {
-                const data = await get(QUICK_TAGS_URL);
-                if (currentRequestId !== requestId) {
+                const data = await get(QUICK_TAGS_URL, {signal});
+                if (signal?.aborted || currentRequestId !== requestId) {
                     return;
                 }
                 lists = normalizeLists(data);
                 loading = false;
                 render();
             } catch {
-                if (currentRequestId !== requestId) {
+                if (signal?.aborted || currentRequestId !== requestId) {
                     return;
                 }
                 loading = false;
@@ -218,18 +220,23 @@ export function createQuickTagsView({
         clearMessage(status);
         renderButtons();
         try {
+            if (signal?.aborted) {
+                return;
+            }
             if (removing) {
                 await postJson(REMOVE_TAG_URL, {imageId: requestedImageId, tag: tagName});
             } else {
                 const data = await postJson(ADD_TAGS_URL, {imageId: requestedImageId, tags: tagName});
                 const applied = uniqueTagNames(data?.applied);
                 if (!applied.includes(tagName)) {
-                    showMessage(status, `Tag "${tagName}" is no longer available.`);
+                    if (!signal?.aborted) {
+                        showMessage(status, `Tag "${tagName}" is no longer available.`);
+                    }
                     return;
                 }
             }
 
-            if (imageId !== requestedImageId) {
+            if (signal?.aborted || imageId !== requestedImageId) {
                 return;
             }
             if (removing) {
@@ -244,10 +251,14 @@ export function createQuickTagsView({
             renderButtons();
             await refreshLists();
         } catch (error) {
-            showMessage(status, messageForStatus(error?.status ?? 0));
+            if (!signal?.aborted) {
+                showMessage(status, messageForStatus(error?.status ?? 0));
+            }
         } finally {
             pending = false;
-            renderButtons();
+            if (!signal?.aborted) {
+                renderButtons();
+            }
         }
     }
 }
@@ -259,6 +270,7 @@ export function createQuickTagsView({
  *   layout: HTMLElement,
  *   status?: HTMLParagraphElement,
  *   defaultEnabled?: boolean,
+ *   signal?: AbortSignal|null,
  * }} options
  */
 export function createQuickTagsToggle({
@@ -267,6 +279,7 @@ export function createQuickTagsToggle({
     layout,
     status = createMessageBox(),
     defaultEnabled = false,
+    signal = null,
 }) {
     if (!session?.getUser?.()) {
         quickTags.element.hidden = true;
@@ -300,6 +313,9 @@ export function createQuickTagsToggle({
         clearMessage(status);
         try {
             const data = await postJson(QUICK_TAGS_SETTING_URL, {enabled: requestedValue});
+            if (signal?.aborted) {
+                return;
+            }
             enabled = typeof data?.quickTagsEnabled === 'boolean' ? data.quickTagsEnabled : requestedValue;
             if (typeof session.setQuickTagsEnabled === 'function') {
                 session.setQuickTagsEnabled(enabled);
@@ -310,10 +326,14 @@ export function createQuickTagsToggle({
                 await quickTags.load();
             }
         } catch (error) {
-            showMessage(status, messageForStatus(error?.status ?? 0));
+            if (!signal?.aborted) {
+                showMessage(status, messageForStatus(error?.status ?? 0));
+            }
         } finally {
             pending = false;
-            renderButton();
+            if (!signal?.aborted) {
+                renderButton();
+            }
         }
     }
 

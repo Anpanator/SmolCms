@@ -328,6 +328,34 @@ export async function testDeferredHomeResponseAfterAbortCannotNavigateOrRender()
     }
 }
 
+export async function testHomeInitialLoadReceivesViewSignalAndAbortsWithoutErrorUI() {
+    const controller = new AbortController();
+    const fetchMock = mockFetch((_url, options = {}) => new Promise((_resolve, reject) => {
+        options.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+    }));
+    const restore = useFetch(fetchMock);
+    const view = createHomeView({
+        query: new URLSearchParams(),
+        signal: controller.signal,
+    });
+    try {
+        assertEqual(fetchMock.calls.length, 1);
+        assertEqual(fetchMock.calls[0].options.signal, controller.signal,
+            'the initial image load should forward the view signal');
+        controller.abort();
+        await settle();
+
+        assertEqual(view.querySelector('.grid-status--error'), null,
+            'an aborted initial load must not show an error state');
+        assertEqual(view.querySelectorAll('.tile--skeleton').length, 6,
+            'an aborted initial load should leave the loading tiles untouched');
+    } finally {
+        restore();
+    }
+}
+
 export async function testHomeSearchSubmitsEncodedFiltersAndClears() {
     const navigation = [];
     const { view, restore } = await createLoadedView(

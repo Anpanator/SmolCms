@@ -3,7 +3,7 @@ import {el} from '../../public/js/dom.js';
 import {createPagination} from '../../public/js/pagination.js';
 import {createPaginatedTable, parsePositiveInteger} from '../../public/js/paginatedTable.js';
 
-function createTable(fetchPage, {initialPage = 1, initialQuery = ''} = {}) {
+function createTable(fetchPage, {initialPage = 1, initialQuery = '', signal = null} = {}) {
     const body = document.createElement('tbody');
     const listMessage = document.createElement('p');
     const pagination = createPagination(initialPage, () => {});
@@ -24,6 +24,7 @@ function createTable(fetchPage, {initialPage = 1, initialQuery = ''} = {}) {
         defaultPerPage: 10,
         initialPage,
         initialQuery,
+        signal,
     });
     return {body, listMessage, pagination, table};
 }
@@ -108,4 +109,26 @@ export async function testPaginatedTableShowsLoadingAndErrorRows() {
     await pending;
     assertEqual(body.querySelector('.status-row')?.textContent, 'Could not load rows.');
     assertTrue(!listMessage.hidden);
+}
+
+export async function testPaginatedTablePassesSignalAndSuppressesAbortedErrors() {
+    const controller = new AbortController();
+    let receivedSignal = null;
+    const {body, listMessage, table} = createTable(({signal}) => {
+        receivedSignal = signal;
+        return new Promise((_resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+        });
+    }, {signal: controller.signal});
+
+    const pending = table.load();
+    assertEqual(receivedSignal, controller.signal, 'fetchPage should receive the component signal');
+    controller.abort();
+    await pending;
+
+    assertEqual(body.querySelector('.status-row')?.textContent, 'Loading rows…',
+        'an aborted load must not replace the loading row with an error');
+    assertEqual(listMessage.hidden, true, 'an aborted load must not show an error message');
 }

@@ -23,7 +23,7 @@ export function normalizeTags(value) {
 }
 
 /**
- * @param {{ onSearch?: (tags: string) => void, initialTags?: string }} [options]
+ * @param {{ onSearch?: (tags: string) => void, initialTags?: string, signal?: AbortSignal|null }} [options]
  * @returns {{
  *   element: HTMLFormElement,
  *   input: HTMLInputElement,
@@ -34,7 +34,7 @@ export function normalizeTags(value) {
  *   close: () => void,
  * }}
  */
-export function createSearchView({onSearch = () => {}, initialTags = ''} = {}) {
+export function createSearchView({onSearch = () => {}, initialTags = '', signal = null} = {}) {
     let autocomplete = {close: () => {}};
     const search = createSearchForm({
         className: 'search-view',
@@ -56,23 +56,39 @@ export function createSearchView({onSearch = () => {}, initialTags = ''} = {}) {
             onSearch(normalizeTags(value));
         },
     });
-    autocomplete = attachTagSuggestions({input: search.input, suggestions: search.suggestions, container: search.element});
+    autocomplete = attachTagSuggestions({
+        input: search.input,
+        suggestions: search.suggestions,
+        container: search.element,
+        signal,
+    });
     return {...search, close: () => autocomplete.close()};
 }
 
 /**
  * Attach the shared comma-segment completion behavior to a text input.
  *
- * @param {{input: HTMLInputElement, suggestions: HTMLUListElement, container?: HTMLElement}} options
+ * @param {{
+ *   input: HTMLInputElement,
+ *   suggestions: HTMLUListElement,
+ *   container?: HTMLElement,
+ *   signal?: AbortSignal|null,
+ * }} options
  * @returns {{close: () => void}}
  */
-export function attachTagSuggestions({input, suggestions, container = input.parentElement} = {}) {
+export function attachTagSuggestions({
+    input,
+    suggestions,
+    container = input.parentElement,
+    signal = null,
+} = {}) {
     const suggestionsId = suggestions.id || input.getAttribute('aria-controls') || `tag-suggestions-${nextSuggestionsId++}`;
     suggestions.id = suggestionsId;
     input.setAttribute('aria-controls', suggestionsId);
 
     let debounceTimer = null;
     let requestVersion = 0;
+    let abortController = null;
     let resultTags = [];
     let activeIndex = -1;
     let outsideListenerAttached = false;
@@ -105,6 +121,10 @@ export function attachTagSuggestions({input, suggestions, container = input.pare
         if (debounceTimer !== null) {
             clearTimeout(debounceTimer);
             debounceTimer = null;
+        }
+        if (abortController !== null) {
+            abortController.abort();
+            abortController = null;
         }
         requestVersion++;
     }
@@ -175,11 +195,7 @@ export function attachTagSuggestions({input, suggestions, container = input.pare
     }
 
     function scheduleSuggestions() {
-        if (debounceTimer !== null) {
-            clearTimeout(debounceTimer);
-            debounceTimer = null;
-        }
-        requestVersion++;
+        clearPendingRequest();
         const version = requestVersion;
         resultTags = [];
         activeIndex = -1;
@@ -189,15 +205,26 @@ export function attachTagSuggestions({input, suggestions, container = input.pare
 
         const commaIndex = input.value.lastIndexOf(',');
         const prefix = input.value.slice(commaIndex + 1).replace(/^\s+/, '');
-        if (prefix.length < 2) {
+        if (prefix.length < 2 || signal?.aborted) {
             return;
         }
 
         debounceTimer = setTimeout(async () => {
             debounceTimer = null;
+            if (version !== requestVersion || signal?.aborted) {
+                return;
+            }
+            const controller = typeof AbortController === 'undefined' ? null : new AbortController();
+            abortController = controller;
+            const abortOnExternal = () => controller?.abort();
+            if (signal !== null) {
+                signal.addEventListener('abort', abortOnExternal, {once: true});
+            }
             try {
-                const data = await get(`${TAG_SUGGESTIONS_URL}?q=${encodeURIComponent(prefix)}`);
-                if (version !== requestVersion) {
+                const data = await get(`${TAG_SUGGESTIONS_URL}?q=${encodeURIComponent(prefix)}`, {
+                    signal: controller?.signal ?? signal,
+                });
+                if (version !== requestVersion || signal?.aborted) {
                     return;
                 }
                 resultTags = (Array.isArray(data?.tags) ? data.tags : [])
@@ -205,9 +232,16 @@ export function attachTagSuggestions({input, suggestions, container = input.pare
                     .slice(0, MAX_SUGGESTIONS);
                 renderSuggestions();
             } catch {
-                if (version === requestVersion) {
+                if (version === requestVersion && !signal?.aborted && controller?.signal.aborted !== true) {
                     resultTags = [];
                     renderSuggestions();
+                }
+            } finally {
+                if (signal !== null) {
+                    signal.removeEventListener('abort', abortOnExternal);
+                }
+                if (abortController === controller) {
+                    abortController = null;
                 }
             }
         }, DEBOUNCE_MS);

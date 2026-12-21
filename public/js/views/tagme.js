@@ -34,11 +34,13 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
     const tagList = createTagList({
         session,
         status,
+        signal,
         onRefresh: loadRandomImage,
         onChange: (imageId, tags) => quickTags?.updateImage(imageId, tags),
     });
     quickTags = createQuickTagsView({
         status,
+        signal,
         onTagAdded: (tagName) => tagList.addTag(tagName),
         onTagRemoved: (tagName) => tagList.removeTag(tagName),
     });
@@ -48,6 +50,7 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         quickTags,
         layout: view,
         status,
+        signal,
         defaultEnabled: true,
     });
     const sidebar = el('aside', {
@@ -88,7 +91,7 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         nextButton.disabled = true;
         clearMessage(status);
         try {
-            const data = await get(RANDOM_IMAGE_URL);
+            const data = await get(RANDOM_IMAGE_URL, {signal});
             if (signal?.aborted) {
                 return;
             }

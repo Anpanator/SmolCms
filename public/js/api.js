@@ -3,8 +3,10 @@
  *
  * All functions resolve with the decoded response body (or null for empty
  * bodies such as 204) and reject with an ApiError for non-2xx responses and
- * network failures. Importing this module performs no requests and has no
- * external side effects.
+ * network failures. Requests cancelled through an AbortSignal reject with an
+ * ApiAbortError (an ApiError with status 0 and name "AbortError") so callers
+ * can distinguish intentional teardown from a real failure. Importing this
+ * module performs no requests and has no external side effects.
  */
 import {HttpContentType, HttpHeader} from './httpConstants.js';
 
@@ -32,6 +34,22 @@ export class ApiError extends Error {
     }
 }
 
+/** Raised when an in-flight request is cancelled through its AbortSignal. */
+export class ApiAbortError extends ApiError {
+    constructor(message = 'Request aborted.') {
+        super(0, null, message);
+        this.name = 'AbortError';
+        this.aborted = true;
+    }
+}
+
+/** True for an intentional abort, including a native DOMException AbortError. */
+export function isAbortError(error) {
+    return error instanceof ApiAbortError
+        || error?.name === 'AbortError'
+        || error?.aborted === true;
+}
+
 /**
  * Creates an isolated request transport with its own CSRF token and 401
  * callback. The token is attached only to unsafe requests; a 401 reports the
@@ -40,10 +58,10 @@ export class ApiError extends Error {
  * @returns {{
  *   request: (url: string, options?: object) => Promise<*>,
  *   get: (url: string, options?: object) => Promise<*>,
- *   postJson: (url: string, body: *) => Promise<*>,
- *   patchJson: (url: string, body: *) => Promise<*>,
- *   postForm: (url: string, body: *) => Promise<*>,
- *   postFormWithProgress: (url: string, body: FormData, onUploadProgress?: (event: ProgressEvent) => void) => Promise<*>,
+ *   postJson: (url: string, body: *, options?: object) => Promise<*>,
+ *   patchJson: (url: string, body: *, options?: object) => Promise<*>,
+ *   postForm: (url: string, body: *, options?: object) => Promise<*>,
+ *   postFormWithProgress: (url: string, body: FormData, onUploadProgress?: (event: ProgressEvent) => void, options?: object) => Promise<*>,
  *   setCsrfToken: (token: string|null|undefined) => void,
  *   setUnauthorizedHandler: (handler: ((url: string) => void)|null) => void,
  *   acquireAuthOwnership: () => {
@@ -123,6 +141,14 @@ export function createApiClient() {
         return new ApiError(0, null, 'Network error: could not reach the server.');
     }
 
+    function abortError() {
+        return new ApiAbortError();
+    }
+
+    function wasAborted(error, signal) {
+        return signal?.aborted === true || error?.name === 'AbortError';
+    }
+
     /**
      * Perform a request against the backend.
      *
@@ -132,9 +158,10 @@ export function createApiClient() {
      * - FormData instances are passed through untouched (multipart handling,
      *   including the multipart boundary, is left to the browser).
      * - `keepalive` is forwarded to fetch for best-effort page-dismissal requests.
-     * - `signal` is forwarded to fetch so suggestion loaders can abort stale work.
+     * - `signal` is forwarded to fetch so view/panel teardown can cancel reads;
+     *   an intentional abort rejects with ApiAbortError.
      * @returns {Promise<*>} decoded JSON body, raw text for non-JSON bodies, null for empty bodies
-     * @throws {ApiError} on non-2xx status and network failure
+     * @throws {ApiError} on non-2xx status, network failure, and aborted requests
      */
     async function request(url, {
         method = 'GET',
@@ -143,6 +170,9 @@ export function createApiClient() {
         keepalive = false,
         signal = null,
     } = {}) {
+        if (signal?.aborted) {
+            throw abortError();
+        }
         let payload = null;
         const requestHeaders = addCsrfHeader(method, { ...headers });
 
@@ -162,7 +192,10 @@ export function createApiClient() {
                 ...(keepalive ? {keepalive: true} : {}),
                 ...(signal !== null ? {signal} : {}),
             });
-        } catch {
+        } catch (error) {
+            if (wasAborted(error, signal)) {
+                throw abortError();
+            }
             throw networkError();
         }
 
@@ -172,7 +205,10 @@ export function createApiClient() {
         let decoded;
         try {
             decoded = decodeResponseBody(await response.text());
-        } catch {
+        } catch (error) {
+            if (wasAborted(error, signal)) {
+                throw abortError();
+            }
             if (!response.ok) {
                 notifyUnauthorized(response.status, url);
                 throw new ApiError(response.status, null);
@@ -190,36 +226,59 @@ export function createApiClient() {
     /** GET a JSON resource, optionally with request options such as an AbortSignal. */
     const get = (url, options = {}) => request(url, options);
 
-    /** POST a JSON body. */
-    const postJson = (url, body) => request(url, { method: 'POST', body });
+    /** POST a JSON body, optionally with request options such as an AbortSignal. */
+    const postJson = (url, body, options = {}) => request(url, {...options, method: 'POST', body});
 
-    /** PATCH a JSON body. */
-    const patchJson = (url, body) => request(url, { method: 'PATCH', body });
+    /** PATCH a JSON body, optionally with request options such as an AbortSignal. */
+    const patchJson = (url, body, options = {}) => request(url, {...options, method: 'PATCH', body});
 
-    /** POST a multipart FormData body. */
-    const postForm = (url, body) => request(url, { method: 'POST', body });
+    /** POST a multipart FormData body, optionally with request options. */
+    const postForm = (url, body, options = {}) => request(url, {...options, method: 'POST', body});
 
     /**
      * POST a multipart body through XMLHttpRequest so callers can observe upload
      * progress. The browser supplies the multipart Content-Type and boundary.
+     * Options may be passed as the fourth argument or as an object in the
+     * third argument (with an optional onUploadProgress callback).
      *
      * @param {string} url
      * @param {FormData} body
-     * @param {(event: ProgressEvent) => void} [onUploadProgress]
+     * @param {(event: ProgressEvent) => void|{signal?: AbortSignal|null, onUploadProgress?: (event: ProgressEvent) => void}} [onUploadProgress]
+     * @param {{signal?: AbortSignal|null}} [options]
      * @returns {Promise<*>} decoded response body, raw text, or null for an empty body
-     * @throws {ApiError} on non-2xx status and network failure
+     * @throws {ApiError} on non-2xx status, network failure, and aborted requests
      */
-    function postFormWithProgress(url, body, onUploadProgress = () => {
-    }) {
+    function postFormWithProgress(url, body, onUploadProgress = () => {}, options = {}) {
+        if (onUploadProgress !== null && typeof onUploadProgress === 'object') {
+            options = onUploadProgress;
+            onUploadProgress = options.onUploadProgress ?? (() => {});
+        }
+        if (typeof onUploadProgress !== 'function') {
+            onUploadProgress = () => {};
+        }
+        const signal = options?.signal ?? null;
         return new Promise((resolve, reject) => {
+            if (signal?.aborted) {
+                reject(abortError());
+                return;
+            }
+            let xhr;
+            let abortListener = null;
+            const cleanup = () => {
+                if (signal !== null && abortListener !== null) {
+                    signal.removeEventListener('abort', abortListener);
+                    abortListener = null;
+                }
+            };
             try {
-                const xhr = new XMLHttpRequest();
+                xhr = new XMLHttpRequest();
                 xhr.open('POST', url);
                 if (csrfToken !== null) {
                     xhr.setRequestHeader(HttpHeader.X_CSRF_TOKEN, csrfToken);
                 }
                 xhr.upload.addEventListener('progress', onUploadProgress);
                 xhr.addEventListener('load', () => {
+                    cleanup();
                     if (xhr.status === 0) {
                         reject(networkError());
                         return;
@@ -233,10 +292,21 @@ export function createApiClient() {
                     }
                     resolve(decoded);
                 });
-                xhr.addEventListener('error', () => reject(networkError()));
-                xhr.addEventListener('abort', () => reject(networkError()));
+                xhr.addEventListener('error', () => {
+                    cleanup();
+                    reject(networkError());
+                });
+                xhr.addEventListener('abort', () => {
+                    cleanup();
+                    reject(signal?.aborted ? abortError() : networkError());
+                });
+                if (signal !== null) {
+                    abortListener = () => xhr.abort();
+                    signal.addEventListener('abort', abortListener, {once: true});
+                }
                 xhr.send(body);
             } catch {
+                cleanup();
                 reject(networkError());
             }
         });

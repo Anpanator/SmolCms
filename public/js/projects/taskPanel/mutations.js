@@ -135,20 +135,20 @@ export function createMutationController(ctx) {
     }
 
     async function performReconciliation() {
-        while (!ctx.lifecycle.closed) {
+        while (!ctx.lifecycle.closed && !ctx.signal.aborted) {
             // Start the read only after every already-sent mutation has
             // settled. A response snapshot cannot establish commit freshness.
             await waitForMutations();
-            if (ctx.lifecycle.closed) {
+            if (ctx.lifecycle.closed || ctx.signal.aborted) {
                 return false;
             }
             const mutationAtStart = mutationId;
             const currentRequest = ++requestId;
             let data;
             try {
-                data = await get(ctx.api.task(ctx.taskId));
+                data = await get(ctx.api.task(ctx.taskId), {signal: ctx.signal});
             } catch (error) {
-                if (ctx.lifecycle.closed) {
+                if (ctx.lifecycle.closed || ctx.signal.aborted) {
                     return false;
                 }
                 if (currentRequest !== requestId || mutationAtStart !== mutationId
@@ -158,7 +158,7 @@ export function createMutationController(ctx) {
                 ctx.handleDetailReadError(error);
                 return false;
             }
-            if (ctx.lifecycle.closed) {
+            if (ctx.lifecycle.closed || ctx.signal.aborted) {
                 return false;
             }
             if (currentRequest !== requestId || mutationAtStart !== mutationId
@@ -167,7 +167,7 @@ export function createMutationController(ctx) {
                 // mutation and read again rather than applying a stale snapshot.
                 continue;
             }
-            if (!(await ctx.save.flushForMutation()) || ctx.lifecycle.closed) {
+            if (!(await ctx.save.flushForMutation()) || ctx.lifecycle.closed || ctx.signal.aborted) {
                 return false;
             }
             if (currentRequest !== requestId || mutationAtStart !== mutationId
@@ -200,7 +200,7 @@ export function createMutationController(ctx) {
         // A content edit may have started while the action was in flight. Drain
         // it before replacing any action-owned sections, then preserve the
         // newest draft rather than the draft from the action's start.
-        if (!(await ctx.save.flushForMutation()) || ctx.lifecycle.closed) {
+        if (!(await ctx.save.flushForMutation()) || ctx.lifecycle.closed || ctx.signal.aborted) {
             return false;
         }
         if (needsReconciliation(operation, generationAtStart)) {

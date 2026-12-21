@@ -133,13 +133,13 @@ export function createUsersView({
         tableBody,
         listMessage,
         pagination,
-        fetchPage({page: pageNumber, query: queryText}) {
+        fetchPage({page: pageNumber, query: queryText, signal: requestSignal}) {
             const queryParams = new URLSearchParams();
             queryParams.set('page', String(pageNumber));
             if (queryText !== '') {
                 queryParams.set('q', queryText);
             }
-            return get(`${USERS_URL}?${queryParams}`);
+            return get(`${USERS_URL}?${queryParams}`, {signal: requestSignal ?? signal});
         },
         getItems: (data) => data?.users,
         renderRow: createUserRow,

@@ -71,6 +71,7 @@ export function createHomeView({
     const search = createSearchView({
         initialTags: tags,
         onSearch: (searchTags) => navigate(buildHomePath(1, searchTags)),
+        signal,
     });
     onCleanup(() => search.close());
     const toolbar = el('div', {
@@ -157,7 +158,7 @@ function showLoadingTiles(grid) {
 
 async function loadImages({grid, tagView, pagination, page, tags, navigate, signal}) {
     try {
-        const data = await get(buildImagesUrl(page, tags));
+        const data = await get(buildImagesUrl(page, tags), {signal});
         if (signal?.aborted) {
             return;
         }

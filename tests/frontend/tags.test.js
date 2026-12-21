@@ -93,6 +93,57 @@ export async function testTagsPageIsDeniedWithoutModeratorAccess() {
     }
 }
 
+export async function testTagsReadsReceiveViewSignalAndAbortWithoutErrorUI() {
+    const controller = new AbortController();
+    const fetchMock = mockFetch((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/tag-categories' || parsed.pathname === '/api/tags') {
+            return new Promise((_resolve, reject) => {
+                options.signal?.addEventListener('abort', () => {
+                    reject(new DOMException('The operation was aborted.', 'AbortError'));
+                });
+            });
+        }
+        return defaultResponse(url, options);
+    });
+    const restore = useFetch(fetchMock);
+    const view = createTagsView({
+        session: moderatorSession(),
+        query: new URLSearchParams(),
+        signal: controller.signal,
+    });
+    try {
+        const tagsCall = fetchMock.calls.find((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/tags'
+        ));
+        const categoriesCall = fetchMock.calls.find((call) => (
+            new URL(call.url, 'http://localhost').pathname === '/api/tag-categories'
+        ));
+        assertTrue(tagsCall !== undefined, 'tags page should request its tag page');
+        assertEqual(tagsCall.options.signal, controller.signal,
+            'paginated tag requests should forward the view signal');
+        assertTrue(categoriesCall !== undefined, 'tags page should request categories');
+        assertEqual(categoriesCall.options.signal, controller.signal,
+            'category requests should forward the view signal');
+
+        controller.abort();
+        await settle();
+
+        assertEqual(
+            [...view.querySelectorAll('.form-message')].every((message) => message.hidden),
+            true,
+            'aborted tag and category reads must not show error messages',
+        );
+        assertEqual(
+            view.querySelector('.tags-table tbody .data-table-status')?.textContent,
+            'Loading tags…',
+            'aborted tag loads must keep the loading status row',
+        );
+    } finally {
+        restore();
+    }
+}
+
 export async function testModeratorSeesTagTableAndGeneralCategoryDefault() {
     const {view, fetchMock, restore} = await createLoadedView();
     try {
