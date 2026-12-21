@@ -4780,6 +4780,233 @@ export function testEnterAtStartOfInlineCodeSecondLinePrunesEmptyCodeAndBreak(fi
     assertHeightParity('Enter after splitting an inline-code span at a soft break');
 }
 
+export function testLiveMarkdownInMiddleOfEscapedLiteralPreservesEscapesAndFormats(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [raw, needle, position, typed, expected, selector, expectedText] of [
+        ['x \\*lit\\* y', 'y', 'start', '**bold**', 'x \\*lit\\* **bold**y', 'strong', 'bold'],
+        ['a \\*lit\\* b', 'a', 'end', ' **x**', 'a **x** \\*lit\\* b', 'strong', 'x'],
+        ['hello \\*lit\\* world', 'hello', 'end', ' **x**', 'hello **x** \\*lit\\* world', 'strong', 'x'],
+        ['hello \\*lit\\* world', 'world', 'start', '**bold**', 'hello \\*lit\\* **bold**world', 'strong', 'bold'],
+        ['x \\*lit\\* y', 'y', 'start', '`code`', 'x \\*lit\\* `code`y', 'code.wysiwyg-inline-code', 'code'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, position);
+        typeCharacters(editor, typed);
+        assertEqual(control.value, expected,
+            `typing ${JSON.stringify(typed)} inside escaped literal text must format live markdown`);
+        assertEqual(editor.surface.querySelector('em'), null,
+            'the escaped literal token must stay literal');
+        assertEqual(editor.surface.querySelector(selector)?.textContent, expectedText);
+        assertHeightParity(`live markdown in the middle of ${JSON.stringify(raw)}`);
+    }
+}
+
+export function testCaretStaysVisibleAfterDeletingBeforeSoftBreakOrInlineCodeBreak(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertVisibleCaret = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${label} must leave a visible caret`);
+    };
+    const deleteBackward = () => {
+        editor.surface.focus();
+        document.execCommand('delete');
+    };
+    const deleteForward = () => {
+        editor.surface.focus();
+        document.execCommand('forwardDelete');
+    };
+
+    for (const [raw, action, expected] of [
+        ['alpha\nbeta', () => {
+            placeCaretInText(editor.surface, 'alpha', 'end');
+            pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        }, '\\\nbeta'],
+        ['alpha\nbeta', () => {
+            placeCaretInText(editor.surface, 'alpha', 'start');
+            pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        }, '\\\nbeta'],
+        ['alpha\nbeta', () => {
+            selectText(editor.surface, 'alpha');
+            deleteBackward();
+        }, '\\\nbeta'],
+        ['alpha\nbeta\ngamma', () => {
+            selectAcross(editor.surface, 'alpha', 'beta');
+            deleteBackward();
+        }, '\\\ngamma'],
+        ['alpha\nbeta\ngamma', () => {
+            selectAcross(editor.surface, 'alpha', 'beta');
+            deleteForward();
+        }, '\\\ngamma'],
+        ['`alpha\nbeta`', () => {
+            placeCaretInText(editor.surface, 'alpha', 'end');
+            pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        }, '`\nbeta`'],
+        ['`alpha\nbeta`', () => {
+            placeCaretInText(editor.surface, 'beta', 'start');
+            pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        }, '`alpha`'],
+        ['```\nalpha\nbeta\n```', () => {
+            placeCaretInText(editor.surface, 'alpha', 'end');
+            pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        }, '```\n\nbeta\n```\n\n'],
+        ['```\nalpha\nbeta\n```', () => {
+            placeCaretInText(editor.surface, 'beta', 'start');
+            pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        }, '```\nalpha\n```\n\n'],
+        ['- parent\n  - child', () => {
+            selectText(editor.surface, 'parent');
+            deleteBackward();
+        }, '- \\\n  \n  - child'],
+    ]) {
+        editor.setValue(raw);
+        action();
+        assertEqual(control.value, expected,
+            `deleting before a soft/inline-code break in ${JSON.stringify(raw)} must keep the raw value consistent`);
+        assertVisibleCaret(`deleting before a break in ${JSON.stringify(raw)}`);
+        assertHeightParity(`deleting before a break in ${JSON.stringify(raw)}`);
+    }
+}
+
+export function testClearingParagraphBlockquoteAndNestedListParentNormalizesLiveBlocks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertVisibleCaret = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${label} must leave a visible caret`);
+    };
+    const deleteNatively = () => {
+        editor.surface.focus();
+        document.execCommand('delete');
+    };
+
+    editor.setValue('a\n\nb');
+    placeCaretInText(editor.surface, 'a', 'end');
+    deleteNatively();
+    assertEqual(control.value, 'b');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'), 'b',
+        'clearing a non-last paragraph must remove the empty block immediately');
+    assertEqual(editor.surface.querySelector('br[data-wysiwyg-placeholder]'), null);
+    assertVisibleCaret('clearing the first paragraph');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'xb');
+    assertHeightParity('typing after clearing the first paragraph');
+    editor.setValue('a\n\nb');
+    placeCaretInText(editor.surface, 'a', 'end');
+    deleteNatively();
+    const firstClearedHeight = editor.surface.getBoundingClientRect().height;
+    assertEqual(control.value, 'b');
+    editor.setValue(control.value);
+    assertTrue(Math.abs(firstClearedHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'clearing the first paragraph must match the reloaded height');
+
+    editor.setValue('a\n\nb\n\nc');
+    placeCaretInText(editor.surface, 'b', 'end');
+    deleteNatively();
+    assertEqual(control.value, 'a\n\nc');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'), 'a|c',
+        'clearing a middle paragraph must remove the empty block immediately');
+    assertVisibleCaret('clearing the middle paragraph');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'a\n\nxc');
+    assertHeightParity('typing after clearing the middle paragraph');
+    editor.setValue('a\n\nb\n\nc');
+    placeCaretInText(editor.surface, 'b', 'end');
+    deleteNatively();
+    const middleClearedHeight = editor.surface.getBoundingClientRect().height;
+    assertEqual(control.value, 'a\n\nc');
+    editor.setValue(control.value);
+    assertTrue(Math.abs(middleClearedHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'clearing the middle paragraph must match the reloaded height');
+
+    editor.setValue('a\n\nb');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    assertEqual(control.value, 'b');
+    assertEqual(editor.surface.querySelectorAll('p').length, 1);
+    assertVisibleCaret('Ctrl+Backspace clearing the first paragraph');
+    assertHeightParity('Ctrl+Backspace clearing the first paragraph');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    for (let index = 0; index < 5; index++) {
+        deleteNatively();
+    }
+    assertEqual(control.value, '>\n\n');
+    assertTrue(editor.surface.querySelector('blockquote') !== null);
+    assertEqual(editor.surface.querySelector('blockquote p'), null,
+        'clearing a quote paragraph must not leave an unrendered empty paragraph in the quote');
+    assertEqual(editor.surface.querySelectorAll('p').length, 1);
+    assertVisibleCaret('clearing the quote paragraph');
+    const quoteClearedHeight = editor.surface.getBoundingClientRect().height;
+    editor.setValue(control.value);
+    assertTrue(Math.abs(quoteClearedHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'clearing the quote paragraph must match the reloaded height');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    for (let index = 0; index < 5; index++) {
+        deleteNatively();
+    }
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '', 'Backspace must remove the empty quote block');
+    assertEqual(editor.surface.querySelector('blockquote'), null);
+    assertVisibleCaret('removing the empty quote block');
+    assertHeightParity('removing the empty quote block');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    for (let index = 0; index < 5; index++) {
+        deleteNatively();
+    }
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '>\n\nx');
+    assertHeightParity('typing after clearing the quote paragraph');
+
+    editor.setValue('- parent\n  - child');
+    placeCaretInText(editor.surface, 'parent', 'end');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    assertEqual(control.value, '- \n  - child');
+    const outerItem = editor.surface.querySelector('ul > li');
+    assertEqual(outerItem.querySelectorAll('ul > li').length, 1);
+    assertEqual([...outerItem.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length, 0,
+        'clearing a nested-list parent must not leave a sentinel-only text line');
+    assertVisibleCaret('clearing the nested-list parent');
+    const beforeTypingHeight = editor.surface.getBoundingClientRect().height;
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '- \n  - xchild');
+    assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - beforeTypingHeight) <= 1,
+        'typing after clearing the nested-list parent must not shrink the field');
+    assertHeightParity('typing after clearing the nested-list parent');
+    editor.setValue('- parent\n  - child');
+    placeCaretInText(editor.surface, 'parent', 'end');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    const listClearedHeight = editor.surface.getBoundingClientRect().height;
+    assertEqual(control.value, '- \n  - child');
+    editor.setValue(control.value);
+    assertTrue(Math.abs(listClearedHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'clearing the nested-list parent must match the reloaded height');
+}
+
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
     const initialDescription = '**Ship** it\n\n```js\nconst x = 1;\n```';
     let detail = taskDetail({description: initialDescription, revision: 1});
