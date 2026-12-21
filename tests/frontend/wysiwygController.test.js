@@ -4058,3 +4058,191 @@ export function testContainedNestedListBlockConversionsPreserveSuffixAndSiblingO
         );
     }
 }
+
+
+export function testHorizontalRuleBoundariesDeleteSymmetrically() {
+    for (const [source, path, offset, operation, expected, expectedPath] of [
+        [
+            'above\n\n---\n\nbelow',
+            [0],
+            5,
+            'forward',
+            'above\n\nbelow',
+            [0],
+        ],
+        [
+            'above\n\n---\n\nbelow',
+            [2],
+            0,
+            'backward',
+            'above\n\nbelow',
+            [1],
+        ],
+        [
+            'above\n\n---',
+            [0],
+            5,
+            'forward',
+            'above',
+            [0],
+        ],
+        [
+            '---\n\n```\ncode\n```',
+            [1],
+            0,
+            'backward',
+            '```\ncode\n```',
+            [0],
+        ],
+        [
+            '```\ncode\n```\n\n---',
+            [0],
+            4,
+            'forward',
+            '```\ncode\n```',
+            [0],
+        ],
+        [
+            '> above\n>\n> ---\n>\n> below',
+            [0, 'children', 0],
+            5,
+            'forward',
+            '> above\n>\n> below',
+            [0, 'children', 0],
+        ],
+        [
+            '> above\n>\n> ---\n>\n> below',
+            [0, 'children', 2],
+            0,
+            'backward',
+            '> above\n>\n> below',
+            [0, 'children', 1],
+        ],
+        [
+            '> ---\n>\n> ```\n> code\n> ```',
+            [0, 'children', 1],
+            0,
+            'backward',
+            '> ```\n> code\n> ```',
+            [0, 'children', 0],
+        ],
+        [
+            '---\n\n> quote',
+            [1, 'children', 0],
+            0,
+            'backward',
+            '> quote',
+            [0, 'children', 0],
+        ],
+        [
+            '> quote\n\n---',
+            [0, 'children', 0],
+            5,
+            'forward',
+            '> quote',
+            [0, 'children', 0],
+        ],
+        [
+            '---\n\n- item',
+            [1, 'items', 0],
+            0,
+            'backward',
+            '- item',
+            [0, 'items', 0],
+        ],
+        [
+            '- item\n\n---',
+            [0, 'items', 0],
+            4,
+            'forward',
+            '- item',
+            [0, 'items', 0],
+        ],
+        [
+            '> ---\n>\n> - item',
+            [0, 'children', 1, 'items', 0],
+            0,
+            'backward',
+            '> - item',
+            [0, 'children', 0, 'items', 0],
+        ],
+        [
+            '---\n\n> - item',
+            [1, 'children', 0, 'items', 0],
+            0,
+            'backward',
+            '> - item',
+            [0, 'children', 0, 'items', 0],
+        ],
+        [
+            '- item\n\n---',
+            [0, 'items', 0],
+            4,
+            'forward',
+            '- item',
+            [0, 'items', 0],
+        ],
+        [
+            '- outer\n  - child\n\n---\n\nbelow',
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+            5,
+            'forward',
+            '- outer\n  - child\n\nbelow',
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+        ],
+        [
+            '> - outer\n>   - child\n>\n> ---',
+            [0, 'children', 0, 'items', 0, 'lists', 0, 'items', 0],
+            5,
+            'forward',
+            '> - outer\n>   - child',
+            [0, 'children', 0, 'items', 0, 'lists', 0, 'items', 0],
+        ],
+        [
+            '# head\n\n---',
+            [0],
+            4,
+            'forward',
+            '# head',
+            [0],
+        ],
+        [
+            '---\n\n## head',
+            [1],
+            0,
+            'backward',
+            '## head',
+            [0],
+        ],
+        [
+            '-# sub\n\n---',
+            [0],
+            3,
+            'forward',
+            '-# sub',
+            [0],
+        ],
+        [
+            '---\n\n-# sub',
+            [1],
+            0,
+            'backward',
+            '-# sub',
+            [0],
+        ],
+    ]) {
+        let state = stateAt(source, path, offset);
+        state = operation === 'forward' ? deleteForward(state) : deleteBackward(state);
+        assertEqual(
+            assertRenderRoundTrip(state),
+            expected,
+            `${operation} ${JSON.stringify(source)} at ${path.join(',')} ${offset}`,
+        );
+        assertEqual(
+            state.selection.anchor.path.join(','),
+            expectedPath.join(','),
+            `${operation} ${JSON.stringify(source)} caret path`,
+        );
+        assertEqual(state.selection.anchor.offset, operation === 'forward' ? offset : 0);
+    }
+}

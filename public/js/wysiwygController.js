@@ -2414,6 +2414,14 @@ export function deleteBackward(state) {
         setLeafInline(nextDoc, path, result.inline);
         return commitState(state, nextDoc, selectionAtLeaf(path, offset - 1));
     }
+    const precedingHr = precedingHrBoundary(nextDoc, path, offset, leaf);
+    if (precedingHr !== null) {
+        return commitState(
+            state,
+            nextDoc,
+            removeAdjacentHrBoundary(nextDoc, precedingHr, path, offset, 'backward'),
+        );
+    }
     if (leaf.item !== undefined) {
         const resolved = deleteBackwardInListItem(nextDoc, leaf, path);
         if (resolved === null) {
@@ -2480,20 +2488,6 @@ export function deleteBackward(state) {
                     inlineVisibleLength(lastItem.item.inline),
                 ));
             }
-        }
-        if (previous.type === 'hr') {
-            const hrGap = previous.gapBefore;
-            deleteSourcesAlongPath(nextDoc, path);
-            leaf.blocks.splice(leaf.blockIndex - 1, 1);
-            if (hrGap !== undefined) {
-                leaf.node.gapBefore = hrGap;
-            } else {
-                delete leaf.node.gapBefore;
-            }
-            return commitState(state, nextDoc, selectionAtLeaf(
-                [...path.slice(0, -1), leaf.blockIndex - 1],
-                0,
-            ));
         }
         if (currentEmpty) {
             const targetPath = lastLeafPathInBlock(previous, [...path.slice(0, -1), leaf.blockIndex - 1]);
@@ -2779,6 +2773,188 @@ function deleteBackwardInListItem(doc, leaf, path) {
     return null;
 }
 
+function pathFrameChain(doc, path) {
+    if (!Array.isArray(path) || path.length === 0) {
+        return null;
+    }
+    let blocks = doc.blocks;
+    let blockIndex = path[0];
+    let block = blocks?.[blockIndex];
+    if (block === undefined) {
+        return null;
+    }
+    const frames = [{blocks, blockIndex, block, pathIndex: 0, via: 'root'}];
+    let position = 1;
+    let leafItem = null;
+    while (position < path.length) {
+        const key = path[position];
+        if (key === 'children') {
+            if (typeof path[position + 1] !== 'number' || block.contentDoc === undefined) {
+                return null;
+            }
+            blocks = block.contentDoc.blocks;
+            blockIndex = path[position + 1];
+            block = blocks[blockIndex];
+            if (block === undefined) {
+                return null;
+            }
+            frames.push({
+                blocks,
+                blockIndex,
+                block,
+                pathIndex: position + 1,
+                via: 'children',
+            });
+            position += 2;
+            continue;
+        }
+        if (key === 'items') {
+            if (typeof path[position + 1] !== 'number' || block.type !== 'list') {
+                return null;
+            }
+            const itemIndex = path[position + 1];
+            const item = block.items?.[itemIndex];
+            if (item === undefined) {
+                return null;
+            }
+            if (position + 2 >= path.length) {
+                leafItem = {item, itemIndex};
+                break;
+            }
+            if (path[position + 2] !== 'lists'
+                || typeof path[position + 3] !== 'number') {
+                return null;
+            }
+            const childListIndex = path[position + 3];
+            blocks = item.children ?? [];
+            blockIndex = childListIndex;
+            block = blocks[blockIndex];
+            if (block === undefined) {
+                return null;
+            }
+            frames.push({
+                blocks,
+                blockIndex,
+                block,
+                pathIndex: position + 3,
+                via: 'lists',
+                parentItemIndex: itemIndex,
+            });
+            position += 4;
+            continue;
+        }
+        return null;
+    }
+    return {frames, leafItem};
+}
+
+function precedingHrBoundary(doc, path, offset, leaf) {
+    if (offset !== 0) {
+        return null;
+    }
+    const chain = pathFrameChain(doc, path);
+    if (chain === null) {
+        return null;
+    }
+    if (chain.leafItem !== null && chain.leafItem.itemIndex !== 0) {
+        return null;
+    }
+    let frameIndex = chain.frames.length - 1;
+    while (frameIndex >= 0) {
+        const frame = chain.frames[frameIndex];
+        if (frame.blockIndex > 0) {
+            const hrIndex = frame.blockIndex - 1;
+            const previous = frame.blocks[hrIndex];
+            return previous?.type === 'hr'
+                ? {frame, hrIndex}
+                : null;
+        }
+        if (frameIndex === 0 || frame.via !== 'children') {
+            return null;
+        }
+        frameIndex -= 1;
+    }
+    return null;
+}
+
+function followingHrBoundary(doc, path, offset, leaf, length) {
+    if (offset !== length) {
+        return null;
+    }
+    const chain = pathFrameChain(doc, path);
+    if (chain === null) {
+        return null;
+    }
+    if (chain.leafItem !== null) {
+        const listFrame = chain.frames[chain.frames.length - 1];
+        const list = listFrame.block;
+        if (chain.leafItem.itemIndex !== (list.items?.length ?? 0) - 1) {
+            return null;
+        }
+        const childLists = (chain.leafItem.item.children ?? []).filter((child) => (
+            (child.items ?? []).length > 0
+        ));
+        if (childLists.length > 0) {
+            return null;
+        }
+    }
+    let frameIndex = chain.frames.length - 1;
+    while (frameIndex >= 0) {
+        const frame = chain.frames[frameIndex];
+        if (frame.blockIndex < frame.blocks.length - 1) {
+            const hrIndex = frame.blockIndex + 1;
+            const next = frame.blocks[hrIndex];
+            return next?.type === 'hr' ? {frame, hrIndex} : null;
+        }
+        if (frameIndex === 0) {
+            return null;
+        }
+        if (frame.via === 'children') {
+            frameIndex -= 1;
+            continue;
+        }
+        if (frame.via === 'lists') {
+            const parentFrame = chain.frames[frameIndex - 1];
+            let hasLaterChildList = false;
+            for (let index = frame.blockIndex + 1; index < frame.blocks.length; index++) {
+                if ((frame.blocks[index].items ?? []).length > 0) {
+                    hasLaterChildList = true;
+                    break;
+                }
+            }
+            if (hasLaterChildList) {
+                return null;
+            }
+            const parentItems = parentFrame.block.items ?? [];
+            if (frame.parentItemIndex !== parentItems.length - 1) {
+                return null;
+            }
+            frameIndex -= 1;
+            continue;
+        }
+        return null;
+    }
+    return null;
+}
+
+function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
+    const {frame, hrIndex} = boundary;
+    const hrGap = frame.blocks[hrIndex]?.gapBefore;
+    deleteSourcesAlongPath(doc, path);
+    frame.blocks.splice(hrIndex, 1);
+    if (direction !== 'backward') {
+        return selectionAtLeaf(path, offset);
+    }
+    if (hrGap !== undefined) {
+        frame.block.gapBefore = hrGap;
+    } else {
+        delete frame.block.gapBefore;
+    }
+    const nextPath = [...path];
+    nextPath[frame.pathIndex] = frame.blockIndex - 1;
+    return selectionAtLeaf(nextPath, 0);
+}
+
 export function deleteForward(state) {
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
@@ -2808,6 +2984,14 @@ export function deleteForward(state) {
         const result = deleteInlineRange(leaf.node.inline ?? [], offset, offset + 1);
         setLeafInline(nextDoc, path, result.inline);
         return commitState(state, nextDoc, selectionAtLeaf(path, offset));
+    }
+    const followingHr = followingHrBoundary(nextDoc, path, offset, leaf, length);
+    if (followingHr !== null) {
+        return commitState(
+            state,
+            nextDoc,
+            removeAdjacentHrBoundary(nextDoc, followingHr, path, offset, 'forward'),
+        );
     }
     if (leaf.item !== undefined) {
         if (leaf.itemIndex < leaf.list.items.length - 1) {

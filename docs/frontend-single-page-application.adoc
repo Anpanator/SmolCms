@@ -311,8 +311,12 @@ removal, outdenting, and empty-parent exits preserve child lists as valid
 standalone or reattached blocks; Delete/Backspace boundaries merge adjacent
 inline and code blocks symmetrically in both directions without dropping
 next-block content (including adjacent code blocks), non-text blocks remain
-intact, and Enter on an empty list item leaves list mode without inserting
-paragraphs into list children. Block toolbar commands honour the ordered
+intact except horizontal rules, which Delete at the end of the preceding block
+and Backspace at the start of the following block remove symmetrically across
+paragraph, heading, subtext, code, list, and quote boundaries (including nested
+and quote-contained lists and trailing rules), and Enter on an empty list item
+leaves list mode without inserting paragraphs into list children. Block toolbar
+commands honour the ordered
 selection range in either selection direction and convert every selected list
 in any container, including quote-contained lists and selections spanning
 multiple root lists or containers: selected list items and other selected
