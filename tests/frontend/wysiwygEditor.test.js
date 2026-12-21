@@ -225,6 +225,21 @@ export function testMarkdownBlockquotesAndQuoteMarkerStyling(fixture) {
         && quoteRule.text.includes('left:'), 'the quote symbol should be positioned at the top left');
 }
 
+export function testDeeplyNestedBlockquotesAreBoundedAndNeverThrow(fixture) {
+    const deepQuote = '> '.repeat(2600) + 'x';
+    let view;
+    try {
+        view = renderContainer(deepQuote, fixture);
+    } catch (error) {
+        throw new Error(`deeply nested block quotes must not throw: ${error?.message ?? error}`);
+    }
+    const quotes = view.querySelectorAll('blockquote.wysiwyg-blockquote');
+    assertTrue(quotes.length > 0, 'the outer quote levels should still render');
+    assertTrue(quotes.length <= 8, `block quote nesting must be capped (got ${quotes.length})`);
+    assertTrue(view.textContent.includes('x'), 'content inside deeply nested quotes must survive');
+    assertTrue(view.textContent.includes('> '), 'quote markers beyond the cap stay literal text');
+}
+
 export function testEditorAttachesToInputsAndRendersLiveWhileTyping(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     assertTrue(editor.element.classList.contains('wysiwyg-editor'));
@@ -274,6 +289,32 @@ export function testEditorAttachesToInputsAndRendersLiveWhileTyping(fixture) {
 
     assertThrows(() => attachWysiwygEditor(document.createElement('div')),
         'attaching to a non-input control should throw');
+}
+
+export function testEditorRollsBackWrapperWhenInitialRenderThrows(fixture) {
+    const control = document.createElement('textarea');
+    control.value = 'initial';
+    const nextSibling = document.createElement('span');
+    fixture.append(control, nextSibling);
+    let reads = 0;
+    Object.defineProperty(control, 'value', {
+        configurable: true,
+        get() {
+            reads++;
+            throw new Error('simulated render failure');
+        },
+        set() {},
+    });
+    const error = assertThrows(() => attachWysiwygEditor(control), 'initial render errors should propagate');
+    assertEqual(error.message, 'simulated render failure');
+    assertTrue(reads > 0);
+    assertEqual(control.parentElement, fixture, 'the control must return to its original parent');
+    assertEqual(control.nextSibling, nextSibling, 'the control must return to its original position');
+    assertEqual(fixture.querySelector('.wysiwyg-editor'), null, 'no editor wrapper should remain');
+    assertEqual(getWysiwygEditor(control), null, 'a failed attach must not register an editor');
+    control.dispatchEvent(new Event('input', {bubbles: true}));
+    assertEqual(reads, 1, 'a failed attach must not leave an input listener behind');
+    delete control.value;
 }
 
 export function testTypingAppliesCodeBlockWhenClosingFenceAppears(fixture) {
@@ -482,6 +523,43 @@ export async function testTaskCommentsRenderMarkdownAndUseEditors(fixture) {
         assertEqual(patched[0], '> edited comment');
         const editedBody = panel.element.querySelector('.project-task-comment-body');
         assertEqual(editedBody.querySelector('blockquote.wysiwyg-blockquote')?.textContent, 'edited comment');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTaskPanelRendersDeeplyNestedBlockquotesWithoutBreakingComments(fixture) {
+    const deepQuote = '> '.repeat(2600) + 'deep comment';
+    const {panel, restore} = await mountPanel(fixture, (url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: [taskComment({body: deepQuote})]}};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: taskDetail({description: deepQuote})};
+        }
+        return {status: 204};
+    });
+    try {
+        const description = panel.element.querySelector('textarea[name="description"]');
+        assertEqual(description.value, deepQuote);
+        const editor = panel.element.querySelector('.project-task-description-field .wysiwyg-editor');
+        assertTrue(editor !== null, 'the description editor should attach for deeply nested quotes');
+        assertTrue(editor.querySelectorAll('blockquote.wysiwyg-blockquote').length <= 8);
+        assertTrue(editor.querySelector('.wysiwyg-preview').textContent.includes('deep comment'));
+
+        const commentBody = panel.element.querySelector('.project-task-comment-body');
+        assertTrue(commentBody !== null, 'a deeply nested quote comment must still render');
+        assertTrue(commentBody.querySelectorAll('blockquote.wysiwyg-blockquote').length <= 8);
+        assertTrue(commentBody.textContent.includes('deep comment'));
+        assertFalse(
+            panel.element.querySelector('.project-task-comments-status').textContent
+                .includes('Could not load comments'),
+            'one deeply nested comment must not break the comments section',
+        );
+
+        inputValue(description, '> '.repeat(2600) + 'typed');
+        assertTrue(editor.querySelector('.wysiwyg-preview').textContent.includes('typed'));
     } finally {
         restore();
     }

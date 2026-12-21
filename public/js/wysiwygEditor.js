@@ -20,6 +20,7 @@ const QUOTE_PATTERN = /^ {0,3}>/;
 const MULTILINE_QUOTE_PATTERN = /^ {0,3}>>> ?/;
 const FENCE_PATTERN = /^ {0,3}(`{3,})(.*)$/;
 const CLOSING_FENCE_PATTERN = /^ {0,3}(`{3,})[ \t]*$/;
+const MAX_BLOCKQUOTE_DEPTH = 8;
 
 const editorInstances = new WeakMap();
 
@@ -408,9 +409,9 @@ function createCodeBlock(content, language) {
     return pre;
 }
 
-function createBlockquote(content) {
+function createBlockquote(content, depth) {
     const quote = makeElement('blockquote', 'wysiwyg-blockquote');
-    for (const node of parseBlocks(content)) {
+    for (const node of parseBlocks(content, depth)) {
         quote.append(node);
     }
     return quote;
@@ -467,7 +468,7 @@ function tryParseFence(lines, start) {
     return null;
 }
 
-function tryParseQuote(lines, start) {
+function tryParseQuote(lines, start, depth) {
     const line = lines[start];
     if (!QUOTE_PATTERN.test(line)) {
         return null;
@@ -475,7 +476,7 @@ function tryParseQuote(lines, start) {
     if (/^ {0,3}>>>/.test(line)) {
         const first = line.replace(MULTILINE_QUOTE_PATTERN, '');
         const content = [first, ...lines.slice(start + 1)].join('\n');
-        return {node: createBlockquote(content), next: lines.length};
+        return {node: createBlockquote(content, depth + 1), next: lines.length};
     }
     const contentLines = [];
     let index = start;
@@ -483,7 +484,7 @@ function tryParseQuote(lines, start) {
         contentLines.push(lines[index].replace(/^ {0,3}> ?/, ''));
         index++;
     }
-    return {node: createBlockquote(contentLines.join('\n')), next: index};
+    return {node: createBlockquote(contentLines.join('\n'), depth + 1), next: index};
 }
 
 function parseList(lines, start) {
@@ -536,12 +537,14 @@ function parseList(lines, start) {
     return {nodes: resultNodes, next: index};
 }
 
-function isBlockStart(lines, index) {
+function isBlockStart(lines, index, depth) {
     const line = lines[index];
     if (line.trim() === '') {
         return true;
     }
-    if (QUOTE_PATTERN.test(line) || HEADING_PATTERN.test(line) || SUBTEXT_PATTERN.test(line)) {
+    if ((depth < MAX_BLOCKQUOTE_DEPTH && QUOTE_PATTERN.test(line))
+        || HEADING_PATTERN.test(line)
+        || SUBTEXT_PATTERN.test(line)) {
         return true;
     }
     if (LIST_ITEM_PATTERN.test(line)) {
@@ -550,7 +553,7 @@ function isBlockStart(lines, index) {
     return tryParseFence(lines, index) !== null;
 }
 
-function parseBlocks(text) {
+function parseBlocks(text, depth = 0) {
     const lines = text.split('\n');
     const nodes = [];
     let index = 0;
@@ -569,11 +572,13 @@ function parseBlocks(text) {
             continue;
         }
 
-        const quote = tryParseQuote(lines, index);
-        if (quote !== null) {
-            nodes.push(quote.node);
-            index = quote.next;
-            continue;
+        if (depth < MAX_BLOCKQUOTE_DEPTH) {
+            const quote = tryParseQuote(lines, index, depth);
+            if (quote !== null) {
+                nodes.push(quote.node);
+                index = quote.next;
+                continue;
+            }
         }
 
         const heading = HEADING_PATTERN.exec(line);
@@ -602,7 +607,7 @@ function parseBlocks(text) {
             if (lines[index].trim() === '') {
                 break;
             }
-            if (paragraphLines.length > 0 && isBlockStart(lines, index)) {
+            if (paragraphLines.length > 0 && isBlockStart(lines, index, depth)) {
                 break;
             }
             paragraphLines.push(lines[index]);
@@ -667,8 +672,10 @@ export function attachWysiwygEditor(control, options = {}) {
     const content = makeElement('div', 'wysiwyg-content');
     preview.append(previewLabelElement, content);
 
-    if (control.parentNode !== null) {
-        control.parentNode.insertBefore(wrapper, control);
+    const originalParent = control.parentNode;
+    const originalNextSibling = control.nextSibling;
+    if (originalParent !== null) {
+        originalParent.insertBefore(wrapper, control);
         wrapper.append(control, preview);
     } else {
         wrapper.append(control, preview);
@@ -690,7 +697,20 @@ export function attachWysiwygEditor(control, options = {}) {
     }
 
     control.addEventListener('input', render);
-    render();
+    try {
+        render();
+    } catch (error) {
+        destroyed = true;
+        control.removeEventListener('input', render);
+        if (originalParent !== null) {
+            originalParent.insertBefore(control, originalNextSibling);
+            wrapper.remove();
+        } else {
+            wrapper.removeChild(control);
+            wrapper.remove();
+        }
+        throw error;
+    }
 
     const editor = {
         element: wrapper,

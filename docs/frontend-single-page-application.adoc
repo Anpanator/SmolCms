@@ -113,7 +113,9 @@ code, code blocks, single-line and `>>>` multi-line block quotes, headers,
 subtext, nested lists, and safe `http`/`https`/`mailto` masked links. Raw HTML
 always stays text. A backslash escapes a markdown token and `\\` renders one
 normal backslash; backslashes inside code stay literal. Block quotes display a
-small double-quote symbol at their top-left corner via CSS. The task panel
+small double-quote symbol at their top-left corner via CSS, and nesting is
+capped at eight levels so hostile within-limit input cannot exhaust the call
+stack or create unbounded DOM depth. The task panel
 attaches the editor to the description, comment composer, and comment edit
 fields, and renders saved comment bodies with the same safe markdown renderer.
 
