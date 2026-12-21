@@ -641,18 +641,31 @@ export function testActiveFormattingButtonHighlightsAndEscapeDisablesIt(fixture)
     assertTrue(boldButton.classList.contains('wysiwyg-toolbar-button--active'));
     assertEqual(italicButton.getAttribute('aria-pressed'), 'false');
     pressKey(editor.surface, 'Escape');
-    assertEqual(control.value, 'bold _italic_');
-    assertEqual(editor.surface.querySelector('strong'), null);
+    assertEqual(control.value, '**bold** _italic_',
+        'Escape must preserve existing formatting marks in the raw value');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold',
+        'Escape must keep the existing formatted text as-is');
     assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
     assertFalse(boldButton.classList.contains('wysiwyg-toolbar-button--active'));
+    typeCharacters(editor, 'new');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold',
+        'new input after Escape must not extend the existing bold span');
+    assertEqual(control.value, '**bold**new _italic_',
+        'new input after Escape must be unformatted while existing marks stay intact');
 
+    editor.setValue('**bold** _italic_');
     placeCaretInText(editor.surface, 'italic');
     assertEqual(italicButton.getAttribute('aria-pressed'), 'true',
         'the italic button should highlight for a caret inside italic text');
     pressKey(editor.surface, 'Escape');
-    assertEqual(control.value, 'bold italic');
-    assertEqual(editor.surface.querySelector('em'), null);
+    assertEqual(control.value, '**bold** _italic_',
+        'Escape at a collapsed caret must preserve existing formatting');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'italic');
     assertEqual(italicButton.getAttribute('aria-pressed'), 'false');
+    typeCharacters(editor, 'yz');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'italic',
+        'new input after Escape must not extend the existing italic span');
+    assertEqual(control.value, '**bold** _italic_yz');
 
     editor.setValue('');
     placeCaretInBlock(editor.surface.querySelector('p'));
@@ -661,8 +674,24 @@ export function testActiveFormattingButtonHighlightsAndEscapeDisablesIt(fixture)
         'toggling bold at a collapsed caret should highlight the active formatting');
     pressKey(editor.surface, 'Escape');
     assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
-    assertEqual(editor.surface.querySelector('strong'), null);
-    assertEqual(control.value, '');
+    insertSurfaceText(editor, 'plain');
+    assertEqual(control.value, 'plain');
+    assertEqual(editor.surface.querySelector('strong')?.textContent.replaceAll('\u200b', ''), '');
+}
+
+export function testEscapeDisablesActiveHeadingFormattingWithoutRemovingIt(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '# Title');
+    const headingButton = editor.element.querySelector('[data-wysiwyg-command="heading"]');
+    placeCaretInText(editor.surface, 'Title');
+    assertEqual(headingButton.getAttribute('aria-pressed'), 'true');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, '# Title', 'Escape must preserve the existing heading markdown');
+    assertEqual(editor.surface.querySelector('.wysiwyg-heading')?.textContent, 'Title');
+    assertEqual(headingButton.getAttribute('aria-pressed'), 'false');
+    insertSurfaceText(editor, 'plain');
+    assertEqual(editor.surface.querySelector('.wysiwyg-heading')?.textContent, 'Title',
+        'new input after Escape must be outside the heading');
+    assertEqual(control.value, '# Title\n\nplain');
 }
 
 export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
@@ -869,6 +898,56 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     assertEqual(control.value, '- o\n\n> ne\n> tw\n\n- o',
         'selection across separate lists must preserve boundary fragments and order');
     assertEqual(editor.surface.querySelectorAll('ul').length, 2);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectText(editor.surface, 'nested');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n- two\n\n> nested\n\n',
+        'nested list selection must convert once without corrupting the outer list');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('blockquote ul'), null,
+        'the quote must not contain a list nested inside its paragraph');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectText(editor.surface, 'nested');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n- two\n\n```\nnested\n```\n\n',
+        'nested list selection to code block must preserve the outer list');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'nested');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectText(editor.surface, 'nested');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- one\n  1. nested\n- two',
+        'nested list conversion must keep the outer list structure intact');
+    assertEqual(editor.surface.querySelector('ol.wysiwyg-list > li')?.textContent, 'nested');
+
+    editor.setValue('- one\n  - hello world\n- two');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n  - hello\n- two\n\n> world\n\n',
+        'partial nested selection must keep the unselected nested content');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'world');
+
+    editor.setValue('a\nb');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'code-block');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'a\nb',
+        'line breaks in a paragraph must be preserved in a code block');
+    assertEqual(control.value, '```\na\nb\n```\n\n');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    insertSurfaceText(editor, 'b');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'code-block');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'a\nb',
+        'Shift+Enter line breaks must be preserved when converting to a code block');
+    assertEqual(control.value, '```\na\nb\n```\n\n');
 }
 
 export function testLabelsFocusSurfaceAndValidationStateMirrors(fixture) {
