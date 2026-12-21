@@ -1270,7 +1270,7 @@ export function testDirtyLineStartsEscapeBulletsIndentationAndFences() {
     state = insertText(state, 'b');
     state = insertLineBreak(state);
     state = insertText(state, '```');
-    assertEqual(serializeDocument(state.document), 'one\n\\```\nb\n\\```');
+    assertEqual(serializeDocument(state.document), 'one\n\\`\\`\\`\nb\n\\`\\`\\`');
     assertEqual(state.document.blocks.length, 1);
     assertEqual(state.document.blocks[0].type, 'paragraph');
     reparsed = parseDocument(serializeDocument(state.document));
@@ -1303,7 +1303,7 @@ export function testLiveTypingConversionsForRuleAndFences() {
     for (const character of '```') {
         state = insertText(state, character);
     }
-    assertEqual(serializeDocument(state.document), '\\```');
+    assertEqual(serializeDocument(state.document), '\\`\\`\\`');
     assertEqual(state.document.blocks[0].type, 'paragraph');
     state = insertLineBreak(state);
     for (const character of 'code') {
@@ -2236,4 +2236,157 @@ export function testInlineCodeWithThreeBacktickDelimiterAtLineStartRoundTrips() 
     const rendered = document.createElement('div');
     rendered.append(render(reparsed));
     assertEqual(rendered.textContent, '`a``');
+}
+
+
+export function testCrossBlockQuoteChildDeletionInvalidatesQuoteSource() {
+    const source = '> a\n> - x\n> - y\n>\n> tail';
+    let state = stateAt(source, [0, 'children', 2], 4, [0, 'children', 1, 'items', 0], 0);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '> a');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'paragraph');
+
+    state = stateAt(source, [0, 'children', 0], 0, [0, 'children', 1, 'items', 1], 1);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), '> tail');
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'paragraph');
+
+    state = stateAt(source, [0, 'children', 0], 0, [0, 'children', 1, 'items', 1], 1);
+    const cut = cutSelection(state);
+    assertEqual(assertRenderRoundTrip(cut.state), '> tail');
+}
+
+export function testListBlockCommandsAcrossMultipleRootListsCanonicalize() {
+    const source = '1. a\n2. b\n\n- c\n- d';
+    for (const [command, expected, expectedTypes] of [
+        ['blockquote', '1. a\n2. b\n\n> c\n\n- d', 'list,blockquote,list'],
+        ['code-block', '1. a\n2. b\n\n```\nc\n```\n\n- d', 'list,codeBlock,list'],
+    ]) {
+        let state = stateAt(source, [0, 'items', 1], 1, [1, 'items', 0], 1);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected);
+        assertEqual(state.document.blocks.map((block) => block.type).join(','), expectedTypes);
+    }
+
+    let state = stateAt('1. firsts\n\n- x\n\n2. nd', [0, 'items', 0], 6, [1, 'items', 0], 1);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '1. firsts\n\n```\nx\n```\n\n2. nd');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'list,codeBlock,list');
+    assertEqual(state.document.blocks[1].content, 'x');
+}
+
+export function testLeafLessMultilineQuoteSynthesizesEditableLeafInsideQuote() {
+    let state = createEditorState('>>> ---');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].type, 'blockquote');
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 2);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'hr');
+    assertEqual(state.document.blocks[0].contentDoc.blocks[1].type, 'paragraph');
+    assertEqual(assertRenderRoundTrip(state), '>>> ---\n\n\n');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '>>> ---\n\nX');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[1].type, 'paragraph');
+    assertEqual(inlineVisibleText(state.document.blocks[0].contentDoc.blocks[1].inline), 'X');
+
+    state = createEditorState('>>>');
+    state = pasteMarkdown(state, '---');
+    assertEqual(assertRenderRoundTrip(state), '>>> ---\n\n\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 2);
+    assertEqual(state.document.blocks[0].contentDoc.blocks[1].type, 'paragraph');
+}
+
+export function testDeletionAndInsertedLinesSplitConsecutiveBreaks() {
+    for (const operation of [
+        (candidate) => deleteBackward(candidate),
+        (candidate) => deleteForward(candidate),
+    ]) {
+        let state = stateAt('a\nb\nc', [0], 2, [0], 3);
+        state = operation(state);
+        assertEqual(assertRenderRoundTrip(state), 'a\n\nc');
+        assertEqual(state.document.blocks.map((block) => block.type).join(','), 'paragraph,paragraph');
+        assertEqual(
+            state.document.blocks.map((block) => inlineVisibleText(block.inline)).join('|'),
+            'a|c',
+        );
+    }
+
+    let state = stateAt('x', [0], 1);
+    state = insertText(state, 'a\n\nb');
+    assertEqual(assertRenderRoundTrip(state), 'xa\n\nb');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'paragraph,paragraph');
+    assertEqual(
+        state.document.blocks.map((block) => inlineVisibleText(block.inline)).join('|'),
+        'xa|b',
+    );
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 1);
+}
+
+export function testDirtyParagraphFenceEscapingPreservesInlineTokens() {
+    let state = createEditorState('``a``');
+    state = insertText(state, '**b**');
+    assertEqual(assertRenderRoundTrip(state), '**b**``a``');
+    state = {...state, selection: createSelection(createAnchor([0], 0), createAnchor([0], 0))};
+    state = insertText(state, '```');
+    assertEqual(assertRenderRoundTrip(state), '\\`\\`\\`**b**``a``');
+    const rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('strong')?.textContent, 'b');
+    assertEqual(rendered.querySelector('code')?.textContent, 'a');
+    assertEqual(rendered.textContent, '```ba');
+}
+
+export function testTrailingBackslashBeforeBlockMarkerStaysParagraphText() {
+    for (const [source, path, expected] of [
+        ['a\n- b', [0], 'a\\\\\n- b'],
+        ['a\n# h', [0], 'a\\\\\n# h'],
+        ['> a\n> - x', [0, 'children', 0], '> a\\\\\n> - x'],
+    ]) {
+        let state = stateAt(source, path, 1);
+        state = insertText(state, '\\');
+        assertEqual(assertRenderRoundTrip(state), expected);
+    }
+}
+
+export function testCodeBlockPastePreservesTrailingNewlines() {
+    let state = stateAt('```\ncode\n```', [0], 2);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), '```\ncoa\nde\n```');
+    assertEqual(state.document.blocks[0].content, 'coa\nde');
+
+    state = stateAt('```\ncode\n```', [0], 2);
+    state = pasteMarkdown(state, 'a\n\nb\n');
+    assertEqual(assertRenderRoundTrip(state), '```\ncoa\n\nb\nde\n```');
+    assertEqual(state.document.blocks[0].content, 'coa\n\nb\nde');
+
+    state = stateAt('```\ncode\n```', [0], 4);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), '```\ncodea\n\n```');
+    assertEqual(state.document.blocks[0].content, 'codea\n');
+}
+
+export function testQuoteChildCopySelectionUsesBlockSeparators() {
+    const source = '> one\n>\n> two';
+    let state = stateAt(source, [0, 'children', 0], 1, [0, 'children', 1], 2);
+    let copied = copySelection(state);
+    assertEqual(copied.plain, 'ne\n\ntw');
+    assertEqual(copied.markdown, 'ne\n\ntw');
+    let pasted = pasteMarkdown(createEditorState(''), copied.markdown);
+    assertEqual(assertRenderRoundTrip(pasted), 'ne\n\ntw');
+    assertEqual(pasted.document.blocks.length, 2);
+
+    state = stateAt(source, [0, 'children', 0], 0, [0, 'children', 1], 3);
+    copied = copySelection(state);
+    assertEqual(copied.plain, 'one\n\ntwo');
+    assertEqual(copied.markdown, '> one\n>\n> two');
+
+    state = stateAt('- one\n- two', [0, 'items', 0], 1, [0, 'items', 1], 2);
+    copied = copySelection(state);
+    assertEqual(copied.plain, 'ne\ntw');
+    assertEqual(copied.markdown, 'ne\ntw');
 }

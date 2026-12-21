@@ -180,7 +180,11 @@ becomes multi-line, backtick-edged, or starts with a space, and dirty
 paragraph and list-item continuation lines escape parsed block markers
 (headings, subtext, quote markers, ordered and bullet lists, horizontal rules,
 and code fences) at any indentation, except standalone canonical inline-code
-span lines, so soft breaks stay text. Canonical code spans keep backslashes
+span lines, so soft breaks stay text. Line-start code-fence escaping escapes
+every leading backtick in the run so later inline formatting and code tokens
+are not corrupted, and a paragraph ending in an odd-length run of literal
+backslashes serializes one extra backslash so it cannot turn the next block
+marker into a hard-broken paragraph line. Canonical code spans keep backslashes
 literal (including before the closing delimiter), adjacent code nodes merge,
 and dirty literal text escapes boundary-sensitive delimiters, backslashes, and
 arrow syntax (`\->`, `<\->`) so literal arrows reparse as text instead of
@@ -224,16 +228,18 @@ marker-spacing whitespace. Whitespace-only edited lines are removed with their
 unused break, whitespace-only document suffixes are stripped, and whitespace-
 only edited paragraphs normalize to empty paragraphs so reparsed
 continuations cannot reattach spaces. Documents without editable leaves (such
-as a horizontal-rule-only value) synthesize a trailing editable paragraph in
-`createEditorState` and after every committed paste or cross-block deletion so
-the caret, selection mapping, typing, Enter, Backspace, and commands remain
-usable. Shift+Enter at a paragraph or list-item boundary records a pending line
+as a horizontal-rule-only value) synthesize an editable paragraph in
+`createEditorState` and after every committed paste or cross-block deletion;
+for a trailing multiline `>>>` blockquote the leaf is added inside the quote's
+content document because top-level blocks after `>>>` would be swallowed on
+reparse. Shift+Enter at a paragraph or list-item boundary records a pending line
 break until surrounding text or a paste makes it internal, so no orphaned
-leading/trailing break nodes are stored in the document; inserting or pasting a
-break beside an existing break splits the paragraph along the resulting blank
-line instead of leaving consecutive break nodes, and boundary breaks are
-trimmed consistently. Typing preserves loaded soft/hard break nodes and
-applies live block conversions: `---` becomes a horizontal rule outside code,
+leading/trailing break nodes are stored in the document; inserting, pasting, or
+deleting text into a pair of consecutive soft/hard breaks splits the paragraph
+along the resulting blank line instead of leaving consecutive break nodes in
+one block, and boundary breaks are trimmed consistently. Typing preserves loaded
+soft/hard break nodes and applies live block conversions: `---` becomes a
+horizontal rule outside code,
 and a closing triple-backtick fence turns the surrounded paragraph text into a
 fenced code block followed by an editable paragraph; live block conversion and
 boundary editing trim orphaned soft/hard break nodes at block boundaries so
@@ -246,35 +252,42 @@ from toolbar conversions or cross-block edits split into a heading/subtext
 plus following paragraphs instead of creating multi-line heading or subtext
 blocks, and the horizontal-rule command honours ordered single- and
 multi-block selections in either direction while trimming boundary breaks and
-canonicalizing leftover leaves.
-Typing inside inline
-code or link containers keeps the text in those nodes, pending inline-code
-formatting inserts a code node, and active formatting reports code/link
-contexts. Nested list toolbar toggling, item merges, empty-item removal,
+canonicalizing leftover leaves. Typing inside inline code or link containers
+keeps the text in those nodes, pending inline-code formatting inserts a code
+node, and active formatting reports code/link contexts. Nested list toolbar toggling, item merges, empty-item removal,
 outdenting, and empty-parent exits preserve child lists as valid standalone or
 reattached blocks; Delete/Backspace boundaries merge adjacent inline and code
 blocks symmetrically in both directions without dropping next-block content
 (including adjacent code blocks), non-text blocks remain intact, and Enter on
-an empty list item leaves list mode without
-inserting paragraphs into list children. Block toolbar commands honour the
+an empty list item leaves list mode without inserting paragraphs into list
+children. Block toolbar commands honour the
 ordered selection range in either selection direction and convert every
-selected list; the code-block command converts whole selected blocks so
-unselected text is preserved, and unwrapping code blocks inside quotes keeps
-the selection on the correct child at its full container path. Cross-leaf
-selection deletion and block paste traverse nested lists and quote containers
-deterministically. Paste normalizes CR/CRLF line endings to LF before parsing,
-splits pasted newlines inside headings or subtext into following paragraph
-blocks instead of creating multi-line headings, preserves canonical block gaps
-and the single trailing-newline policy even when
-the insert point is at the end of a trailing quote, and drag-over/drop
-handlers cancel every surface drag while unsupported HTML and file payloads
-are ignored. Maxlength checks are
+selected list, including selections spanning multiple root lists: emptied
+lists are dropped, modified lists and ancestors have their sources invalidated,
+zero-length leading segments do not inject blank lines into extracted text,
+and partially selected items are canonicalized. The code-block command
+converts whole selected blocks so unselected text is preserved, and unwrapping
+code blocks inside quotes keeps the selection on the correct child at its full
+container path. Cross-leaf selection deletion and block paste traverse nested
+lists and quote containers deterministically; recursive deletion across
+different child block kinds inside a quote invalidates the enclosing quote
+source, and unaffected blocks are preserved without duplication. Paste
+normalizes CR/CRLF line endings to LF before parsing, preserves the
+single-trailing-newline policy in inline and code-block targets (including
+pasted document prefixes/suffixes), splits pasted newlines inside headings or
+subtext into following paragraph blocks instead of creating multi-line
+headings, preserves canonical block gaps even when the insert point is at the
+end of a trailing quote, and drag-over/drop handlers cancel every surface drag
+while unsupported HTML and file payloads are ignored. Maxlength checks are
 atomic: a transaction whose resulting markdown would exceed the limit is
 rejected without changing the model, DOM, selection, or pending Escape state.
 Copy/cut writes sentinel-free markdown to `text/plain` and `text/markdown`;
-paste/drop reads the markdown representation from clipboard data and ignores
-HTML and file payloads. The prototype keeps native contenteditable roles,
-labels, described-by error associations, validation mirroring, placeholder,
+plain and markdown copies separate sibling blockquote children with canonical
+blank-line (`\n\n`) separators while keeping single newlines only between
+items of the same list, and paste/drop reads the markdown representation from
+clipboard data and ignores HTML and file payloads. The prototype keeps native
+contenteditable roles, labels, described-by error associations, validation
+mirroring, placeholder,
 and focus behavior. The legacy editor stays attached in views until SMC-180
 switches callers to this contract.
 

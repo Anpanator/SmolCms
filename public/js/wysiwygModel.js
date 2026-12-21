@@ -1109,6 +1109,11 @@ function escapeLineStart(line) {
     if (isStandaloneInlineCodeSpanLine(line)) {
         return line;
     }
+    const fence = /^( *)(`{3,})/.exec(line);
+    if (fence !== null) {
+        const escapedTicks = fence[2].split('').map((character) => `\\${character}`).join('');
+        return `${fence[1]}${escapedTicks}${line.slice(fence[0].length)}`;
+    }
     const ordered = /^( *)(\d+)\.( +)/.exec(line);
     if (ordered !== null) {
         return `${ordered[1]}${ordered[2]}\\.${ordered[3]}${line.slice(ordered[0].length)}`;
@@ -1121,7 +1126,7 @@ function escapeLineStart(line) {
     if (rule !== null) {
         return `${rule[1]}\\${line.slice(rule[1].length)}`;
     }
-    const block = /^( *)(#{1,3} +|-# +|>|`{3,})/.exec(line);
+    const block = /^( *)(#{1,3} +|-# +|>)/.exec(line);
     if (block !== null) {
         return `${block[1]}\\${line.slice(block[1].length)}`;
     }
@@ -2104,7 +2109,10 @@ function serializeBlock(block) {
     }
     switch (block.type) {
         case 'paragraph': {
-            const raw = serializeInline(block.inline ?? []);
+            let raw = serializeInline(block.inline ?? []);
+            if (trailingBackslashCount(raw) % 2 === 1) {
+                raw += '\\';
+            }
             return raw.split('\n').map(escapeLineStart).join('\n');
         }
         case 'heading':
