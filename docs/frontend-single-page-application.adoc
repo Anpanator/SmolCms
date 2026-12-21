@@ -325,10 +325,12 @@ modified lists and ancestors have their sources invalidated, zero-length
 leading segments do not inject blank lines into extracted text, and partially
 selected items are split around the selection (keeping prefixes before the new
 block and moving remaining suffixes, later siblings, and nested child lists
-after it) so prefix/middle/suffix conversions preserve visible text order in
-root, nested, multi-item, and quote-contained lists. Full nested item and
-multi-item selections also detach later sibling lists after the converted
-block instead of leaving them before it. Enter at the start of a non-empty list item
+after it in document order, including selections spanning ancestor and
+descendant nested items with partial deep suffixes) so prefix/middle/suffix
+conversions preserve visible text order in root, nested, multi-item, and
+quote-contained lists. Full nested item and multi-item selections also detach
+later sibling lists after the converted block instead of leaving them before
+it. Enter at the start of a non-empty list item
 inserts an empty item before it so the original item keeps its nested children
 and text order instead of attaching children to the empty item. The code-block
 command converts whole selected blocks so unselected text is preserved, and
@@ -357,7 +359,10 @@ blank-line (`\n\n`) separators while keeping single newlines only between
 items of the same list, partial inline fragments serialize as self-contained
 paragraph snippets with line-start block markers escaped, boundary-sensitive
 underscore fragments re-escaped when reparsed visible text would otherwise
-differ, and leading multi-backtick code spans padded when needed, a partial
+differ, and leading multi-backtick code spans padded when needed, partial
+code-block slices serialize as safe fenced code blocks whose backtick fence
+exceeds every backtick run in the selected content (with an escaped-snippet
+fallback if reparsed content validation fails), a partial
 selection ending at a hard break serializes that trailing break as a plain
 newline instead of a dangling hard-break backslash that would reparse as
 literal text, and paste/drop reads the markdown representation from clipboard

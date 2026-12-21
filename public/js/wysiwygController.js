@@ -4482,6 +4482,201 @@ function extractedListBlock(list, items) {
     return block;
 }
 
+function pathStartsWithPrefix(path, prefix) {
+    if (!Array.isArray(path) || path.length < prefix.length) {
+        return false;
+    }
+    for (let index = 0; index < prefix.length; index++) {
+        if (path[index] !== prefix[index]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function buildListSelectionPrefix(chain, level, startOffset) {
+    const entry = chain[level];
+    if (level === chain.length - 1) {
+        const inline = entry.item.inline ?? [];
+        const beforeInline = startOffset > 0
+            ? dirtyInlineEnd(sliceInline(inline, 0, startOffset).selected)
+            : [];
+        if (inlineVisibleLength(beforeInline) === 0) {
+            return null;
+        }
+        return extractedListItemPiece(entry.item, beforeInline, []);
+    }
+    const childEntry = chain[level + 1];
+    const childList = childEntry.list;
+    const prefixItems = childList.items.slice(0, childEntry.itemIndex);
+    const childPrefix = buildListSelectionPrefix(chain, level + 1, startOffset);
+    if (childPrefix !== null) {
+        prefixItems.push(childPrefix);
+    }
+    const childLists = entry.item.children ?? [];
+    const childListIndex = entry.childListIndex;
+    const children = [];
+    for (let index = 0; index < childListIndex; index++) {
+        const earlierList = childLists[index];
+        if ((earlierList?.items ?? []).length > 0) {
+            children.push(earlierList);
+        }
+    }
+    if (prefixItems.length > 0) {
+        children.push(extractedListBlock(childList, prefixItems));
+    }
+    const inline = entry.item.inline ?? [];
+    if (inlineVisibleLength(inline) === 0 && children.length === 0) {
+        return null;
+    }
+    return extractedListItemPiece(entry.item, inline, children);
+}
+
+function buildListSelectionSuffixBlocks(chain, level, endOffset) {
+    const entry = chain[level];
+    if (level === chain.length - 1) {
+        const inline = entry.item.inline ?? [];
+        const inlineLength = inlineVisibleLength(inline);
+        if (endOffset < inlineLength) {
+            const afterInline = dirtyInlineStart(
+                sliceInline(inline, endOffset, inlineLength).selected,
+            );
+            if (inlineVisibleLength(afterInline) > 0) {
+                return [extractedListBlock(entry.list, [
+                    extractedListItemPiece(
+                        entry.item,
+                        afterInline,
+                        entry.item.children ?? [],
+                    ),
+                ])];
+            }
+        }
+        const blocks = [];
+        for (const childList of entry.item.children ?? []) {
+            if ((childList.items ?? []).length > 0) {
+                blocks.push(childList);
+            }
+        }
+        return blocks;
+    }
+    const blocks = buildListSelectionSuffixBlocks(chain, level + 1, endOffset);
+    const childEntry = chain[level + 1];
+    const childList = childEntry.list;
+    const laterSiblings = childList.items.slice(childEntry.itemIndex + 1);
+    if (laterSiblings.length > 0) {
+        blocks.push(extractedListBlock(childList, laterSiblings));
+    }
+    const childLists = entry.item.children ?? [];
+    const childListIndex = entry.childListIndex;
+    for (let index = childListIndex + 1; index < childLists.length; index++) {
+        const laterList = childLists[index];
+        if ((laterList?.items ?? []).length > 0) {
+            blocks.push(laterList);
+        }
+    }
+    return blocks;
+}
+
+function extractContainedListSelectionToBlock(
+    doc,
+    container,
+    rootList,
+    startChain,
+    endChain,
+    startOffset,
+    endOffset,
+    kind,
+    text,
+) {
+    const startRootIndex = startChain[0].itemIndex;
+    const endRootIndex = endChain[0].itemIndex;
+    const prefixItem = buildListSelectionPrefix(startChain, 0, startOffset);
+    const promotedLists = buildListSelectionSuffixBlocks(endChain, 0, endOffset);
+    const beforeItems = rootList.items.slice(0, startRootIndex);
+    if (prefixItem !== null) {
+        beforeItems.push(prefixItem);
+    }
+    const afterItems = rootList.items.slice(endRootIndex + 1);
+    const topGap = rootList.gapBefore ?? '\n\n';
+
+    let newBlock;
+    if (kind === 'blockquote') {
+        const lines = text.split('\n');
+        const childBlocks = lines.map((line, lineIndex) => {
+            const paragraph = createEmptyParagraph();
+            paragraph.inline = line === '' ? [] : [{type: 'text', text: line}];
+            paragraph.gapBefore = lineIndex === 0 ? '' : '\n\n';
+            return paragraph;
+        });
+        newBlock = {
+            type: 'blockquote',
+            kind: 'single',
+            leading: '',
+            markerPrefix: '> ',
+            contentDoc: {
+                type: 'document',
+                blocks: childBlocks,
+                prefix: '',
+                suffix: '',
+            },
+        };
+    } else {
+        newBlock = {
+            type: 'codeBlock',
+            singleLine: false,
+            fence: '```',
+            fenceLength: 3,
+            language: '',
+            content: text.split('\n').join('\n'),
+            contentLineCount: text === '' ? 0 : text.split('\n').length,
+            rawOpening: '```',
+            rawClosing: '```',
+        };
+    }
+
+    const replacement = [];
+    if (beforeItems.length > 0) {
+        replacement.push({
+            type: 'list',
+            ordered: rootList.ordered,
+            items: beforeItems,
+            gapBefore: topGap,
+        });
+    }
+    newBlock.gapBefore = replacement.length === 0 ? topGap : '\n\n';
+    replacement.push(newBlock);
+    for (const promoted of promotedLists) {
+        if ((promoted.items ?? []).length === 0) {
+            continue;
+        }
+        promoted.gapBefore = '\n\n';
+        delete promoted.source;
+        replacement.push(promoted);
+    }
+    const hasAfter = afterItems.length > 0;
+    if (hasAfter) {
+        replacement.push({
+            type: 'list',
+            ordered: rootList.ordered,
+            items: afterItems,
+            gapBefore: '\n\n',
+        });
+    }
+    const topIndex = container.relativePath[0];
+    container.blocks.splice(topIndex, 1, ...replacement);
+    pruneEmptyListsThroughout(doc);
+    const newBlockIndex = container.blocks.indexOf(newBlock);
+    let trailingIndex = null;
+    if (!hasAfter && newBlockIndex === container.blocks.length - 1) {
+        trailingIndex = ensureTrailingParagraphAfter(doc, newBlockIndex, container.blocks);
+    }
+    const newBlockPath = [...container.prefix, newBlockIndex];
+    const nextSelection = kind === 'blockquote'
+        ? selectionAtLeaf([...newBlockPath, 'children', 0], 0)
+        : selectionAtLeaf(newBlockPath, text.length);
+    return {selection: nextSelection, trailingIndex};
+}
+
 function extractListSelectionToBlock(doc, selection, leaf, kind) {
     if (leaf.item === undefined) {
         return null;
@@ -4509,6 +4704,33 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
     const text = collapsed
         ? inlineVisibleText(leaf.item.inline ?? [])
         : extractSelectedText(doc, selection);
+
+    if (!collapsed && pathStartsWithPrefix(ordered.end.path, container.prefix)) {
+        const endRelative = ordered.end.path.slice(container.prefix.length);
+        const endLeaf = locateLeaf(doc, ordered.end.path);
+        if (endLeaf !== null && endLeaf.kind === 'inline' && endLeaf.item !== undefined
+            && endRelative.length >= 3 && endRelative[0] === relativePath[0]
+            && endRelative[1] === 'items' && typeof endRelative[2] === 'number') {
+            const startChain = listItemChainForPath(container, ordered.start.path);
+            const endChain = listItemChainForPath(container, ordered.end.path);
+            if (startChain !== null && endChain !== null
+                && startChain[0]?.list === rootList
+                && endChain[0]?.list === rootList
+                && startChain[0].itemIndex <= endChain[0].itemIndex) {
+                return extractContainedListSelectionToBlock(
+                    doc,
+                    container,
+                    rootList,
+                    startChain,
+                    endChain,
+                    ordered.start.offset,
+                    ordered.end.offset,
+                    kind,
+                    text,
+                );
+            }
+        }
+    }
 
     const itemsToRemove = [];
     let removedNestedChain = null;
@@ -5155,6 +5377,36 @@ function serializeClipboardInline(nodes) {
     return clipboardInlineCandidate(nodes, true);
 }
 
+function serializeClipboardCode(content) {
+    const text = String(content ?? '');
+    let longestRun = 0;
+    for (const match of text.matchAll(/`+/g)) {
+        longestRun = Math.max(longestRun, match[0].length);
+    }
+    const fenceLength = Math.max(3, longestRun + 1);
+    const block = {
+        type: 'codeBlock',
+        singleLine: false,
+        fence: '`'.repeat(fenceLength),
+        fenceLength,
+        language: '',
+        content: text,
+        contentLineCount: text === '' ? 0 : text.split('\n').length,
+    };
+    const raw = serializeDocument({
+        type: 'document',
+        blocks: [block],
+        prefix: '',
+        suffix: '',
+    });
+    const parsed = parseDocument(raw);
+    if (parsed.blocks.length === 1 && parsed.blocks[0].type === 'codeBlock'
+        && String(parsed.blocks[0].content ?? '') === text) {
+        return raw;
+    }
+    return serializeClipboardInline(inlineNodesFromPlainText(text));
+}
+
 export function selectionToMarkdown(doc, selection) {
     if (selectionIsCollapsed(selection)) {
         return '';
@@ -5215,7 +5467,9 @@ export function selectionToMarkdown(doc, selection) {
         }
         let part;
         if (leaf.kind === 'code') {
-            part = String(leaf.node.content ?? '').slice(segment.startOffset, segment.endOffset);
+            part = serializeClipboardCode(
+                String(leaf.node.content ?? '').slice(segment.startOffset, segment.endOffset),
+            );
         } else {
             const slice = sliceInline(leaf.node.inline ?? [], segment.startOffset, segment.endOffset);
             part = serializeClipboardInline(slice.selected);

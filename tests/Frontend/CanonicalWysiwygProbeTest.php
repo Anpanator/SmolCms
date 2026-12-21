@@ -344,6 +344,58 @@ JS);
             self::assertIsArray($underscorePasted);
             self::assertSame('_b_', $underscorePasted['text']);
             self::assertFalse($underscorePasted['em']);
+
+            // Partial code-block selections copy as safe fenced code and
+            // paste back as literal code text preserving block markers and
+            // underscores.
+            self::mountEditor($page, "```\na --- b\n```");
+            self::selectRange($page, [0], 2, [0], 5);
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            $codeMarkerClipboard = $page->evaluate('navigator.clipboard.readText()');
+            self::assertIsString($codeMarkerClipboard);
+            self::assertStringContainsString('---', $codeMarkerClipboard);
+            self::assertStringContainsString('```', $codeMarkerClipboard);
+            self::mountEditor($page, '');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value !== ""',
+                'partial code marker paste to commit',
+            );
+            $codeMarkerPasted = $page->evaluate(<<<'JS'
+({
+    text: window.__canonical.editor.surface.querySelector('pre code')?.textContent ?? null,
+    hr: window.__canonical.editor.surface.querySelector('hr') !== null,
+})
+JS);
+            self::assertIsArray($codeMarkerPasted);
+            self::assertSame('---', $codeMarkerPasted['text']);
+            self::assertFalse($codeMarkerPasted['hr']);
+
+            self::mountEditor($page, "```\na_b_c\n```");
+            self::selectRange($page, [0], 1, [0], 4);
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            $codeUnderscoreClipboard = $page->evaluate('navigator.clipboard.readText()');
+            self::assertIsString($codeUnderscoreClipboard);
+            self::assertStringContainsString('_b_', $codeUnderscoreClipboard);
+            self::mountEditor($page, '');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value !== ""',
+                'partial code underscore paste to commit',
+            );
+            $codeUnderscorePasted = $page->evaluate(<<<'JS'
+({
+    text: window.__canonical.editor.surface.querySelector('pre code')?.textContent ?? null,
+    em: window.__canonical.editor.surface.querySelector('em') !== null,
+})
+JS);
+            self::assertIsArray($codeUnderscorePasted);
+            self::assertSame('_b_', $codeUnderscorePasted['text']);
+            self::assertFalse($codeUnderscorePasted['em']);
         } finally {
             $browser->close();
         }
