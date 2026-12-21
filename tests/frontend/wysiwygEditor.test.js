@@ -1818,7 +1818,7 @@ export function testPasteFormatsMarkdownSubstitutionsAndHorizontalRules(fixture)
     assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
     assertEqual(editor.surface.querySelector('hr') !== null, true,
         'pasting --- must create a horizontal rule');
-    assertEqual(editor.surface.textContent, 'bold and →');
+    assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), 'bold and →');
     assertEqual(control.value, '**bold** and →\n\n---\n\n',
         'pasted markdown must serialize as the formatted source, not escaped literal tokens');
 }
@@ -2848,9 +2848,12 @@ export function testHorizontalRuleTypingPreservesListOrderAndNestedInlineOrder(f
     typeCharacters(editor, '---');
     assertEqual(control.value, '- abcd\n\n---\n\n- two',
         'typing --- at the end of a list item must keep the rule before the sibling item');
-    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'UL|HR|P|UL');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'UL|HR|UL');
     assertEqual(editor.surface.children[0].querySelector('li')?.textContent, 'abcd');
-    assertEqual(editor.surface.children[3].querySelector('li')?.textContent, 'two');
+    assertEqual(editor.surface.children[2].querySelector('li')?.textContent, 'two');
+    const hrCaret = window.getSelection().getRangeAt(0);
+    assertTrue(hrCaret.collapsed && hrCaret.getClientRects().length > 0,
+        'typing --- at the end of a list item must leave a visible caret');
 
     editor.setValue('- item\n  - nested');
     placeCaretInText(editor.surface, 'item');
@@ -5160,6 +5163,158 @@ export function testEnterCreatedEmptyBlocksRoundTripThroughRaw(fixture) {
     assertEqual(control.value, 'a\n\n\n\nb');
     assertEqual(editor.surface.querySelectorAll('p').length, 3);
     assertHeightParity('Enter between two paragraphs');
+}
+
+export function testEnterCreatedEmptyParagraphsSurviveFollowUpEditing(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, 'a\n\n');
+    assertEqual(editor.surface.querySelectorAll('p').length, 2);
+    placeCaretInText(editor.surface, 'a', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'aX\n\n',
+        'typing back in the first paragraph must keep the Enter-created empty paragraph');
+    assertEqual([...editor.surface.querySelectorAll('p')]
+        .map((p) => p.textContent.replaceAll('\u200b', '')).join('|'), 'aX|');
+    assertHeightParity('typing after returning to the first paragraph');
+
+    editor.setValue('a\n\nb');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, 'a\n\n\n\nb');
+    assertEqual(editor.surface.querySelectorAll('p').length, 3);
+    placeCaretInText(editor.surface, 'b', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'a\n\n\n\nbX',
+        'typing in a later paragraph must keep an earlier Enter-created empty paragraph');
+    assertEqual([...editor.surface.querySelectorAll('p')]
+        .map((p) => p.textContent.replaceAll('\u200b', '')).join('|'), 'a||bX');
+    assertHeightParity('typing in b after Enter between paragraphs');
+
+    editor.setValue('> a\n>\n>\n>\n> b');
+    assertEqual(editor.surface.querySelectorAll('blockquote p').length, 3);
+    placeCaretInText(editor.surface, 'b', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '> a\n>\n>\n>\n> bX\n\n',
+        'typing in a later quote paragraph must preserve an empty quote paragraph');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')]
+        .map((p) => p.textContent.replaceAll('\u200b', '')).join('|'), 'a||bX');
+    assertHeightParity('typing in b after loading an empty quote paragraph');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '> quote\n>\n>\n\n');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '> quoteX\n>\n>\n\n',
+        'editing the quote paragraph after Enter must keep the empty quote paragraph');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')]
+        .map((p) => p.textContent.replaceAll('\u200b', '')).join('|'), 'quoteX|');
+    assertHeightParity('editing quote after Enter');
+}
+
+export function testHorizontalRuleCommandAndSavedEmptyBlocksStayConsistent(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('a\n\nb');
+    placeCaretInText(editor.surface, 'a', 'end');
+    clickCommand(editor, 'horizontal-rule');
+    assertEqual(control.value, 'a\n\n---\n\nb');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'P|HR|P');
+    const range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'the horizontal line command between paragraphs must leave a visible caret');
+    assertHeightParity('horizontal line command between paragraphs');
+
+    const savedRaw = 'a\n\n---\n\n\n\nb';
+    editor.setValue(savedRaw);
+    assertEqual(editor.surface.children.length, 4,
+        'a saved empty paragraph after a horizontal rule must render as a block');
+    assertEqual(editor.serialize(), savedRaw,
+        'serializing a saved empty paragraph after a horizontal rule must preserve it');
+    placeCaretInText(editor.surface, 'b', 'end');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'a\n\n---\n\n\n\nbX');
+    assertEqual(editor.surface.children.length, 4,
+        'typing in b must not collapse a saved empty paragraph after a horizontal rule');
+    assertHeightParity('typing in b with a saved empty paragraph after a horizontal rule');
+}
+
+export function testPasteBeforeEscapedLiteralsPreservesMetadataAndEscapes(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    const pasteCases = [
+        ['a \\*b\\*', 'a *b*', ' ', 'a  \\*b\\*', null, null, 'a  *b*'],
+        ['a \\*b\\*', 'a *b*', '**bold**', 'a **bold**\\*b\\*', 'strong', 'bold', 'a bold*b*'],
+        ['a \\*b\\*', 'a *b*', '*x*', 'a *x*\\*b\\*', 'em', 'x', 'a x*b*'],
+        ['a \\`b\\`', 'a `b`', '**bold**', 'a **bold**\\`b\\`', 'strong', 'bold', 'a bold`b`'],
+        ['a \\`b\\`', 'a `b`', '`x`', 'a `x`\\`b\\`', 'code', 'x', 'a x`b`'],
+    ];
+    for (const [raw, visible, pasted, expected, selector, selectorText, visibleText] of pasteCases) {
+        editor.setValue(raw);
+        placeCaretAtOffset(editor.surface, visible, 2);
+        pasteIntoEditor(editor, pasted);
+        assertEqual(control.value, expected,
+            `pasting ${JSON.stringify(pasted)} before escaped literal ${JSON.stringify(raw)} must preserve the escape`);
+        if (selector === null) {
+            assertEqual(editor.surface.querySelector('em, strong, code'), null,
+                'pasting plain text before an escaped literal must not create formatting');
+        } else {
+            assertEqual(editor.surface.querySelector(selector)?.textContent, selectorText);
+        }
+        assertEqual(editor.surface.textContent.replaceAll('\u200b', ''), visibleText);
+        if (raw.includes('\\*')) {
+            assertEqual(editor.surface.querySelectorAll('em').length, pasted === '*x*' ? 1 : 0,
+                'pasting before escaped asterisks must not turn the literal into italic');
+        } else {
+            assertEqual(editor.surface.querySelectorAll('code').length, pasted === '`x`' ? 1 : 0,
+                'pasting before escaped backticks must not turn the literal into code');
+        }
+        assertHeightParity(`pasting ${JSON.stringify(pasted)} before escaped literal ${JSON.stringify(raw)}`);
+    }
+
+    for (const [raw, visible, expected, selector] of [
+        ['a \\~b\\~', 'a ~b~', 'a  \\~b\\~', 's'],
+        ['a \\|b\\|', 'a |b|', 'a  \\|b\\|', '.wysiwyg-spoiler'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretAtOffset(editor.surface, visible, 2);
+        typeCharacters(editor, ' ');
+        assertEqual(control.value, expected,
+            `typing a space before escaped literal ${JSON.stringify(raw)} must preserve its escapes`);
+        assertEqual(editor.surface.querySelector(selector), null);
+        assertHeightParity(`typing a space before escaped literal ${JSON.stringify(raw)}`);
+
+        editor.setValue(raw);
+        placeCaretAtOffset(editor.surface, visible, 2);
+        pasteIntoEditor(editor, ' ');
+        assertEqual(control.value, expected,
+            `pasting a space before escaped literal ${JSON.stringify(raw)} must preserve its escapes`);
+        assertEqual(editor.surface.querySelector(selector), null);
+        assertHeightParity(`pasting a space before escaped literal ${JSON.stringify(raw)}`);
+    }
 }
 
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
