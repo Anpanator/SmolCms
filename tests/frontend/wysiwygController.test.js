@@ -2711,3 +2711,168 @@ export function testInsertTextNormalizesNewlinesAndMapsHeadingSplitSelection() {
     assertEqual(state.selection.anchor.path.join(','), '1');
     assertEqual(state.selection.anchor.offset, 1);
 }
+
+export function testInlineEditSeamsPreserveLiteralNeighborsAndWrappers() {
+    let state = stateAt('a_b_c', [0], 1);
+    state = insertText(state, '*');
+    assertRenderRoundTrip(state);
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a*_b_c');
+    assertEqual(rendered.querySelector('em'), null);
+
+    state = stateAt('a_b_c', [0], 0);
+    state = insertText(state, '_');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, '_a_b_c');
+    assertEqual(rendered.querySelector('em'), null);
+
+    state = stateAt('a_b_c', [0], 1);
+    state = insertLineBreak(state);
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(inlineVisibleText(state.document.blocks[0].inline), 'a\n_b_c');
+    assertEqual(rendered.querySelector('em'), null);
+
+    for (const usePaste of [false, true]) {
+        state = stateAt('_u_', [0], 0);
+        state = usePaste ? pasteMarkdown(state, 'X') : insertText(state, 'X');
+        assertRenderRoundTrip(state);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.textContent, 'Xu');
+        assertEqual(rendered.querySelector('em')?.textContent, 'u');
+    }
+
+    state = stateAt('[label](https://e.test)', [0], 1);
+    state = insertText(state, ']');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('a')?.textContent, 'l]abel');
+    assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.test');
+
+    state = stateAt('[label](https://e.test)', [0], 1);
+    state = insertText(state, '[');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('a')?.textContent, 'l[abel');
+    assertEqual(rendered.textContent, 'l[abel');
+
+    state = stateAt('a->b', [0], 1);
+    state = insertText(state, '<');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a<→b');
+    assertFalse(rendered.textContent.includes('↔'));
+
+    state = stateAt('a_b_c', [0], 0, [0], 1);
+    state = applyCommand(state, 'bold');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a_b_c');
+    assertEqual(rendered.querySelector('strong')?.textContent, 'a');
+    assertEqual(rendered.querySelector('em'), null);
+
+    state = stateAt('a_b_c', [0], 1, [0], 4);
+    state = applyCommand(state, 'bold');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a_b_c');
+    assertEqual(rendered.querySelector('strong')?.textContent, '_b_');
+    assertEqual(rendered.querySelector('em'), null);
+
+    for (const literal of ['||', '~~', '__']) {
+        state = stateAt(literal, [0], 0, [0], 2);
+        state = applyCommand(state, 'bold');
+        assertRenderRoundTrip(state);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.textContent, literal);
+        assertEqual(rendered.querySelector('strong')?.textContent, literal);
+    }
+}
+
+export function testListBlockConversionsPreserveNestedChildrenAndConsumeMixedContainers() {
+    let state = stateAt('- one\n  - nested\n- two', [0, 'items', 0], 0);
+    state = applyCommand(state, 'blockquote');
+    assertEqual(assertRenderRoundTrip(state), '> one\n\n  - nested\n\n- two');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent.includes('nested'), true);
+
+    state = stateAt('- one\n  - nested\n- two', [0, 'items', 0], 0);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '```\none\n```\n\n  - nested\n\n- two');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent.includes('nested'), true);
+
+    state = stateAt(
+        '- one\n  - nested\n    - deeper\n- two',
+        [0, 'items', 0, 'lists', 0, 'items', 0],
+        0,
+    );
+    state = applyCommand(state, 'blockquote');
+    assertEqual(assertRenderRoundTrip(state), '- one\n\n> nested\n\n    - deeper\n\n- two');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent.includes('deeper'), true);
+
+    for (const [command, expected] of [
+        ['blockquote', '> one\n>\n> q\n\n- two'],
+        ['code-block', '```\none\nq\n```\n\n- two'],
+    ]) {
+        state = stateAt(
+            '- one\n\n> q\n\n- two',
+            [0, 'items', 0],
+            0,
+            [1, 'children', 0],
+            1,
+        );
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `${command} mixed selection`);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual((rendered.textContent.match(/q/g) ?? []).length, 1);
+    }
+}
+
+export function testEnterAtZeroOffsetInParentListItemKeepsChildrenWithText() {
+    let state = stateAt('- one\n  - nested\n- two', [0, 'items', 0], 0);
+    state = pressEnter(state);
+    assertEqual(assertRenderRoundTrip(state), '- \n- one\n  - nested\n- two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'before');
+    assertEqual(assertRenderRoundTrip(state), '- before\n- one\n  - nested\n- two');
+
+    state = stateAt('- a\n  - b\n    - c', [0, 'items', 0, 'lists', 0, 'items', 0], 0);
+    state = pressEnter(state);
+    assertEqual(assertRenderRoundTrip(state), '- a\n  - \n  - b\n    - c');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0,lists,0,items,0');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'x');
+    assertEqual(assertRenderRoundTrip(state), '- a\n  - x\n  - b\n    - c');
+}
+
+export function testPartialCopyEndingAtHardBreakDoesNotEmitLiteralBackslash() {
+    let state = stateAt('a\\\nb', [0], 0, [0], 2);
+    const copied = copySelection(state);
+    assertEqual(copied.plain, 'a\n');
+    assertEqual(copied.markdown, 'a\n');
+    assertFalse(copied.markdown.includes('\\'));
+    const pasted = pasteMarkdown(createEditorState(''), copied.markdown);
+    assertRenderRoundTrip(pasted);
+    assertEqual(serializeDocument(pasted.document).includes('\\'), false);
+    const rendered = document.createElement('div');
+    rendered.append(render(pasted.document));
+    assertEqual(rendered.textContent, 'a');
+}

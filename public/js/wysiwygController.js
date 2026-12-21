@@ -1052,19 +1052,57 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
         : rawNode;
     const wrappers = [...active, ...pendingWrappers];
     const inserted = wrapInlineNodesWithStack([contentNode], wrappers);
+    const protectedNeighbors = options.protectNeighbors === true;
     const slice = sliceInline(inline, start, end);
-    const combined = mergeAdjacentInline([...slice.before, ...inserted, ...slice.after]);
+    const before = protectedNeighbors ? dirtyInlineEnd(slice.before) : slice.before;
+    const after = protectedNeighbors ? dirtyInlineStart(slice.after) : slice.after;
+    const combined = mergeAdjacentInline([...before, ...inserted, ...after]);
     const {text: source, targetEnd} = serializeInlineWithTargetEnd(combined, contentNode);
     const sourceOffsetEnd = targetEnd ?? nodeEndSourceOffset(combined, contentNode);
     const parsed = parseInlineSource(source);
     const caretOffset = sourceOffsetToVisibleOffset(parsed, sourceOffsetEnd);
-    return {inline: parsed, caretOffset};
+    if (!protectedNeighbors || insertionPreservedVisibleText(
+        inlineVisibleText(parsed),
+        inlineVisibleText(inline),
+        start,
+        end,
+        text,
+    )) {
+        return {inline: parsed, caretOffset};
+    }
+    const safeContentNode = pending.includes('inline-code')
+        ? {type: 'code', text}
+        : {type: 'text', text};
+    const safeInserted = wrapInlineNodesWithStack([safeContentNode], wrappers);
+    const safeSlice = sliceInline(dirtyInlineNodes(inline), start, end);
+    const safeCombined = mergeAdjacentInline([
+        ...safeSlice.before,
+        ...safeInserted,
+        ...safeSlice.after,
+    ]);
+    const {text: safeSource, targetEnd: safeTargetEnd} = serializeInlineWithTargetEnd(
+        safeCombined,
+        safeContentNode,
+    );
+    const safeSourceOffsetEnd = safeTargetEnd
+        ?? nodeEndSourceOffset(safeCombined, safeContentNode);
+    const safeParsed = parseInlineSource(safeSource);
+    return {
+        inline: safeParsed,
+        caretOffset: sourceOffsetToVisibleOffset(safeParsed, safeSourceOffsetEnd),
+    };
 }
 
-function replaceInlineRangeWithNodes(inline, start, end, newNodes) {
+function replaceInlineRangeWithNodes(inline, start, end, newNodes, options = {}) {
     const slice = sliceInline(inline, start, end);
+    const before = options.protectBefore === false
+        ? slice.before
+        : dirtyInlineEnd(slice.before);
+    const after = options.protectAfter === false
+        ? slice.after
+        : dirtyInlineStart(slice.after);
     return {
-        inline: mergeAdjacentInline([...slice.before, ...newNodes, ...slice.after]),
+        inline: mergeAdjacentInline([...before, ...newNodes, ...after]),
         caretOffset: start + inlineVisibleLength(newNodes),
     };
 }
@@ -1132,6 +1170,64 @@ function dirtyInlineEnd(nodes) {
     const copy = [...nodes];
     copy[copy.length - 1] = dirtyInlineEdgeNode(copy[copy.length - 1], 'end');
     return copy;
+}
+
+function dirtyInlineNode(node) {
+    if (node === null || typeof node !== 'object') {
+        return node;
+    }
+    if (node.type === 'text') {
+        return typeof node.source === 'string' ? {type: 'text', text: node.text} : node;
+    }
+    if (node.type === 'break') {
+        return {...node};
+    }
+    if (node.type === 'code') {
+        return typeof node.source === 'string' ? {type: 'code', text: node.text} : node;
+    }
+    if (node.type === 'link') {
+        return {
+            type: 'link',
+            url: node.url,
+            children: dirtyInlineNodes(node.children ?? []),
+        };
+    }
+    if (isWrapperNode(node)) {
+        const copy = {
+            type: node.type,
+            children: dirtyInlineNodes(node.children ?? []),
+        };
+        if (node.marker !== undefined) {
+            copy.marker = node.marker;
+        }
+        return copy;
+    }
+    return node;
+}
+
+function dirtyInlineNodes(nodes) {
+    return (nodes ?? []).map(dirtyInlineNode);
+}
+
+function isSubsequence(candidate, source) {
+    let cursor = 0;
+    for (const character of source) {
+        if (candidate[cursor] === character) {
+            cursor++;
+        }
+    }
+    return cursor === candidate.length;
+}
+
+function insertionPreservedVisibleText(candidate, original, start, end, inserted) {
+    const prefix = original.slice(0, start);
+    const suffix = original.slice(end);
+    if (!candidate.startsWith(prefix) || !candidate.endsWith(suffix)
+        || candidate.length < prefix.length + suffix.length) {
+        return false;
+    }
+    const middle = candidate.slice(prefix.length, candidate.length - suffix.length);
+    return isSubsequence(middle, inserted);
 }
 
 function mergeInlineAcrossBoundary(first, second) {
@@ -1369,7 +1465,7 @@ function applyInlineCommandToInline(inline, start, end, command) {
     let replacement;
     if (command === 'inline-code') {
         if (active) {
-            replacement = removeCommandFromNodes(slice.selected, command);
+            replacement = dirtyInlineNodes(removeCommandFromNodes(slice.selected, command));
         } else {
             replacement = [];
             for (const segment of segments) {
@@ -1384,7 +1480,7 @@ function applyInlineCommandToInline(inline, start, end, command) {
             }
         }
     } else if (active) {
-        replacement = removeCommandFromNodes(slice.selected, command);
+        replacement = dirtyInlineNodes(removeCommandFromNodes(slice.selected, command));
     } else {
         const wrapperType = INLINE_COMMAND_TYPES[command];
         const marker = INLINE_FORMAT_MARKERS[command];
@@ -1394,7 +1490,7 @@ function applyInlineCommandToInline(inline, start, end, command) {
                 replacement.push(segment.node);
                 continue;
             }
-            const content = removeCommandFromNodes(segment.nodes, command);
+            const content = dirtyInlineNodes(removeCommandFromNodes(segment.nodes, command));
             if (content.length === 0) {
                 continue;
             }
@@ -1405,7 +1501,11 @@ function applyInlineCommandToInline(inline, start, end, command) {
             });
         }
     }
-    const nextInline = mergeAdjacentInline([...slice.before, ...replacement, ...slice.after]);
+    const nextInline = mergeAdjacentInline([
+        ...dirtyInlineEnd(slice.before),
+        ...replacement,
+        ...dirtyInlineStart(slice.after),
+    ]);
     return {
         inline: nextInline,
         changed: true,
@@ -1727,7 +1827,7 @@ export function insertText(state, text) {
             const offset = ordered.start.offset;
             const withBreak = replaceInlineRangeWithNodes(inline, offset, offset, [
                 {type: 'break', kind: 'soft', source: '\n'},
-            ]).inline;
+            ], {protectBefore: false}).inline;
             leaf.node.inline = withBreak;
             selection = selectionAtLeaf(ordered.start.path, offset + 1);
             ordered = orderedSelection(nextDoc, selection);
@@ -1749,6 +1849,7 @@ export function insertText(state, text) {
     const result = insertInlineTextIntoLeaf(inline, startOffset, endOffset, value, {
         suppressedInline: state.suppressedInline ?? [],
         pendingInline: state.pendingInline ?? [],
+        protectNeighbors: isCleanBlock(leaf.block),
     });
     if (pendingLeadingBreak) {
         result.inline = replaceInlineRangeWithNodes(result.inline, result.caretOffset, result.caretOffset, [
@@ -1981,6 +2082,26 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
         const selection = leaveListModeAtEmptyListItem(doc, leaf, path);
         return selection === null ? null : {selection, emptyList: true};
     }
+    if (inlineVisibleLength(before) === 0) {
+        const emptyItem = {
+            type: 'listItem',
+            indent: item.indent ?? '',
+            marker: item.marker ?? (item.ordered ? `${itemIndex + 1}.` : '-'),
+            markerSpacing: item.markerSpacing ?? ' ',
+            ordered: item.ordered,
+            inline: [],
+            children: [],
+        };
+        const remainingInline = canonicalizeListItemInline(item, after);
+        deleteSourcesAlongPath(doc, path);
+        delete list.source;
+        item.inline = remainingInline;
+        list.items.splice(itemIndex, 0, emptyItem);
+        return {
+            selection: selectionAtLeaf([...path.slice(0, -1), itemIndex], 0),
+            newItem: true,
+        };
+    }
     item.inline = canonicalizeListItemInline(item, before);
     const markerNumber = item.ordered ? Number.parseInt(item.marker, 10) || (itemIndex + 1) : null;
     const nextItem = {
@@ -2051,7 +2172,9 @@ export function insertLineBreak(state) {
         });
     }
     const breakNode = {type: 'break', kind: 'soft', source: '\n'};
-    const result = replaceInlineRangeWithNodes(inline, offset, offset, [breakNode]);
+    const result = replaceInlineRangeWithNodes(inline, offset, offset, [breakNode], {
+        protectBefore: false,
+    });
     const segments = decomposeInlineBreakRuns(result.inline);
     if (segments.length > 1 && leaf.item === undefined && leaf.block.type === 'paragraph') {
         const replacement = replaceInlineLeafWithSegments(
@@ -4162,6 +4285,46 @@ function pruneEmptyListsThroughout(documentModel) {
     pruneEmptyListBlocks(documentModel.blocks ?? []);
 }
 
+function removeBlockByPath(doc, path) {
+    if (!Array.isArray(path) || path.length === 0 || path.length % 2 === 0) {
+        return false;
+    }
+    const indices = [path[0]];
+    for (let pos = 1; pos < path.length; pos += 2) {
+        if (path[pos] !== 'children' || !Number.isInteger(path[pos + 1])) {
+            return false;
+        }
+        indices.push(path[pos + 1]);
+    }
+    const stack = [];
+    let blocks = doc.blocks;
+    for (let depth = 0; depth < indices.length; depth++) {
+        const index = indices[depth];
+        const block = blocks[index];
+        if (block === undefined) {
+            return false;
+        }
+        if (depth === indices.length - 1) {
+            blocks.splice(index, 1);
+            while (blocks.length === 0 && stack.length > 0) {
+                const parent = stack.pop();
+                parent.blocks.splice(parent.index, 1);
+                blocks = parent.blocks;
+            }
+            for (const ancestor of stack) {
+                delete ancestor.block.source;
+            }
+            return true;
+        }
+        if (block.type !== 'blockquote' || block.contentDoc?.blocks === undefined) {
+            return false;
+        }
+        stack.push({blocks, index, block});
+        blocks = block.contentDoc.blocks;
+    }
+    return false;
+}
+
 function extractListSelectionToBlock(doc, selection, leaf, kind) {
     if (leaf.item === undefined) {
         return null;
@@ -4192,6 +4355,7 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
 
     const itemsToRemove = [];
     const partialSegments = [];
+    const nonListSegments = [];
     if (collapsed) {
         itemsToRemove.push({list: leaf.list, item: leaf.item});
         deleteSourcesAlongPath(doc, leaf.path);
@@ -4202,7 +4366,11 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
                 continue;
             }
             const segmentLeaf = locateLeaf(doc, segment.leaf.path);
-            if (segmentLeaf === null || segmentLeaf.item === undefined) {
+            if (segmentLeaf === null) {
+                continue;
+            }
+            if (segmentLeaf.item === undefined) {
+                nonListSegments.push({segmentLeaf, segment});
                 continue;
             }
             deleteSourcesAlongPath(doc, segment.leaf.path);
@@ -4213,6 +4381,38 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
                 partialSegments.push({segmentLeaf, segment});
             }
         }
+    }
+    for (let index = nonListSegments.length - 1; index >= 0; index--) {
+        const {segmentLeaf, segment} = nonListSegments[index];
+        if (segmentLeaf.kind === 'code') {
+            const content = String(segmentLeaf.node.content ?? '');
+            if (segment.startOffset === 0 && segment.endOffset === content.length) {
+                removeBlockByPath(doc, segmentLeaf.path);
+            } else {
+                deleteSourcesAlongPath(doc, segmentLeaf.path);
+                const remaining = content.slice(0, segment.startOffset)
+                    + content.slice(segment.endOffset);
+                segmentLeaf.node.content = remaining;
+                segmentLeaf.node.contentLineCount = remaining === ''
+                    ? 0
+                    : remaining.split('\n').length;
+                delete segmentLeaf.node.source;
+            }
+            continue;
+        }
+        const inline = segmentLeaf.node.inline ?? [];
+        if (segment.startOffset === 0
+            && segment.endOffset === inlineVisibleLength(inline)) {
+            removeBlockByPath(doc, segmentLeaf.path);
+            continue;
+        }
+        deleteSourcesAlongPath(doc, segmentLeaf.path);
+        segmentLeaf.node.inline = deleteInlineRange(
+            inline,
+            segment.startOffset,
+            segment.endOffset,
+        ).inline;
+        delete segmentLeaf.node.source;
     }
     for (const {segmentLeaf, segment} of partialSegments) {
         const result = deleteInlineRange(
@@ -4226,6 +4426,20 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         const index = list.items.indexOf(item);
         if (index !== -1) {
             list.items.splice(index, 1);
+        }
+    }
+    const promotedLists = [];
+    for (const {item} of itemsToRemove) {
+        const remainingChildren = (item.children ?? []).filter((child) => (
+            (child.items ?? []).length > 0
+        ));
+        if (remainingChildren.length > 0) {
+            delete item.source;
+            item.children = [];
+            for (const child of remainingChildren) {
+                delete child.source;
+                promotedLists.push(child);
+            }
         }
     }
 
@@ -4287,6 +4501,11 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
     }
     newBlock.gapBefore = replacement.length === 0 ? topGap : '\n\n';
     replacement.push(newBlock);
+    for (const promoted of promotedLists) {
+        promoted.gapBefore = '\n\n';
+        delete promoted.source;
+        replacement.push(promoted);
+    }
     const hasAfter = afterItems.length > 0;
     if (hasAfter) {
         replacement.push({
@@ -4563,6 +4782,15 @@ export function selectionToMarkdown(doc, selection) {
         } else {
             const slice = sliceInline(leaf.node.inline ?? [], segment.startOffset, segment.endOffset);
             part = serializeInline(slice.selected);
+            let lastSelected = slice.selected[slice.selected.length - 1];
+            while (lastSelected !== undefined && Array.isArray(lastSelected.children)
+                && lastSelected.children.length > 0) {
+                lastSelected = lastSelected.children[lastSelected.children.length - 1];
+            }
+            if (lastSelected?.type === 'break' && lastSelected.kind === 'hard'
+                && part.endsWith('\\\n')) {
+                part = `${part.slice(0, -2)}\n`;
+            }
             const fullLeaf = segment.startOffset === 0
                 && segment.endOffset === inlineVisibleLength(leaf.node.inline ?? []);
             if (fullLeaf && leaf.item === undefined && leaf.block.type === 'heading') {
@@ -4777,7 +5005,7 @@ export function pasteMarkdown(state, markdown) {
             if (pendingBreak.side === 'trailing' && pos === inlineVisibleLength(inline)) {
                 inline = replaceInlineRangeWithNodes(inline, pos, pos, [
                     {type: 'break', kind: 'soft', source: '\n'},
-                ]).inline;
+                ], {protectBefore: false}).inline;
                 pos += 1;
             } else if (pendingBreak.side === 'leading' && pos === 0) {
                 pendingLeadingBreak = true;

@@ -985,7 +985,7 @@ function serializeInlineNodeInternal(
                 node.children ?? [],
                 undefined,
                 target,
-                dangerChars ?? null,
+                unionDangerCharacters(dangerChars, ['[', ']']),
             );
             const text = `[${label.text}](${node.url})`;
             const targetEnd = label.targetEnd !== null

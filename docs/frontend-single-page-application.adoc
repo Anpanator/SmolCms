@@ -223,10 +223,16 @@ The controller applies typing, live markdown, Enter/Shift+Enter,
 Backspace/Delete boundaries, toolbar commands across nested lists and
 multi-block selections, Escape active inline/block format state, model-level
 undo/redo, and IME composition as model transactions. Every edited, split,
-merged, or deletion-affected inline leaf is re-serialized and reparsed, with
-split/deletion seams dirtying boundary text, so context-sensitive escaping of
-intraword underscores, delimiter boundaries, backslashes, literal arrows, and
-wrapper whitespace stays faithful to the serialized markdown. Heading, subtext,
+merged, insertion-, line-break-, formatting-, or deletion-affected inline leaf
+is re-serialized and reparsed: seam-adjacent neighbors and wrapper/link content
+are dirtied so context-sensitive escaping of intraword underscores, delimiter
+runs, backslashes, literal arrows, and wrapper whitespace stays faithful, while
+untouched clean lexemes away from the edit keep their original source. Inserted
+literal text stays escaped at delimiter seams, clean wrappers choose
+context-valid markers or are canonicalized when surrounding characters change,
+typing inside link labels keeps `[`/`]` text escaped in the link, and literal
+delimiter runs inside newly formatted wrappers serialize as text instead of
+becoming nested wrappers or breaking the outer marker. Heading, subtext,
 and list-item edits canonicalize inline leading spaces that marker-spacing
 parsing would otherwise consume, and split list items canonicalize leading
 marker-spacing whitespace. Whitespace-only edited lines are removed with their
@@ -279,16 +285,23 @@ intact, and Enter on an empty list item leaves list mode without inserting
 paragraphs into list children. Block toolbar commands honour the ordered
 selection range in either selection direction and convert every selected list
 in any container, including quote-contained lists and selections spanning
-multiple root lists or containers: emptied list blocks are pruned recursively
-in every container, emptied quote content keeps a placeholder paragraph,
+multiple root lists or containers: selected list items and other selected
+container content are consumed to avoid duplicating extracted text, nested
+child lists of converted items are preserved as standalone list blocks with
+their contents instead of being dropped, emptied list blocks are pruned
+recursively in every container, emptied quote content selected for conversion
+is removed while list-only quote leftovers keep a placeholder paragraph,
 modified lists and ancestors have their sources invalidated, zero-length
 leading segments do not inject blank lines into extracted text, and partially
-selected items are canonicalized. The code-block command converts whole
-selected blocks so unselected text is preserved, and unwrapping code blocks
-inside quotes keeps the selection on the correct child at its full container
-path. Cross-leaf selection deletion and block paste traverse nested lists and
-quote containers deterministically; recursive deletion across different child
-block kinds inside a quote invalidates the enclosing quote source, and
+selected items are canonicalized. Enter at the start of a non-empty list item
+inserts an empty item before it so the original item keeps its nested children
+and text order instead of attaching children to the empty item. The code-block
+command converts whole selected blocks so unselected text is preserved, and
+unwrapping code blocks inside quotes keeps the selection on the correct child
+at its full container path. Cross-leaf selection deletion and block paste
+traverse nested lists and quote containers deterministically; recursive
+deletion across different child block kinds inside a quote invalidates the
+enclosing quote source, and
 unaffected blocks are preserved without duplication. Paste normalizes CR/CRLF
 line endings to LF before parsing, preserves the single-trailing-newline policy
 in inline targets, reconstructs code-block paste text with every leading,
@@ -305,9 +318,12 @@ Escape state.
 Copy/cut writes sentinel-free markdown to `text/plain` and `text/markdown`;
 plain and markdown copies separate sibling blockquote children with canonical
 blank-line (`\n\n`) separators while keeping single newlines only between
-items of the same list, and paste/drop reads the markdown representation from
-clipboard data and ignores HTML and file payloads. The prototype keeps native
-contenteditable roles, labels, described-by error associations, validation
+items of the same list, a partial selection ending at a hard break serializes
+that trailing break as a plain newline instead of a dangling hard-break
+backslash that would reparse as literal text, and paste/drop reads the markdown
+representation from clipboard data and ignores HTML and file payloads. The
+prototype keeps native contenteditable roles, labels, described-by error
+associations, validation
 mirroring, placeholder,
 and focus behavior. The legacy editor stays attached in views until SMC-180
 switches callers to this contract.
