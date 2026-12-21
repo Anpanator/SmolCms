@@ -1570,7 +1570,7 @@ export function testEnterAndShiftEnterNormalizeMultiBlockSelections(fixture) {
     assertTrue(shiftRange.collapsed && shiftRange.getClientRects().length > 0,
         'Shift+Enter over a multi-block selection must leave a visible caret');
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '\nX');
+    assertEqual(control.value, '\\\nX');
     assertEqual(editor.surface.children.length, 1);
     assertEqual(editor.surface.querySelector('p')?.textContent, 'X');
 
@@ -1594,7 +1594,7 @@ export function testEnterAndShiftEnterNormalizeMultiBlockSelections(fixture) {
         'Escape then Shift+Enter over formatted blocks must remove empty format wrappers');
     assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '\nX');
+    assertEqual(control.value, '\\\nX');
 
     editor.setValue('**bold**\n\n*italic*');
     selectAcross(editor.surface, 'bold', 'italic');
@@ -1613,9 +1613,9 @@ export function testEnterAndShiftEnterNormalizeMultiBlockSelections(fixture) {
     assertEqual(editor.surface.querySelector('strong'), null,
         'Escape then Shift+Enter over bold text must not insert a break inside the strong wrapper');
     assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
-    assertEqual(control.value, '\n tail');
+    assertEqual(control.value, '\\\n tail');
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '\nX tail');
+    assertEqual(control.value, '\\\nX tail');
 
     editor.setValue('- one\n- two');
     selectAcross(editor.surface, 'one', 'two');
@@ -1634,7 +1634,7 @@ export function testEnterAndShiftEnterNormalizeMultiBlockSelections(fixture) {
         'Shift+Enter over a list selection must not insert a br directly under the list');
     assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '- \n  X');
+    assertEqual(control.value, '- \\\n  X');
 }
 
 export function testEscapeFormattingStateSurvivesUnchangedCaretAndLinks(fixture) {
@@ -3853,7 +3853,7 @@ export function testRepeatedShiftEnterKeepsSinglePlaceholderAndMatchingHeight(fi
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     typeCharacters(editor, 'b');
     pressKey(editor.surface, 'Enter', {shiftKey: true});
-    assertEqual(control.value, 'a\nb\n');
+    assertEqual(control.value, 'a\nb\\\n');
     assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1,
         'repeated Shift+Enter must leave only one trailing placeholder break');
     const afterSecondShiftEnterHeight = editor.surface.getBoundingClientRect().height;
@@ -4029,7 +4029,7 @@ export function testBackspaceAfterShiftEnterRemovesLineBreak(fixture) {
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     pressKey(editor.surface, 'Backspace');
-    assertEqual(control.value, 'hi\n',
+    assertEqual(control.value, 'hi\\\n',
         'Backspace after repeated Shift+Enter must remove only the last line break');
     let repeatedRange = window.getSelection().getRangeAt(0);
     assertTrue(repeatedRange.collapsed && repeatedRange.getClientRects().length > 0,
@@ -4103,7 +4103,7 @@ export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
     editor.setValue('a');
     placeCaretInText(editor.surface, 'a', 'end');
     pressKey(editor.surface, 'Enter', {shiftKey: true});
-    assertEqual(control.value, 'a\n');
+    assertEqual(control.value, 'a\\\n');
     assertHeightParity('Shift+Enter at the end of a paragraph');
 
     editor.setValue('a');
@@ -4111,14 +4111,14 @@ export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     typeCharacters(editor, 'b');
     pressKey(editor.surface, 'Enter', {shiftKey: true});
-    assertEqual(control.value, 'a\nb\n');
+    assertEqual(control.value, 'a\nb\\\n');
     assertHeightParity('repeated Shift+Enter at the end of a paragraph');
 
     editor.setValue('');
     placeCaretInBlock(editor.surface.querySelector('p'));
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '\nX');
+    assertEqual(control.value, '\\\nX');
     assertTrue(editor.surface.querySelector('p')?.querySelector('br') !== null,
         'a leading Shift+Enter line break must render a break element');
     assertHeightParity('Shift+Enter at the start of a paragraph');
@@ -4128,18 +4128,18 @@ export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '\n\nX');
+    assertEqual(control.value, '\\\n\\\nX');
     assertHeightParity('repeated leading Shift+Enter');
 
     editor.setValue('> quote');
     placeCaretInText(editor.surface, 'quote', 'end');
     pressKey(editor.surface, 'Enter', {shiftKey: true});
-    assertEqual(control.value, '> quote\n>\n\n');
+    assertEqual(control.value, '> quote\\\n>\n\n');
     assertHeightParity('Shift+Enter at the end of a quote paragraph');
 
     for (const [raw, needle, expected] of [
-        ['- one', 'one', '- one\n  '],
-        ['- parent\n  - child', 'child', '- parent\n  - child\n    '],
+        ['- one', 'one', '- one\\\n  '],
+        ['- parent\n  - child', 'child', '- parent\n  - child\\\n    '],
     ]) {
         editor.setValue(raw);
         placeCaretInText(editor.surface, needle, 'end');
@@ -4147,6 +4147,140 @@ export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
         assertEqual(control.value, expected);
         assertHeightParity(`Shift+Enter at the end of ${JSON.stringify(raw)}`);
     }
+}
+
+export function testConsecutiveAndBoundaryShiftEnterBreaksRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a\\\n\\\n');
+    assertHeightParity('two trailing Shift+Enter breaks');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'a\\\n\\\nX');
+    assertEqual(editor.surface.querySelectorAll('p').length, 1,
+        'two consecutive Shift+Enter breaks must stay inside one paragraph');
+    assertHeightParity('two consecutive breaks before text');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'a\n\n\\\nx');
+    assertHeightParity('leading Shift+Enter break in a new paragraph');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'a\\\n\n\nx');
+    assertHeightParity('trailing Shift+Enter break before a new paragraph');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '> quote\\\n>\n>\n> x\n\n');
+    assertHeightParity('trailing Shift+Enter break in a quote paragraph');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '\\\n\\\n');
+    assertHeightParity('two Shift+Enter breaks in an empty paragraph');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '\\\n');
+    assertHeightParity('one Shift+Enter break in an empty paragraph');
+}
+
+export function testBackspaceAfterClearingTypedParagraphDropsEmptyBlock(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const deleteNatively = () => {
+        editor.surface.focus();
+        document.execCommand('delete');
+    };
+
+    editor.setValue('hi');
+    placeCaretInText(editor.surface, 'hi', 'end');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'X');
+    deleteNatively();
+    assertEqual(control.value, 'hi\n\n');
+    let emptyBlock = editor.surface.lastElementChild;
+    assertEqual(emptyBlock?.querySelector('br:not([data-wysiwyg-placeholder])'), null,
+        'clearing a typed paragraph must not leave a bare line-break element');
+    assertTrue(emptyBlock?.querySelector('br[data-wysiwyg-placeholder]') !== null,
+        'cleared paragraph must keep a placeholder break');
+    let range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'clearing a typed paragraph must leave a visible caret');
+
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, 'hi',
+        'Backspace in a cleared paragraph must drop the empty paragraph');
+    assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'), 'hi');
+    range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0);
+    deleteNatively();
+    assertEqual(control.value, 'h',
+        'Backspace after dropping the empty paragraph must delete the previous character normally');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'X');
+    deleteNatively();
+    assertEqual(control.value, '> quote\n>\n>\n\n');
+    emptyBlock = editor.surface.querySelector('blockquote p:last-child');
+    assertEqual(emptyBlock?.querySelector('br:not([data-wysiwyg-placeholder])'), null);
+    assertTrue(emptyBlock?.querySelector('br[data-wysiwyg-placeholder]') !== null);
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '> quote\n\n');
+    assertEqual(editor.surface.querySelectorAll('blockquote p').length, 1);
+    assertEqual(editor.surface.querySelector('blockquote p')?.textContent, 'quote');
+    deleteNatively();
+    assertEqual(control.value, '> quot\n\n');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    deleteNatively();
+    assertEqual(control.value, '');
+    const emptyParagraph = editor.surface.querySelector('p');
+    assertEqual(emptyParagraph?.querySelector('br:not([data-wysiwyg-placeholder])'), null,
+        'native deletion must normalize a lone bare break to a placeholder');
+    assertTrue(emptyParagraph?.querySelector('br[data-wysiwyg-placeholder]') !== null);
+    range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'native deletion must leave a visible caret in the empty paragraph');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '\\\n');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '');
+    assertEqual(editor.surface.querySelector('p')?.querySelector('br:not([data-wysiwyg-placeholder])'), null,
+        'Backspace after Shift+Enter in an empty paragraph must restore the placeholder');
+    range = window.getSelection().getRangeAt(0);
+    assertTrue(range.collapsed && range.getClientRects().length > 0,
+        'Backspace after Shift+Enter must keep a visible caret in the empty paragraph');
 }
 
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
