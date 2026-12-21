@@ -351,9 +351,11 @@ Discord-style markdown subset.
 
 === Board and search
 
-The board shows one column per state. Priority is an integer from `1` (highest,
-most important) to `10` (lowest). Active columns show the most important tasks
-first; equal priorities keep the lower task ID first. Done and Rejected are the
+The board shows one column per state. Column task lists hide their vertical
+scrollbars entirely while remaining vertically scrollable. Priority is an
+integer from `1` (highest, most important) to `10` (lowest). Active columns
+show the most important tasks first; equal priorities keep the lower task ID
+first. Done and Rejected are the
 recency exception: they load the ten most recently state-changed tasks and
 offer "Load more"; other columns show all tasks. Each column's `+` action
 creates a blank task in that state at the lowest priority and opens it for

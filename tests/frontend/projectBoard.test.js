@@ -4031,6 +4031,54 @@ export async function testColumnAddButtonCreatesEmptyTaskInStateAndOpensPanel() 
     }
 }
 
+export async function testBoardColumnScrollbarsAreHiddenWhileVerticalScrollingWorks() {
+    const rules = collectRules(findMainStylesheet());
+    const tasksRule = findRule(rules, '.project-board-column-tasks', 'overflow-y:auto');
+    assertTrue(tasksRule !== undefined, 'board column task lists should scroll vertically');
+    assertTrue(
+        tasksRule.text.includes('scrollbar-width:none'),
+        'board column task lists should hide scrollbars in Firefox and Chromium',
+    );
+    const webkitRule = findRule(rules, '.project-board-column-tasks::-webkit-scrollbar', 'display:none');
+    assertTrue(webkitRule !== undefined, 'board column task lists should hide WebKit scrollbars');
+
+    const {view, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse({doneHasMore: false, rejectedHasMore: false})};
+        }
+        return {status: 204};
+    });
+    try {
+        const doneColumn = view.querySelector('.project-board-column[data-state-id="15"]');
+        doneColumn.style.maxHeight = '12rem';
+        const tasks = doneColumn.querySelector('.project-board-column-tasks');
+        assertEqual(
+            getComputedStyle(tasks).scrollbarWidth,
+            'none',
+            'board column task lists should compute a hidden scrollbar',
+        );
+        assertEqual(
+            tasks.offsetWidth,
+            tasks.clientWidth,
+            'the hidden scrollbar should not reserve horizontal space',
+        );
+        assertTrue(tasks.scrollHeight > tasks.clientHeight, 'the constrained column should overflow vertically');
+
+        const maxScroll = tasks.scrollHeight - tasks.clientHeight;
+        tasks.scrollTop = Math.min(48, maxScroll);
+        assertTrue(tasks.scrollTop > 0, 'board column task lists should still scroll vertically');
+        tasks.scrollTop = 0;
+        tasks.querySelector('.project-board-card:last-child').scrollIntoView({block: 'nearest'});
+        assertTrue(tasks.scrollTop > 0, 'scrollIntoView should still scroll the column task list');
+    } finally {
+        restore();
+    }
+}
+
 export async function testBoardStylesProvideScrollableColumnsAndPanelLayout() {
     const rules = collectRules(findMainStylesheet());
     const columnsRule = findRule(rules, '.project-board-columns', 'overflow-x:auto');

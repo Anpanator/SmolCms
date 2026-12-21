@@ -280,6 +280,11 @@
     gap: var(--space-2);
     min-height: var(--space-8);
     overflow-y: auto;
+    scrollbar-width: none;
+}
+
+.project-board-column-tasks::-webkit-scrollbar {
+    display: none;
 }
 
 .project-board-card {
