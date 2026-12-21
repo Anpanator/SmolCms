@@ -1,4 +1,5 @@
 import {assertEqual, assertTrue} from './assert.js';
+import {assertInertAttributes, assertNoMarkup} from './mocks.js';
 import {createProjectsSidebar} from '../../public/js/projects/sidebar.js';
 import {projectBoardHref, projectEditHref} from '../../public/js/routes.js';
 
@@ -183,4 +184,31 @@ export function testSidebarRendersAutoRefreshToggleAndReportsChanges() {
         null,
         'project areas without board auto-refresh should not render the toggle',
     );
+}
+
+export function testHostileProjectLinksAndLabelsStayInert() {
+    const name = '<script>window.__hostileSidebar = 1</script><img src=x onerror="window.__hostileSidebar = 1"> & "quoted"';
+    const projectId = '7"><svg/onload="window.__hostileSidebar = 1">';
+    const sidebar = createProjectsSidebar({
+        owned: [{id: projectId, name}],
+        assigned: [],
+        activeProjectId: projectId,
+    });
+    const item = sidebar.element.querySelector('.projects-sidebar-item');
+    const link = item.querySelector('.projects-sidebar-link');
+    const edit = item.querySelector('.projects-sidebar-edit');
+
+    assertEqual(link.textContent, name, 'hostile project names must render as exact text');
+    assertEqual(edit.getAttribute('aria-label'), `Edit project ${name}`);
+    assertEqual(edit.getAttribute('title'), `Edit project ${name}`);
+    assertEqual(link.getAttribute('href'), projectBoardHref(projectId));
+    assertEqual(edit.getAttribute('href'), projectEditHref(projectId));
+    assertEqual(link.getAttribute('href'), `/projects/board?project=${encodeURIComponent(projectId)}`);
+    assertEqual(edit.getAttribute('href'), `/projects/edit?project=${encodeURIComponent(projectId)}`);
+    assertTrue(!link.getAttribute('href').includes('<'), 'project links must encode hostile IDs');
+    assertTrue(!edit.getAttribute('href').includes('<'), 'edit links must encode hostile IDs');
+    assertEqual(link.getAttribute('aria-current'), 'page');
+    assertNoMarkup(sidebar.element);
+    assertInertAttributes(sidebar.element);
+    assertEqual(window.__hostileSidebar, undefined, 'hostile project names must not execute');
 }

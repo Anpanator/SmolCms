@@ -2,7 +2,7 @@
  * Shared test helpers: request mocks, history stubbing and navigation guard.
  * Importing this module has no side effects.
  */
-import {assertEqual, settle} from './assert.js';
+import {assertEqual, assertTrue, settle} from './assert.js';
 import {createHotkeyHandler} from '../../public/js/hotkeys.js';
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
@@ -219,18 +219,44 @@ export function testUser(overrides = {}) {
 
 /**
  * Asserts that a rendered tree contains none of the elements a hostile string
- * would create if it were parsed as markup.
+ * would create if it were parsed as markup. Views that legitimately render
+ * images may pass selectors for those expected elements.
  *
  * @param {Element} root
  * @param {string} message
+ * @param {string[]} allowedSelectors
  */
-export function assertNoMarkup(root, message = 'hostile markup must render as text') {
-    const injected = root.querySelector('script, img, iframe, object, embed, b');
+export function assertNoMarkup(
+    root,
+    message = 'hostile markup must render as text',
+    allowedSelectors = [],
+) {
+    const injected = [...root.querySelectorAll('script, img, svg, iframe, object, embed, b, math')]
+        .find((element) => !allowedSelectors.some((selector) => element.matches(selector))) ?? null;
     assertEqual(
         injected,
         null,
         `${message}${injected === null ? '' : ` (created <${injected.tagName.toLowerCase()}>)`}`,
     );
+}
+
+/** Asserts every element attribute stays inert: no handlers or active URL schemes. */
+export function assertInertAttributes(root, message = 'rendered attributes must stay inert') {
+    const urlAttributes = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcdoc']);
+    const elements = root instanceof Element ? [root, ...root.querySelectorAll('*')] : [...root.querySelectorAll('*')];
+    for (const element of elements) {
+        for (const attribute of element.attributes) {
+            const name = attribute.name.toLowerCase();
+            assertTrue(!name.startsWith('on'), `${message}: unexpected event handler ${name}`);
+            if (urlAttributes.has(name)) {
+                const value = attribute.value.trim().toLowerCase();
+                assertTrue(
+                    !/^(?:javascript|data|vbscript):/.test(value),
+                    `${message}: unsafe ${name}=${attribute.value}`,
+                );
+            }
+        }
+    }
 }
 
 /**

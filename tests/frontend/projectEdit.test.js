@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {deferred, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, deferred, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProjectEditView} from '../../public/js/views/projectEdit.js';
 
@@ -685,6 +685,78 @@ export async function testEditRedirectsToLoginWhenUnauthorized() {
     });
     try {
         assertEqual(navigateCalls.join(','), '/login');
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileProjectEditValuesRenderAsText() {
+    const hostileProjectName = '<script>window.__hostileProjectEdit = 1</script><img src=x onerror="window.__hostileProjectEdit = 1">Project';
+    const hostileSlug = '"><svg/onload="window.__hostileProjectEdit = 1">slug';
+    const hostileTaskShort = '<script>window.__hostileProjectEdit = 1</script>ALP';
+    const hostileMember = '<img src=x onerror="window.__hostileProjectEdit = 1">Member';
+    const hostileState = '<script>window.__hostileProjectEdit = 1</script><svg/onload="window.__hostileProjectEdit = 1">State';
+    const hostileFieldName = '"><script>window.__hostileProjectEdit = 1</script>Field';
+    const hostileOptionOne = '<img src=x onerror="window.__hostileProjectEdit = 1">One';
+    const hostileOptionTwo = '"><svg/onload="window.__hostileProjectEdit = 1">Two';
+    const hostileProject = {
+        id: 7,
+        name: hostileProjectName,
+        slug: hostileSlug,
+        taskShort: hostileTaskShort,
+        ownerId: 1,
+    };
+    const detail = defaultDetail({
+        project: {id: 7, name: hostileProjectName, slug: hostileSlug, taskShort: hostileTaskShort, ownerId: 1},
+        members: [{id: 2, displayName: hostileMember}],
+        states: [
+            {id: 20, name: hostileState, kind: 'custom', position: 1},
+            {id: 21, name: 'TODO', kind: 'todo', position: 2},
+        ],
+        fields: [
+            {
+                id: 30,
+                name: hostileFieldName,
+                fieldType: 'select',
+                options: [hostileOptionOne, hostileOptionTwo],
+                required: true,
+                position: 1,
+            },
+        ],
+    });
+    const {view, restore} = await createView((url) => (
+        url === '/api/projects'
+            ? {status: 200, body: {owned: [hostileProject], assigned: []}}
+            : undefined
+    ), detail);
+    try {
+        assertEqual(view.querySelector('.project-edit-title')?.textContent, `Edit ${hostileProjectName}`);
+        assertEqual(view.querySelector('input[name="projectName"]')?.value, hostileProjectName);
+        assertEqual(view.querySelector('input[name="projectSlug"]')?.value, hostileSlug);
+        assertEqual(view.querySelector('input[name="projectTaskShort"]')?.value, hostileTaskShort);
+        const sidebarLink = view.querySelector('.projects-sidebar-link');
+        assertEqual(sidebarLink?.textContent, hostileProjectName);
+        assertEqual(sidebarLink?.getAttribute('href'), '/projects/board?project=7');
+
+        const member = view.querySelector('.project-member');
+        assertEqual(member?.querySelector('.project-member-name')?.textContent, hostileMember);
+        assertEqual(member?.querySelector('.project-member-remove')?.getAttribute('aria-label'), `Remove ${hostileMember}`);
+        assertEqual(member?.querySelector('.project-member-id')?.textContent, '#2');
+
+        const stateRow = view.querySelector('.project-state-row[data-state-id="20"]');
+        assertEqual(stateRow?.querySelector('.project-state-name')?.textContent, hostileState);
+        assertEqual(stateRow?.querySelector('.project-state-remove')?.getAttribute('aria-label'), `Remove state ${hostileState}`);
+        const stateOptions = [...(stateRow?.querySelectorAll('select option') ?? [])].map((option) => option.textContent);
+        assertTrue(stateOptions.includes('TODO'), 'replacement state options should stay inert');
+
+        const fieldRow = view.querySelector('.project-field-row[data-field-id="30"]');
+        assertEqual(fieldRow?.querySelector('.project-field-name')?.value, hostileFieldName);
+        assertEqual(fieldRow?.querySelector('.project-field-options')?.value, `${hostileOptionOne}, ${hostileOptionTwo}`);
+        assertEqual(fieldRow?.querySelector('.project-field-name')?.getAttribute('aria-label'), 'Field name');
+
+        assertNoMarkup(view);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileProjectEdit, undefined, 'hostile project edit values must not execute');
     } finally {
         restore();
     }

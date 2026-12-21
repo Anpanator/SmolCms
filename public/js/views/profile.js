@@ -404,7 +404,7 @@ function createRecentUploadTile(image) {
     return el('a', {
         className: `tile tile--link${image.status === 'pending_review' ? ' tile-unapproved' : ''}`,
         attributes: {
-            href: `${RoutePath.IMAGE_DISPLAY}?id=${image.id}`,
+            href: `${RoutePath.IMAGE_DISPLAY}?id=${encodeURIComponent(String(image.id))}`,
             'data-image-id': image.id,
             'aria-label': `View image ${image.id}`,
         },

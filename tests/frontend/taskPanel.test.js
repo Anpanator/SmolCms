@@ -1,5 +1,5 @@
 import {assertDeepEqual, assertEqual, assertFalse, assertRejects, assertThrows, assertTrue, settle} from './assert.js';
-import {assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, deferred, mockFetch, submitForm, useFetch} from './mocks.js';
 import {
     createTaskPanel,
     normalizeComments,
@@ -8872,6 +8872,186 @@ export async function testExternalViewSignalAbortsPanelReadsAndClosesThePanel() 
     } finally {
         detailResponse.resolve({status: 200, body: taskDetail()});
         await settle();
+        restore();
+    }
+}
+
+export async function testHostileDynamicFieldsMembershipsAndDecisionsRenderAsText() {
+    const hostileProjectName = '<script>window.__hostilePanelDetails = 1</script><img src=x onerror="window.__hostilePanelDetails = 1">Project';
+    const hostileSecondProjectName = '"><svg/onload="window.__hostilePanelDetails = 1">Second';
+    const hostileProjectIdValue = '<img src=x onerror="window.__hostilePanelDetails = 1">ALP-101';
+    const hostileStateName = '"><svg/onload="window.__hostilePanelDetails = 1">State';
+    const hostileOtherStateName = '<script>window.__hostilePanelDetails = 1</script>Other';
+    const hostileFieldName = '<script>window.__hostilePanelDetails = 1</script>Field';
+    const hostileFieldValue = '"><svg/onload="window.__hostilePanelDetails = 1">Value';
+    const hostileSelectFieldName = '<img src=x onerror="window.__hostilePanelDetails = 1">Select';
+    const hostileOption = '"><script>window.__hostilePanelDetails = 1</script>Option';
+    const hostileAuthor = '<img src=x onerror="window.__hostilePanelDetails = 1">Author';
+    const hostileBody = '<script>window.__hostilePanelDetails = 1</script> & "quoted" <b>bold</b>';
+    const hostileDecisionLabel = '<img src=x onerror="window.__hostilePanelDetails = 1">Label';
+    const hostileDecisionText = '<script>window.__hostilePanelDetails = 1</script>Decision text';
+    const hostileDecider = '"><svg/onload="window.__hostilePanelDetails = 1">Decider';
+    const detail = taskDetail({
+        projects: [
+            taskProject({
+                projectId: 1,
+                projectName: hostileProjectName,
+                slug: 'alpha',
+                projectIdValue: hostileProjectIdValue,
+                stateId: 11,
+                stateName: hostileStateName,
+                stateKind: 'custom',
+                position: 1,
+                states: [
+                    {id: 11, name: hostileStateName, kind: 'custom', position: 1},
+                    {id: 12, name: hostileOtherStateName, kind: 'wip', position: 2},
+                ],
+            }),
+            taskProject({
+                projectId: 2,
+                projectName: hostileSecondProjectName,
+                slug: 'beta',
+                projectIdValue: 'BET-101',
+                stateId: 11,
+                stateName: hostileStateName,
+                stateKind: 'custom',
+                position: 2,
+                states: [
+                    {id: 11, name: hostileStateName, kind: 'custom', position: 1},
+                ],
+            }),
+        ],
+        availableFields: [
+            {
+                id: 21,
+                projectId: 1,
+                name: hostileFieldName,
+                fieldType: 'text',
+                options: [],
+                required: false,
+                position: 0,
+            },
+            {
+                id: 24,
+                projectId: 1,
+                name: hostileSelectFieldName,
+                fieldType: 'select',
+                options: [hostileOption, 'feature'],
+                required: false,
+                position: 1,
+            },
+        ],
+        fieldValues: {
+            21: hostileFieldValue,
+            24: hostileOption,
+        },
+    });
+    const comments = [
+        taskComment({
+            id: 201,
+            authorDisplayName: hostileAuthor,
+            body: hostileBody,
+            decision: optionsDecision({
+                status: 'undecided',
+                canDecide: true,
+                options: [
+                    {id: 301, label: hostileDecisionLabel, text: hostileDecisionText, position: 0},
+                    {id: 302, label: 'Second', text: 'Second text', position: 1},
+                ],
+                chosenOptionId: null,
+                decidedById: null,
+                decidedByDisplayName: null,
+                decidedAt: null,
+            }),
+        }),
+        taskComment({
+            id: 202,
+            authorDisplayName: hostileAuthor,
+            body: 'Decided comment',
+            decision: optionsDecision({
+                status: 'decided',
+                canDecide: false,
+                options: [
+                    {id: 401, label: 'Custom decision', text: hostileDecisionText, position: 0},
+                    {id: 402, label: 'Other', text: 'Other text', position: 1},
+                ],
+                chosenOptionId: 401,
+                decidedById: 9,
+                decidedByDisplayName: hostileDecider,
+                decidedAt: '2026-12-06 12:00:00',
+            }),
+        }),
+    ];
+    const {panel, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments}};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    try {
+        assertEqual(panel.element.querySelector('.project-task-panel-title')?.textContent,
+            `Task ${hostileProjectIdValue}`);
+
+        const fieldsTable = panel.element.querySelector('.project-task-fields-table');
+        const textFieldRow = fieldsTable.querySelector('.project-task-field-row[data-field-id="21"]');
+        assertEqual(textFieldRow.querySelector('.project-task-field-label')?.textContent, hostileFieldName);
+        assertEqual(textFieldRow.querySelector('input')?.value, hostileFieldValue);
+        const selectFieldRow = fieldsTable.querySelector('.project-task-field-row[data-field-id="24"]');
+        assertEqual(selectFieldRow.querySelector('.project-task-field-label')?.textContent, hostileSelectFieldName);
+        const select = selectFieldRow.querySelector('select');
+        assertEqual([...select.options].map((option) => option.textContent).join('|'),
+            `—|${hostileOption}|feature`);
+        assertEqual(select.value, hostileOption);
+        assertEqual(
+            fieldsTable.querySelectorAll('.project-task-field-row')[1].querySelector('.project-task-field-value')?.textContent,
+            hostileProjectIdValue,
+        );
+
+        const membership = panel.element.querySelector('.project-task-membership[data-project-id="1"]');
+        assertEqual(membership?.querySelector('.project-task-project-name')?.textContent, hostileProjectName);
+        assertEqual(membership?.querySelector('.project-task-project-id')?.textContent, hostileProjectIdValue);
+        const stateSelect = membership?.querySelector('.project-task-state-select');
+        assertEqual(stateSelect?.getAttribute('aria-label'), `State in ${hostileProjectName}`);
+        assertEqual(stateSelect?.selectedOptions[0]?.textContent, hostileStateName);
+        assertEqual([...stateSelect.options].map((option) => option.textContent).join('|'),
+            `${hostileStateName}|${hostileOtherStateName}`);
+        const secondMembership = panel.element.querySelector('.project-task-membership[data-project-id="2"]');
+        assertEqual(secondMembership?.querySelector('.project-task-project-name')?.textContent, hostileSecondProjectName);
+        assertEqual(
+            secondMembership?.querySelector('.project-task-project-remove')?.getAttribute('aria-label'),
+            `Remove from project ${hostileSecondProjectName}`,
+        );
+
+        const commentItems = [...panel.element.querySelectorAll('.project-task-comment')];
+        assertEqual(commentItems.length, 2);
+        assertEqual(commentItems[0].querySelector('.project-task-comment-author')?.textContent, hostileAuthor);
+        assertTrue(commentItems[0].querySelector('.project-task-comment-body')?.textContent.includes(hostileBody));
+        const firstDecisionRow = commentItems[0].querySelector(
+            '.project-task-decision-choice[data-option-id="301"]',
+        );
+        assertEqual(firstDecisionRow?.querySelector('.project-task-decision-option-label')?.textContent,
+            hostileDecisionLabel);
+        assertEqual(firstDecisionRow?.querySelector('.project-task-decision-option-text')?.textContent,
+            hostileDecisionText);
+        const chosenRow = commentItems[1].querySelector(
+            '.project-task-decision-choice--chosen[data-option-id="401"]',
+        );
+        assertEqual(chosenRow?.querySelector('.project-task-decision-option-text')?.textContent,
+            hostileDecisionText);
+        assertEqual(
+            commentItems[1].querySelector('.project-task-decision-summary')?.textContent,
+            `Decided: Custom decision by ${hostileDecider} on 2026-12-06 12:00:00`,
+        );
+
+        assertNoMarkup(panel.element);
+        assertInertAttributes(panel.element);
+        assertEqual(window.__hostilePanelDetails, undefined,
+            'hostile task panel values must not execute scripts or handlers');
+    } finally {
         restore();
     }
 }

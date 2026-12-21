@@ -132,7 +132,7 @@ function findMatchingDelimiter(text, start, open, close) {
 }
 
 function isSafeLinkUrl(url) {
-    if (url === '' || /[\u0000-\u001f\u007f]/.test(url)) {
+    if (url === '' || /[\u0000-\u001f\u007f-\u009f]/.test(url)) {
         return false;
     }
     return /^(?:https?:\/\/|mailto:)/i.test(url);
@@ -8606,6 +8606,17 @@ export function attachWysiwygEditor(control, options = {}) {
     surface.addEventListener('paste', (event) => {
         event.preventDefault();
         const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
+        if (text === '') {
+            return;
+        }
+        pastePlainText(text);
+    });
+    surface.addEventListener('dragover', (event) => {
+        event.preventDefault();
+    });
+    surface.addEventListener('drop', (event) => {
+        event.preventDefault();
+        const text = (event.dataTransfer?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
         if (text === '') {
             return;
         }

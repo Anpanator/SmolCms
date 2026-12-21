@@ -237,7 +237,10 @@ function createTile(image) {
         : el('span', { className: 'tile-placeholder', children: 'No preview' });
     return el('a', {
         className: `tile tile--link${image.status === 'pending_review' ? ' tile-unapproved' : ''}`,
-        attributes: {href: `${RoutePath.IMAGE_DISPLAY}?id=${image.id}`, 'data-image-id': image.id},
+        attributes: {
+            href: `${RoutePath.IMAGE_DISPLAY}?id=${encodeURIComponent(String(image.id))}`,
+            'data-image-id': image.id,
+        },
         children: child,
     });
 }

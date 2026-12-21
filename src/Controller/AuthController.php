@@ -37,7 +37,7 @@ readonly class AuthController
 
     public function postAction(LoginRequest $request): Response
     {
-        $loginName = $request->loginName;
+        $loginName = mb_trim($request->loginName);
         $clientAddress = $request->rawRequest->clientAddress;
         $rateLimitKeys = $this->loginRateLimitKeys($loginName, $clientAddress);
 

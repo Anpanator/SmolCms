@@ -68,6 +68,9 @@ final class ProjectFieldValueRules
             throw new ProjectTaskValidationException('Text field value must be text.');
         }
         $normalized = is_string($value) ? $value : (string)$value;
+        if (!mb_check_encoding($normalized, 'UTF-8')) {
+            throw new ProjectTaskValidationException('Text field value must be valid UTF-8.');
+        }
         if (mb_strlen($normalized) > self::TEXT_MAX_LENGTH) {
             throw new ProjectTaskValidationException('Text field value is too long.');
         }

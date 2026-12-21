@@ -49,7 +49,7 @@ readonly class UserManagementController
     public function updateAction(UserManagementUpdateRequest $request): Response
     {
         $id = (int)$request->id;
-        $displayName = $request->displayName;
+        $displayName = mb_trim($request->displayName);
         $requestedAccessLevel = AccessLevel::from($request->accessLevel);
 
         // Fast-fail before related lookups; UserService::updateUser repeats the
@@ -69,7 +69,7 @@ readonly class UserManagementController
             return new Response(HttpStatus::FORBIDDEN);
         }
 
-        $loginName = $request->loginName;
+        $loginName = $request->loginName === null ? null : mb_trim($request->loginName);
         if ($loginName !== null) {
             $existingUser = $this->userService->findOneByLoginName($loginName);
             if ($existingUser !== null && $existingUser->getId() !== $id) {

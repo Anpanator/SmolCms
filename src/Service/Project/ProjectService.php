@@ -923,6 +923,9 @@ readonly class ProjectService extends EntityService
 
     private static function normalizeName(string $name, int $maxLength): string
     {
+        if (!mb_check_encoding($name, 'UTF-8')) {
+            throw new BadRequestException('Name must be valid UTF-8.');
+        }
         $normalized = mb_trim($name);
         if ($normalized === '' || mb_strlen($normalized) > $maxLength) {
             throw new BadRequestException("Name must contain between 1 and $maxLength characters.");
@@ -933,6 +936,12 @@ readonly class ProjectService extends EntityService
 
     private static function normalizeSlug(string $slug): string
     {
+        if (!mb_check_encoding($slug, 'UTF-8')) {
+            throw new BadRequestException(
+                'Slug must contain lowercase letters, digits and single hyphens (at most '
+                . self::SLUG_MAX_LENGTH . ' characters).'
+            );
+        }
         $normalized = $slug
             |> mb_trim(...)
             |> mb_strtolower(?, 'UTF-8');
@@ -951,6 +960,12 @@ readonly class ProjectService extends EntityService
 
     private static function normalizeTaskShort(string $taskShort): string
     {
+        if (!mb_check_encoding($taskShort, 'UTF-8')) {
+            throw new BadRequestException(
+                'Task short must start with a letter and contain at most '
+                . self::TASK_SHORT_MAX_LENGTH . ' letters or digits.'
+            );
+        }
         $normalized = $taskShort
             |> mb_trim(...)
             |> mb_strtoupper(?, 'UTF-8');
@@ -975,8 +990,8 @@ readonly class ProjectService extends EntityService
 
         $normalized = [];
         foreach ($options ?? [] as $option) {
-            if (!is_string($option)) {
-                throw new BadRequestException('Select options must be strings.');
+            if (!is_string($option) || !mb_check_encoding($option, 'UTF-8')) {
+                throw new BadRequestException('Select options must be valid UTF-8 strings.');
             }
             $option = mb_trim($option);
             if ($option === '' || mb_strlen($option) > self::FIELD_OPTION_MAX_LENGTH) {

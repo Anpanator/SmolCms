@@ -98,7 +98,11 @@ readonly class ProjectTaskFieldFilterService
         if (!is_scalar($value)) {
             throw new BadRequestException('Text field filters must be text.');
         }
-        $normalized = mb_trim((string)$value);
+        $normalized = (string)$value;
+        if (!mb_check_encoding($normalized, 'UTF-8')) {
+            throw new BadRequestException('Text field filters must be valid UTF-8.');
+        }
+        $normalized = mb_trim($normalized);
         if ($normalized === '') {
             return null;
         }
@@ -149,7 +153,11 @@ readonly class ProjectTaskFieldFilterService
         if (is_bool($value) || (!is_string($value) && !is_int($value) && !is_float($value))) {
             throw new BadRequestException('Select field filters must use one of the field options.');
         }
-        $normalized = mb_trim((string)$value);
+        $normalized = (string)$value;
+        if (!mb_check_encoding($normalized, 'UTF-8')) {
+            throw new BadRequestException('Select field filters must use valid UTF-8.');
+        }
+        $normalized = mb_trim($normalized);
         if ($normalized === '') {
             return null;
         }

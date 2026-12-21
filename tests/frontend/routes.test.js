@@ -1,5 +1,12 @@
 import {assertDeepEqual, assertEqual, assertTrue} from './assert.js';
-import {projectTaskHref, RoutePath, userProfileHref} from '../../public/js/routes.js';
+import {
+    projectApiPath,
+    projectBoardHref,
+    projectEditHref,
+    projectTaskHref,
+    RoutePath,
+    userProfileHref,
+} from '../../public/js/routes.js';
 
 async function readSource(relativeUrl) {
     const response = await fetch(new URL(relativeUrl, import.meta.url));
@@ -114,4 +121,15 @@ export async function testUserProfileHrefRequiresPositiveSafeInteger() {
     for (const invalidId of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
         assertEqual(userProfileHref(invalidId), null, `${String(invalidId)} should not form a profile URL`);
     }
+}
+
+export function testProjectLinksEncodeHostileIds() {
+    const hostileId = '7"><svg/onload="window.__hostileRoute = 1">';
+    const encoded = encodeURIComponent(hostileId);
+    assertEqual(projectBoardHref(hostileId), `/projects/board?project=${encoded}`);
+    assertEqual(projectEditHref(hostileId), `/projects/edit?project=${encoded}`);
+    assertEqual(projectApiPath(RoutePath.API_PROJECT, {projectId: hostileId}), `/api/projects/${encoded}`);
+    assertTrue(!projectBoardHref(hostileId).includes('<'));
+    assertTrue(!projectEditHref(hostileId).includes('<'));
+    assertTrue(!projectApiPath(RoutePath.API_PROJECT, {projectId: hostileId}).includes('<'));
 }

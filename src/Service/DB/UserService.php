@@ -110,6 +110,8 @@ readonly class UserService extends EntityService
         ?string $state = null,
     ): ?UserEntity
     {
+        $displayName = mb_trim($displayName);
+        $loginName = $loginName === null ? null : mb_trim($loginName);
         return $this->withinTransaction(function () use ($id, $displayName, $accessLevel, $actorId, $loginName, $state): ?UserEntity {
             $actor = $this->findOneById($actorId);
             if ($actor === null) {
@@ -195,6 +197,7 @@ readonly class UserService extends EntityService
         ?string $previousDisplayName = null,
     ): bool
     {
+        $displayName = mb_trim($displayName);
         return $this->withinTransaction(function () use (
             $id,
             $displayName,
@@ -277,6 +280,8 @@ readonly class UserService extends EntityService
     /** Creates a self-registered user and records the public registration. */
     public function register(UserEntity $user): void
     {
+        $user->setLoginName(mb_trim($user->getLoginName()));
+        $user->setDisplayName(mb_trim($user->getDisplayName()));
         $this->withinTransaction(function () use ($user): void {
             $this->saveAsNew($user);
             $this->auditLogService->record(
@@ -346,6 +351,7 @@ readonly class UserService extends EntityService
 
     public function findOneByLoginName(string $loginName): ?UserEntity
     {
+        $loginName = mb_trim($loginName);
         $qc = new QueryCriteria();
         $qc->select(UserEntity::class)
             ->andWhereColumn('login_name', QueryCriteria::OPERATOR_EQUALS, 'loginName')

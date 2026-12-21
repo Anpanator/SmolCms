@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {deferred, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, deferred, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProjectSearchView} from '../../public/js/views/projectSearch.js';
 import {
@@ -1047,6 +1047,115 @@ export async function testSearchOlderNavigationStaysCancelledByNewerDelete() {
     } finally {
         patchResponse.resolve({status: 500});
         deleteResponse.resolve({status: 500});
+        restore();
+    }
+}
+
+export async function testHostileProjectSearchValuesRenderAsText() {
+    const hostileProjectName = '<script>window.__hostileProjectSearch = 1</script><img src=x onerror="window.__hostileProjectSearch = 1">Project';
+    const hostileProjectIdValue = '"><svg/onload="window.__hostileProjectSearch = 1">FLT-1';
+    const hostileState = '<script>window.__hostileProjectSearch = 1</script>WIP';
+    const hostileTaskTitle = '<img src=x onerror="window.__hostileProjectSearch = 1">Task';
+    const hostileDescription = '"><b>Description</b>';
+    const hostileFieldName = '<script>window.__hostileProjectSearch = 1</script>Field';
+    const hostileOption = '<svg/onload="window.__hostileProjectSearch = 1">Option';
+    const hostileTask = taskSearchTask({
+        id: 42,
+        title: hostileTaskTitle,
+        description: hostileDescription,
+        priority: 5,
+        created: '2026-12-01 10:00:00',
+        updated: '2026-12-01 10:00:00',
+        projects: [taskProject({
+            projectId: 7,
+            projectName: hostileProjectName,
+            slug: 'hostile',
+            projectIdValue: hostileProjectIdValue,
+            stateId: 12,
+            stateName: hostileState,
+            stateKind: 'wip',
+            position: 3,
+        })],
+    });
+    const {view, fetchMock, restore} = await createView((url) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/projects') {
+            return {
+                status: 200,
+                body: {owned: [{id: 7, name: hostileProjectName, slug: 'hostile', taskShort: 'HOS'}], assigned: []},
+            };
+        }
+        if (parsed.pathname === '/api/projects/7') {
+            return {
+                status: 200,
+                body: {
+                    project: {id: 7, name: hostileProjectName},
+                    isOwner: true,
+                    members: [],
+                    states: [],
+                    fields: [{
+                        id: 30,
+                        name: hostileFieldName,
+                        fieldType: 'select',
+                        options: [hostileOption],
+                        required: false,
+                        position: 1,
+                    }],
+                },
+            };
+        }
+        if (parsed.pathname === '/api/projects/tasks/search') {
+            return {
+                status: 200,
+                body: {tasks: [hostileTask], page: 1, perPage: 25, total: 1},
+            };
+        }
+        return undefined;
+    });
+    try {
+        const projectSelect = view.querySelector('select[name="projectId"]');
+        const projectOption = [...projectSelect.options].find((option) => option.value === '7');
+        assertEqual(projectOption?.textContent, hostileProjectName);
+        projectSelect.value = '7';
+        projectSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        await flush();
+
+        const customField = view.querySelector('.project-search-custom-field[data-field-id="30"]');
+        assertEqual(customField?.querySelector('.field-label')?.textContent, hostileFieldName);
+        const customSelect = customField?.querySelector('select');
+        const customOption = [...(customSelect?.options ?? [])].find((option) => option.value === hostileOption);
+        assertEqual(customOption?.textContent, hostileOption);
+
+        const form = view.querySelector('.project-search-filters');
+        form.querySelector('input[name="title"]').value = hostileTaskTitle;
+        form.querySelector('input[name="state"]').value = hostileState;
+        form.querySelector('input[name="projectIdValue"]').value = hostileProjectIdValue;
+        await submit(form);
+
+        const lastCall = searchCalls(fetchMock).at(-1);
+        assertTrue(lastCall !== undefined, 'submitting should trigger a task search');
+        const params = searchParams(lastCall);
+        assertEqual(params.get('q'), hostileTaskTitle);
+        assertEqual(params.get('state'), hostileState);
+        assertEqual(params.get('projectIdValue'), hostileProjectIdValue);
+        assertTrue(!lastCall.url.includes('<'), 'search query parameters must encode hostile text');
+
+        const row = view.querySelector('.project-search-row[data-task-id="42"]');
+        assertTrue(row !== null, 'the hostile task row should render');
+        assertEqual(row.querySelector('.project-search-title-cell')?.textContent, hostileTaskTitle);
+        assertEqual(row.querySelector('.project-search-description-cell')?.textContent, hostileDescription);
+        assertEqual(row.querySelector('.project-search-priority-cell')?.textContent, '5');
+        assertEqual(row.querySelector('.project-search-created-cell')?.textContent, '2026-12-01 10:00:00');
+        assertEqual(row.querySelector('.project-search-project-ids-cell')?.textContent, hostileProjectIdValue);
+        assertEqual(row.querySelector('.project-search-states-cell')?.textContent, hostileState);
+        const sidebarLink = view.querySelector('.projects-sidebar-link');
+        assertEqual(sidebarLink?.textContent, hostileProjectName);
+        assertEqual(sidebarLink?.getAttribute('href'), '/projects/board?project=7');
+
+        assertNoMarkup(view);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileProjectSearch, undefined, 'hostile search values must not execute');
+    } finally {
         restore();
     }
 }

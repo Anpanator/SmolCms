@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {attachHotkeyHandler, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, attachHotkeyHandler, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createTagQueueView} from '../../public/js/views/tagQueue.js';
 
@@ -383,5 +383,85 @@ export async function testActionErrorsUseFormMessagesAndRefreshQueue() {
         } finally {
             restore();
         }
+    }
+}
+
+export async function testHostileTagQueueValuesRenderAsText() {
+    const hostileTagName = '<script>window.__hostileTagQueue = 1</script><img src=x onerror="window.__hostileTagQueue = 1">tag';
+    const hostileUser = '"><svg/onload="window.__hostileTagQueue = 1">User';
+    const hostileCreated = '<img src=x onerror="window.__hostileTagQueue = 1">2026-10-19';
+    const hostileUploader = '<script>window.__hostileTagQueue = 1</script>Uploader';
+    const hostileDate = '"><svg/onload="window.__hostileTagQueue = 1">Date';
+    const hostileFormat = '<b>WEBP</b>';
+    const safeDownloadSrc = '/api/image/download?name=ab89c0d0ef.webp';
+    const image = {
+        id: 7,
+        uploadDate: hostileDate,
+        uploader: hostileUploader,
+        uploaderId: 4,
+        width: 1920,
+        height: 1080,
+        format: hostileFormat,
+        fileSize: 1234567,
+        downloadSrc: safeDownloadSrc,
+    };
+    const {view, restore} = await createViewWith(500, (url) => {
+        if (url === QUEUE_URL) {
+            return {
+                status: 200,
+                body: {
+                    suggestions: [{
+                        id: 21,
+                        tagName: hostileTagName,
+                        imageId: 7,
+                        suggestedBy: {id: 2, displayName: hostileUser},
+                        created: hostileCreated,
+                    }],
+                },
+            };
+        }
+        if (url === '/api/image/detail?id=7') {
+            return {status: 200, body: {image}};
+        }
+        return undefined;
+    });
+    try {
+        const item = view.querySelector('.tag-queue-item');
+        assertTrue(item !== null, 'the hostile suggestion should render');
+        assertEqual(item.querySelector('.tag-queue-name')?.textContent, hostileTagName);
+        assertEqual(item.querySelector('.tag-queue-select')?.getAttribute('data-suggestion-id'), '21');
+        assertEqual(
+            item.querySelector('.tag-queue-select')?.getAttribute('aria-label'),
+            `Select tag suggestion ${hostileTagName}, suggested by ${hostileUser} on ${hostileCreated}, for image #7`,
+        );
+        const suggestedBy = item.querySelector('.tag-queue-suggested-by');
+        assertTrue(suggestedBy?.textContent.includes(`Suggested by ${hostileUser}`));
+        assertEqual(suggestedBy?.querySelector('a')?.textContent, hostileUser);
+        assertEqual(suggestedBy?.querySelector('a')?.getAttribute('href'), '/user?id=2');
+        assertEqual(item.querySelector('.tag-queue-created')?.textContent, `Created ${hostileCreated}`);
+        assertEqual(item.querySelector('.tag-queue-image-id')?.textContent, 'Image #7');
+
+        assertEqual(view.querySelector('.tag-queue-current-name')?.textContent, hostileTagName);
+        const byline = view.querySelector('.tag-queue-current-byline');
+        assertTrue(byline?.textContent.includes(`Suggested by ${hostileUser}`));
+        assertEqual(byline?.querySelector('a')?.getAttribute('href'), '/user?id=2');
+        assertEqual(byline?.querySelector('a')?.textContent, hostileUser);
+
+        const metadata = view.querySelector('.review-metadata');
+        assertTrue(metadata?.textContent.includes(hostileUploader));
+        assertTrue(metadata?.textContent.includes(hostileDate));
+        assertTrue(metadata?.textContent.includes(hostileFormat));
+        assertEqual(metadata?.querySelector('.user-profile-link')?.getAttribute('href'), '/user?id=4');
+        const imageElement = view.querySelector('.review-image');
+        assertEqual(imageElement?.getAttribute('src'), safeDownloadSrc);
+
+        assertNoMarkup(view.querySelector('.tag-queue-list'), 'tag queue list must not inject markup', ['.review-thumb']);
+        assertNoMarkup(view.querySelector('.tag-queue-current-panel'));
+        assertNoMarkup(metadata);
+        assertNoMarkup(view, 'tag queue must not inject markup', ['.review-image', '.review-thumb']);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileTagQueue, undefined, 'hostile tag queue values must not execute');
+    } finally {
+        restore();
     }
 }

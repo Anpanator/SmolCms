@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {attachHotkeyHandler, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, attachHotkeyHandler, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createReviewView} from '../../public/js/views/review.js';
 
@@ -622,5 +622,88 @@ export async function testReviewQueueAndDetailReadsUseViewSignalAndAbortWithoutE
         hotkeyHandler.destroy();
         session.dispose();
         restoreFetch();
+    }
+}
+
+export async function testHostileReviewQueueValuesRenderAsText() {
+    const hostileUploader = '<script>window.__hostileReview = 1</script><img src=x onerror="window.__hostileReview = 1">';
+    const hostileUploaderTwo = '"><svg/onload="window.__hostileReview = 1">';
+    const hostileDate = '"><svg/onload="window.__hostileReview = 1">2026-10-19';
+    const hostileDateTwo = '<script>window.__hostileReview = 1</script>2026-10-18';
+    const hostileFormat = '<b>WEBP</b>';
+    const safeDownloadSrc = '/api/image/download?name=ab89c0d0ef.webp';
+    const {view, restore} = await createViewWith(500, (url) => {
+        if (url === QUEUE_URL) {
+            return {
+                status: 200,
+                body: {
+                    images: [
+                        {
+                            id: 7,
+                            thumbSrc: '/public/img/thumb/ab/ab89c0.avif',
+                            uploadDate: hostileDate,
+                            uploader: hostileUploader,
+                            uploaderId: 8,
+                        },
+                        {
+                            id: 3,
+                            thumbSrc: null,
+                            uploadDate: hostileDateTwo,
+                            uploader: hostileUploaderTwo,
+                            uploaderId: 'javascript:alert(1)',
+                        },
+                    ],
+                },
+            };
+        }
+        if (url === '/api/image/detail?id=7') {
+            return {
+                status: 200,
+                body: {
+                    image: {
+                        id: 7,
+                        uploadDate: hostileDate,
+                        uploader: hostileUploader,
+                        uploaderId: 8,
+                        width: 1920,
+                        height: 1080,
+                        format: hostileFormat,
+                        fileSize: 1234567,
+                        downloadSrc: safeDownloadSrc,
+                    },
+                },
+            };
+        }
+        return undefined;
+    });
+    try {
+        const first = view.querySelector('.review-item[data-image-id="7"]');
+        assertTrue(first !== null, 'the hostile review item should render');
+        assertEqual(first.querySelector('.review-uploader')?.textContent, hostileUploader);
+        assertEqual(first.querySelector('.review-uploader')?.getAttribute('href'), '/user?id=8');
+        assertEqual(first.querySelector('.review-date')?.textContent, hostileDate);
+        assertEqual(
+            first.querySelector('.review-select')?.getAttribute('aria-label'),
+            `Select image 7, uploaded by ${hostileUploader} on ${hostileDate}`,
+        );
+        const second = view.querySelector('.review-item[data-image-id="3"]');
+        assertEqual(second?.querySelector('.review-uploader')?.textContent, hostileUploaderTwo);
+        assertEqual(second?.querySelector('.review-uploader a'), null, 'invalid uploader IDs must not create links');
+        assertEqual(second?.querySelector('.review-date')?.textContent, hostileDateTwo);
+
+        const metadata = view.querySelector('.review-metadata');
+        assertTrue(metadata?.textContent.includes(hostileUploader));
+        assertTrue(metadata?.textContent.includes(hostileDate));
+        assertTrue(metadata?.textContent.includes(hostileFormat));
+        assertEqual(metadata?.querySelector('.user-profile-link')?.getAttribute('href'), '/user?id=8');
+        assertEqual(view.querySelector('.review-image')?.getAttribute('src'), safeDownloadSrc);
+
+        assertNoMarkup(view.querySelector('.review-list'), 'review queue must not inject markup', ['.review-thumb']);
+        assertNoMarkup(metadata);
+        assertNoMarkup(view, 'review view must not inject markup', ['.review-image', '.review-thumb']);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileReview, undefined, 'hostile review values must not execute');
+    } finally {
+        restore();
     }
 }

@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProfileView} from '../../public/js/views/profile.js';
 
@@ -776,6 +776,50 @@ export async function testAnonymousProfileShowsLoginNotice() {
         assertEqual(fetchMock.calls.length, 1, 'anonymous profiles should not fetch the approved count');
     } finally {
         session.dispose();
+        restore();
+    }
+}
+
+export async function testHostileProfileValuesAndApiKeyRenderAsText() {
+    const hostileDisplayName = '<script>window.__hostileProfile = 1</script><img src=x onerror="window.__hostileProfile = 1">Profile';
+    const hostileKey = '"><svg/onload="window.__hostileProfile = 1"><script>window.__hostileProfile = 1</script>';
+    const hostileInvalidUploadId = '7"><svg/onload="window.__hostileProfile = 1">';
+    const profileResponse = {
+        status: 200,
+        body: {
+            approvedTagSuggestions: 3,
+            recentUploads: [
+                {id: 7, status: 'pending_review', thumbSrc: '/public/img/thumb/7.avif'},
+                {id: hostileInvalidUploadId, status: 'accepted', thumbSrc: '/public/img/thumb/x.avif'},
+            ],
+            hasApiKey: false,
+        },
+    };
+    const apiKeyResponses = {POST: {status: 201, body: {apiKey: hostileKey}}};
+    const {session, restore} = await createLoggedInSession(
+        testUser({accessLevel: 400, displayName: hostileDisplayName}),
+        profileResponse,
+        apiKeyResponses,
+    );
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        assertEqual(view.querySelector('input[name="displayName"]')?.value, hostileDisplayName);
+        const tiles = [...view.querySelectorAll('.profile-recent-uploads-grid > a')];
+        assertEqual(tiles.length, 1, 'invalid hostile upload IDs should be skipped');
+        assertEqual(tiles[0]?.getAttribute('href'), '/image?id=7');
+        assertEqual(tiles[0]?.querySelector('img')?.getAttribute('src'), '/public/img/thumb/7.avif');
+
+        view.querySelector('.profile-api-key-generate-button').click();
+        await settle();
+        assertEqual(view.querySelector('.profile-api-key-value')?.textContent, hostileKey);
+        assertEqual(view.querySelector('.profile-api-key-output')?.hidden, false);
+
+        assertNoMarkup(view.querySelector('.profile-api-key'));
+        assertNoMarkup(view, 'profile view must not inject hostile markup', ['.tile-image']);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileProfile, undefined, 'hostile profile values must not execute');
+    } finally {
         restore();
     }
 }

@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {attachHotkeyHandler, deferred, mockFetch, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, attachHotkeyHandler, deferred, mockFetch, useFetch} from './mocks.js';
 import {createHomeView} from '../../public/js/views/home.js';
 
 const IMAGES = {
@@ -373,6 +373,59 @@ export async function testHomeSearchSubmitsEncodedFiltersAndClears() {
         input.value = '  ';
         form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         assertEqual(navigation[1], '/', 'submitting an empty search should clear the filter');
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileHomeTagsAndImageIdsRenderAsText() {
+    const hostileTag = '<script>window.__hostileHome = 1</script><img src=x onerror="window.__hostileHome = 1"> tag';
+    const secondTag = '"><svg/onload="window.__hostileHome = 1">';
+    const hostileImageId = '7"><svg/onload="window.__hostileHome = 1">';
+    const body = {
+        images: [{id: hostileImageId, thumbSrc: '/public/img/thumb/ab/ab89c0.avif', status: 'accepted'}],
+        page: 1,
+        perPage: 20,
+        total: 1,
+        tags: [
+            {name: hostileTag, imageCount: 1},
+            {name: secondTag, imageCount: 1},
+        ],
+    };
+    const {view, restore} = await createLoadedView(
+        () => ({status: 200, body}),
+        `tags=${encodeURIComponent(hostileTag)}`,
+    );
+    try {
+        const links = [...view.querySelectorAll('.sidebar .tags-link')];
+        assertEqual(links.length, 2);
+        const activeLink = links.find((link) => link.textContent === hostileTag);
+        const otherLink = links.find((link) => link.textContent === secondTag);
+        assertTrue(activeLink !== undefined, 'the hostile active tag link should render');
+        assertTrue(otherLink !== undefined, 'the second hostile tag link should render');
+        assertEqual(activeLink.getAttribute('data-tag-name'), hostileTag);
+        assertEqual(otherLink.getAttribute('data-tag-name'), secondTag);
+        assertEqual(activeLink.getAttribute('href'), '/', 'removing the only active tag should clear filters');
+        assertEqual(
+            otherLink.getAttribute('href'),
+            `/?${new URLSearchParams({tags: `${hostileTag},${secondTag}`})}`,
+        );
+        assertTrue(!otherLink.getAttribute('href').includes('<'), 'tag links must URL-encode hostile names');
+        assertTrue(activeLink.classList.contains('tags-link--active'));
+
+        const tile = view.querySelector('.grid a.tile');
+        assertTrue(tile !== null, 'the hostile image tile should render');
+        assertEqual(tile.getAttribute('href'), `/image?id=${encodeURIComponent(hostileImageId)}`);
+        assertEqual(tile.getAttribute('data-image-id'), hostileImageId);
+        assertTrue(!tile.getAttribute('href').includes('<'), 'image links must encode hostile IDs');
+        const image = tile.querySelector('img.tile-image');
+        assertEqual(image?.getAttribute('src'), '/public/img/thumb/ab/ab89c0.avif');
+        assertEqual(image?.getAttribute('alt'), '');
+
+        assertNoMarkup(view.querySelector('.sidebar'));
+        assertNoMarkup(view, 'home must not inject hostile markup', ['.tile-image']);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileHome, undefined, 'hostile home values must not execute');
     } finally {
         restore();
     }

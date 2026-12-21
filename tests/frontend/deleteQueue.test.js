@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {attachHotkeyHandler, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, attachHotkeyHandler, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createDeleteQueueView} from '../../public/js/views/deleteQueue.js';
 
@@ -427,6 +427,87 @@ export async function testDeleteQueueFetchFailureShowsMessage() {
         const message = view.querySelector('.form-message');
         assertTrue(message !== null && !message.hidden, 'a queue fetch failure should show a message');
         assertTrue(message.textContent.includes('went wrong'), '500 should map to a generic error message');
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileDeleteQueueValuesRenderAsText() {
+    const hostileUploader = '<script>window.__hostileDeleteQueue = 1</script><img src=x onerror="window.__hostileDeleteQueue = 1">';
+    const hostileUploaderTwo = '"><svg/onload="window.__hostileDeleteQueue = 1">';
+    const hostileDate = '"><svg/onload="window.__hostileDeleteQueue = 1">2026-10-19';
+    const hostileDateFormat = '<b>PNG</b>';
+    const safeDownloadSrc = '/api/image/download?name=ab89c0d0ef.png';
+    const {view, restore} = await createViewWith(500, (url) => {
+        if (url === QUEUE_URL) {
+            return {
+                status: 200,
+                body: {
+                    images: [
+                        {
+                            id: 3,
+                            thumbSrc: '/public/img/thumb/ab/ab89c0.avif',
+                            uploadDate: hostileDate,
+                            uploader: hostileUploader,
+                            uploaderId: 9,
+                        },
+                        {
+                            id: 7,
+                            thumbSrc: null,
+                            uploadDate: hostileDate,
+                            uploader: hostileUploaderTwo,
+                            uploaderId: 'javascript:alert(1)',
+                        },
+                    ],
+                },
+            };
+        }
+        if (url === '/api/image/detail?id=3') {
+            return {
+                status: 200,
+                body: {
+                    image: {
+                        id: 3,
+                        uploadDate: hostileDate,
+                        uploader: hostileUploader,
+                        uploaderId: 9,
+                        width: 800,
+                        height: 600,
+                        format: hostileDateFormat,
+                        fileSize: 2048,
+                        downloadSrc: safeDownloadSrc,
+                    },
+                },
+            };
+        }
+        return undefined;
+    });
+    try {
+        const first = view.querySelector('.review-item[data-image-id="3"]');
+        assertTrue(first !== null, 'the hostile delete queue item should render');
+        assertEqual(first.querySelector('.review-uploader')?.textContent, hostileUploader);
+        assertEqual(first.querySelector('.review-uploader')?.getAttribute('href'), '/user?id=9');
+        assertEqual(first.querySelector('.review-date')?.textContent, hostileDate);
+        assertEqual(
+            first.querySelector('.review-select')?.getAttribute('aria-label'),
+            `Select deleted image 3, uploaded by ${hostileUploader} on ${hostileDate}`,
+        );
+        const second = view.querySelector('.review-item[data-image-id="7"]');
+        assertEqual(second?.querySelector('.review-uploader')?.textContent, hostileUploaderTwo);
+        assertEqual(second?.querySelector('.review-uploader a'), null, 'invalid uploader IDs must not create links');
+
+        const metadata = view.querySelector('.review-metadata');
+        assertTrue(metadata?.textContent.includes(hostileUploader));
+        assertTrue(metadata?.textContent.includes(hostileDate));
+        assertTrue(metadata?.textContent.includes(hostileDateFormat));
+        assertEqual(metadata?.querySelector('.user-profile-link')?.getAttribute('href'), '/user?id=9');
+        assertEqual(view.querySelector('.review-image')?.getAttribute('src'), safeDownloadSrc);
+
+        assertNoMarkup(view.querySelector('.review-list'), 'delete queue must not inject markup', ['.review-thumb']);
+        assertNoMarkup(metadata);
+        assertNoMarkup(view, 'delete queue view must not inject markup', ['.review-image', '.review-thumb']);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileDeleteQueue, undefined, 'hostile delete queue values must not execute');
     } finally {
         restore();
     }

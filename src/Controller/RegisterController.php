@@ -45,16 +45,18 @@ readonly class RegisterController
             );
         }
 
-        $existingUser = $this->userService->findOneByLoginName($request->loginName);
+        $loginName = mb_trim($request->loginName);
+        $displayName = mb_trim($request->displayName);
+        $existingUser = $this->userService->findOneByLoginName($loginName);
         if ($existingUser !== null) {
             return new Response(HttpStatus::CONFLICT);
         }
 
         $user = new UserEntity(
             id: null,
-            loginName: $request->loginName,
+            loginName: $loginName,
             password: $this->passwordService->hash($request->password),
-            displayName: $request->displayName,
+            displayName: $displayName,
             state: UserState::ACTIVE->value,
             registerDate: new DateTime(),
             lastLoginDate: null,

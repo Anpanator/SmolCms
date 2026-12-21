@@ -1333,6 +1333,9 @@ readonly class TaskService extends EntityService
 
     private function normalizeTitle(string $title): string
     {
+        if (!mb_check_encoding($title, 'UTF-8')) {
+            throw new ProjectTaskValidationException('Title must be valid UTF-8.');
+        }
         $title = mb_trim($title);
         if (mb_strlen($title) > self::MAX_TITLE_LENGTH) {
             throw new ProjectTaskValidationException('Title must not exceed 255 characters.');
@@ -1342,6 +1345,9 @@ readonly class TaskService extends EntityService
 
     private function validateDescription(string $description): void
     {
+        if (!mb_check_encoding($description, 'UTF-8')) {
+            throw new ProjectTaskValidationException('Description must be valid UTF-8.');
+        }
         if (mb_strlen($description) > self::MAX_DESCRIPTION_LENGTH) {
             throw new ProjectTaskValidationException('Description is too long.');
         }

@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertThrows, assertTrue, settle} from './assert.js';
-import {assertNoMarkup, mockFetch, submitForm, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, mockFetch, submitForm, useFetch} from './mocks.js';
 import {setFieldErrors} from '../../public/js/forms.js';
 import {
     attachWysiwygEditor,
@@ -6892,4 +6892,152 @@ export function testWysiwygStylesDefineEditorSurfaceToolbarAndMonospaceCode() {
         'code blocks should use a monospace font');
     assertTrue(findRule(rules, '.wysiwyg-spoiler', 'background:') !== undefined,
         'spoilers should be visually masked until revealed');
+}
+
+function dispatchDrop(editor, {plain = '', html = '', files = []} = {}) {
+    const dataTransfer = new DataTransfer();
+    if (plain !== '') {
+        dataTransfer.setData('text/plain', plain);
+    }
+    if (html !== '') {
+        dataTransfer.setData('text/html', html);
+    }
+    for (const file of files) {
+        dataTransfer.items.add(file);
+    }
+    const event = new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer});
+    editor.surface.dispatchEvent(event);
+    return event;
+}
+
+export function testWysiwygSafeLinksRejectSchemesAndControlCharacters(fixture) {
+    const source = [
+        '[https](https://example.com/path)',
+        '[mail](mailto:test@example.com)',
+        '[js](javascript:alert(1))',
+        '[upper](JaVaScRiPt:alert(1))',
+        '[data](data:text/html,alert(1))',
+        '[vb](vbscript:msgbox(1))',
+        '[tab](java\tscript:alert(1))',
+        '[c1](javascript:\u0080alert(1))',
+        '[del](javascript:\u007falert(1))',
+    ].join(' ');
+    const view = renderContainer(source, fixture);
+    const anchors = [...view.querySelectorAll('a.wysiwyg-link')];
+    assertEqual(anchors.length, 2, 'only http(s) and mailto links may render as anchors');
+    assertEqual(anchors[0].getAttribute('href'), 'https://example.com/path');
+    assertEqual(anchors[1].getAttribute('href'), 'mailto:test@example.com');
+    for (const anchor of anchors) {
+        assertEqual(anchor.getAttribute('target'), '_blank');
+        assertEqual(anchor.getAttribute('rel'), 'noopener noreferrer');
+        assertEqual(anchor.getAttribute('onclick'), null);
+    }
+    for (const forbidden of [
+        'javascript:alert(1)',
+        'JaVaScRiPt:alert(1)',
+        'data:text/html,alert(1)',
+        'vbscript:msgbox(1)',
+        'java\tscript:alert(1)',
+        'javascript:\u0080alert(1)',
+        'javascript:\u007falert(1)',
+    ]) {
+        assertTrue(view.textContent.includes(forbidden),
+            `unsafe link syntax ${JSON.stringify(forbidden)} should remain literal text`);
+    }
+    assertEqual(
+        [...view.querySelectorAll('[href]')]
+            .filter((anchor) => /^\s*(?:javascript|data|vbscript):/i.test(anchor.getAttribute('href'))).length,
+        0,
+        'no rendered link may carry an active URL scheme',
+    );
+    assertNoMarkup(view, 'unsafe links must not inject markup');
+    assertInertAttributes(view);
+
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '[ok](https://example.com)');
+    try {
+        const anchor = editor.surface.querySelector('a.wysiwyg-link');
+        assertTrue(anchor !== null, 'the safe link should render in the editor surface');
+        const click = new MouseEvent('click', {bubbles: true, cancelable: true});
+        anchor.dispatchEvent(click);
+        assertTrue(click.defaultPrevented, 'editor link clicks must be blocked');
+        assertEqual(control.value, '[ok](https://example.com)');
+        assertEqual(anchor.getAttribute('target'), '_blank');
+        assertEqual(anchor.getAttribute('rel'), 'noopener noreferrer');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testWysiwygDropAcceptsOnlyPlainTextAndStaysInert(fixture) {
+    const hostileHtml = '<img src=x onerror="window.hostileDrop = 1"><script>window.hostileDrop = 1</script>';
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        const dragOver = new DragEvent('dragover', {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: new DataTransfer(),
+        });
+        editor.surface.dispatchEvent(dragOver);
+        assertTrue(dragOver.defaultPrevented, 'dragover must be accepted for custom plain-text drop handling');
+
+        const htmlOnly = dispatchDrop(editor, {html: hostileHtml});
+        assertTrue(htmlOnly.defaultPrevented);
+        assertEqual(control.value, '', 'an HTML-only drop must be ignored');
+        assertNoMarkup(editor.surface);
+        assertEqual(window.hostileDrop, undefined);
+
+        const fileDrop = dispatchDrop(editor, {
+            files: [new File([hostileHtml], 'evil.html', {type: 'text/html'})],
+        });
+        assertTrue(fileDrop.defaultPrevented);
+        assertEqual(control.value, '', 'a file drop must not insert file contents');
+        assertNoMarkup(editor.surface);
+
+        const plainHostile = '<img src=x onerror="window.hostileDrop = 1"> **bold**';
+        const mixedDrop = dispatchDrop(editor, {plain: plainHostile, html: hostileHtml});
+        assertTrue(mixedDrop.defaultPrevented);
+        assertEqual(control.value, plainHostile, 'drop must insert the exact plain-text source');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+        assertNoMarkup(editor.surface, 'dropped text must never inject markup');
+        assertInertAttributes(editor.surface);
+        assertEqual(window.hostileDrop, undefined, 'dropped hostile payloads must not execute');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testWysiwygPasteUsesPlainTextOnlyAndStaysInert(fixture) {
+    const hostileHtml = '<img src=x onerror="window.hostilePaste = 1"><script>window.hostilePaste = 1</script>';
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        const htmlOnly = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(htmlOnly, 'clipboardData', {
+            value: {
+                getData: (type) => (type === 'text/html' ? hostileHtml : ''),
+            },
+        });
+        editor.surface.dispatchEvent(htmlOnly);
+        assertTrue(htmlOnly.defaultPrevented, 'paste must always prevent native HTML insertion');
+        assertEqual(control.value, '', 'an HTML-only clipboard must be ignored');
+        assertNoMarkup(editor.surface);
+        assertEqual(window.hostilePaste, undefined);
+
+        const plainHostile = '<img src=x onerror="window.hostilePaste = 1"> pasted';
+        const mixed = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(mixed, 'clipboardData', {
+            value: {
+                getData: (type) => (type === 'text/plain' ? plainHostile : hostileHtml),
+            },
+        });
+        editor.surface.dispatchEvent(mixed);
+        assertTrue(mixed.defaultPrevented);
+        assertEqual(control.value, plainHostile, 'paste must insert the exact plain-text source');
+        assertNoMarkup(editor.surface, 'pasted text must never inject markup');
+        assertInertAttributes(editor.surface);
+        assertEqual(window.hostilePaste, undefined, 'pasted hostile payloads must not execute');
+    } finally {
+        editor.destroy();
+    }
 }

@@ -103,9 +103,25 @@ these limitations before deploying it:
   it is core to the tagme game. Tag *suggestions*, which enter the moderation
   queue, require `FELLOW`. The two thresholds are a documented product rule,
   not an inconsistency to align silently.
+* Text inputs are validated as correctly typed, valid UTF-8, length-limited
+  values before reaching services; invalid input returns `400` with an empty
+  body, and `/api` routes reject non-JSON bodies with `415` while multipart
+  uploads remain accepted. Valid text is stored literally through bound SQL
+  parameters without HTML-stripping or blacklist sanitization; login and display
+  names are trim-normalized consistently, LIKE filters escape wildcard input,
+  and query filters are bounded. Passwords are hashed and never returned or
+  logged, API key plaintext appears only in the one-time `201` response, and log
+  records escape C0/C1 controls so line breaks cannot forge record prefixes.
 * JSON responses are encoded, but the API has no HTML-context escaping layer.
-  The SPA renders user-controlled values as text; other consumers must escape
-  data for their output context.
+  The SPA renders user-controlled values with DOM nodes and `textContent`,
+  encodes IDs and tag filters into URLs, and never uses `innerHTML`-style
+  parsing. The WYSIWYG renderer builds DOM only: raw HTML stays literal, links
+  allow only `http(s)`/`mailto` with `target="_blank"` and
+  `rel="noopener noreferrer"`, control characters are rejected in URLs, and
+  paste/drop insert `text/plain` only. Image responses do not store or expose
+  raw upload filenames; variants are content-addressed, metadata is stripped,
+  and download headers are sanitized. Other consumers must escape data for their
+  output context.
 * The shipped Nginx configuration serves `/public/` as static content, denies
   `/private/`, marks protected image locations internal, rejects PHP paths and
   dotfiles (including under `/public/`), and sends

@@ -178,7 +178,11 @@ readonly class TaskCommentService extends EntityService
                     throw new ProjectTaskValidationException('The option does not belong to this decision.');
                 }
             } else {
-                $customText = mb_trim((string)$customText);
+                $customText = (string)$customText;
+                if (!mb_check_encoding($customText, 'UTF-8')) {
+                    throw new ProjectTaskValidationException('Custom decision text must be valid UTF-8.');
+                }
+                $customText = mb_trim($customText);
                 $length = mb_strlen($customText);
                 if ($length < 1 || $length > TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH) {
                     throw new ProjectTaskValidationException(
@@ -403,6 +407,9 @@ readonly class TaskCommentService extends EntityService
 
     private function normalizeBody(string $body): string
     {
+        if (!mb_check_encoding($body, 'UTF-8')) {
+            throw new ProjectTaskValidationException('Comment body must be valid UTF-8.');
+        }
         $body = mb_trim($body);
         if ($body === '' || mb_strlen($body) > self::MAX_BODY_LENGTH) {
             throw new ProjectTaskValidationException(

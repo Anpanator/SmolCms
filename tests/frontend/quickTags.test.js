@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {mockFetch, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, mockFetch, testUser, useFetch} from './mocks.js';
 import {createMessageBox} from '../../public/js/forms.js';
 import {createQuickTagsToggle, createQuickTagsView} from '../../public/js/quickTags.js';
 
@@ -359,6 +359,60 @@ export async function testQuickTagsToggleKeepsFocusAndBlocksDuplicateRequestsWhi
         assertEqual(toggle.getAttribute('aria-expanded'), 'true');
     } finally {
         resolveSetting?.({status: 200, body: {quickTagsEnabled: false}});
+        restore();
+    }
+}
+
+export async function testHostileQuickTagNamesRenderAsText(fixture) {
+    const hostileNames = [
+        '<script>window.__hostileQuickTags = 1</script>',
+        '<img src=x onerror="window.__hostileQuickTags = 1">',
+        '"><svg/onload="window.__hostileQuickTags = 1">',
+        "' OR 1=1;--",
+    ];
+    const requests = [];
+    const {quickTags, restore} = createView((url, options) => {
+        requests.push({url, options});
+        if (url === '/api/tags/quick') {
+            return {
+                status: 200,
+                body: {
+                    global: hostileNames.map((name) => ({name, category: 'General'})),
+                    userMostUsed: [],
+                    userRecent: [],
+                },
+            };
+        }
+        if (url === '/api/image/tags') {
+            return {status: 200, body: {applied: [hostileNames[1]], unknown: []}};
+        }
+        return {status: 204, body: null};
+    }, fixture);
+    try {
+        quickTags.updateImage(7, [hostileNames[0]]);
+        await quickTags.load();
+
+        const buttons = [...quickTags.element.querySelectorAll('.quick-tags-group--global .quick-tag-button')];
+        assertEqual(buttons.length, hostileNames.length);
+        for (const [index, button] of buttons.entries()) {
+            assertEqual(button.textContent, hostileNames[index]);
+            assertEqual(button.getAttribute('data-tag-name'), hostileNames[index]);
+            assertEqual(button.getAttribute('title'), hostileNames[index]);
+            assertEqual(
+                button.getAttribute('aria-label'),
+                `${index === 0 ? 'Remove' : 'Add'} tag ${hostileNames[index]}`,
+            );
+        }
+        assertNoMarkup(quickTags.element);
+        assertInertAttributes(quickTags.element);
+        assertEqual(window.__hostileQuickTags, undefined, 'hostile quick tags must not execute');
+
+        buttons[1].click();
+        await settle();
+        const post = requests.find((request) => request.url === '/api/image/tags');
+        assertTrue(post !== undefined, 'clicking a hostile quick tag should post its exact text');
+        assertEqual(JSON.parse(post.options.body).tags, hostileNames[1]);
+    } finally {
         restore();
     }
 }

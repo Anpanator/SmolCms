@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {mockFetch, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, mockFetch, testUser, useFetch} from './mocks.js';
 import {createUserProfileView} from '../../public/js/views/userProfile.js';
 
 const PROFILE = {
@@ -187,6 +187,64 @@ export async function testMissingUserInSuccessfulResponseShowsNotFound() {
     try {
         await settle();
         assertEqual(view.querySelector('.form-message')?.textContent, 'User not found.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileUserProfileValuesRenderAsText() {
+    const hostileDisplayName = '<script>window.__hostileUserProfile = 1</script><img src=x onerror="window.__hostileUserProfile = 1">';
+    const hostileRegisterDate = '"><svg/onload="window.__hostileUserProfile = 1">2026-10-12';
+    const hostileContext = '<script>window.__hostileUserProfile = 1</script><img src=x onerror="window.__hostileUserProfile = 1">context';
+    const hostileTime = '"><svg/onload="window.__hostileUserProfile = 1">2026-10-20';
+    const response = {
+        status: 200,
+        body: {
+            user: {
+                id: 2,
+                displayName: hostileDisplayName,
+                accessLevel: 300,
+                registerDate: hostileRegisterDate,
+            },
+            approvedTagSuggestions: 4,
+            recentUploads: [
+                {
+                    id: 18,
+                    thumbSrc: '/public/img/thumb/18.avif',
+                    status: 'accepted',
+                    uploadDate: '2026-10-20 12:00:00',
+                },
+            ],
+            modActions: [
+                {
+                    id: 5,
+                    actionType: 1,
+                    context: hostileContext,
+                    time: hostileTime,
+                },
+            ],
+        },
+    };
+    const {view, restore} = createView({response});
+    try {
+        await settle();
+        assertEqual(view.querySelector('.user-profile-title')?.textContent, hostileDisplayName);
+        const values = [...view.querySelectorAll('.user-profile-detail-value')].map((node) => node.textContent);
+        assertEqual(values[0], hostileDisplayName);
+        assertTrue(values.includes(hostileRegisterDate));
+        assertTrue(view.querySelector('.user-profile-details')?.textContent.includes('Master'));
+        assertEqual(view.querySelector('.user-profile-mod-action-context')?.textContent, hostileContext);
+        assertTrue(view.querySelector('.user-profile-mod-action-heading')?.textContent.includes(hostileTime));
+        assertEqual(view.querySelector('.user-profile-mod-action time')?.getAttribute('datetime'), hostileTime);
+        const tile = view.querySelector('.profile-recent-uploads-grid > a');
+        assertEqual(tile?.getAttribute('href'), '/image?id=18');
+        assertEqual(tile?.querySelector('img')?.getAttribute('src'), '/public/img/thumb/18.avif');
+
+        assertNoMarkup(view.querySelector('.user-profile-details'));
+        assertNoMarkup(view.querySelector('.user-profile-mod-actions'));
+        assertNoMarkup(view, 'public profile must not inject hostile markup', ['.tile-image']);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileUserProfile, undefined, 'hostile public profile values must not execute');
     } finally {
         restore();
     }

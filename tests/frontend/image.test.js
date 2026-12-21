@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {attachHotkeyHandler, deferred, mockFetch, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, attachHotkeyHandler, deferred, mockFetch, testUser, useFetch} from './mocks.js';
 import {createImageView, formatFileSize} from '../../public/js/views/image.js';
 
 const DETAIL = {
@@ -1150,6 +1150,55 @@ export async function testImageViewFocusesItsPageForImmediateHotkeys() {
         assertEqual(view.getAttribute('tabindex'), '-1', 'the page should be programmatically focusable');
     } finally {
         view.remove();
+        restore();
+    }
+}
+
+export async function testHostileImageDetailViewRendersAsText() {
+    const hostileUploader = '<script>window.__hostileImageView = 1</script><img src=x onerror="window.__hostileImageView = 1">';
+    const hostileDate = '"><svg/onload="window.__hostileImageView = 1">2026';
+    const hostileFormat = '<b>jpeg</b>';
+    const hostileTagOne = '<script>window.__hostileImageView = 1</script>tag';
+    const hostileTagTwo = '"><svg/onload="window.__hostileImageView = 1">';
+    const {view, restore} = await createView(
+        () => detailResponse({
+            uploader: hostileUploader,
+            uploaderId: 4,
+            uploadDate: hostileDate,
+            format: hostileFormat,
+            tags: [hostileTagOne, hostileTagTwo],
+        }),
+        'id=7',
+        {getUser: () => testUser({id: 1})},
+    );
+    try {
+        assertEqual(metaValue(view, 'Uploaded'), hostileDate);
+        const uploaderLink = view.querySelector('.image-meta .image-meta-value a.user-profile-link');
+        assertEqual(uploaderLink?.textContent, hostileUploader);
+        assertEqual(uploaderLink?.getAttribute('href'), '/user?id=4');
+        assertEqual(metaValue(view, 'Format'), hostileFormat);
+
+        const links = [...view.querySelectorAll('.sidebar .tags-link')];
+        assertEqual(
+            links.map((link) => link.textContent).sort().join('\u0000'),
+            [hostileTagOne, hostileTagTwo].sort().join('\u0000'),
+        );
+        for (const link of links) {
+            assertEqual(link.getAttribute('data-tag-name'), link.textContent);
+            assertEqual(link.getAttribute('href'), `/?${new URLSearchParams({tags: link.textContent})}`);
+            assertTrue(!link.getAttribute('href').includes('<'), 'tag links must encode hostile names');
+        }
+
+        const image = view.querySelector('.content img.image-view-image');
+        assertEqual(image?.getAttribute('src'), '/api/image/sample?name=ab89c0d0ef.webp');
+        const download = view.querySelector('.sidebar a.image-download');
+        assertEqual(download?.getAttribute('href'), '/api/image/download?name=ab89c0d0ef.jpeg');
+
+        assertNoMarkup(view.querySelector('.sidebar'));
+        assertNoMarkup(view, 'image detail must not inject hostile markup', ['.image-view-image']);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileImageView, undefined, 'hostile image values must not execute');
+    } finally {
         restore();
     }
 }

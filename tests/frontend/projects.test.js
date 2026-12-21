@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, mockFetch, sessionResponse, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProjectsView} from '../../public/js/views/projects.js';
 
@@ -186,6 +186,44 @@ export async function testLandingRedirectsToLoginWhenProjectListIsUnauthorized()
     try {
         assertEqual(navigateCalls.join(','), '/login');
         assertTrue(view.querySelector('.projects-status').hidden, 'the loading status should be hidden after failure');
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileProjectValuesRenderAsText() {
+    const hostileName = '<script>window.__hostileProjects = 1</script><svg/onload="window.__hostileProjects = 1">';
+    const hostileSlug = '<img src=x onerror="window.__hostileProjects = 1">slug';
+    const hostileTaskShort = '"><b>short</b>';
+    const hostileProject = {
+        id: 7,
+        name: hostileName,
+        slug: hostileSlug,
+        taskShort: hostileTaskShort,
+    };
+    const {view, restore} = await createView((url) => (
+        url === '/api/projects'
+            ? {status: 200, body: {owned: [hostileProject], assigned: []}}
+            : undefined
+    ));
+    try {
+        const card = view.querySelector('.projects-card[data-project-id="7"]');
+        assertTrue(card !== null, 'the hostile project card should render');
+        assertEqual(card.querySelector('.projects-card-name').textContent, hostileName);
+        assertEqual(card.querySelector('.projects-card-name').getAttribute('href'), '/projects/board?project=7');
+        const meta = card.querySelector('.projects-card-meta').textContent;
+        assertTrue(meta.includes(`Slug ${hostileSlug}`), 'hostile slugs must render as literal text');
+        assertTrue(meta.includes(`Task short ${hostileTaskShort}`), 'hostile task shorts must render as literal text');
+        const sidebarLink = view.querySelector('.projects-sidebar-link');
+        assertEqual(sidebarLink.textContent, hostileName);
+        assertEqual(sidebarLink.getAttribute('href'), '/projects/board?project=7');
+        assertEqual(
+            view.querySelector('.projects-sidebar-edit').getAttribute('aria-label'),
+            `Edit project ${hostileName}`,
+        );
+        assertNoMarkup(view);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileProjects, undefined, 'hostile project values must not execute');
     } finally {
         restore();
     }

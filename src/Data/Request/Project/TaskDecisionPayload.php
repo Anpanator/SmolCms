@@ -80,8 +80,8 @@ final readonly class TaskDecisionPayload
 
     private static function normalizeText(mixed $value, int $maxLength): string
     {
-        if (!is_string($value)) {
-            throw new InvalidArgumentException('Decision option labels and texts must be text.');
+        if (!is_string($value) || !mb_check_encoding($value, 'UTF-8')) {
+            throw new InvalidArgumentException('Decision option labels and texts must be valid UTF-8 text.');
         }
         $value = mb_trim($value);
         $length = mb_strlen($value);

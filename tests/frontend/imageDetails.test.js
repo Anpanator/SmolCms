@@ -1,4 +1,5 @@
 import {assertEqual, assertTrue} from './assert.js';
+import {assertInertAttributes, assertNoMarkup} from './mocks.js';
 import {createImageDetails} from '../../public/js/imageDetails.js';
 
 const IMAGE = {
@@ -77,4 +78,43 @@ export function testImageDetailsShowsPendingApprovalWarningOnlyForPendingReview(
 
     details.update(null);
     assertTrue(details.pendingWarning.hidden, 'clearing the image should hide the warning');
+}
+
+export function testHostileImageMetadataRendersAsText() {
+    const hostileUploader = '<script>window.__hostileImageDetails = 1</script><img src=x onerror="window.__hostileImageDetails = 1">';
+    const hostileUploadDate = '"><svg/onload="window.__hostileImageDetails = 1">2026';
+    const hostileFormat = '<b>jpeg</b>';
+    const details = createImageDetails({canDownload: true});
+    try {
+        details.update({
+            ...IMAGE,
+            uploader: hostileUploader,
+            uploaderId: 'javascript:alert(1)',
+            uploadDate: hostileUploadDate,
+            format: hostileFormat,
+        });
+        const items = [...details.metadata.querySelectorAll('.image-meta-item')];
+        const uploaderItem = items.find((node) => node.querySelector('dt')?.textContent === 'Uploader');
+        const uploadedItem = items.find((node) => node.querySelector('dt')?.textContent === 'Uploaded');
+        const formatItem = items.find((node) => node.querySelector('dt')?.textContent === 'Format');
+        assertEqual(uploaderItem?.querySelector('.image-meta-value')?.textContent, hostileUploader);
+        assertEqual(uploaderItem?.querySelector('a'), null, 'an invalid uploader ID must not form a profile link');
+        assertEqual(uploadedItem?.querySelector('.image-meta-value')?.textContent, hostileUploadDate);
+        assertEqual(formatItem?.querySelector('.image-meta-value')?.textContent, hostileFormat);
+
+        const image = details.imageHolder.querySelector('img.image-view-image');
+        assertEqual(image?.getAttribute('src'), IMAGE.sampleSrc);
+        assertEqual(image?.getAttribute('alt'), 'Uploaded image');
+        const download = details.metaSection.querySelector('a.image-download');
+        assertEqual(download?.getAttribute('href'), IMAGE.downloadSrc);
+        assertEqual(download?.getAttribute('download'), 'download');
+
+        assertNoMarkup(details.metaSection);
+        assertNoMarkup(details.imageHolder, 'image details must not inject hostile markup', ['.image-view-image']);
+        assertInertAttributes(details.metaSection);
+        assertInertAttributes(details.imageHolder);
+        assertEqual(window.__hostileImageDetails, undefined, 'hostile metadata must not execute');
+    } finally {
+        details.update(null);
+    }
 }

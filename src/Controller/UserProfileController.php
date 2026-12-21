@@ -50,15 +50,16 @@ readonly class UserProfileController
             ?? $this->userService->findOneById($userData->id)
             ?? throw new LogicException('The authenticated user row disappeared during the request.');
         $userId = $user->getId() ?? $userData->id;
+        $displayName = mb_trim((string)$request->displayName);
         if (!$this->userService->updateDisplayName(
             $userId,
-            (string)$request->displayName,
+            $displayName,
             $userId,
             $user->getDisplayName(),
         )) {
             return new Response(HttpStatus::UNAUTHORIZED);
         }
-        $user->setDisplayName((string)$request->displayName);
+        $user->setDisplayName($displayName);
         $updatedUserData = new SessionUserData($userId, $user->getDisplayName(), $user->getAccessLevel());
         if (!$this->requestIdentityService->isAuthenticatedViaApi()) {
             $this->sessionService->setUserData($updatedUserData);

@@ -1,5 +1,5 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {mockFetch, submitForm, testUser, useFetch} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, mockFetch, submitForm, testUser, useFetch} from './mocks.js';
 import {createTagsView} from '../../public/js/views/tags.js';
 
 const CATEGORIES = ['Artist', 'General', 'Copyright'];
@@ -543,6 +543,61 @@ export async function testAdminDeleteShowsProtectedAndMissingTagMessages() {
             view.querySelector('.tags-browser .form-message:not([hidden])').textContent,
             'This item no longer exists.',
         );
+    } finally {
+        document.querySelectorAll('.modal-backdrop .modal-cancel').forEach((cancel) => cancel.click());
+        restore();
+    }
+}
+
+export async function testHostileTagRowsAndCategoriesRenderAsText() {
+    const hostileTagName = '<script>window.__hostileTags = 1</script><img src=x onerror="window.__hostileTags = 1">tag';
+    const hostileCategory = '"><svg/onload="window.__hostileTags = 1">category';
+    const {view, restore} = await createLoadedView((url, options) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === '/api/tag-categories' && (options.method ?? 'GET') === 'GET') {
+            return {status: 200, body: {categories: ['General', hostileCategory]}};
+        }
+        if (parsed.pathname === '/api/tags' && (options.method ?? 'GET') === 'GET') {
+            return {
+                status: 200,
+                body: {
+                    tags: [{name: hostileTagName, category: hostileCategory, usageCount: 7}],
+                    page: 1,
+                    perPage: 100,
+                    total: 1,
+                },
+            };
+        }
+        return undefined;
+    }, {accessLevel: 600});
+    try {
+        const row = view.querySelector('.tags-table-row');
+        assertTrue(row !== null, 'the hostile tag row should render');
+        assertEqual(row.getAttribute('data-tag-name'), hostileTagName);
+        assertEqual(row.querySelector('.tags-table-name').textContent, hostileTagName);
+        assertEqual(row.querySelector('.tags-table-category').textContent, hostileCategory);
+        assertEqual(row.querySelector('.tags-count-cell').textContent, '7');
+
+        const option = [...view.querySelectorAll('select[name="category"] option')]
+            .find((entry) => entry.value === hostileCategory);
+        assertTrue(option !== undefined, 'the hostile category option should render');
+        assertEqual(option.textContent, hostileCategory);
+        assertEqual(view.querySelector('select[name="category"]').value, 'General');
+
+        assertNoMarkup(view);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileTags, undefined, 'hostile tag values must not execute');
+
+        view.querySelector('.tag-delete-button').click();
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null, 'deleting a tag should open a confirmation dialog');
+        assertEqual(
+            dialog.querySelector('.modal-message')?.textContent,
+            `Delete the tag "${hostileTagName}"? All images using it will lose this tag.`,
+        );
+        assertNoMarkup(dialog);
+        assertInertAttributes(dialog);
+        assertEqual(window.__hostileTags, undefined, 'hostile tag names must not execute in dialogs');
     } finally {
         document.querySelectorAll('.modal-backdrop .modal-cancel').forEach((cancel) => cancel.click());
         restore();

@@ -1,5 +1,5 @@
 import {assertDeepEqual, assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {deferred, mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
+import {assertInertAttributes, assertNoMarkup, deferred, mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
 import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
 import {normalizeBoardData, normalizeColumnPage} from '../../public/js/projects/board.js';
 import {
@@ -5822,6 +5822,50 @@ export async function testBoardAndPanelReadsUseViewSignalAndAbortOnCleanup() {
             cleanup();
         }
         view.remove();
+        restore();
+    }
+}
+
+export async function testHostileBoardValuesRenderAsText() {
+    const hostileProjectName = '<script>window.__hostileBoard = 1</script><img src=x onerror="window.__hostileBoard = 1">';
+    const hostileState = '"><svg/onload="window.__hostileBoard = 1">state';
+    const hostileTaskTitle = '<script>window.__hostileBoard = 1</script><img src=x onerror="window.__hostileBoard = 1">Task';
+    const hostileProjectIdValue = '"><b>ALP-101</b>';
+    const response = taskBoardResponse({
+        project: {id: 1, name: hostileProjectName},
+        columns: [
+            taskBoardColumn({
+                state: {id: 11, name: hostileState, kind: 'custom', position: 1},
+                tasks: [card(101, hostileTaskTitle, hostileProjectIdValue, 11)],
+            }),
+        ],
+        states: [{id: 11, name: hostileState, kind: 'custom', position: 1}],
+    });
+    const {view, restore} = await mountBoard((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return {status: 200, body: {owned: [{id: 1, name: hostileProjectName}], assigned: []}};
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: response};
+        }
+        return {status: 204};
+    });
+    try {
+        assertEqual(view.querySelector('.project-board-column-title')?.textContent, hostileState);
+        assertEqual(view.querySelector('.project-board-column')?.getAttribute('aria-label'), hostileState);
+        assertEqual(view.querySelector('.project-board-card-title')?.textContent, hostileTaskTitle);
+        assertEqual(view.querySelector('.project-board-card-id')?.textContent, hostileProjectIdValue);
+        const addButton = view.querySelector('.project-board-add-task');
+        assertEqual(addButton?.getAttribute('title'), `Add task to ${hostileState}`);
+        assertEqual(addButton?.getAttribute('aria-label'), `Add task to ${hostileState}`);
+        const sidebarLink = view.querySelector('.projects-sidebar-link');
+        assertEqual(sidebarLink?.textContent, hostileProjectName);
+        assertEqual(sidebarLink?.getAttribute('href'), '/projects/board?project=1');
+        assertNoMarkup(view);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileBoard, undefined, 'hostile board values must not execute');
+    } finally {
         restore();
     }
 }
