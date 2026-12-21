@@ -276,6 +276,41 @@ async function mountPanel(fixture, handler, options = {}) {
     };
 }
 
+async function mountPreservedDescriptionPanel(fixture, initialDescription) {
+    let detail = taskDetail({description: initialDescription});
+    const {panel, restore} = await mountPanel(fixture, (url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        if (path === '/api/projects/tasks/101/projects' && options.method === 'POST') {
+            detail = taskDetail({
+                description: detail.description,
+                projects: [
+                    ...detail.projects,
+                    taskProject({
+                        projectId: 2,
+                        projectName: 'Beta',
+                        slug: 'beta',
+                        projectIdValue: 'BET-101',
+                        stateId: 21,
+                        stateName: 'TODO',
+                        stateKind: 'todo',
+                        position: 2,
+                        states: [{id: 21, name: 'TODO', kind: 'todo', position: 2}],
+                    }),
+                ],
+            });
+            return {status: 200, body: detail};
+        }
+        if (path === '/api/projects/tasks/101') {
+            return {status: 200, body: detail};
+        }
+        return {status: 204};
+    });
+    return {panel, restore};
+}
+
 export function testMarkdownRendersDiscordInlineFormatting() {
     const view = renderContainer(
         '**bold** *italic* _also italic_ __underline__ ~~strike~~ ||spoiler||',
@@ -2538,8 +2573,8 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     editor.setValue('- one\n  - nested\n- two');
     selectText(editor.surface, 'nested');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n- two\n\n> nested\n\n',
-        'nested list selection must convert once without corrupting the outer list');
+    assertEqual(control.value, '- one\n\n> nested\n\n- two',
+        'nested list selection must convert in place without reordering the outer list');
     assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'nested');
     assertEqual(editor.surface.querySelector('blockquote ul'), null,
         'the quote must not contain a list nested inside its paragraph');
@@ -2548,8 +2583,8 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     editor.setValue('- one\n  - nested\n- two');
     selectText(editor.surface, 'nested');
     clickCommand(editor, 'code-block');
-    assertEqual(control.value, '- one\n- two\n\n```\nnested\n```\n\n',
-        'nested list selection to code block must preserve the outer list');
+    assertEqual(control.value, '- one\n\n```\nnested\n```\n\n- two',
+        'nested list selection to code block must preserve the outer list order');
     assertEqual(editor.surface.querySelector('pre code')?.textContent, 'nested');
     assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
 
@@ -2563,8 +2598,8 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     editor.setValue('- one\n  - hello world\n- two');
     selectText(editor.surface, 'world');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n  - hello\n- two\n\n> world\n\n',
-        'partial nested selection must keep the unselected nested content');
+    assertEqual(control.value, '- one\n  - hello\n\n> world\n\n- two',
+        'partial nested selection must keep the unselected nested content in order');
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'hello');
     assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'world');
 
@@ -2590,8 +2625,8 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - a\n  - b\n- two');
     selectAcross(editor.surface, 'a', 'b');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n- two\n\n> a\n> b\n\n',
-        'multiple nested list items must convert once without duplicating or corrupting the outer list');
+    assertEqual(control.value, '- one\n\n> a\n> b\n\n- two',
+        'multiple nested list items must convert in place without reordering the outer list');
     assertEqual(editor.surface.querySelector('blockquote ul'), null,
         'a nested list selection must not leave a list inside the quote');
     assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent).join('|'),
@@ -2602,8 +2637,8 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     editor.setValue('- one\n  - a\n  - b\n- two');
     selectAcross(editor.surface, 'a', 'b');
     clickCommand(editor, 'code-block');
-    assertEqual(control.value, '- one\n- two\n\n```\na\nb\n```\n\n',
-        'multiple nested list items must convert to a code block without duplication');
+    assertEqual(control.value, '- one\n\n```\na\nb\n```\n\n- two',
+        'multiple nested list items must convert to a code block without duplication or reordering');
     assertEqual(editor.surface.querySelector('pre code')?.textContent, 'a\nb');
     assertEqual(editor.surface.querySelector('ul pre'), null);
 
@@ -2687,8 +2722,8 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     editor.setValue('- one\n  - hello world\n  - foo bar\n- two');
     selectAcross(editor.surface, 'lo', 'foo');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n  - hel\n  - bar\n- two\n\n> lo world\n> foo\n\n',
-        'partial nested sibling selection must keep unselected fragments in place');
+    assertEqual(control.value, '- one\n  - hel\n\n> lo world\n> foo\n\n- \n  - bar\n- two',
+        'partial nested sibling selection must keep unselected fragments in order');
     assertEqual([...editor.surface.querySelectorAll('ul ul li')].map((li) => li.textContent).join('|'),
         'hel|bar');
     assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent).join('|'),
@@ -2747,8 +2782,8 @@ export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fix
     editor.setValue('one\n\n- two\n  - nested');
     selectAcross(editor.surface, 'one', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- \n  - nested\n\n> one\n> two\n\n',
-        'paragraph plus nested-list quote must preserve the unselected nested item');
+    assertEqual(control.value, '> one\n> two\n\n- \n  - nested',
+        'paragraph plus nested-list quote must preserve the unselected nested item after the quote');
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
     assertEqual(editor.surface.querySelector('li blockquote, li > blockquote'), null);
     assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
@@ -2756,14 +2791,14 @@ export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fix
     editor.setValue('one\n\n- two\n  - nested');
     selectAcross(editor.surface, 'one', 'two');
     clickCommand(editor, 'code-block');
-    assertEqual(control.value, '- \n  - nested\n\n```\none\ntwo\n```\n\n');
+    assertEqual(control.value, '```\none\ntwo\n```\n\n- \n  - nested');
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
     assertEqual(editor.surface.querySelector('li pre'), null);
 
     editor.setValue('one\n\n- two\n  - nested');
     selectAcross(editor.surface, 'one', 'two');
     clickCommand(editor, 'ordered-list');
-    assertEqual(control.value, '- \n  - nested\n\n1. one\n2. two');
+    assertEqual(control.value, '1. one\n2. two\n\n- \n  - nested');
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
     assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
 }
@@ -3374,6 +3409,238 @@ export async function testPreservedTaskPanelRefreshRestoresBlockAwareCaret(fixtu
         assertEqual(description.value, 'first\n\nXsecond');
     } finally {
         restore();
+    }
+}
+
+export function testInlineFormatWhitespaceEdgeToggleAndOverlapRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const formats = [
+        ['bold', '**hello world**', '**hello** world', 'hello **world**', 'strong'],
+        ['italic', '*hello world*', '*hello* world', 'hello *world*', 'em'],
+        ['underline', '__hello world__', '__hello__ world', 'hello __world__', 'u'],
+        ['strikethrough', '~~hello world~~', '~~hello~~ world', 'hello ~~world~~', 's'],
+        ['spoiler', '||hello world||', '||hello|| world', 'hello ||world||', '.wysiwyg-spoiler'],
+    ];
+    for (const [command, raw, leadingExpected, trailingExpected, selector] of formats) {
+        editor.setValue(raw);
+        selectRangeAcross(editor.surface, 'hello world', 5, 'hello world', 11);
+        clickCommand(editor, command);
+        assertEqual(control.value, leadingExpected,
+            `${command} toggle-off with a leading space must move the space outside the markers`);
+        editor.setValue(control.value);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, 'hello');
+
+        editor.setValue(raw);
+        selectRangeAcross(editor.surface, 'hello world', 0, 'hello world', 6);
+        clickCommand(editor, command);
+        assertEqual(control.value, trailingExpected,
+            `${command} toggle-off with a trailing space must move the space outside the markers`);
+        editor.setValue(control.value);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, 'world');
+        assertEqual(editor.surface.textContent, 'hello world');
+    }
+
+    editor.setValue('abcde fghij');
+    selectRangeAcross(editor.surface, 'abcde fghij', 4, 'abcde fghij', 8);
+    clickCommand(editor, 'italic');
+    assertEqual(control.value, 'abcd*e fg*hij');
+    selectRangeAcross(editor.surface, 'e fg', 1, 'hij', 2);
+    clickCommand(editor, 'inline-code');
+    assertEqual(control.value, 'abcd*e* `fghi`j');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'e');
+    assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'fghi');
+    assertEqual(editor.surface.textContent, 'abcde fghij');
+
+    for (const [command, marker] of [
+        ['underline', '__'],
+        ['strikethrough', '~~'],
+        ['spoiler', '||'],
+    ]) {
+        editor.setValue('abcde fghij');
+        selectRangeAcross(editor.surface, 'abcde fghij', 4, 'abcde fghij', 8);
+        clickCommand(editor, command);
+        selectRangeAcross(editor.surface, 'e fg', 1, 'hij', 2);
+        clickCommand(editor, 'inline-code');
+        assertEqual(control.value, `abcd${marker}e${marker} \`fghi\`j`);
+        editor.setValue(control.value);
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'fghi');
+        assertEqual(editor.surface.textContent, 'abcde fghij');
+    }
+}
+
+export function testNestedListBlockCommandsPreserveOrderFromNestedAndParagraphStarts(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    editor.setValue('- one\n  - nested a\n  - nested b\n- two');
+    selectAcross(editor.surface, 'nested', 'b');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n\n> nested a\n> nested b\n\n- two');
+    assertEqual([...editor.surface.children].map((node) => node.tagName).join('|'),
+        'UL|BLOCKQUOTE|P|UL');
+
+    editor.setValue('- one\n  - nested a\n  - nested b\n- two');
+    selectAcross(editor.surface, 'nested', 'b');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n\n```\nnested a\nnested b\n```\n\n- two');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'nested a\nnested b');
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n> two\n\n- \n  - nested');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '```\none\ntwo\n```\n\n- \n  - nested');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+}
+
+export function testMultiBlockPasteInsideListItemSplitsAtCaret(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    editor.setValue('- one two');
+    placeCaretInText(editor.surface, 'one', 'end');
+    pasteIntoEditor(editor, 'a\n\nb');
+    assertEqual(control.value, '- one\n\na\n\nb\n\n- two');
+    assertEqual([...editor.surface.children].map((node) => node.tagName).join('|'), 'UL|P|P|UL');
+    assertEqual([...editor.surface.querySelectorAll('ul > li')].map((li) => li.textContent).join('|'),
+        'one|two');
+
+    editor.setValue('- one two');
+    placeCaretInText(editor.surface, 'one', 'start');
+    pasteIntoEditor(editor, 'a\n\nb');
+    assertEqual(control.value, 'a\n\nb\n\n- one two');
+
+    editor.setValue('- one two');
+    placeCaretInText(editor.surface, 'two', 'end');
+    pasteIntoEditor(editor, 'a\n\nb');
+    assertEqual(control.value, '- one two\n\na\n\nb');
+
+    editor.setValue('- parent\n  - one two\n- two');
+    placeCaretInText(editor.surface, 'one', 'end');
+    pasteIntoEditor(editor, 'a\n\nb');
+    assertEqual(control.value, '- parent\n  - one\n\na\n\nb\n\n- \n  - two\n- two');
+    assertEqual([...editor.surface.querySelectorAll('ul ul li')].map((li) => li.textContent).join('|'),
+        'one|two');
+}
+
+export function testTypedFenceTokensCreateRoundTrippingCodeBlock(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    typeCharacters(editor, '```');
+    assertEqual(editor.surface.querySelector('pre, code'), null,
+        'an unmatched fence must stay literal');
+    assertEqual(control.value, '\\`\\`\\`');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'code');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, '```');
+    assertEqual(control.value, '```\ncode\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre.wysiwyg-code-block code')?.textContent, 'code');
+    assertEqual(editor.surface.querySelector('p code'), null,
+        'typed fences must not leave an inline code-block element inside a paragraph');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('pre.wysiwyg-code-block code')?.textContent, 'code');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    typeCharacters(editor, '```code```');
+    assertEqual(control.value, '```\ncode\n```\n\n');
+    assertEqual(editor.surface.querySelector('pre.wysiwyg-code-block code')?.textContent, 'code');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('pre.wysiwyg-code-block code')?.textContent, 'code');
+}
+
+export function testShiftEnterInHeadingPreservesLineBreakAndRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '# Head');
+    placeCaretInText(editor.surface, 'Head', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '# Head\n\nX');
+    assertEqual(editor.surface.querySelector('.wysiwyg-heading')?.textContent, 'Head');
+    assertEqual(editor.surface.querySelectorAll('.wysiwyg-paragraph').length, 1);
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('.wysiwyg-heading')?.textContent, 'Head');
+    assertEqual(editor.surface.querySelector('.wysiwyg-paragraph')?.textContent, 'X');
+
+    editor.setValue('# Head');
+    placeCaretAtOffset(editor.surface, 'Head', 2);
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '# He\n\nXad');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('.wysiwyg-heading')?.textContent, 'He');
+    assertEqual(editor.surface.querySelector('.wysiwyg-paragraph')?.textContent, 'Xad');
+}
+
+export async function testPreservedTaskPanelRefreshRestoresLiveMarkdownCaretBoundaries(fixture) {
+    {
+        const {panel, restore} = await mountPreservedDescriptionPanel(fixture, 'hello world');
+        try {
+            const oldSurface = panel.element.querySelector('.project-task-description-field .wysiwyg-surface');
+            assertTrue(oldSurface !== null);
+            const addProject = panel.element.querySelector('.project-task-project-add');
+            if (addProject.getAttribute('aria-expanded') !== 'true') {
+                addProject.click();
+            }
+            const projectForm = panel.element.querySelector('.project-task-project-form');
+            assertTrue(projectForm !== null && !projectForm.hidden);
+            const oldEditor = getWysiwygEditor(panel.element.querySelector('textarea[name="description"]'));
+            placeCaretInText(oldSurface, 'world', 'start');
+            typeCharacters(oldEditor, '**big**');
+            assertEqual(panel.element.querySelector('textarea[name="description"]').value,
+                'hello **big**world');
+            projectForm.querySelector('input[name="projectId"]').value = '2';
+            projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+            await settle();
+            const newSurface = panel.element.querySelector('.project-task-description-field .wysiwyg-surface');
+            assertTrue(newSurface !== null && newSurface !== oldSurface);
+            assertEqual(document.activeElement, newSurface);
+            const range = window.getSelection().getRangeAt(0);
+            assertEqual(range.startContainer.nodeValue, 'world');
+            assertEqual(range.startOffset, 0);
+            insertSurfaceText({surface: newSurface}, 'X');
+            assertEqual(panel.element.querySelector('textarea[name="description"]').value,
+                'hello **big**Xworld');
+        } finally {
+            restore();
+        }
+    }
+    {
+        const {panel, restore} = await mountPreservedDescriptionPanel(fixture, 'hello');
+        try {
+            const oldSurface = panel.element.querySelector('.project-task-description-field .wysiwyg-surface');
+            assertTrue(oldSurface !== null);
+            const addProject = panel.element.querySelector('.project-task-project-add');
+            if (addProject.getAttribute('aria-expanded') !== 'true') {
+                addProject.click();
+            }
+            const projectForm = panel.element.querySelector('.project-task-project-form');
+            assertTrue(projectForm !== null && !projectForm.hidden);
+            const oldEditor = getWysiwygEditor(panel.element.querySelector('textarea[name="description"]'));
+            placeCaretInText(oldSurface, 'hello', 'end');
+            typeCharacters(oldEditor, ' **big**');
+            assertEqual(panel.element.querySelector('textarea[name="description"]').value,
+                'hello **big**');
+            projectForm.querySelector('input[name="projectId"]').value = '2';
+            projectForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+            await settle();
+            const newSurface = panel.element.querySelector('.project-task-description-field .wysiwyg-surface');
+            assertTrue(newSurface !== null && newSurface !== oldSurface);
+            assertEqual(document.activeElement, newSurface);
+            const range = window.getSelection().getRangeAt(0);
+            assertTrue(range.startContainer.nodeType === Node.TEXT_NODE
+                && range.startContainer.parentElement === newSurface.querySelector('p')
+                && !newSurface.querySelector('strong').contains(range.startContainer),
+                'the caret must restore into a plain text node outside the bold wrapper');
+            insertSurfaceText({surface: newSurface}, 'X');
+            assertEqual(panel.element.querySelector('textarea[name="description"]').value,
+                'hello **big**X');
+            assertEqual(newSurface.querySelector('strong')?.textContent, 'big');
+        } finally {
+            restore();
+        }
     }
 }
 
