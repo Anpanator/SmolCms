@@ -1,0 +1,49 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Service\Audit;
+
+use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Service\Audit\AuditActionLabelContract;
+use SmolCms\TestUtils\SimpleTestCase;
+
+/**
+ * The browser map in public/js/auditActionLabels.js is generated from the
+ * AuditActionType labels. These tests fail when an action label is added,
+ * removed, or changed without regenerating the module.
+ */
+final class AuditActionLabelContractTest extends SimpleTestCase
+{
+    private const string MODULE_PATH = ROOT_DIR . '/public/js/auditActionLabels.js';
+    private const string REGENERATE = 'Run `php src/app.php --generate-audit-action-labels` and commit the result.';
+
+    public function testGeneratedModuleIsUpToDate(): void
+    {
+        self::assertFileExists(self::MODULE_PATH);
+        self::assertSame(
+            (new AuditActionLabelContract())->toModuleSource(),
+            file_get_contents(self::MODULE_PATH),
+            'public/js/auditActionLabels.js does not match the AuditActionType labels. ' . self::REGENERATE,
+        );
+    }
+
+    public function testLabelsCoverEveryAuditActionType(): void
+    {
+        $labels = (new AuditActionLabelContract())->labels();
+
+        $expectedValues = [];
+        foreach (AuditActionType::cases() as $actionType) {
+            $expectedValues[] = $actionType->value;
+        }
+        sort($expectedValues);
+        $actualValues = array_keys($labels);
+        sort($actualValues);
+
+        self::assertSame($expectedValues, $actualValues);
+        foreach (AuditActionType::cases() as $actionType) {
+            self::assertNotSame('', $actionType->label(), "Audit action type {$actionType->name} needs a label.");
+            self::assertSame($actionType->label(), $labels[$actionType->value]);
+        }
+    }
+}

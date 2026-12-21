@@ -74,7 +74,9 @@ views, which map status codes to user-facing messages. Page modules live in
 `imageMetadata.js`, `tagLinks.js`, `tagNames.js`, and `searchForm.js`.
 `accessLevel.js` exports `hasAccessLevel()`, and `validation.js` repeats the
 backend field rules for faster feedback using the limits of the generated
-`validationContract.js` (see <<_validation>>).
+`validationContract.js` (see <<_validation>>). The audit log reads its action
+labels from the generated `auditActionLabels.js`, which mirrors
+`AuditActionType` instead of maintaining a separate browser map.
 
 The session layer owns authentication failure handling. `api.js` exposes
 `createApiClient()` for an isolated request transport carrying its own CSRF

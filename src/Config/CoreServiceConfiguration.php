@@ -24,6 +24,7 @@ use SmolCms\Service\Core\Action\SameOriginPreControllerAction;
 use SmolCms\Service\Core\Action\ValidationPreControllerAction;
 use SmolCms\Service\Core\ApplicationStartupHandler;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\Core\CliCommand\GenerateAuditActionLabelsExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateJsIntegrityExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateMigrationExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateOpenApiExecutor;
@@ -243,6 +244,7 @@ class CoreServiceConfiguration
                 parameters: [
                     ContextService::class,
                     GenerateMigrationExecutor::class,
+                    GenerateAuditActionLabelsExecutor::class,
                     GenerateJsIntegrityExecutor::class,
                     GenerateValidationContractExecutor::class,
                     GenerateOpenApiExecutor::class,

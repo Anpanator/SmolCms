@@ -10,37 +10,12 @@ import {createPaginatedTable, parsePositiveInteger} from '../paginatedTable.js';
 import {createSearchBox} from '../searchBox.js';
 import {createMessageBox} from '../forms.js';
 import {RoutePath, userProfileHref} from '../routes.js';
+import {AUDIT_ACTION_LABELS} from '../auditActionLabels.js';
 
 const AUDIT_LOG_URL = RoutePath.API_AUDIT_LOG;
 const PER_PAGE = 30;
 
-// Keep in sync with src/Data/Constant/AuditActionType.php. The PHP contract
-// test fails when a new action type is not added here.
-export const AUDIT_ACTION_LABELS = new Map([
-    [1, 'Tag added'],
-    [2, 'Tag removed'],
-    [3, 'Tag deleted'],
-    [4, 'Image deleted'],
-    [5, 'Image uploaded'],
-    [6, 'Image restored'],
-    [7, 'Image queued for deletion'],
-    [8, 'User state changed'],
-    [9, 'Login succeeded'],
-    [10, 'Login failed'],
-    [11, 'Logout'],
-    [12, 'Rate limited'],
-    [13, 'Image approved'],
-    [14, 'Image rejected'],
-    [15, 'Tag suggestion approved'],
-    [16, 'Tag suggestion rejected'],
-    [17, 'Access level changed'],
-    [18, 'Login name changed'],
-    [19, 'Display name changed'],
-    [20, 'API key generated'],
-    [21, 'API key deleted'],
-    [22, 'User registered'],
-    [23, 'Duplicate image deleted'],
-]);
+export {AUDIT_ACTION_LABELS};
 
 export function auditActionLabel(actionType) {
     return AUDIT_ACTION_LABELS.get(actionType) ?? `Unrecognized action type ${actionType ?? 'unknown'}`;

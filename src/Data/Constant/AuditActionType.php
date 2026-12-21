@@ -29,4 +29,34 @@ enum AuditActionType: int
     case API_KEY_DELETED = 21;
     case USER_REGISTERED = 22;
     case IMAGE_DUPLICATE_DELETED = 23;
+
+    /** Human-readable label shown in the audit log; exported to public/js/auditActionLabels.js. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::TAG_ADDED => 'Tag added',
+            self::TAG_REMOVED => 'Tag removed',
+            self::TAG_DELETED => 'Tag deleted',
+            self::IMAGE_DELETED => 'Image deleted',
+            self::IMAGE_UPLOADED => 'Image uploaded',
+            self::IMAGE_RESTORED => 'Image restored',
+            self::IMAGE_QUEUED_FOR_DELETION => 'Image queued for deletion',
+            self::USER_STATE_CHANGED => 'User state changed',
+            self::LOGIN_SUCCEEDED => 'Login succeeded',
+            self::LOGIN_FAILED => 'Login failed',
+            self::LOGOUT => 'Logout',
+            self::RATE_LIMITED => 'Rate limited',
+            self::IMAGE_APPROVED => 'Image approved',
+            self::IMAGE_REJECTED => 'Image rejected',
+            self::TAG_SUGGESTION_APPROVED => 'Tag suggestion approved',
+            self::TAG_SUGGESTION_REJECTED => 'Tag suggestion rejected',
+            self::USER_ACCESS_LEVEL_CHANGED => 'Access level changed',
+            self::USER_LOGIN_NAME_CHANGED => 'Login name changed',
+            self::USER_DISPLAY_NAME_CHANGED => 'Display name changed',
+            self::API_KEY_GENERATED => 'API key generated',
+            self::API_KEY_DELETED => 'API key deleted',
+            self::USER_REGISTERED => 'User registered',
+            self::IMAGE_DUPLICATE_DELETED => 'Duplicate image deleted',
+        };
+    }
 }

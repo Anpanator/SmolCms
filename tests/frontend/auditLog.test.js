@@ -1,8 +1,8 @@
 import {assertDeepEqual, assertEqual, assertTrue, settle} from './assert.js';
 import {assertNoMarkup, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
+import {AUDIT_ACTION_LABELS} from '../../public/js/auditActionLabels.js';
 import {
-    AUDIT_ACTION_LABELS,
     auditActionLabel,
     createAuditLogView,
 } from '../../public/js/views/auditLog.js';
@@ -159,16 +159,41 @@ export async function testAuditLogTableShowsUsersAndMapsActionNames() {
 }
 
 export async function testAuditLogLabelsEveryActionTypeAndShowsAnonymousUsers() {
-    const expectedTypes = Array.from({length: 23}, (_, index) => index + 1);
+    const expectedLabels = [
+        [1, 'Tag added'],
+        [2, 'Tag removed'],
+        [3, 'Tag deleted'],
+        [4, 'Image deleted'],
+        [5, 'Image uploaded'],
+        [6, 'Image restored'],
+        [7, 'Image queued for deletion'],
+        [8, 'User state changed'],
+        [9, 'Login succeeded'],
+        [10, 'Login failed'],
+        [11, 'Logout'],
+        [12, 'Rate limited'],
+        [13, 'Image approved'],
+        [14, 'Image rejected'],
+        [15, 'Tag suggestion approved'],
+        [16, 'Tag suggestion rejected'],
+        [17, 'Access level changed'],
+        [18, 'Login name changed'],
+        [19, 'Display name changed'],
+        [20, 'API key generated'],
+        [21, 'API key deleted'],
+        [22, 'User registered'],
+        [23, 'Duplicate image deleted'],
+    ];
+    assertTrue(AUDIT_ACTION_LABELS instanceof Map, 'the generated module should export a label Map');
     assertDeepEqual(
-        [...AUDIT_ACTION_LABELS.keys()].sort((left, right) => left - right),
-        expectedTypes,
-        'the frontend label map should describe every backend action type',
+        [...AUDIT_ACTION_LABELS.entries()].sort(([left], [right]) => left - right),
+        expectedLabels,
+        'the generated audit action labels should keep every current label',
     );
-    for (const type of expectedTypes) {
-        const label = auditActionLabel(type);
+    for (const [type, label] of expectedLabels) {
         assertTrue(label !== '', `action type ${type} needs a label`);
         assertTrue(!label.startsWith('Unrecognized'), `action type ${type} must not use the fallback label`);
+        assertEqual(auditActionLabel(type), label, `auditActionLabel(${type}) should use the generated label`);
     }
     assertEqual(auditActionLabel(99), 'Unrecognized action type 99');
     assertEqual(auditActionLabel(undefined), 'Unrecognized action type unknown');
