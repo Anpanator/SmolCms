@@ -690,10 +690,18 @@ function parseList(lines, start) {
 
         while (index < lines.length) {
             const next = lines[index];
-            if (next.trim() === '' || LIST_ITEM_PATTERN.test(next)) {
+            if (LIST_ITEM_PATTERN.test(next)) {
                 break;
             }
             const nextIndent = (/^ */.exec(next)?.[0].length ?? 0);
+            if (next.trim() === '') {
+                if (nextIndent > indent) {
+                    contentLines.push('');
+                    index++;
+                    continue;
+                }
+                break;
+            }
             if (nextIndent <= indent) {
                 break;
             }
@@ -760,8 +768,17 @@ function parseBlocks(text, depth = 0) {
     while (index < lines.length) {
         const line = lines[index];
         if (line.trim() === '') {
-            index++;
-            continue;
+            let nextNonBlank = index;
+            while (nextNonBlank < lines.length && lines[nextNonBlank].trim() === '') {
+                nextNonBlank++;
+            }
+            const leadingLineBreak = index === 0
+                && nextNonBlank < lines.length
+                && !isBlockStart(lines, nextNonBlank, depth);
+            if (!leadingLineBreak) {
+                index++;
+                continue;
+            }
         }
 
         const fence = tryParseFence(lines, index);
@@ -808,8 +825,18 @@ function parseBlocks(text, depth = 0) {
         }
 
         const paragraphLines = [];
+        if (index === 0 && line.trim() === '') {
+            while (index < lines.length && lines[index].trim() === '') {
+                paragraphLines.push('');
+                index++;
+            }
+        }
         while (index < lines.length) {
             if (lines[index].trim() === '') {
+                if (index === lines.length - 1 && paragraphLines.length > 0) {
+                    paragraphLines.push('');
+                    index++;
+                }
                 break;
             }
             if (paragraphLines.length > 0 && isBlockStart(lines, index, depth)) {
@@ -1355,14 +1382,23 @@ function serializeCodeBlockElement(pre) {
 
 function serializeBlockquoteElement(blockquote, sourceMode = false) {
     const parts = [];
+    let inlinePart = '';
+    const flushInline = () => {
+        if (inlinePart !== '') {
+            parts.push(inlinePart);
+            inlinePart = '';
+        }
+    };
     for (const child of blockquote.childNodes) {
         if (child.nodeType === Node.ELEMENT_NODE && isBlockElementNode(child)) {
+            flushInline();
             parts.push(serializeBlockElement(child, sourceMode));
         } else {
-            parts.push(serializeInlineNode(child, sourceMode));
+            inlinePart += serializeInlineNode(child, sourceMode);
         }
     }
-    const combined = parts.join('\n');
+    flushInline();
+    const combined = parts.join('\n\n');
     const lines = combined.split('\n');
     return lines.map((line) => (line === '' ? '>' : `> ${line}`)).join('\n');
 }
@@ -3896,12 +3932,11 @@ export function attachWysiwygEditor(control, options = {}) {
 
     function removeInactiveEmptyParagraphs() {
         const range = readRangeInSurface();
-        for (const block of [...surface.children]) {
-            if (surface.children.length <= 1) {
-                break;
+        for (const block of [...surface.querySelectorAll('p')]) {
+            if (block.parentElement === surface && surface.children.length <= 1) {
+                continue;
             }
-            if (block.tagName !== 'P'
-                || block.classList.contains('wysiwyg-heading')
+            if (block.classList.contains('wysiwyg-heading')
                 || block.classList.contains('wysiwyg-subtext')
                 || !blockIsEmptyForCleanup(block)) {
                 continue;
@@ -3922,7 +3957,9 @@ export function attachWysiwygEditor(control, options = {}) {
                 }
             }
             const previous = block.previousElementSibling;
-            const isTrailingEditableAfterSpecial = previous !== null
+            const isTrailingEditableAfterSpecial = block.parentElement === surface
+                && block === surface.lastElementChild
+                && previous !== null
                 && (previous.matches('blockquote, pre, hr')
                     || previous.classList.contains('wysiwyg-blockquote')
                     || previous.classList.contains('wysiwyg-code-block')
@@ -4659,6 +4696,38 @@ export function attachWysiwygEditor(control, options = {}) {
             return false;
         }
         const previous = node.previousSibling;
+        if (previous instanceof Element && previous.tagName === 'BR'
+            && !previous.hasAttribute(PLACEHOLDER_ATTRIBUTE)) {
+            const beforeBreak = previous.previousSibling;
+            const nextText = findNextVisibleTextNodeAfter(node, block);
+            node.remove();
+            previous.remove();
+            pruneEmptyInlineWrappers(block);
+            ensurePlaceholder(block);
+            let caretNode = null;
+            if (beforeBreak !== null && beforeBreak.isConnected) {
+                if (beforeBreak.nodeType === Node.TEXT_NODE) {
+                    caretNode = beforeBreak;
+                } else if (beforeBreak instanceof Element) {
+                    const walker = document.createTreeWalker(beforeBreak, NodeFilter.SHOW_TEXT);
+                    let lastText = null;
+                    while (walker.nextNode()) {
+                        lastText = walker.currentNode;
+                    }
+                    caretNode = lastText;
+                }
+            }
+            if (caretNode !== null && caretNode.isConnected) {
+                placeCaret(caretNode, (caretNode.nodeValue ?? '').length);
+            } else if (nextText !== null && nextText.isConnected) {
+                placeCaret(nextText, 0);
+            } else if (block.isConnected) {
+                placeCaretInBlockStartVisible(block);
+            }
+            refreshTextNodeSourceMetadata(surface);
+            stripZeroWidthSentinels();
+            return true;
+        }
         const isFormatBoundary = previous instanceof Element
             && (isInlineFormatElement(previous) || previous.tagName === 'A');
         if (isFormatBoundary) {

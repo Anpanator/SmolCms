@@ -807,7 +807,7 @@ export function testEnterCreatesPlaceholdersAndKeepsTypingInNewBlocks(fixture) {
         ['a\n\n- one', 'a', 'a\n\nx\n\n- one'],
         ['# Head\n\nb', 'Head', '# Head\n\nx\n\nb'],
         ['# Head', 'Head', '# Head\n\nx'],
-        ['> quote', 'quote', '> quote\n> x\n\n'],
+        ['> quote', 'quote', '> quote\n>\n> x\n\n'],
     ];
     for (const [value, needle, expected] of followingCases) {
         editor.setValue(value);
@@ -833,7 +833,7 @@ export function testEnterCreatesPlaceholdersAndKeepsTypingInNewBlocks(fixture) {
     typeCharacters(editor, 'x');
     assertEqual(control.value, '---\n\nx',
         'Enter in a trailing paragraph after a rule must not prepend earlier content');
-    assertEqual(editor.surface.querySelector('hr')?.nextElementSibling?.textContent, '');
+    assertEqual(editor.surface.querySelector('hr')?.nextElementSibling?.textContent, 'x');
 
     editor.setValue('- parent\n  - child');
     placeCaretInText(editor.surface, 'parent');
@@ -858,7 +858,7 @@ export function testEnterCreatesPlaceholdersAndKeepsTypingInNewBlocks(fixture) {
     placeCaretInText(editor.surface, 'quote');
     pressKey(editor.surface, 'Enter');
     typeCharacters(editor, 'x');
-    assertEqual(control.value, 'a\n\n> quote\n> x\n\n',
+    assertEqual(control.value, 'a\n\n> quote\n>\n> x\n\n',
         'Enter at the end of a quote line must keep typing inside the quote');
     assertEqual(editor.surface.querySelector('blockquote p:last-child')?.textContent, 'x');
 
@@ -962,7 +962,7 @@ export function testEnterAfterInlineFormattingPrunesEmptyWrappers(fixture) {
     assertTrue(editor.surface.querySelector('blockquote p:last-child br[data-wysiwyg-placeholder]') !== null,
         'Enter at the end of formatted quote text must add a placeholder inside the quote');
     typeCharacters(editor, 'x');
-    assertEqual(control.value, '> **bold**\n> x\n\n');
+    assertEqual(control.value, '> **bold**\n>\n> x\n\n');
     assertEqual(editor.surface.querySelector('blockquote p:last-child')?.textContent, 'x');
     assertEqual(editor.surface.querySelector('blockquote p:last-child strong'), null);
 
@@ -2336,7 +2336,7 @@ export function testNestedListBlockCommandKeepsDocumentOrderForParentSelection(f
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - nested\n- two');
     selectAcross(editor.surface, 'one', 'nested');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '> one\n> nested\n\n- two');
+    assertEqual(control.value, '> one\n>\n> nested\n\n- two');
 
     editor.setValue('- one\n  - nested\n- two');
     selectAcross(editor.surface, 'one', 'nested');
@@ -2346,7 +2346,7 @@ export function testNestedListBlockCommandKeepsDocumentOrderForParentSelection(f
     editor.setValue('- one\n  - nested a\n  - nested b\n- two');
     selectAcross(editor.surface, 'one', 'nested');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '> one\n> nested\n\n- \n  - a\n  - nested b\n- two');
+    assertEqual(control.value, '> one\n>\n> nested\n\n- \n  - a\n  - nested b\n- two');
 }
 
 export function testLiveUnderscoreTokensFormatBeforeExistingWord(fixture) {
@@ -2495,7 +2495,7 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     assertTrue(quoteText.includes('first') && quoteText.includes('second'));
     assertEqual(editor.surface.textContent.split('second').length - 1, 1,
         'cross-block quote selection must not duplicate the last block');
-    assertEqual(control.value, '> first\n> second\n\n');
+    assertEqual(control.value, '> first\n>\n> second\n\n');
     assertTrue(editor.surface.lastElementChild?.tagName === 'P');
 
     editor.setValue('first\n\nsecond');
@@ -2543,14 +2543,14 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     editor.setValue('- one\n- two');
     selectAcross(editor.surface, 'ne', 'tw');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- o\n\n> ne\n> tw\n\n- o',
+    assertEqual(control.value, '- o\n\n> ne\n>\n> tw\n\n- o',
         'multi-item list selection must preserve both boundary fragments');
     assertEqual([...editor.surface.querySelectorAll('ul > li')].map((li) => li.textContent).join('|'), 'o|o');
 
     editor.setValue('- one\n\ntwo');
     selectAcross(editor.surface, 'one', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '> one\n> two\n\n',
+    assertEqual(control.value, '> one\n>\n> two\n\n',
         'list-plus-paragraph selection must convert both blocks without duplicating');
     assertEqual(editor.surface.querySelector('ul'), null);
     assertEqual(editor.surface.textContent.split('two').length - 1, 1);
@@ -2558,7 +2558,7 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     editor.setValue('one\n\n- two');
     selectAcross(editor.surface, 'one', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '> one\n> two\n\n',
+    assertEqual(control.value, '> one\n>\n> two\n\n',
         'paragraph-plus-list selection must remove the emptied ancestor list');
     assertEqual(editor.surface.querySelector('ul'), null);
     assertEqual(editor.surface.textContent.split('two').length - 1, 1);
@@ -2566,7 +2566,7 @@ export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) 
     editor.setValue('- one\n\n- two');
     selectAcross(editor.surface, 'ne', 'tw');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- o\n\n> ne\n> tw\n\n- o',
+    assertEqual(control.value, '- o\n\n> ne\n>\n> tw\n\n- o',
         'selection across separate lists must preserve boundary fragments and order');
     assertEqual(editor.surface.querySelectorAll('ul').length, 2);
 
@@ -2625,7 +2625,7 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - a\n  - b\n- two');
     selectAcross(editor.surface, 'a', 'b');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n\n> a\n> b\n\n- two',
+    assertEqual(control.value, '- one\n\n> a\n>\n> b\n\n- two',
         'multiple nested list items must convert in place without reordering the outer list');
     assertEqual(editor.surface.querySelector('blockquote ul'), null,
         'a nested list selection must not leave a list inside the quote');
@@ -2664,7 +2664,7 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     editor.setValue('- one\n  - nested\n- two');
     selectAcross(editor.surface, 'one', 'nested');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '> one\n> nested\n\n- two',
+    assertEqual(control.value, '> one\n>\n> nested\n\n- two',
         'a parent-plus-nested selection must convert in place before following list items');
     assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
     assertEqual(editor.surface.querySelector('blockquote ul'), null);
@@ -2695,7 +2695,7 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     editor.setValue('- one\n  - nested\n- two');
     selectAcross(editor.surface, 'nested', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n\n> nested\n> two\n\n',
+    assertEqual(control.value, '- one\n\n> nested\n>\n> two\n\n',
         'a nested-to-top-level selection must convert both blocks once');
     assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
     assertEqual(editor.surface.querySelector('blockquote ul'), null);
@@ -2722,7 +2722,7 @@ export function testNestedListSelectionsConvertWithoutDuplication(fixture) {
     editor.setValue('- one\n  - hello world\n  - foo bar\n- two');
     selectAcross(editor.surface, 'lo', 'foo');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n  - hel\n\n> lo world\n> foo\n\n- \n  - bar\n- two',
+    assertEqual(control.value, '- one\n  - hel\n\n> lo world\n>\n> foo\n\n- \n  - bar\n- two',
         'partial nested sibling selection must keep unselected fragments in order');
     assertEqual([...editor.surface.querySelectorAll('ul ul li')].map((li) => li.textContent).join('|'),
         'hel|bar');
@@ -2734,7 +2734,7 @@ export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fix
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - nested\n\ntwo');
     selectAcross(editor.surface, 'nested', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n\n> nested\n> two\n\n',
+    assertEqual(control.value, '- one\n\n> nested\n>\n> two\n\n',
         'nested item plus paragraph quote must stay outside the list');
     assertEqual(editor.surface.querySelector('li blockquote, li > blockquote, li p'), null);
     assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'nestedtwo');
@@ -2759,7 +2759,7 @@ export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fix
     editor.setValue('- one\n  - hello world\n\ntwo three');
     selectAcross(editor.surface, 'world', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n  - hello\n\n> world\n> two\n\nthree',
+    assertEqual(control.value, '- one\n  - hello\n\n> world\n>\n> two\n\nthree',
         'partial nested and paragraph boundaries must be preserved in order');
     assertEqual(editor.surface.querySelector('li blockquote, li > blockquote'), null);
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'hello');
@@ -2782,7 +2782,7 @@ export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fix
     editor.setValue('one\n\n- two\n  - nested');
     selectAcross(editor.surface, 'one', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '> one\n> two\n\n- \n  - nested',
+    assertEqual(control.value, '> one\n>\n> two\n\n- \n  - nested',
         'paragraph plus nested-list quote must preserve the unselected nested item after the quote');
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
     assertEqual(editor.surface.querySelector('li blockquote, li > blockquote'), null);
@@ -2868,7 +2868,7 @@ export function testHorizontalRuleTypingPreservesListOrderAndNestedInlineOrder(f
     typeCharacters(editor, '---');
     assertEqual(control.value, '---\n\n- item\n  - nested',
         'typing --- at the start of a nested-list item must keep item before nested');
-    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'HR|P|UL');
+    assertEqual([...editor.surface.children].map((child) => child.tagName).join('|'), 'HR|UL');
     const startedItem = editor.surface.querySelector('ul > li');
     assertEqual(startedItem?.firstChild?.nodeType, Node.TEXT_NODE);
     assertEqual(startedItem?.firstChild?.textContent, 'item');
@@ -3474,9 +3474,9 @@ export function testNestedListBlockCommandsPreserveOrderFromNestedAndParagraphSt
     editor.setValue('- one\n  - nested a\n  - nested b\n- two');
     selectAcross(editor.surface, 'nested', 'b');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '- one\n\n> nested a\n> nested b\n\n- two');
+    assertEqual(control.value, '- one\n\n> nested a\n>\n> nested b\n\n- two');
     assertEqual([...editor.surface.children].map((node) => node.tagName).join('|'),
-        'UL|BLOCKQUOTE|P|UL');
+        'UL|BLOCKQUOTE|UL');
 
     editor.setValue('- one\n  - nested a\n  - nested b\n- two');
     selectAcross(editor.surface, 'nested', 'b');
@@ -3487,7 +3487,7 @@ export function testNestedListBlockCommandsPreserveOrderFromNestedAndParagraphSt
     editor.setValue('one\n\n- two\n  - nested');
     selectAcross(editor.surface, 'one', 'two');
     clickCommand(editor, 'blockquote');
-    assertEqual(control.value, '> one\n> two\n\n- \n  - nested');
+    assertEqual(control.value, '> one\n>\n> two\n\n- \n  - nested');
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
 
     editor.setValue('one\n\n- two\n  - nested');
@@ -3988,6 +3988,164 @@ export function testEnterInListItemBeforeSpaceTrimsBoundaryWhitespace(fixture) {
         editor.setValue(control.value);
         assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent).join('|'),
             'one|two', 'the saved list markdown must round-trip the visible item text');
+    }
+}
+
+export function testBackspaceAfterShiftEnterRemovesLineBreak(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const cases = [
+        ['hi', 'hi', 'hi', 'hiX'],
+        ['> quote', 'quote', '> quote\n\n', '> quoteX\n\n'],
+        ['- one', 'one', '- one', '- oneX'],
+        ['- parent\n  - child', 'child', '- parent\n  - child', '- parent\n  - childX'],
+    ];
+    for (const [raw, needle, expectedAfterBackspace, expectedAfterTyping] of cases) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, expectedAfterBackspace,
+            `Backspace after Shift+Enter in ${JSON.stringify(raw)} must remove the line break, not text`);
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            'Backspace after Shift+Enter must leave a visible caret on the previous line');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expectedAfterTyping,
+            'typing after Backspace must continue on the previous line');
+    }
+
+    editor.setValue('hi');
+    placeCaretInText(editor.surface, 'hi', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Backspace');
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, 'h',
+        'a second Backspace after removing the line break must delete the previous character normally');
+
+    editor.setValue('hi');
+    placeCaretInText(editor.surface, 'hi', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, 'hi\n',
+        'Backspace after repeated Shift+Enter must remove only the last line break');
+    let repeatedRange = window.getSelection().getRangeAt(0);
+    assertTrue(repeatedRange.collapsed && repeatedRange.getClientRects().length > 0,
+        'caret must remain visible on the second line after removing one line break');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, 'hi',
+        'a second Backspace must remove the remaining line break without deleting text');
+    repeatedRange = window.getSelection().getRangeAt(0);
+    assertTrue(repeatedRange.collapsed && repeatedRange.getClientRects().length > 0,
+        'caret must return to the previous line after removing the final line break');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hiX',
+        'typing after removing repeated line breaks must continue on the previous line');
+}
+
+export function testQuoteAndSpecialBlockEmptyParagraphsStayRoundTrippable(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '> quote\n>\n> X\n\n');
+    assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent).join('|'),
+        'quote|X', 'repeated Enter inside a blockquote must not leave an inactive empty paragraph');
+    assertHeightParity('repeated Enter inside a blockquote');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '> quote\n>\n> X\n\n');
+    assertEqual(editor.surface.querySelectorAll('blockquote p').length, 2,
+        'Enter inside a blockquote must produce two serialized quote paragraphs');
+    assertHeightParity('single Enter inside a blockquote');
+
+    for (const [raw, expected] of [
+        ['> quote', '> quote\n\nX'],
+        ['---', '---\n\nX'],
+        ['```\ncode\n```', '```\ncode\n```\n\nX'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInBlock(editor.surface.lastElementChild);
+        pressKey(editor.surface, 'Enter');
+        pressKey(editor.surface, 'Enter');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expected,
+            'Enter in a trailing paragraph after a special block must not keep an inactive empty paragraph');
+        assertEqual([...editor.surface.children].filter((child) => child.tagName === 'P').length, 1,
+            'only the active paragraph should remain after a special block');
+        assertHeightParity(`trailing paragraph after ${raw}`);
+    }
+}
+
+export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must preserve line breaks and height on reload`);
+    };
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a\n');
+    assertHeightParity('Shift+Enter at the end of a paragraph');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'b');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a\nb\n');
+    assertHeightParity('repeated Shift+Enter at the end of a paragraph');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '\nX');
+    assertTrue(editor.surface.querySelector('p')?.querySelector('br') !== null,
+        'a leading Shift+Enter line break must render a break element');
+    assertHeightParity('Shift+Enter at the start of a paragraph');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '\n\nX');
+    assertHeightParity('repeated leading Shift+Enter');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '> quote\n>\n\n');
+    assertHeightParity('Shift+Enter at the end of a quote paragraph');
+
+    for (const [raw, needle, expected] of [
+        ['- one', 'one', '- one\n  '],
+        ['- parent\n  - child', 'child', '- parent\n  - child\n    '],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertEqual(control.value, expected);
+        assertHeightParity(`Shift+Enter at the end of ${JSON.stringify(raw)}`);
     }
 }
 
