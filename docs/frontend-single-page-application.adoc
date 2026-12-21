@@ -96,6 +96,27 @@ backend field rules for faster feedback using the limits of the generated
 labels from the generated `auditActionLabels.js`, which mirrors
 `AuditActionType` instead of maintaining a separate browser map.
 
+=== WYSIWYG markdown editor
+
+`public/js/wysiwygEditor.js` exports a reusable `attachWysiwygEditor(control)`
+component that wraps an existing `textarea` or `input` in place and renders a
+live formatted preview beside it. The control stays the source of truth for
+raw markdown, validation, drafts, auto-save, and form submission, and its
+preview updates on every input event. Unmatched tokens stay literal and
+formatting applies as soon as the closing token is present; for example the
+first triple-backtick fence does nothing, while the second turns the
+surrounded text into a monospace code block.
+
+`renderMarkdown()` builds DOM nodes directly (never `innerHTML`) for the
+Discord-style subset: bold, italic, underline, strikethrough, spoilers, inline
+code, code blocks, single-line and `>>>` multi-line block quotes, headers,
+subtext, nested lists, and safe `http`/`https`/`mailto` masked links. Raw HTML
+always stays text. A backslash escapes a markdown token and `\\` renders one
+normal backslash; backslashes inside code stay literal. Block quotes display a
+small double-quote symbol at their top-left corner via CSS. The task panel
+attaches the editor to the description, comment composer, and comment edit
+fields, and renders saved comment bodies with the same safe markdown renderer.
+
 The session layer owns authentication failure handling. `api.js` exposes
 `createApiClient()` for an isolated request transport carrying its own CSRF
 token and 401 callback; the named request exports use the shared application

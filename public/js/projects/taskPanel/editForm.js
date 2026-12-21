@@ -10,6 +10,7 @@ import {
     setFieldErrors,
 } from '../../forms.js';
 import {VALIDATION_CONTRACT} from '../../validationContract.js';
+import {attachWysiwygEditor} from '../../wysiwygEditor.js';
 import {
     createDynamicField,
     createFieldsTable,
@@ -64,6 +65,9 @@ export function createEditForm({
         name: 'description',
         control: descriptionControl,
         errorElement: descriptionError,
+    });
+    const descriptionEditor = attachWysiwygEditor(descriptionControl, {
+        previewLabel: 'Formatted description preview',
     });
     const priorityControl = el('input', {
         className: 'field-input project-task-field-control',
@@ -221,6 +225,7 @@ export function createEditForm({
         titleElement,
         descriptionElement,
         descriptionControl,
+        descriptionEditor,
         readDraft,
         captureDraft,
     };

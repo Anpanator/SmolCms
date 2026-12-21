@@ -235,6 +235,10 @@
         import * as validationTests from './validation.test.js';
         window.__frontendTestModules.push(['validation', validationTests]);
     </script>
+    <script type="module" data-test-module="wysiwygEditor">
+        import * as wysiwygEditorTests from './wysiwygEditor.test.js';
+        window.__frontendTestModules.push(['wysiwygEditor', wysiwygEditorTests]);
+    </script>
     <script type="module">
         import {closeAllModals} from '../../public/js/modal.js';
 

@@ -7,6 +7,7 @@ import {el} from '../../dom.js';
 import {clearMessage, showMessage} from '../../forms.js';
 import {createConfirmDialog} from '../../modal.js';
 import {VALIDATION_CONTRACT} from '../../validationContract.js';
+import {attachWysiwygEditor, renderMarkdown} from '../../wysiwygEditor.js';
 import {displayDate, normalizeComments} from './normalize.js';
 
 const MAX_COMMENT_BODY_LENGTH = VALIDATION_CONTRACT.limits.taskCommentBodyMax;
@@ -246,6 +247,9 @@ export function createCommentsController(ctx) {
                 submit,
             ],
         });
+        const bodyEditor = attachWysiwygEditor(bodyInput, {
+            previewLabel: 'Formatted comment preview',
+        });
         form.addEventListener('submit', (event) => {
             event.preventDefault();
             void addComment(bodyInput.value, submit);
@@ -255,6 +259,7 @@ export function createCommentsController(ctx) {
             list,
             form,
             bodyInput,
+            bodyEditor,
             submit,
             decisionToggle,
             resetDecisionComposer,
@@ -337,6 +342,10 @@ export function createCommentsController(ctx) {
             actions.push(remove);
         }
 
+        const commentBody = el('div', {
+            className: 'project-task-comment-body wysiwyg-content',
+        });
+        commentBody.append(renderMarkdown(comment.body));
         item.replaceChildren(
             el('div', {
                 className: 'project-task-comment-header',
@@ -362,7 +371,7 @@ export function createCommentsController(ctx) {
                     }),
                 ],
             }),
-            el('p', {className: 'project-task-comment-body', children: comment.body}),
+            commentBody,
             ...(comment.decision === null ? [] : [createDecisionSection(comment, comment.decision)]),
             ...(actions.length === 0 ? [] : [el('div', {
                 className: 'project-task-comment-actions',
@@ -576,6 +585,7 @@ export function createCommentsController(ctx) {
                 }),
             ],
         });
+        attachWysiwygEditor(input, {previewLabel: 'Formatted comment edit preview'});
         form.addEventListener('submit', (event) => {
             event.preventDefault();
             void saveComment(comment, input.value, save);
@@ -608,8 +618,8 @@ export function createCommentsController(ctx) {
             if (ctx.lifecycle.closed || ctx.signal.aborted) {
                 return;
             }
-            if (commentsElements?.bodyInput?.isConnected) {
-                commentsElements.bodyInput.value = '';
+            if (commentsElements?.bodyEditor?.control?.isConnected) {
+                commentsElements.bodyEditor.setValue('');
             }
             commentsElements?.resetDecisionComposer?.();
             showMessage(ctx.message, decision === null ? 'Comment added.' : 'Decision comment added.', 'success');
