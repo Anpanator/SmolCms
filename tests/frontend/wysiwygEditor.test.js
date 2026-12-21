@@ -3644,6 +3644,208 @@ export async function testPreservedTaskPanelRefreshRestoresLiveMarkdownCaretBoun
     }
 }
 
+export function testFormattingWhitespaceNormalizationKeepsCaretVisibleAndCorrect(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const cases = [
+        ['**bold**', 'bold', '**bold** X', '**bold**'],
+        ['*it*', 'it', '*it* X', '*it*'],
+        ['_it_', 'it', '_it_ X', '_it_'],
+        ['__u__', 'u', '__u__ X', '__u__'],
+        ['~~s~~', 's', '~~s~~ X', '~~s~~'],
+        ['||sp||', 'sp', '||sp|| X', '||sp||'],
+    ];
+    for (const [raw, needle, expectedTyped, expectedAfterBackspace] of cases) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        typeCharacters(editor, ' X');
+        assertEqual(control.value, expectedTyped,
+            `typing after a space at the end of ${raw} must keep the caret after the space`);
+        assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0,
+            `typing after ${raw} must leave a visible caret`);
+
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        typeCharacters(editor, ' ');
+        assertEqual(control.value, `${raw} `);
+        editor.surface.focus();
+        document.execCommand('delete');
+        assertEqual(control.value, expectedAfterBackspace,
+            `Backspace after the trailing space on ${raw} must remove the space, not formatted text`);
+    }
+
+    editor.setValue('bold');
+    selectText(editor.surface, 'bold');
+    clickCommand(editor, 'bold');
+    placeCaretInText(editor.surface, 'bold', 'end');
+    typeCharacters(editor, ' X');
+    assertEqual(control.value, '**bold** X',
+        'toolbar-created formatting must keep the caret after a trailing space');
+
+    editor.setValue('**hello world**');
+    placeCaretInText(editor.surface, 'world', 'end');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    assertEqual(control.value, '**hello** ');
+    assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0,
+        'Ctrl+Backspace at the end of formatted text must leave a visible caret');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '**hello** X',
+        'Ctrl+Backspace must keep the caret at the deletion boundary, not at the start of the word');
+
+    editor.setValue('**hello world** tail');
+    placeCaretInText(editor.surface, 'world', 'end');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '**hello** X tail',
+        'Ctrl+Backspace before trailing text must keep typing at the deletion boundary');
+
+    editor.setValue('**hello world**');
+    selectText(editor.surface, 'hello');
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, ' **world**');
+    assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0,
+        'deleting the leading formatted word must leave a visible caret before the moved space');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'X **world**',
+        'typing after deleting the leading formatted word must stay before the moved space');
+
+    editor.setValue('**hello world**');
+    placeCaretInText(editor.surface, 'hello', 'start');
+    pressKey(editor.surface, 'Delete', {ctrlKey: true});
+    assertEqual(control.value, ' **world**');
+    assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0,
+        'Ctrl+Delete at the start of formatted text must leave a visible caret');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'X **world**');
+}
+
+export function testToolbarNestedAndAdjacentFormatsRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const selectDomRange = (startNode, startOffset, endNode, endOffset) => {
+        editor.surface.focus();
+        const range = document.createRange();
+        range.setStart(startNode, startOffset);
+        range.setEnd(endNode, endOffset);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+    };
+    const selectAllVisible = () => {
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        while (walker.nextNode()) {
+            if (walker.currentNode.nodeValue.replaceAll('\u200b', '') !== '') {
+                nodes.push(walker.currentNode);
+            }
+        }
+        const last = nodes[nodes.length - 1];
+        selectDomRange(nodes[0], 0, last, last.nodeValue.length);
+    };
+
+    editor.setValue('abcdef');
+    selectRangeAcross(editor.surface, 'abcdef', 2, 'abcdef', 4);
+    clickCommand(editor, 'italic');
+    selectText(editor.surface, 'ef');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, 'ab*cd***ef**');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'cd');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'ef');
+    assertEqual(editor.surface.textContent, 'abcdef');
+
+    editor.setValue('abcde');
+    selectRangeAcross(editor.surface, 'abcde', 1, 'abcde', 3);
+    clickCommand(editor, 'italic');
+    selectText(editor.surface, 'de');
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, 'a*bc***de**');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'bc');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'de');
+    assertEqual(editor.surface.textContent, 'abcde');
+
+    editor.setValue('fgh');
+    selectRangeAcross(editor.surface, 'fgh', 0, 'fgh', 2);
+    clickCommand(editor, 'bold');
+    selectDomRange(editor.surface.querySelector('strong').firstChild, 0,
+        findTextNode(editor.surface, 'h').node, findTextNode(editor.surface, 'h').index + 1);
+    clickCommand(editor, 'italic');
+    assertEqual(control.value, '_**fg**h_');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('em > strong')?.textContent, 'fg');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'fgh');
+    assertEqual(editor.surface.textContent, 'fgh');
+
+    editor.setValue('fgh');
+    selectRangeAcross(editor.surface, 'fgh', 0, 'fgh', 3);
+    clickCommand(editor, 'italic');
+    selectRangeAcross(editor.surface, 'fgh', 0, 'fgh', 2);
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '_**fg**h_');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('em > strong')?.textContent, 'fg');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'fgh');
+
+    editor.setValue('ghi');
+    selectRangeAcross(editor.surface, 'ghi', 0, 'ghi', 2);
+    clickCommand(editor, 'bold');
+    selectDomRange(editor.surface.querySelector('strong').firstChild, 1,
+        findTextNode(editor.surface, 'i').node, findTextNode(editor.surface, 'i').index + 1);
+    clickCommand(editor, 'italic');
+    selectAllVisible();
+    clickCommand(editor, 'strikethrough');
+    assertEqual(control.value, '~~**g**_**h**i_~~');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('s > strong')?.textContent, 'g');
+    assertEqual(editor.surface.querySelector('s em > strong')?.textContent, 'h');
+    assertEqual(editor.surface.querySelector('s em')?.textContent, 'hi');
+    assertEqual(editor.surface.textContent, 'ghi');
+
+    editor.setValue('afgh');
+    selectRangeAcross(editor.surface, 'afgh', 1, 'afgh', 3);
+    clickCommand(editor, 'bold');
+    selectDomRange(editor.surface.querySelector('strong').firstChild, 0,
+        findTextNode(editor.surface, 'h').node, findTextNode(editor.surface, 'h').index + 1);
+    clickCommand(editor, 'italic');
+    assertEqual(control.value, 'a_**fg**h_');
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('em > strong')?.textContent, 'fg');
+    assertEqual(editor.surface.querySelector('em')?.textContent, 'fgh');
+    assertEqual(editor.surface.textContent, 'afgh');
+}
+
+export function testMultiItemListPastePlacesCaretAtLastPastedItem(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const resetEmpty = () => {
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+    };
+    for (const [pasted, expectedAfterTyping] of [
+        ['- one\n- two', '- one\n- twoX'],
+        ['1. one\n2. two', '1. one\n2. twoX'],
+        ['- one\n  - nested\n- two', '- one\n  - nested\n- twoX'],
+    ]) {
+        resetEmpty();
+        pasteIntoEditor(editor, pasted);
+        assertEqual(control.value, pasted);
+        const range = window.getSelection().getRangeAt(0);
+        assertEqual(range.startContainer.nodeValue, 'two');
+        assertEqual(range.startOffset, 3,
+            `pasting ${JSON.stringify(pasted)} must place the caret at the end of the last item`);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expectedAfterTyping);
+    }
+
+    editor.setValue('- one');
+    placeCaretInText(editor.surface, 'one');
+    pasteIntoEditor(editor, '- a\n- b');
+    assertEqual(control.value, '- one\n\n- a\n- b');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- one\n\n- a\n- bX',
+        'pasting a list into a list item must place the caret at the end of the last pasted item');
+}
+
 export async function testTaskDescriptionUsesWysiwygEditorAndPreservesAutosave(fixture) {
     const initialDescription = '**Ship** it\n\n```js\nconst x = 1;\n```';
     let detail = taskDetail({description: initialDescription, revision: 1});
