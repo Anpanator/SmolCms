@@ -89,14 +89,6 @@ function findBacktickClose(text, from, runLength) {
         while (text[index + run] === '`') {
             run++;
         }
-        let backslashes = 0;
-        for (let cursor = index - 1; cursor >= 0 && text[cursor] === '\\'; cursor--) {
-            backslashes++;
-        }
-        if (backslashes % 2 === 1) {
-            position = index + run;
-            continue;
-        }
         if (run === runLength) {
             return index;
         }
@@ -568,6 +560,8 @@ function escapeInlineText(text) {
             } else if ((character === '~' || character === '|')
                 && (previous === character || next === character)) {
                 escaped += `\\${character}`;
+            } else if (character === '-' && (next === '>' || previous === '<')) {
+                escaped += '\\-';
             } else {
                 escaped += character;
             }
@@ -619,22 +613,26 @@ function hasUnescapedTrailingCharacter(content, character) {
     return slashes % 2 === 0;
 }
 
-function escapeRunBoundary(content, marker) {
+function escapeRunBoundaryInfo(content, marker) {
     if (marker.length !== 2 || (marker[0] !== '~' && marker[0] !== '|')) {
-        return content;
+        return {text: content, startEscaped: false, endEscaped: false};
     }
     const character = marker[0];
     let escaped = content;
+    let startEscaped = false;
+    let endEscaped = false;
     if (escaped.startsWith(character)) {
         escaped = `\\${escaped}`;
+        startEscaped = true;
     }
     if (hasUnescapedTrailingCharacter(escaped, character)) {
         escaped = `${escaped.slice(0, -1)}\\${character}`;
+        endEscaped = true;
     }
-    return escaped;
+    return {text: escaped, startEscaped, endEscaped};
 }
 
-function wrapperMarkerForLine(node, content) {
+function wrapperMarkerForLine(node, content, prevChar = undefined) {
     const fallback = defaultMarkerForType(node.type);
     let marker = typeof node.marker === 'string' && node.marker !== ''
         ? node.marker
@@ -643,71 +641,430 @@ function wrapperMarkerForLine(node, content) {
         if (marker !== '*' && marker !== '_') {
             marker = '*';
         }
-        if (marker === '*' && content.startsWith('*')) {
-            marker = '_';
-        } else if (marker === '_' && content.startsWith('_')) {
+        const underscoreAllowed = prevChar === undefined
+            || (!isAlphaNumeric(prevChar) && prevChar !== '_');
+        if (content.startsWith('*')) {
+            marker = underscoreAllowed ? '_' : '*';
+        } else if (content.startsWith('_')) {
+            marker = '*';
+        } else if (marker === '_' && !underscoreAllowed) {
             marker = '*';
         }
     }
     return marker;
 }
 
-function serializeInlineNode(node) {
-    if (isCleanInline(node)) {
-        return node.source;
+function isEscapedAt(text, index) {
+    let slashes = 0;
+    for (let cursor = index - 1; cursor >= 0 && text[cursor] === '\\'; cursor--) {
+        slashes++;
+    }
+    return slashes % 2 === 1;
+}
+
+function firstSerializedCharacter(node) {
+    if (node === null || node === undefined) {
+        return undefined;
+    }
+    if (node.type === 'text') {
+        const serialized = isCleanInline(node) ? node.source : escapeInlineText(node.text);
+        return serialized[0];
+    }
+    if (node.type === 'break') {
+        return node.kind === 'hard' ? '\\' : '\n';
+    }
+    if (node.type === 'code') {
+        return '`';
+    }
+    if (node.type === 'link') {
+        return '[';
+    }
+    if (node.type === 'strong') {
+        return '*';
+    }
+    if (node.type === 'emphasis') {
+        return '*';
+    }
+    if (node.type === 'underline') {
+        return '_';
+    }
+    if (node.type === 'strike') {
+        return '~';
+    }
+    if (node.type === 'spoiler') {
+        return '|';
+    }
+    return undefined;
+}
+
+function leadingMarkerCharacters(node) {
+    if (node === null || node === undefined) {
+        return null;
     }
     switch (node.type) {
-        case 'text':
-            return escapeInlineText(node.text);
-        case 'break':
-            return node.kind === 'hard' ? '\\\n' : '\n';
-        case 'code': {
-            const text = String(node.text ?? '');
-            if (!text.includes('\n')) {
-                return serializeCodeSpan(text);
+        case 'strong':
+            return new Set(['*']);
+        case 'emphasis':
+            return new Set(['*', '_']);
+        case 'underline':
+            return new Set(['_']);
+        case 'strike':
+            return new Set(['~']);
+        case 'spoiler':
+            return new Set(['|']);
+        case 'code':
+            return new Set(['`']);
+        case 'link':
+            return new Set(['[']);
+        default:
+            return null;
+    }
+}
+
+function protectTextTail(piece, nextNode) {
+    if (piece === '') {
+        return piece;
+    }
+    if (nextNode === null || nextNode === undefined) {
+        return piece;
+    }
+    const nextFirst = firstSerializedCharacter(nextNode);
+    if (trailingBackslashCount(piece) % 2 === 1
+        && (nextNode.type === 'break' || nextFirst === '\n'
+            || (nextFirst !== undefined && INLINE_ESCAPABLE.has(nextFirst)))) {
+        piece += '\\';
+    }
+    const markerCharacters = leadingMarkerCharacters(nextNode);
+    if (markerCharacters !== null) {
+        const last = piece[piece.length - 1];
+        if (markerCharacters.has(last) && !isEscapedAt(piece, piece.length - 1)) {
+            piece = `${piece.slice(0, -1)}\\${last}`;
+        }
+    }
+    return piece;
+}
+
+function nodeContainsInlineTarget(node, target) {
+    if (target === null || target === undefined) {
+        return false;
+    }
+    if (node === target) {
+        return true;
+    }
+    if (!Array.isArray(node?.children)) {
+        return false;
+    }
+    return node.children.some((child) => nodeContainsInlineTarget(child, target));
+}
+
+function normalizeInlineCodeSequence(nodes) {
+    const normalized = [];
+    for (const node of nodes ?? []) {
+        if (node === null || node === undefined) {
+            continue;
+        }
+        const previous = normalized[normalized.length - 1];
+        if (node.type === 'code' && previous?.type === 'code') {
+            normalized[normalized.length - 1] = {
+                type: 'code',
+                text: String(previous.text ?? '') + String(node.text ?? ''),
+            };
+            continue;
+        }
+        if (previous !== undefined && isInlineWrapperNode(previous)
+            && isInlineWrapperNode(node) && previous.type === node.type
+            && Array.isArray(previous.children) && Array.isArray(node.children)) {
+            normalized[normalized.length - 1] = {
+                type: previous.type,
+                marker: previous.marker ?? node.marker,
+                children: [...previous.children, ...node.children],
+            };
+            continue;
+        }
+        normalized.push(node);
+    }
+    return normalized;
+}
+
+function isInlineWrapperNode(node) {
+    return node !== null && typeof node === 'object'
+        && (node.type === 'strong' || node.type === 'emphasis'
+            || node.type === 'underline' || node.type === 'strike'
+            || node.type === 'spoiler');
+}
+
+function escapeDangerCharacters(piece, dangerChars) {
+    if (piece === '' || dangerChars === null || dangerChars === undefined
+        || dangerChars.size === 0) {
+        return piece;
+    }
+    let escaped = '';
+    for (let index = 0; index < piece.length; index++) {
+        const character = piece[index];
+        if (dangerChars.has(character) && INLINE_ESCAPABLE.has(character)) {
+            let slashes = 0;
+            for (let cursor = index - 1; cursor >= 0 && piece[cursor] === '\\'; cursor--) {
+                slashes++;
             }
-            return text.split('\n')
-                .map((line) => (line === '' ? '' : serializeCodeSpan(line)))
-                .join('\n');
+            if (slashes % 2 === 0) {
+                escaped += `\\${character}`;
+                continue;
+            }
+        }
+        escaped += character;
+    }
+    return escaped;
+}
+
+function unionDangerCharacters(dangerChars, characters) {
+    const union = new Set(dangerChars ?? []);
+    for (const character of characters) {
+        union.add(character);
+    }
+    return union;
+}
+
+function wrapperDangerCharacters(type) {
+    switch (type) {
+        case 'strong':
+            return ['*'];
+        case 'emphasis':
+            return ['*', '_'];
+        case 'underline':
+            return ['_'];
+        case 'strike':
+            return ['~'];
+        case 'spoiler':
+            return ['|'];
+        default:
+            return [];
+    }
+}
+
+function serializeWrapperNode(node, prevChar, target, dangerChars = null) {
+    const children = flattenSameTypeWrappers(node.children ?? [], node.type);
+    const childDangerChars = unionDangerCharacters(dangerChars, wrapperDangerCharacters(node.type));
+    const innerResult = serializeInlineSequence(children, undefined, target, childDangerChars);
+    const inner = innerResult.text;
+    const innerTarget = innerResult.targetEnd;
+    if (inner === '') {
+        return {
+            text: '',
+            targetEnd: node === target ? 0 : innerTarget,
+        };
+    }
+    const lines = inner.split('\n');
+    let output = '';
+    let targetEnd = null;
+    let inputCursor = 0;
+    for (let index = 0; index < lines.length; index++) {
+        const line = lines[index];
+        const isLast = index === lines.length - 1;
+        let content = line;
+        let trailingHard = false;
+        if (!isLast && trailingBackslashCount(content) % 2 === 1) {
+            content = content.slice(0, -1);
+            trailingHard = true;
+        }
+        let closingEscape = false;
+        if (!trailingHard && trailingBackslashCount(content) % 2 === 1) {
+            content += '\\';
+            closingEscape = true;
+        }
+        let leadLen = 0;
+        while (leadLen < content.length && /\s/.test(content[leadLen])) {
+            leadLen++;
+        }
+        let trailStart = content.length;
+        while (trailStart > leadLen && /\s/.test(content[trailStart - 1])) {
+            trailStart--;
+        }
+        const leading = content.slice(0, leadLen);
+        const middle = content.slice(leadLen, trailStart);
+        const trailing = content.slice(trailStart);
+        let lineOut;
+        let marker = '';
+        let escapedMiddle = '';
+        let startEscaped = false;
+        let endEscaped = false;
+        const midLen = middle.length;
+        if (middle === '') {
+            lineOut = leading;
+        } else {
+            const contextChar = leading !== ''
+                ? leading[leading.length - 1]
+                : (index === 0 ? prevChar : undefined);
+            marker = wrapperMarkerForLine(node, middle, contextChar);
+            const escaped = escapeRunBoundaryInfo(middle, marker);
+            escapedMiddle = escaped.text;
+            startEscaped = escaped.startEscaped;
+            endEscaped = escaped.endEscaped;
+            lineOut = `${leading}${marker}${escapedMiddle}${marker}${trailing}`;
+        }
+        if (trailingHard) {
+            lineOut += '\\';
+        }
+        if (innerTarget !== null && targetEnd === null
+            && innerTarget >= inputCursor && innerTarget <= inputCursor + line.length) {
+            const local = innerTarget - inputCursor;
+            if (local > content.length) {
+                targetEnd = output.length + lineOut.length;
+            } else if (middle === '') {
+                targetEnd = output.length + Math.min(local, leading.length);
+            } else if (local <= leadLen) {
+                targetEnd = output.length + local;
+            } else if (local <= leadLen + midLen) {
+                const midOffset = local - leadLen;
+                let escapedOffset = midOffset;
+                if (startEscaped && midOffset > 0) {
+                    escapedOffset++;
+                }
+                if (endEscaped && midOffset >= midLen) {
+                    escapedOffset++;
+                }
+                targetEnd = output.length + leadLen + marker.length + escapedOffset;
+            } else {
+                targetEnd = output.length + leadLen + marker.length + escapedMiddle.length
+                    + marker.length + (local - leadLen - midLen);
+            }
+            if (closingEscape && local >= line.length) {
+                targetEnd++;
+            }
+        }
+        output += lineOut;
+        inputCursor += line.length + 1;
+        if (!isLast) {
+            output += '\n';
+        }
+    }
+    if (targetEnd === null && innerTarget !== null) {
+        targetEnd = output.length;
+    }
+    if (targetEnd === null && node === target) {
+        targetEnd = output.length;
+    }
+    return {text: output, targetEnd};
+}
+
+function serializeInlineNodeInternal(
+    node,
+    prevChar = undefined,
+    target = null,
+    forceCanonical = false,
+    dangerChars = null,
+) {
+    if (isCleanInline(node) && !forceCanonical && !nodeContainsInlineTarget(node, target)) {
+        return {
+            text: node.source,
+            targetEnd: node === target ? node.source.length : null,
+        };
+    }
+    switch (node.type) {
+        case 'text': {
+            const text = isCleanInline(node) ? node.source : escapeInlineText(node.text);
+            return {text, targetEnd: node === target ? text.length : null};
+        }
+        case 'break': {
+            const text = node.kind === 'hard' ? '\\\n' : '\n';
+            return {text, targetEnd: node === target ? text.length : null};
+        }
+        case 'code': {
+            const content = String(node.text ?? '');
+            const text = !content.includes('\n')
+                ? serializeCodeSpan(content)
+                : content.split('\n')
+                    .map((line) => (line === '' ? '' : serializeCodeSpan(line)))
+                    .join('\n');
+            return {text, targetEnd: node === target ? text.length : null};
         }
         case 'link': {
-            const label = serializeInline(node.children ?? []);
-            return `[${label}](${node.url})`;
+            const label = serializeInlineSequence(
+                node.children ?? [],
+                undefined,
+                target,
+                dangerChars ?? null,
+            );
+            const text = `[${label.text}](${node.url})`;
+            const targetEnd = label.targetEnd !== null
+                ? 1 + label.targetEnd
+                : (node === target ? text.length : null);
+            return {text, targetEnd};
         }
         case 'strong':
         case 'emphasis':
         case 'underline':
         case 'strike':
-        case 'spoiler': {
-            const children = flattenSameTypeWrappers(node.children ?? [], node.type);
-            const inner = serializeInline(children);
-            if (!inner.includes('\n')) {
-                if (inner === '') {
-                    return '';
-                }
-                const marker = wrapperMarkerForLine(node, inner);
-                return `${marker}${escapeRunBoundary(inner, marker)}${marker}`;
-            }
-            const lines = inner.split('\n');
-            return lines.map((line, index) => {
-                const isLast = index === lines.length - 1;
-                let content = line;
-                let trailingHard = false;
-                if (!isLast && trailingBackslashCount(content) % 2 === 1) {
-                    content = content.slice(0, -1);
-                    trailingHard = true;
-                }
-                if (content === '') {
-                    return trailingHard ? '\\' : '';
-                }
-                const marker = wrapperMarkerForLine(node, content);
-                const wrapped = `${marker}${escapeRunBoundary(content, marker)}${marker}`;
-                return trailingHard ? `${wrapped}\\` : wrapped;
-            }).join('\n');
-        }
+        case 'spoiler':
+            return serializeWrapperNode(node, prevChar, target, dangerChars);
         default:
-            return '';
+            return {text: '', targetEnd: null};
     }
+}
+
+function serializeInlineNode(node) {
+    return serializeInlineNodeInternal(node).text;
+}
+
+function serializeInlineSequence(
+    nodes,
+    initialPrevChar = undefined,
+    target = null,
+    dangerChars = null,
+) {
+    const list = normalizeInlineCodeSequence(nodes);
+    let output = '';
+    let targetEnd = null;
+    let prevChar = initialPrevChar;
+    for (let index = 0; index < list.length; index++) {
+        const node = list[index];
+        const nextNode = list[index + 1] ?? null;
+        let piece;
+        let pieceTargetEnd = null;
+        if (node.type === 'text') {
+            piece = isCleanInline(node) ? node.source : escapeInlineText(node.text);
+            piece = escapeDangerCharacters(piece, dangerChars);
+            piece = protectTextTail(piece, nextNode);
+            if (node === target) {
+                pieceTargetEnd = piece.length;
+            }
+        } else {
+            let forceCanonical = false;
+            if (node.type === 'emphasis' && isCleanInline(node)
+                && typeof node.source === 'string' && node.source !== '') {
+                const firstCharacter = node.source[0];
+                const lastCharacter = node.source[node.source.length - 1];
+                const previousCharacter = output.length > 0
+                    ? output[output.length - 1]
+                    : initialPrevChar;
+                const nextCharacter = firstSerializedCharacter(nextNode);
+                if ((firstCharacter === '*' || firstCharacter === '_')
+                    && previousCharacter === firstCharacter) {
+                    forceCanonical = true;
+                }
+                if ((lastCharacter === '*' || lastCharacter === '_')
+                    && nextCharacter === lastCharacter) {
+                    forceCanonical = true;
+                }
+            }
+            const result = serializeInlineNodeInternal(
+                node,
+                prevChar,
+                target,
+                forceCanonical,
+                dangerChars,
+            );
+            piece = result.text;
+            pieceTargetEnd = result.targetEnd;
+        }
+        if (pieceTargetEnd !== null && targetEnd === null) {
+            targetEnd = output.length + pieceTargetEnd;
+        }
+        output += piece;
+        if (piece.length > 0) {
+            prevChar = piece[piece.length - 1];
+        }
+    }
+    return {text: output, targetEnd};
 }
 
 function defaultMarkerForType(type) {
@@ -727,8 +1084,12 @@ function defaultMarkerForType(type) {
     }
 }
 
+export function serializeInlineWithTargetEnd(nodes, targetNode) {
+    return serializeInlineSequence(nodes, undefined, targetNode);
+}
+
 export function serializeInline(nodes) {
-    return (nodes ?? []).map(serializeInlineNode).join('');
+    return serializeInlineSequence(nodes).text;
 }
 
 function escapeLineStart(line) {
@@ -900,19 +1261,8 @@ export function splitInlineAt(nodes, offset) {
             const local = remaining;
             const leftText = node.text.slice(0, local);
             const rightText = node.text.slice(local);
-            if (typeof node.source === 'string' && node.source === node.text) {
-                before.push(makeTextNode(leftText, node.source.slice(0, local)));
-                after.push(makeTextNode(rightText, node.source.slice(local)));
-            } else if (node.text.length === 1) {
-                if (local === 0) {
-                    after.push(node);
-                } else {
-                    before.push(node);
-                }
-            } else {
-                before.push(makeTextNode(leftText));
-                after.push(makeTextNode(rightText));
-            }
+            before.push(makeTextNode(leftText));
+            after.push(makeTextNode(rightText));
             remaining = 0;
             return;
         }
@@ -1793,6 +2143,13 @@ function serializeBlockquote(block) {
     return `${block.leading ?? ''}${lines.join('\n')}`;
 }
 
+function isDirtyEmptyParagraphBlock(block) {
+    return block !== null && typeof block === 'object'
+        && block.type === 'paragraph'
+        && inlineVisibleLength(block.inline ?? []) === 0
+        && !isCleanBlock(block);
+}
+
 export function serializeDocument(doc) {
     if (doc === null || typeof doc !== 'object') {
         return '';
@@ -1802,8 +2159,13 @@ export function serializeDocument(doc) {
     for (let index = 0; index < blocks.length; index++) {
         const block = blocks[index];
         if (index > 0) {
-            const gap = blocks[index].gapBefore;
-            output += typeof gap === 'string' ? gap : '\n\n';
+            const previous = blocks[index - 1];
+            if (isDirtyEmptyParagraphBlock(previous) || isDirtyEmptyParagraphBlock(block)) {
+                output += '\n\n';
+            } else {
+                const gap = block.gapBefore;
+                output += typeof gap === 'string' ? gap : '\n\n';
+            }
         }
         output += serializeBlock(block);
     }

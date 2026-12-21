@@ -19,7 +19,7 @@ import {
     activeFormatting,
 } from '../../public/js/wysiwygController.js';
 import {createAnchor, createSelection} from '../../public/js/wysiwygSelection.js';
-import {parseDocument, render, serializeDocument} from '../../public/js/wysiwygModel.js';
+import {inlineVisibleText, parseDocument, render, serializeDocument} from '../../public/js/wysiwygModel.js';
 
 function stateAt(source, path, offset, focusPath = path, focusOffset = offset) {
     const state = createEditorState(source);
@@ -1609,6 +1609,243 @@ export function testPasteNormalizesCrLfCrTrailingNewlines() {
     state = pasteMarkdown(state, 'b\r\n');
     assertEqual(serializeDocument(state.document), 'b\n');
     assertEqual(state.document.suffix, '\n');
+}
+
+export function testBoundarySafeInlineTypingPasteAndDeletion() {
+    let state = stateAt('*italic* and **bold**', [0], 0);
+    state = insertText(state, '*');
+    assertEqual(assertRenderRoundTrip(state), '\\**italic* and **bold**');
+    assertEqual(state.selection.anchor.offset, 1);
+    let parsed = parseDocument(serializeDocument(state.document));
+    assertEqual(parsed.blocks[0].inline.some((node) => node.type === 'emphasis'), true);
+
+    state = stateAt('**bold**', [0], 0);
+    state = insertText(state, '\\');
+    assertEqual(assertRenderRoundTrip(state), '\\\\**bold**');
+    assertEqual(state.selection.anchor.offset, 1);
+    parsed = parseDocument(serializeDocument(state.document));
+    assertEqual(parsed.blocks[0].inline[0].type, 'text');
+    assertEqual(parsed.blocks[0].inline[0].text, '\\');
+    assertEqual(parsed.blocks[0].inline[1].type, 'strong');
+    assertEqual(parsed.blocks[0].inline[1].children[0].text, 'bold');
+
+    state = stateAt('*italic* and **bold**', [0], 0);
+    state = pasteMarkdown(state, '*');
+    assertEqual(assertRenderRoundTrip(state), '\\**italic* and **bold**');
+    parsed = parseDocument(serializeDocument(state.document));
+    assertEqual(parsed.blocks[0].inline[0].text, '*');
+    assertEqual(parsed.blocks[0].inline.some((node) => node.type === 'emphasis'), true);
+
+    state = stateAt('a_b_c', [0], 0);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), '\\_b_c');
+    parsed = parseDocument(serializeDocument(state.document));
+    assertEqual(parsed.blocks[0].inline.every((node) => node.type === 'text'), true);
+    assertEqual(inlineVisibleText(parsed.blocks[0].inline), '_b_c');
+
+    state = stateAt('a_b_c', [0], 1);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '\\_b_c');
+
+    const baseVisible = 'italic and bold';
+    for (const character of ['*', '\\', '_']) {
+        for (let offset = 0; offset <= baseVisible.length; offset++) {
+            const expectedVisible = baseVisible.slice(0, offset)
+                + character
+                + baseVisible.slice(offset);
+            state = stateAt('*italic* and **bold**', [0], offset);
+            state = insertText(state, character);
+            assertRenderRoundTrip(state);
+            assertEqual(state.selection.anchor.offset, offset + character.length);
+            let rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(rendered.textContent, expectedVisible);
+
+            state = stateAt('*italic* and **bold**', [0], offset);
+            state = pasteMarkdown(state, character);
+            assertRenderRoundTrip(state);
+            assertEqual(state.selection.anchor.offset, offset + character.length);
+            rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(rendered.textContent, expectedVisible);
+        }
+    }
+    for (const source of ['*italic*', '**bold**', '__under__']) {
+        for (const payload of ['*x*', '**x**', '_x_']) {
+            const sourceText = inlineVisibleText(parseDocument(source).blocks[0].inline);
+            const payloadText = inlineVisibleText(parseDocument(payload).blocks[0].inline);
+            for (const offset of [0, sourceText.length]) {
+                state = stateAt(source, [0], offset);
+                state = pasteMarkdown(state, payload);
+                assertRenderRoundTrip(state);
+                const rendered = document.createElement('div');
+                rendered.append(render(state.document));
+                const expectedText = offset === 0 ? `${payloadText}${sourceText}` : `${sourceText}${payloadText}`;
+                assertEqual(rendered.textContent, expectedText);
+                assertFalse(rendered.textContent.includes('*'));
+                assertFalse(rendered.textContent.includes('_'));
+            }
+        }
+    }
+    for (let offset = 0; offset <= 5; offset++) {
+        state = stateAt('a_b_c', [0], offset);
+        assertRenderRoundTrip(deleteForward(state));
+        if (offset > 0) {
+            assertRenderRoundTrip(deleteBackward(state));
+        }
+    }
+}
+
+export function testMixedWrapperMarkersWhitespaceAndCanonicalRoundTrip() {
+    let state = stateAt('a**b**', [0], 1, [0], 2);
+    state = applyCommand(state, 'italic');
+    assertEqual(assertRenderRoundTrip(state), 'a***b***');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('strong em')?.textContent, 'b');
+
+    state = stateAt('**a *b* c**', [0], 0, [0], 1);
+    state = applyCommand(state, 'bold');
+    assertEqual(assertRenderRoundTrip(state), 'a ***b* c**');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a b c');
+    assertEqual(rendered.querySelector('strong')?.textContent, 'b c');
+
+    for (const [source, command] of [
+        ['a**b**', 'italic'],
+        ['**a *b* c**', 'bold'],
+        ['**ab**cd', 'italic'],
+        ['**ab**cd', 'bold'],
+    ]) {
+        const total = inlineVisibleText(parseDocument(source).blocks[0].inline).length;
+        for (let start = 0; start < total; start++) {
+            for (let end = start + 1; end <= total; end++) {
+                let candidate = stateAt(source, [0], start, [0], end);
+                candidate = applyCommand(candidate, command);
+                assertRenderRoundTrip(candidate);
+            }
+        }
+    }
+}
+
+export function testAdjacentCodeSpansAndTrailingBackslashCodeSpans() {
+    let state = stateAt('`a`x`b`', [0], 2);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '`ab`');
+    assertEqual(state.document.blocks[0].inline.length, 1);
+    assertEqual(state.document.blocks[0].inline[0].type, 'code');
+
+    state = stateAt('`a`x`b`', [0], 1);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), '`ab`');
+
+    state = stateAt('a\\\\', [0], 0, [0], 2);
+    state = applyCommand(state, 'inline-code');
+    assertEqual(assertRenderRoundTrip(state), '`a\\`');
+    assertEqual(state.document.blocks[0].inline[0].type, 'code');
+    assertEqual(state.document.blocks[0].inline[0].text, 'a\\');
+
+    state = stateAt('a\\', [0], 0, [0], 2);
+    state = applyCommand(state, 'inline-code');
+    assertEqual(assertRenderRoundTrip(state), '`a\\`');
+    assertEqual(state.document.blocks[0].inline[0].text, 'a\\');
+}
+
+export function testBoundaryBreaksEmptyQuoteChildHeadingPasteAndArrows() {
+    let state = stateAt('one', [0], 0);
+    state = insertLineBreak(state);
+    assertEqual(assertRenderRoundTrip(state), 'one');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), 'X\none');
+
+    state = stateAt('one', [0], 3);
+    state = insertLineBreak(state);
+    assertEqual(assertRenderRoundTrip(state), 'one');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), 'one\nX');
+
+    state = stateAt('one', [0], 3);
+    state = insertLineBreak(state);
+    state = pasteMarkdown(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), 'one\nX');
+
+    state = stateAt('one', [0], 0);
+    state = insertLineBreak(state);
+    state = pasteMarkdown(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), 'X\none');
+
+    state = stateAt('> a\n> > b', [0, 'children', 0], 0);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), '>\n>\n> > b');
+    const quoteChildren = state.document.blocks[0].contentDoc.blocks;
+    assertEqual(quoteChildren.length, 2);
+    assertEqual(quoteChildren[0].type, 'paragraph');
+    assertEqual(inlineVisibleText(quoteChildren[0].inline ?? []), '');
+    assertEqual(quoteChildren[1].type, 'blockquote');
+
+    state = stateAt('# h', [0], 0);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), '# a\n\nh');
+    assertEqual(state.document.blocks[0].type, 'heading');
+    assertEqual(state.document.blocks[1].type, 'paragraph');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('-# h', [0], 0);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), '-# a\n\nh');
+
+    state = stateAt('# ab', [0], 1);
+    state = pasteMarkdown(state, 'x\n');
+    assertEqual(assertRenderRoundTrip(state), '# ax\n\nb');
+
+    state = stateAt('# h', [0], 0);
+    state = pasteMarkdown(state, 'a\nb');
+    assertEqual(assertRenderRoundTrip(state), '# a\n\nbh');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 1);
+
+    state = stateAt('# h', [0], 0);
+    state = pasteMarkdown(state, 'a\nb\n');
+    assertEqual(assertRenderRoundTrip(state), '# a\n\nb\n\nh');
+    assertEqual(state.selection.anchor.path.join(','), '2');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('-# h', [0], 0);
+    state = pasteMarkdown(state, 'a\nb');
+    assertEqual(assertRenderRoundTrip(state), '-# a\n\nbh');
+
+    state = stateAt('# h', [0], 1);
+    state = pasteMarkdown(state, 'a\n');
+    assertEqual(assertRenderRoundTrip(state), '# ha\n');
+
+    for (const arrow of ['->', '<-', '<->']) {
+        state = stateAt(`\`\`\`\n${arrow}\n\`\`\``, [0], 2);
+        state = applyCommand(state, 'code-block');
+        assertRenderRoundTrip(state);
+        const renderedArrow = document.createElement('div');
+        renderedArrow.append(render(state.document));
+        assertEqual(renderedArrow.textContent, arrow);
+
+        state = stateAt(`\`${arrow}\``, [0], 0, [0], arrow.length);
+        state = applyCommand(state, 'inline-code');
+        assertRenderRoundTrip(state);
+        const renderedInline = document.createElement('div');
+        renderedInline.append(render(state.document));
+        assertEqual(renderedInline.textContent, arrow);
+    }
+
+    state = stateAt('```\n->\n```', [0], 2);
+    state = applyCommand(state, 'code-block');
+    assertEqual(assertRenderRoundTrip(state), '\\->');
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, '->');
+
+    state = stateAt('`->`', [0], 0, [0], 2);
+    state = applyCommand(state, 'inline-code');
+    assertEqual(assertRenderRoundTrip(state), '\\->');
 }
 
 export function testDragAndDropCancelsUnsupportedHtmlAndFilePayloads() {

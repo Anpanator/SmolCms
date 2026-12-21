@@ -626,3 +626,44 @@ export function testDirtyNestedWrappersSerializeValidRoundTrippingMarkdown() {
         assertFalse(rendered.textContent.includes(marker));
     }
 }
+
+export function testBoundaryEscapingAdjacentCodeSpansAndArrowText() {
+    assertEqual(
+        serializeInline([{type: 'code', text: 'a'}, {type: 'code', text: 'b'}]),
+        '`ab`',
+    );
+    const emphasis = {type: 'emphasis', marker: '*', children: [{type: 'text', text: 'x'}]};
+    assertEqual(
+        serializeInline([{type: 'text', text: '*', source: '*'}, emphasis]),
+        '\\**x*',
+    );
+    const strong = {type: 'strong', marker: '**', children: [{type: 'text', text: 'x'}]};
+    assertEqual(
+        serializeInline([{type: 'text', text: '\\', source: '\\'}, strong]),
+        '\\\\**x**',
+    );
+    assertEqual(serializeInline([{type: 'text', text: '->'}]), '\\->');
+    assertEqual(serializeInline([{type: 'text', text: '<-'}]), '<\\-');
+    assertEqual(serializeInline([{type: 'text', text: '<->'}]), '<\\->');
+    for (const arrow of ['->', '<-', '<->']) {
+        const raw = serializeInline([{type: 'text', text: arrow}]);
+        const rendered = document.createElement('div');
+        rendered.append(render(parseDocument(raw)));
+        assertEqual(rendered.textContent, arrow);
+    }
+
+    const trailingSlash = serializeCodeSpan('a\\');
+    assertEqual(trailingSlash, '`a\\`');
+    const reparsedSlash = parseDocument(trailingSlash);
+    assertEqual(reparsedSlash.blocks[0].inline[0].type, 'code');
+    assertEqual(reparsedSlash.blocks[0].inline[0].text, 'a\\');
+
+    for (const content of ['`\\', 'a`\\', '`a\\']) {
+        const raw = serializeCodeSpan(content);
+        const reparsed = parseDocument(raw);
+        assertEqual(reparsed.blocks.length, 1);
+        assertEqual(reparsed.blocks[0].inline.length, 1);
+        assertEqual(reparsed.blocks[0].inline[0].type, 'code');
+        assertEqual(reparsed.blocks[0].inline[0].text, content);
+    }
+}
