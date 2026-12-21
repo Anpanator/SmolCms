@@ -53,7 +53,9 @@ The Project ID lookup is global, but the membership carrying that exact ID must
 belong to a project visible to the actor. Unknown, malformed, or invisible
 lookups return the same empty `404` response as numeric task lookups. Both forms
 return the same task-detail object, with memberships, fields, and related tasks
-filtered to the actor's visible projects.
+filtered to the actor's visible projects. `GET /api/projects/tasks/{taskId}/comments`
+accepts the same two identifier forms under the same requested-membership
+visibility rule; comment write routes still take only numeric task IDs.
 
 Removing a task from a project checks and deletes the membership in one
 immediate transaction, so concurrent removals cannot drop the last membership;
@@ -324,7 +326,9 @@ Comments show their author and timestamps and are shared across every project
 the task belongs to. Only the author can edit or delete a comment; deleting the
 task deletes its comments. The API exposes
 `GET`/`POST /api/projects/tasks/{taskId}/comments` and
-`PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`.
+`PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`. The list
+route accepts either the numeric task ID or the displayed Project ID; the write
+routes accept numeric task IDs only.
 The `edited` flag is derived from the persisted second-resolution `created` and
 `updated` timestamps, so an immediate edit response and a later reload agree.
 An edit within the same second as creation leaves both timestamps equal and

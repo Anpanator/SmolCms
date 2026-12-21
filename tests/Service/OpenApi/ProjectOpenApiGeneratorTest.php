@@ -252,6 +252,23 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
         self::assertArrayHasKey('404', $operation['responses']);
     }
 
+    public function testTaskCommentsDocumentNumericAndProjectIdIdentifiers(): void
+    {
+        $spec = $this->generator->generate();
+        $operation = $spec['paths']['/api/projects/tasks/{taskId}/comments']['get'];
+        $parameter = $operation['parameters'][0];
+
+        self::assertSame('taskId', $parameter['name']);
+        self::assertSame('path', $parameter['in']);
+        self::assertTrue($parameter['required']);
+        self::assertSame(['type' => 'string'], $parameter['schema']);
+        self::assertSame(
+            'Positive numeric task ID or canonical globally unique Project ID.',
+            $parameter['description'],
+        );
+        self::assertArrayHasKey('404', $operation['responses']);
+    }
+
     public function testResponsesCoverSuccessAndErrorCases(): void
     {
         $spec = $this->generator->generate();

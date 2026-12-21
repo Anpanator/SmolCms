@@ -202,30 +202,21 @@ readonly class TaskService extends EntityService
     /** @return array<string, mixed>|null Task detail. */
     public function getTaskByProjectId(int $actorId, string $projectIdValue): ?array
     {
-        if (preg_match(self::PROJECT_ID_PATTERN, $projectIdValue, $matches) !== 1) {
+        $resolved = $this->resolveVisibleTaskByProjectId($actorId, $projectIdValue);
+        if ($resolved === null) {
             return null;
         }
-        $sequence = self::parseNumericId($matches[2]);
-        if ($sequence === null || $sequence < 1) {
-            return null;
-        }
-
-        $membership = $this->projectTaskEntityService->findOneByProjectIdValue($projectIdValue);
-        if ($membership === null) {
-            return null;
-        }
-        $visibleProjects = $this->visibleProjectMap($actorId);
-        // A task can be visible through another project while the membership
-        // carrying this Project ID is still private. Do not use that fact to
-        // disclose the requested Project ID or its detail.
-        if (!isset($visibleProjects[$membership->getProjectId()])) {
-            return null;
-        }
-        $task = $this->taskEntityService->findOneById($membership->getTaskId());
-        if ($task === null) {
-            return null;
-        }
+        [$task, $visibleProjects] = $resolved;
         return $this->buildTaskDetail($task, $visibleProjects);
+    }
+
+    /** @return int|null Visible task ID; null when malformed, missing, or invisible. */
+    public function getTaskIdByProjectId(int $actorId, string $projectIdValue): ?int
+    {
+        $resolved = $this->resolveVisibleTaskByProjectId($actorId, $projectIdValue);
+        return $resolved === null
+            ? null
+            : $this->requireTaskId($resolved[0]);
     }
 
     /**
@@ -695,6 +686,37 @@ readonly class TaskService extends EntityService
             }
         }
         return $map;
+    }
+
+    /**
+     * @return array{0: TaskEntity, 1: array<int, ProjectEntity>}|null
+     */
+    private function resolveVisibleTaskByProjectId(int $actorId, string $projectIdValue): ?array
+    {
+        if (preg_match(self::PROJECT_ID_PATTERN, $projectIdValue, $matches) !== 1) {
+            return null;
+        }
+        $sequence = self::parseNumericId($matches[2]);
+        if ($sequence === null || $sequence < 1) {
+            return null;
+        }
+
+        $membership = $this->projectTaskEntityService->findOneByProjectIdValue($projectIdValue);
+        if ($membership === null) {
+            return null;
+        }
+        $visibleProjects = $this->visibleProjectMap($actorId);
+        // A task can be visible through another project while the membership
+        // carrying this Project ID is still private. Do not use that fact to
+        // disclose the requested Project ID or its detail.
+        if (!isset($visibleProjects[$membership->getProjectId()])) {
+            return null;
+        }
+        $task = $this->taskEntityService->findOneById($membership->getTaskId());
+        if ($task === null) {
+            return null;
+        }
+        return [$task, $visibleProjects];
     }
 
     /**

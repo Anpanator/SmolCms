@@ -8,6 +8,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 use SmolCms\TestUtils\TaskControllerTestTrait;
 
@@ -140,6 +141,185 @@ class TaskCommentControllerTest extends FunctionalTestCase
                     ['body' => 'Nope'],
                 )->getStatus(),
             );
+        }
+    }
+
+    public function testGetCommentsAcceptsNumericAndProjectIdLikeTaskLookup(): void
+    {
+        $ownerId = $this->loginTaskUser('comment-id-owner');
+        $fixture = $this->createProjectFixture($ownerId, 'CID', nextTaskNumber: 7);
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+        $task = $this->createTaskViaApi('Project ID comments task', [$projectId]);
+        $taskId = $task['id'];
+        $commentsPath = '/api/projects/tasks/' . $taskId . '/comments';
+
+        $created = $this->decode($this->simulateApiRequest(
+            HttpMethod::POST,
+            $commentsPath,
+            ['body' => 'Lookup by project ID'],
+        ));
+
+        $numeric = $this->simulateApiRequest(HttpMethod::GET, $commentsPath);
+        $byProjectId = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/CID-7/comments',
+        );
+        $caseVariant = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/cid-7/comments',
+        );
+        self::assertSame(HttpStatus::OK, $numeric->getStatus());
+        self::assertSame(HttpStatus::OK, $byProjectId->getStatus());
+        self::assertSame(HttpStatus::OK, $caseVariant->getStatus());
+        $expected = ['comments' => [$created]];
+        self::assertSame($expected, $this->decode($numeric));
+        self::assertSame($expected, $this->decode($byProjectId));
+        self::assertSame($expected, $this->decode($caseVariant));
+    }
+
+    public function testProjectIdCommentsLookupRequiresRequestedMembershipVisibility(): void
+    {
+        $this->loginUser('comment-id-owner', 'Comment Project Owner');
+        $owner = $this->sessionService->getUserData();
+        self::assertNotNull($owner);
+        $ownerId = $owner->id;
+        $this->loginUser('comment-id-member', 'Comment Project Member');
+        $member = $this->sessionService->getUserData();
+        self::assertNotNull($member);
+        $memberId = $member->id;
+        $this->loginUser('comment-id-other-owner', 'Other Comment Project Owner');
+        $otherOwner = $this->sessionService->getUserData();
+        self::assertNotNull($otherOwner);
+        $otherOwnerId = $otherOwner->id;
+
+        $visibleFixture = $this->createProjectFixture($ownerId, 'CVI');
+        $hiddenFixture = $this->createProjectFixture($otherOwnerId, 'CHI');
+        $visibleProjectId = IdTestUtils::requireId($visibleFixture['project']->getId());
+        $hiddenProjectId = IdTestUtils::requireId($hiddenFixture['project']->getId());
+        $task = $this->createTaskFixture('Shared comments task', 5);
+        $taskId = IdTestUtils::requireId($task->getId());
+        $this->addTaskToProjectFixture(
+            $visibleProjectId,
+            $taskId,
+            $visibleFixture['states']['TODO']->getId(),
+            'CVI-1',
+        );
+        $this->addTaskToProjectFixture(
+            $hiddenProjectId,
+            $taskId,
+            $hiddenFixture['states']['TODO']->getId(),
+            'CHI-1',
+        );
+        $this->addProjectMemberFixture($visibleProjectId, $memberId);
+
+        $this->loginUser('comment-id-owner', 'Comment Project Owner');
+        $createdResponse = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/tasks/' . $taskId . '/comments',
+            ['body' => 'Shared comment'],
+        );
+        self::assertSame(HttpStatus::CREATED, $createdResponse->getStatus());
+        $created = $this->decode($createdResponse);
+        $expected = ['comments' => [$created]];
+
+        $ownerNumeric = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/' . $taskId . '/comments',
+        );
+        $ownerByProjectId = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/CVI-1/comments',
+        );
+        self::assertSame(HttpStatus::OK, $ownerNumeric->getStatus());
+        self::assertSame(HttpStatus::OK, $ownerByProjectId->getStatus());
+        self::assertSame($expected, $this->decode($ownerNumeric));
+        self::assertSame($expected, $this->decode($ownerByProjectId));
+        $ownerHidden = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/CHI-1/comments',
+        );
+        self::assertSame(HttpStatus::NOT_FOUND, $ownerHidden->getStatus());
+        self::assertNull($ownerHidden->getContent());
+
+        $this->loginUser('comment-id-member', 'Comment Project Member');
+        $memberByProjectId = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/CVI-1/comments',
+        );
+        self::assertSame(HttpStatus::OK, $memberByProjectId->getStatus());
+        $memberComments = $this->decode($memberByProjectId);
+        self::assertSame($created['id'], $memberComments['comments'][0]['id']);
+        self::assertFalse($memberComments['comments'][0]['canEdit']);
+        self::assertFalse($memberComments['comments'][0]['canDelete']);
+        self::assertSame(
+            HttpStatus::OK,
+            $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/' . $taskId . '/comments',
+            )->getStatus(),
+        );
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/CHI-1/comments',
+            )->getStatus(),
+        );
+
+        $this->loginUser('comment-id-other-owner', 'Other Comment Project Owner');
+        $otherByProjectId = $this->simulateApiRequest(
+            HttpMethod::GET,
+            '/api/projects/tasks/CHI-1/comments',
+        );
+        self::assertSame(HttpStatus::OK, $otherByProjectId->getStatus());
+        self::assertSame($created['id'], $this->decode($otherByProjectId)['comments'][0]['id']);
+        self::assertSame(
+            HttpStatus::NOT_FOUND,
+            $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/CVI-1/comments',
+            )->getStatus(),
+        );
+
+        $this->loginTaskUser('comment-id-stranger');
+        foreach (['CVI-1', 'CHI-1', (string)$taskId] as $identifier) {
+            $response = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/' . $identifier . '/comments',
+            );
+            self::assertSame(HttpStatus::NOT_FOUND, $response->getStatus(), $identifier);
+            self::assertNull($response->getContent(), $identifier);
+        }
+    }
+
+    public function testGetCommentsRejectsUnknownMalformedAndOverflowIdentifiers(): void
+    {
+        $ownerId = $this->loginTaskUser('comment-id-invalid');
+        $fixture = $this->createProjectFixture($ownerId, 'CIN', nextTaskNumber: 7);
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+        $this->createTaskViaApi('Known comments task', [$projectId]);
+
+        $overflow = str_repeat('9', strlen((string)PHP_INT_MAX) + 1);
+        foreach ([
+            '999999',
+            'CIN-999',
+            'abc',
+            '0',
+            '-1',
+            '1.2',
+            'CIN-',
+            'CIN-0',
+            'CIN-01',
+            'CIN-1.2',
+            'CIN-' . $overflow,
+            $overflow,
+        ] as $identifier) {
+            $response = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/' . $identifier . '/comments',
+            );
+            self::assertSame(HttpStatus::NOT_FOUND, $response->getStatus(), $identifier);
+            self::assertNull($response->getContent(), $identifier);
         }
     }
 

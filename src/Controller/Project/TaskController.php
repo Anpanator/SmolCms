@@ -225,15 +225,21 @@ readonly class TaskController
     }
 
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
-    public function getCommentsAction(EmptyRequest $request, string $taskId): Response
+    public function getCommentsAction(
+        EmptyRequest $request,
+        #[OpenApiProperty(description: 'Positive numeric task ID or canonical globally unique Project ID.')]
+        string       $taskId,
+    ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $taskId = self::parsePositiveInt($taskId);
-        if ($taskId === null) {
+        $numericTaskId = self::parsePositiveInt($taskId);
+        $resolvedTaskId = $numericTaskId
+            ?? $this->taskService->getTaskIdByProjectId($actor->id, $taskId);
+        if ($resolvedTaskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
 
-        $comments = $this->taskCommentService->listComments($actor->id, $taskId);
+        $comments = $this->taskCommentService->listComments($actor->id, $resolvedTaskId);
         return $comments === null
             ? new Response(HttpStatus::NOT_FOUND)
             : new JsonResponse(['comments' => $comments]);
