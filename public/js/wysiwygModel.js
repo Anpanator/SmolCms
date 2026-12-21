@@ -543,13 +543,18 @@ export function inlineVisibleText(nodes) {
     return text;
 }
 
-function escapeInlineText(text) {
-    return text.split('\n').map((line) => {
+function escapeInlineText(text, previousContext = undefined, nextContext = undefined) {
+    const lines = text.split('\n');
+    return lines.map((line, lineIndex) => {
         let escaped = '';
         for (let index = 0; index < line.length; index++) {
             const character = line[index];
-            const previous = line[index - 1];
-            const next = line[index + 1];
+            const previous = index > 0
+                ? line[index - 1]
+                : (lineIndex === 0 ? previousContext : '\n');
+            const next = index + 1 < line.length
+                ? line[index + 1]
+                : (lineIndex === lines.length - 1 ? nextContext : '\n');
             if (character === '\\') {
                 escaped += '\\\\';
             } else if (character === '*' || character === '`' || character === '[' || character === ']') {
@@ -722,6 +727,24 @@ function leadingMarkerCharacters(node) {
         default:
             return null;
     }
+}
+
+function protectTextHead(piece, previousPiece, previousNode) {
+    if (piece === '' || previousPiece === '') {
+        return piece;
+    }
+    if (previousNode === null || previousNode === undefined) {
+        return piece;
+    }
+    if (!isInlineWrapperNode(previousNode) && previousNode.type !== 'code') {
+        return piece;
+    }
+    const last = previousPiece[previousPiece.length - 1];
+    if ((last === '*' || last === '_' || last === '~' || last === '|' || last === '`')
+        && piece[0] === last) {
+        return `\\${piece}`;
+    }
+    return piece;
 }
 
 function protectTextTail(piece, nextNode) {
@@ -1018,14 +1041,28 @@ function serializeInlineSequence(
     let output = '';
     let targetEnd = null;
     let prevChar = initialPrevChar;
+    let previousNode = null;
+    let previousPiece = '';
     for (let index = 0; index < list.length; index++) {
         const node = list[index];
         const nextNode = list[index + 1] ?? null;
         let piece;
         let pieceTargetEnd = null;
         if (node.type === 'text') {
-            piece = isCleanInline(node) ? node.source : escapeInlineText(node.text);
+            const previousNodeEntry = list[index - 1];
+            const previousText = previousNodeEntry?.type === 'text'
+                && !isCleanInline(previousNodeEntry)
+                ? inlineVisibleText([previousNodeEntry]).slice(-1)
+                : undefined;
+            const nextText = nextNode?.type === 'text'
+                && !isCleanInline(nextNode)
+                ? inlineVisibleText([nextNode])[0]
+                : undefined;
+            piece = isCleanInline(node)
+                ? node.source
+                : escapeInlineText(node.text, previousText, nextText);
             piece = escapeDangerCharacters(piece, dangerChars);
+            piece = protectTextHead(piece, previousPiece, previousNode);
             piece = protectTextTail(piece, nextNode);
             if (node === target) {
                 pieceTargetEnd = piece.length;
@@ -1066,6 +1103,8 @@ function serializeInlineSequence(
         if (piece.length > 0) {
             prevChar = piece[piece.length - 1];
         }
+        previousNode = node;
+        previousPiece = piece;
     }
     return {text: output, targetEnd};
 }
@@ -2247,7 +2286,10 @@ function serializedBlockGap(previous, block) {
     if (isDirtyEmptyParagraphBlock(previous) || isDirtyEmptyParagraphBlock(block)) {
         return '\n\n';
     }
-    const gap = typeof block.gapBefore === 'string' ? block.gapBefore : '\n\n';
+    let gap = typeof block.gapBefore === 'string' ? block.gapBefore : '\n\n';
+    if (!isCleanBlock(previous) || !isCleanBlock(block)) {
+        gap = gap.replace(/[^\r\n]/g, '');
+    }
     const newlineCount = countNewlines(gap);
     if (newlineCount >= 2) {
         return gap;
@@ -2256,6 +2298,14 @@ function serializedBlockGap(previous, block) {
         return gap;
     }
     return '\n\n';
+}
+
+function cleanBlockNeedsFenceEscape(block, nextBlock) {
+    if (nextBlock?.type !== 'codeBlock' || isCleanBlock(nextBlock)
+        || !isCleanBlock(block) || block.type !== 'paragraph') {
+        return false;
+    }
+    return String(block.source ?? '').split('\n').some((line) => /^ {0,3}`{3,}/.test(line));
 }
 
 export function serializeDocument(doc) {
@@ -2271,7 +2321,12 @@ export function serializeDocument(doc) {
         if (index > 0) {
             output += serializedBlockGap(blocks[index - 1], block);
         }
-        output += serializeBlock(block, {
+        let targetBlock = block;
+        if (cleanBlockNeedsFenceEscape(block, blocks[index + 1])) {
+            targetBlock = {...block};
+            delete targetBlock.source;
+        }
+        output += serializeBlock(targetBlock, {
             documentSuffixEndsWithNewline: index === blocks.length - 1 && suffixEndsWithNewline,
         });
     }

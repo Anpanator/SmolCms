@@ -2876,3 +2876,174 @@ export function testPartialCopyEndingAtHardBreakDoesNotEmitLiteralBackslash() {
     rendered.append(render(pasted.document));
     assertEqual(rendered.textContent, 'a');
 }
+
+
+export function testNestedSameTypeWrapperEditsDoNotCrash() {
+    const operations = [
+        (state) => insertText(state, 'a'),
+        (state) => insertLineBreak(state),
+        (state) => deleteForward(state),
+        (state) => applyCommand(state, 'bold'),
+        (state) => applyCommand(state, 'underline'),
+        (state) => pasteMarkdown(state, 'a'),
+    ];
+    for (const source of ['*_x_*', '_*x*_', 'a*_b_*c', '*_a *b* c_*']) {
+        for (let offset = 0; offset <= inlineVisibleText(parseDocument(source).blocks[0].inline).length; offset++) {
+            for (const operation of operations) {
+                let state = stateAt(source, [0], offset);
+                if (operation === operations[3] || operation === operations[4]) {
+                    state = {...state, selection: createSelection(
+                        createAnchor([0], 0),
+                        createAnchor([0], inlineVisibleText(parseDocument(source).blocks[0].inline).length),
+                    )};
+                }
+                state = operation(state);
+                assertRenderRoundTrip(state);
+            }
+        }
+    }
+    let state = stateAt('a*_b_*c', [0], 2);
+    state = pressEnter(state);
+    assertRenderRoundTrip(state);
+}
+
+export function testInlineToolbarSeamsAndWrapperBoundariesStayLiteralAndValid() {
+    let state = stateAt('a|', [0], 0, [0], 1);
+    state = applyCommand(state, 'spoiler');
+    assertRenderRoundTrip(state);
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a|');
+    assertEqual(rendered.querySelector('.wysiwyg-spoiler')?.textContent, 'a');
+
+    state = stateAt('a~', [0], 0, [0], 1);
+    state = applyCommand(state, 'strikethrough');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a~');
+    assertEqual(rendered.querySelector('s')?.textContent, 'a');
+
+    state = stateAt('a|b', [0], 0, [0], 1);
+    state = applyCommand(state, 'spoiler');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a|b');
+    assertEqual(rendered.querySelector('.wysiwyg-spoiler')?.textContent, 'a');
+
+    state = stateAt('|a', [0], 1, [0], 2);
+    state = applyCommand(state, 'spoiler');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, '|a');
+    assertEqual(rendered.querySelector('.wysiwyg-spoiler')?.textContent, 'a');
+
+    state = stateAt('a*a-b', [0], 3, [0], 4);
+    state = applyCommand(state, 'italic');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, 'a*a-b');
+    assertEqual(rendered.querySelector('em')?.textContent, '-');
+
+    state = stateAt('`b]', [0], 2, [0], 3);
+    state = applyCommand(state, 'inline-code');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.textContent, '`b]');
+    assertEqual(rendered.querySelector('code')?.textContent, ']');
+
+    state = stateAt('- *[<\n- z', [0, 'items', 0], 2, [0, 'items', 1], 1);
+    state = applyCommand(state, 'italic');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    const items = rendered.querySelectorAll('li');
+    assertEqual(items[0].textContent, '*[<');
+    assertEqual(items[0].querySelector('em')?.textContent, '<');
+    assertEqual(items[1].textContent, 'z');
+    assertEqual(items[1].querySelector('em')?.textContent, 'z');
+}
+
+export function testEmptyWhitespaceAndTrailingNewlineBlockEditsMatchReparse() {
+    let state = stateAt('\na\n', [0], 0, [0], 1);
+    state = pressEnter(state);
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks.length, parseDocument(serializeDocument(state.document)).blocks.length);
+    state = stateAt('\na\n', [0], 1, [0], 0);
+    state = pressEnter(state);
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks.length, parseDocument(serializeDocument(state.document)).blocks.length);
+
+    state = stateAt('\n*a*\n', [0], 0, [0], 1);
+    state = pressEnter(state);
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks.length, parseDocument(serializeDocument(state.document)).blocks.length);
+
+    state = stateAt('\t\n\na', [0], 0);
+    state = applyCommand(state, 'ordered-list');
+    assertRenderRoundTrip(state);
+    let raw = serializeDocument(state.document);
+    assertFalse(raw.includes('\t'));
+    let rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertFalse(rendered.textContent.includes('\t'));
+
+    state = stateAt('\t\n\na', [0], 0);
+    state = applyCommand(state, 'heading');
+    assertRenderRoundTrip(state);
+    raw = serializeDocument(state.document);
+    assertFalse(raw.includes('\t'));
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertFalse(rendered.textContent.includes('\t'));
+
+    state = stateAt('> \n1. one', [0, 'children', 0], 0, [1, 'items', 0], 3);
+    state = applyCommand(state, 'blockquote');
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks.length, parseDocument(serializeDocument(state.document)).blocks.length);
+
+    state = createEditorState('---\n> ');
+    state = {...state, selection: createSelection(
+        createAnchor([1, 'children', 0], 0),
+        createAnchor([1, 'children', 0], 0),
+    )};
+    state = applyCommand(state, 'blockquote');
+    assertRenderRoundTrip(state);
+    assertEqual(state.document.blocks.length, parseDocument(serializeDocument(state.document)).blocks.length);
+
+    state = stateAt('> <>a\n>  ', [0, 'children', 0], 2);
+    state = applyCommand(state, 'bullet-list');
+    assertRenderRoundTrip(state);
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelector('li')?.textContent, '<>a');
+    assertEqual(rendered.querySelector('li br'), null);
+
+    for (const command of ['ordered-list', 'bullet-list']) {
+        state = stateAt('>>> multi\n ', [0, 'children', 0], 0);
+        state = applyCommand(state, command);
+        assertRenderRoundTrip(state);
+        rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('li')?.textContent, 'multi');
+        assertEqual(rendered.querySelector('li br'), null);
+    }
+}
+
+export function testCodeBlockAfterLiteralFenceParagraphKeepsReparseEquivalent() {
+    let state = createEditorState('```\n-# s');
+    state = {...state, selection: createSelection(createAnchor([1], 0), createAnchor([1], 1))};
+    state = applyCommand(state, 'code-block');
+    assertRenderRoundTrip(state);
+    const raw = serializeDocument(state.document);
+    assertEqual(raw, '\\`\\`\\`\n```\ns\n```\n\n');
+    const rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelectorAll('pre').length, 1);
+    assertEqual(rendered.querySelector('pre code')?.textContent, 's');
+    assertEqual(rendered.querySelector('p')?.textContent, '```');
+}

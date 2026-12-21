@@ -475,15 +475,36 @@ function canonicalizeDocumentWhitespaceSuffix(doc) {
     if (typeof doc.suffix === 'string' && doc.suffix !== '') {
         doc.suffix = doc.suffix.replace(/[^\S\r\n]+/g, '');
     }
+    for (const block of doc.blocks ?? []) {
+        if (block?.type === 'blockquote' && block.contentDoc !== undefined
+            && !isCleanBlock(block)) {
+            canonicalizeDocumentWhitespaceSuffix(block.contentDoc);
+        }
+    }
+}
+
+function canonicalizeTrailingMultilineQuoteSuffix(doc) {
+    if (typeof doc.suffix === 'string' && doc.suffix !== '') {
+        return;
+    }
+    const blocks = doc.blocks ?? [];
+    const last = blocks[blocks.length - 1];
+    if (last?.type === 'blockquote' && last.kind === 'multiline'
+        && last.contentDoc !== undefined
+        && typeof last.contentDoc.suffix === 'string'
+        && last.contentDoc.suffix.endsWith('\n')) {
+        doc.suffix = '\n';
+    }
 }
 
 function canonicalizeEmptyDocumentBoundaries(doc) {
     const blocks = doc.blocks ?? [];
-    if (blocks.length !== 1) {
+    if (blocks.length === 0) {
         return;
     }
-    const block = blocks[0];
-    if (block?.type !== 'paragraph' || inlineVisibleLength(block.inline ?? []) !== 0) {
+    if (!blocks.every((block) => (
+        block?.type === 'paragraph' && inlineVisibleLength(block.inline ?? []) === 0
+    ))) {
         return;
     }
     const prefix = typeof doc.prefix === 'string' ? doc.prefix : '';
@@ -493,6 +514,9 @@ function canonicalizeEmptyDocumentBoundaries(doc) {
     }
     doc.prefix = '';
     doc.suffix = '\n';
+    for (let index = 1; index < blocks.length; index++) {
+        blocks[index].gapBefore = '\n\n';
+    }
 }
 
 function setCodeContent(doc, path, content) {
@@ -597,6 +621,7 @@ function commitState(state, nextDocument, nextSelection, extras = {}) {
     normalizeMultilineQuotes(nextDocument);
     ensureEditableLeaf(nextDocument);
     canonicalizeDocumentWhitespaceSuffix(nextDocument);
+    canonicalizeTrailingMultilineQuoteSuffix(nextDocument);
     canonicalizeDirtyInlineLeaves(nextDocument);
     canonicalizeEmptyDocumentBoundaries(nextDocument);
     const previousRaw = serializeStateDocument(state);
@@ -729,7 +754,8 @@ function flattenSameTypeInlineChildren(children, type) {
     let changed = false;
     for (const child of children ?? []) {
         if (isWrapperNode(child) && child.type === type && Array.isArray(child.children)) {
-            flattened.push(...flattenSameTypeInlineChildren(child.children, type));
+            const nested = flattenSameTypeInlineChildren(child.children, type);
+            flattened.push(...nested.children);
             changed = true;
         } else {
             flattened.push(child);
@@ -1130,6 +1156,43 @@ function dirtyBoundaryTextNode(node) {
     return node;
 }
 
+function dirtyInlineEdgeNodes(nodes, side) {
+    if (!Array.isArray(nodes) || nodes.length === 0) {
+        return nodes ?? [];
+    }
+    const copy = [...nodes];
+    if (side === 'start') {
+        let index = 0;
+        let sawText = false;
+        while (index < copy.length && copy[index]?.type === 'text') {
+            if (typeof copy[index].source === 'string' && copy[index].source !== copy[index].text) {
+                break;
+            }
+            copy[index] = dirtyBoundaryTextNode(copy[index]);
+            sawText = true;
+            index++;
+        }
+        if (!sawText && index < copy.length) {
+            copy[index] = dirtyInlineEdgeNode(copy[index], side);
+        }
+        return copy;
+    }
+    let index = copy.length - 1;
+    let sawText = false;
+    while (index >= 0 && copy[index]?.type === 'text') {
+        if (typeof copy[index].source === 'string' && copy[index].source !== copy[index].text) {
+            break;
+        }
+        copy[index] = dirtyBoundaryTextNode(copy[index]);
+        sawText = true;
+        index--;
+    }
+    if (!sawText && index >= 0) {
+        copy[index] = dirtyInlineEdgeNode(copy[index], side);
+    }
+    return copy;
+}
+
 function dirtyInlineEdgeNode(node, side) {
     if (node === null || typeof node !== 'object') {
         return node;
@@ -1139,37 +1202,22 @@ function dirtyInlineEdgeNode(node, side) {
     }
     if ((isWrapperNode(node) || node.type === 'link')
         && Array.isArray(node.children) && node.children.length > 0) {
-        const copy = {...node, children: [...node.children]};
+        const copy = {
+            ...node,
+            children: dirtyInlineEdgeNodes(node.children, side),
+        };
         delete copy.source;
-        if (side === 'start') {
-            copy.children[0] = dirtyInlineEdgeNode(copy.children[0], side);
-        } else {
-            copy.children[copy.children.length - 1] = dirtyInlineEdgeNode(
-                copy.children[copy.children.length - 1],
-                side,
-            );
-        }
         return copy;
     }
     return node;
 }
 
 function dirtyInlineStart(nodes) {
-    if (!Array.isArray(nodes) || nodes.length === 0) {
-        return nodes ?? [];
-    }
-    const copy = [...nodes];
-    copy[0] = dirtyInlineEdgeNode(copy[0], 'start');
-    return copy;
+    return dirtyInlineEdgeNodes(nodes, 'start');
 }
 
 function dirtyInlineEnd(nodes) {
-    if (!Array.isArray(nodes) || nodes.length === 0) {
-        return nodes ?? [];
-    }
-    const copy = [...nodes];
-    copy[copy.length - 1] = dirtyInlineEdgeNode(copy[copy.length - 1], 'end');
-    return copy;
+    return dirtyInlineEdgeNodes(nodes, 'end');
 }
 
 function dirtyInlineNode(node) {
@@ -1506,8 +1554,16 @@ function applyInlineCommandToInline(inline, start, end, command) {
         ...replacement,
         ...dirtyInlineStart(slice.after),
     ]);
+    const expectedVisible = inlineVisibleText(inline);
+    let serialized = serializeInline(nextInline);
+    let reparsed = parseInlineSource(serialized);
+    if (inlineVisibleText(reparsed) !== expectedVisible) {
+        const safeInline = dirtyInlineNodes(nextInline);
+        serialized = serializeInline(safeInline);
+        reparsed = parseInlineSource(serialized);
+    }
     return {
-        inline: nextInline,
+        inline: reparsed,
         changed: true,
         selectionStart: start,
         selectionEnd: end,
@@ -4064,6 +4120,7 @@ function applyBlockquoteCommand(doc, selection) {
         }
         children.forEach((child, index) => {
             child.gapBefore = index === 0 ? (quote.gapBefore ?? '\n\n') : '\n\n';
+            delete child.source;
         });
         doc.blocks.splice(quoteIndex, 1, ...children);
         const childIndex = leaf.path[1] === 'children' ? leaf.path[2] : 0;
