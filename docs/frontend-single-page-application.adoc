@@ -157,6 +157,46 @@ DOM depth. The task panel attaches the editor to the description, comment
 composer, and comment edit fields, and renders saved comment bodies with the
 same safe markdown renderer.
 
+=== Canonical WYSIWYG model contract
+
+`public/js/wysiwygModel.js`, `public/js/wysiwygSelection.js`, and
+`public/js/wysiwygController.js` define the canonical model-based editor
+contract while the legacy `attachWysiwygEditor` remains the production editor
+until the migration follow-up. `parseDocument()` is the single source of truth
+for raw markdown; its block and inline nodes retain their exact source lexemes
+on untouched content, including list markers/numbers/spacing, escapes, literal
+arrow syntax, fence lines, blank-line gaps, and document leading/trailing
+newline affixes. `serialize(model)` emits that retained source for untouched
+nodes and deterministic canonical markdown for edited or newly created nodes,
+so unchanged input round-trips byte-for-byte and editing one part leaves
+unrelated blocks and inline lexemes intact. Structural block edits use
+canonical `\n\n` separators; a single trailing newline is kept as the document
+suffix rather than becoming an extra paragraph.
+
+`render(model)` builds the documented Discord-style subset directly with DOM
+nodes and existing CSS classes, never `innerHTML`. Raw HTML stays text, only
+`http`/`https`/`mailto` links become anchors, quote nesting stays capped, and
+empty blocks/breaks use explicit `<br data-wysiwyg-placeholder>` markers only
+where an editable leaf needs one. Selection uses explicit model anchors
+`{path, offset}` and ranges `{anchor, focus}`; pure model-to-DOM and DOM-to-model
+mapping walks the deterministic rendered tree in parallel, covering empty
+leaves, soft/hard breaks, nested list items and block quotes, code blocks with
+trailing newlines, and inline wrappers without zero-width-space text sentinels
+or WeakMap source metadata keyed by DOM text nodes.
+
+The controller applies typing, live markdown, Enter/Shift+Enter,
+Backspace/Delete boundaries, toolbar commands across nested lists and
+multi-block selections, Escape active inline/block format state, model-level
+undo/redo, and IME composition as model transactions. Maxlength checks are
+atomic: a transaction whose resulting markdown would exceed the limit is
+rejected without changing the model, DOM, selection, or pending Escape state.
+Copy/cut writes sentinel-free markdown to `text/plain` and `text/markdown`;
+paste/drop reads the markdown representation from clipboard data and ignores
+HTML and file payloads. The prototype keeps native contenteditable roles,
+labels, described-by error associations, validation mirroring, placeholder,
+and focus behavior. The legacy editor stays attached in views until SMC-180
+switches callers to this contract.
+
 The session layer owns authentication failure handling. `api.js` exposes
 `createApiClient()` for an isolated request transport carrying its own CSRF
 token and 401 callback; the named request exports use the shared application

@@ -271,9 +271,21 @@
         import * as validationTests from './validation.test.js';
         window.__frontendTestModules.push(['validation', validationTests]);
     </script>
+    <script type="module" data-test-module="wysiwygController">
+        import * as wysiwygControllerTests from './wysiwygController.test.js';
+        window.__frontendTestModules.push(['wysiwygController', wysiwygControllerTests]);
+    </script>
     <script type="module" data-test-module="wysiwygEditor">
         import * as wysiwygEditorTests from './wysiwygEditor.test.js';
         window.__frontendTestModules.push(['wysiwygEditor', wysiwygEditorTests]);
+    </script>
+    <script type="module" data-test-module="wysiwygModel">
+        import * as wysiwygModelTests from './wysiwygModel.test.js';
+        window.__frontendTestModules.push(['wysiwygModel', wysiwygModelTests]);
+    </script>
+    <script type="module" data-test-module="wysiwygSelection">
+        import * as wysiwygSelectionTests from './wysiwygSelection.test.js';
+        window.__frontendTestModules.push(['wysiwygSelection', wysiwygSelectionTests]);
     </script>
     <script type="module">
         import {closeAllModals} from '../../public/js/modal.js';

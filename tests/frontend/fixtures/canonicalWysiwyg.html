@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>SmolCms CDP canonical WYSIWYG fixture</title>
+    <link rel="stylesheet" href="../../../public/css/main.css">
+</head>
+<body>
+    <main id="fixture" style="padding: 5rem 1rem 1rem;"></main>
+    <script type="module">
+        import * as model from '../../../public/js/wysiwygModel.js';
+        import * as selection from '../../../public/js/wysiwygSelection.js';
+        import * as controller from '../../../public/js/wysiwygController.js';
+
+        window.__canonicalModules = {
+            model,
+            selection,
+            controller,
+            fixture: document.getElementById('fixture'),
+        };
+        window.__cdpFixtureReady = true;
+    </script>
+</body>
+</html>

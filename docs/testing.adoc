@@ -98,6 +98,11 @@ file selection; mouse, wheel, touch and focus) against the real frontend modules
 and stylesheet. Clipboard checks grant clipboard permissions for the `file://`
 origin on the browser session and keep the page target focused; drag/drop feeds
 the intercepted move DragData (mask 16) back through `Input.dispatchDragEvent`.
+`CanonicalWysiwygProbeTest` uses the same helper on
+`tests/frontend/fixtures/canonicalWysiwyg.html` to probe the canonical model
+round-trip matrix, trusted typing/live markdown, undo/redo, IME composition,
+trailing-newline and sentinel-free clipboard copy/paste, Escape/maxlength, and
+nested block commands without changing the default runner path.
 
 `NetworkFailureTest` serves the real shell and assets through the
 `FixtureAppServer` loopback fixture and uses CDP

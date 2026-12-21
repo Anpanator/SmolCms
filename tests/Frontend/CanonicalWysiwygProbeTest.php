@@ -1,0 +1,650 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Frontend;
+
+use InvalidArgumentException;
+use SmolCms\TestUtils\Chromium\CdpPage;
+use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\SimpleTestCase;
+
+use function count;
+use function ctype_alpha;
+use function ctype_digit;
+use function json_encode;
+use function microtime;
+use function ord;
+use function str_contains;
+use function str_split;
+use function strtoupper;
+use function usleep;
+
+/**
+ * Chromium CDP trusted-input probe for the canonical WYSIWYG model and
+ * controller contract (SMC-179). Production still uses attachWysiwygEditor;
+ * this fixture exercises the canonical modules directly with trusted browser
+ * events.
+ */
+final class CanonicalWysiwygProbeTest extends SimpleTestCase
+{
+    private const array WINDOW_ARGUMENTS = ['--window-size=1280,900'];
+    private const string FIXTURE_PATH = '/tests/frontend/fixtures/canonicalWysiwyg.html';
+
+    public function testCanonicalRoundTripMatrixInChromium(): void
+    {
+        $inputs = [
+            '',
+            "\n",
+            "\n\n",
+            "\n\n\n",
+            "a\n",
+            "a\n\n",
+            "a\n\n\nb",
+            "a\n\n\n\nb",
+            "bold\n",
+            "a\n\n b\n",
+            "*italic* and **bold** and __under__ and a_b_c",
+            '* two',
+            '2. two',
+            '-   spaced',
+            '+ three',
+            '-> arrow',
+            '<-> both',
+            'a_b_c',
+            '> quote',
+            '> quoted **bold**',
+            "> first\n> second",
+            "> outer\n> > inner",
+            ">>> multi\nline two\n\nline four",
+            "```\ncode\n```",
+            "```js\nconst x = 1;\n```",
+            '```const x = 1;```',
+            '---',
+            "above\n\n---\n\nbelow",
+            "# Heading\n\n## Second\n\n### Third\n\n-# Subtle",
+            "- one\n  - nested\n    - deeper\n- two",
+            "1. first\n2. second",
+            "- bullet\n1. ordered",
+            '\\*not italic\\* \\`not code\\` \\\\ \\~\\~x\\~\\~',
+            '~~strike~~ ||spoiler|| `code`',
+            '***bold italic*** __*underline italic*__',
+            '[docs](https://example.com/path) [mail](mailto:test@example.com)',
+            '[bad](javascript:alert(1)) [ok](https://example.com/?q="<x>")',
+            '<img src=x onerror="alert(1)"> **bold**',
+            "line one\\\nline two",
+            "**bold**\r\n\r\n> quote",
+            "a\n\n- one\n  - two\n\n> q\n\n```\nc\n```\n",
+            '  # indented heading',
+        ];
+        self::assertGreaterThanOrEqual(39, count($inputs));
+
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $result = $page->evaluate(
+                '(() => { const {model} = window.__canonicalModules; return '
+                . json_encode($inputs)
+                . '.map((input) => ({input, output: model.serialize(model.parseDocument(input))})); })()',
+            );
+            self::assertIsArray($result);
+            self::assertCount(count($inputs), $result);
+            foreach ($result as $entry) {
+                self::assertIsArray($entry);
+                self::assertSame(
+                    $entry['input'],
+                    $entry['output'],
+                    'Unchanged markdown must round-trip exactly in Chromium: ' . json_encode($entry['input']),
+                );
+            }
+
+            $edited = $page->evaluate(<<<'JS'
+(() => {
+    const {model} = window.__canonicalModules;
+    const doc = model.parseDocument('*italic* and a_b_c\n\n2.   two\n\n-> arrow');
+    doc.blocks[0].inline = [...doc.blocks[0].inline, {type: 'text', text: 'X'}];
+    delete doc.blocks[0].source;
+    const output = model.serialize(doc);
+    const roundTripped = model.serialize(model.parseDocument(output));
+    const rendered = document.createElement('div');
+    rendered.append(model.render(model.parseDocument('-> arrow')));
+    return {
+        output,
+        roundTripped,
+        arrowText: rendered.textContent,
+        hasSentinel: rendered.innerHTML.includes('\u200b'),
+        hasMarkerAttr: rendered.innerHTML.includes('data-md-marker'),
+    };
+})()
+JS);
+            self::assertIsArray($edited);
+            self::assertSame("*italic* and a_b_cX\n\n2.   two\n\n-> arrow", $edited['output']);
+            self::assertSame($edited['output'], $edited['roundTripped']);
+            self::assertSame('→ arrow', $edited['arrowText']);
+            self::assertFalse($edited['hasSentinel']);
+            self::assertFalse($edited['hasMarkerAttr']);
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testTrustedTypingLiveMarkdownUndoRedoAndEscape(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            self::mountEditor($page, '');
+            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::assertTrue($page->evaluate('document.activeElement === window.__canonical.editor.surface'));
+
+            self::typeText($page, '**bold**');
+            $typed = self::editorSnapshot($page);
+            self::assertSame('**bold**', $typed['value']);
+            self::assertSame('bold', $typed['strongText']);
+            self::assertSame('bold', $typed['surfaceText']);
+            self::assertFalse($typed['hasSentinel']);
+
+            // Model-level undo/redo catches live markdown transactions through
+            // trusted Ctrl+Z and Ctrl+Shift+Z keyboard events.
+            self::pressKey($page, 'z', 'KeyZ', 90, 2);
+            self::assertSame('**bold*', $page->evaluate('window.__canonical.control.value'));
+            self::pressKey($page, 'z', 'KeyZ', 90, 2 | 8);
+            self::assertSame('**bold**', $page->evaluate('window.__canonical.control.value'));
+            self::assertSame('bold', $page->evaluate(
+                'window.__canonical.editor.surface.querySelector("strong")?.textContent ?? null',
+            ));
+            // CDP editing command undo must not bypass the model history.
+            self::pressKey($page, 'z', 'KeyZ', 90, 2, null, ['undo']);
+            self::assertSame('**bold*', $page->evaluate('window.__canonical.control.value'));
+            self::pressKey($page, 'z', 'KeyZ', 90, 2 | 8);
+            self::assertSame('**bold**', $page->evaluate('window.__canonical.control.value'));
+
+            // Toolbar command + undo/redo.
+            self::mountEditor($page, 'hello world');
+            self::selectRange($page, [0], 0, [0], 11);
+            self::assertTrue($page->evaluate('document.activeElement === window.__canonical.editor.surface'));
+            $boldButton = self::elementCenter(
+                $page,
+                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"bold\\"]")',
+            );
+            self::clickAt($page, $boldButton['x'], $boldButton['y']);
+            self::assertSame('**hello world**', $page->evaluate('window.__canonical.control.value'));
+            self::pressKey($page, 'z', 'KeyZ', 90, 2);
+            self::assertSame('hello world', $page->evaluate('window.__canonical.control.value'));
+            self::pressKey($page, 'y', 'KeyY', 89, 2);
+            self::assertSame('**hello world**', $page->evaluate('window.__canonical.control.value'));
+
+            // Escape disables active inline formatting without changing raw
+            // markdown and makes the next trusted input unformatted.
+            self::mountEditor($page, 'hello **bold**');
+            self::selectRange($page, [0], 6, [0], 10);
+            self::assertSame('true', $page->evaluate(
+                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"bold\\"]").getAttribute("aria-pressed")',
+            ));
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $escaped = self::editorSnapshot($page);
+            self::assertSame('hello **bold**', $escaped['value']);
+            self::assertSame('false', $escaped['boldPressed']);
+            self::typeText($page, 'X');
+            self::assertSame('hello X', $page->evaluate('window.__canonical.control.value'));
+            self::assertSame(null, $page->evaluate(
+                'window.__canonical.editor.surface.querySelector("strong")',
+            ));
+
+            // Escape from a heading leaves existing text untouched and puts
+            // subsequent typing into a fresh plain paragraph.
+            self::mountEditor($page, '# Title');
+            self::selectRange($page, [0], 7, [0], 7);
+            self::assertSame('true', $page->evaluate(
+                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"heading\\"]").getAttribute("aria-pressed")',
+            ));
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::assertSame('false', $page->evaluate(
+                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"heading\\"]").getAttribute("aria-pressed")',
+            ));
+            self::assertSame('# Title', $page->evaluate('window.__canonical.control.value'));
+            self::typeText($page, 'plain');
+            self::assertSame("# Title\n\nplain", $page->evaluate('window.__canonical.control.value'));
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
+
+            // Trailing-newline paste into an empty editor must keep the raw
+            // trailing newline without creating an extra blank paragraph.
+            self::mountEditor($page, '');
+            self::assertTrue($page->evaluate(
+                'navigator.clipboard.writeText("bold\\n").then(() => true)',
+            ));
+            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value === "bold\\n"',
+                'trailing-newline paste to commit',
+            );
+            $trailing = $page->evaluate(<<<'JS'
+({
+    value: window.__canonical.control.value,
+    paragraphs: window.__canonical.editor.surface.querySelectorAll('p').length,
+    text: window.__canonical.editor.surface.textContent,
+    html: window.__canonical.editor.surface.innerHTML,
+})
+JS);
+            self::assertIsArray($trailing);
+            self::assertSame("bold\n", $trailing['value']);
+            self::assertSame(1, $trailing['paragraphs']);
+            self::assertSame('bold', $trailing['text']);
+            self::assertFalse(str_contains((string) $trailing['html'], "\u{200b}"));
+
+            // Copying formatted/multi-block content writes sentinel-free
+            // markdown to the real clipboard and pasting it back restores
+            // formatting without adding a blank paragraph.
+            $source = "# Heading\n\n**bold** and *italic*\n\n- one\n- two";
+            self::mountEditor($page, $source);
+            self::clickAt($page, $center['x'], $center['y']);
+            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            $clipboardText = $page->evaluate('navigator.clipboard.readText()');
+            self::assertIsString($clipboardText);
+            self::assertFalse(str_contains($clipboardText, "\u{200b}"));
+            self::assertStringContainsString('**bold**', $clipboardText);
+            self::assertStringContainsString('# Heading', $clipboardText);
+            self::assertStringContainsString('- one', $clipboardText);
+
+            self::mountEditor($page, '');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value.includes("# Heading")',
+                'sentinel-free clipboard paste to commit',
+            );
+            $pasted = $page->evaluate(<<<'JS'
+({
+    value: window.__canonical.control.value,
+    heading: window.__canonical.editor.surface.querySelector('.wysiwyg-heading')?.textContent ?? null,
+    strong: window.__canonical.editor.surface.querySelector('strong')?.textContent ?? null,
+    italic: window.__canonical.editor.surface.querySelector('em')?.textContent ?? null,
+    items: [...window.__canonical.editor.surface.querySelectorAll('li')].map((li) => li.textContent),
+    html: window.__canonical.editor.surface.innerHTML,
+})
+JS);
+            self::assertIsArray($pasted);
+            self::assertSame($clipboardText, $pasted['value']);
+            self::assertSame('Heading', $pasted['heading']);
+            self::assertSame('bold', $pasted['strong']);
+            self::assertSame('italic', $pasted['italic']);
+            self::assertSame(['one', 'two'], $pasted['items']);
+            self::assertFalse(str_contains((string) $pasted['html'], "\u{200b}"));
+            self::assertFalse(str_contains((string) $pasted['value'], "\u{200b}"));
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testTrustedImeInPlainBoldAndList(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+
+            self::mountEditor($page, 'hello world');
+            self::selectRange($page, [0], 5, [0], 5);
+            $page->sendCommand('Input.imeSetComposition', [
+                'text' => 'にほ',
+                'selectionStart' => 2,
+                'selectionEnd' => 2,
+            ]);
+            $page->sendCommand('Input.insertText', ['text' => '日本']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value === "hello日本 world"',
+                'plain IME composition to commit',
+            );
+            self::assertSame('hello日本 world', $page->evaluate('window.__canonical.control.value'));
+
+            self::mountEditor($page, '**bold** tail');
+            self::selectRange($page, [0], 4, [0], 4);
+            $page->sendCommand('Input.imeSetComposition', [
+                'text' => 'にほ',
+                'selectionStart' => 2,
+                'selectionEnd' => 2,
+            ]);
+            $page->sendCommand('Input.insertText', ['text' => '日本']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value === "**bold日本** tail"',
+                'bold IME composition to commit',
+            );
+            self::assertSame('bold日本', $page->evaluate(
+                'window.__canonical.editor.surface.querySelector("strong")?.textContent ?? null',
+            ));
+
+            self::mountEditor($page, "- one\n- two");
+            self::selectRange($page, [0, 'items', 0], 3, [0, 'items', 0], 3);
+            $page->sendCommand('Input.imeSetComposition', [
+                'text' => 'にほ',
+                'selectionStart' => 2,
+                'selectionEnd' => 2,
+            ]);
+            $page->sendCommand('Input.insertText', ['text' => '日本']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value === "- one日本\\n- two"',
+                'list IME composition to commit',
+            );
+            $snapshot = self::editorSnapshot($page);
+            self::assertSame("- one日本\n- two", $snapshot['value']);
+            self::assertSame('one日本', $page->evaluate(
+                'window.__canonical.editor.surface.querySelector("ul > li")?.textContent ?? null',
+            ));
+            self::assertFalse($snapshot['hasSentinel']);
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testTrustedMaxlengthEscapeAndNestedBlockCommands(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
+
+            self::mountEditor($page, '', ['maxlength' => '5']);
+            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::typeText($page, '123456');
+            self::assertSame('12345', $page->evaluate('window.__canonical.control.value'));
+
+            self::assertTrue($page->evaluate(
+                'navigator.clipboard.writeText("1234567890").then(() => true)',
+            ));
+            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::assertSame(
+                '12345',
+                $page->evaluate('window.__canonical.control.value'),
+                'over-limit paste must be rejected atomically',
+            );
+
+            // Escape pending block state survives a rejected over-limit paste
+            // and a later in-budget character still creates the plain paragraph.
+            self::mountEditor($page, "# Title\n\naf", ['maxlength' => '17']);
+            self::selectRange($page, [0], 7, [0], 7);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::assertTrue($page->evaluate(
+                'navigator.clipboard.writeText("1234567890").then(() => true)',
+            ));
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::assertSame("# Title\n\naf", $page->evaluate('window.__canonical.control.value'));
+            self::assertSame('false', $page->evaluate(
+                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"heading\\"]").getAttribute("aria-pressed")',
+            ));
+            self::typeText($page, 'Z');
+            self::assertSame("# Title\n\nZ\n\naf", $page->evaluate('window.__canonical.control.value'));
+
+            // Nested list block commands through trusted toolbar clicks.
+            self::mountEditor($page, "- one\n  - nested a\n  - nested b\n- two");
+            self::selectRange(
+                $page,
+                [0, 'items', 0, 'lists', 0, 'items', 0],
+                0,
+                [0, 'items', 0, 'lists', 0, 'items', 1],
+                8,
+            );
+            $quoteButton = self::elementCenter(
+                $page,
+                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"blockquote\\"]")',
+            );
+            self::clickAt($page, $quoteButton['x'], $quoteButton['y']);
+            self::assertSame(
+                "- one\n\n> nested a\n>\n> nested b\n\n- two",
+                $page->evaluate('window.__canonical.control.value'),
+            );
+            self::pressKey($page, 'z', 'KeyZ', 90, 2);
+            self::assertSame(
+                "- one\n  - nested a\n  - nested b\n- two",
+                $page->evaluate('window.__canonical.control.value'),
+                'nested block command must participate in model undo',
+            );
+            self::selectRange(
+                $page,
+                [0, 'items', 0, 'lists', 0, 'items', 0],
+                0,
+                [0, 'items', 0, 'lists', 0, 'items', 1],
+                8,
+            );
+            $codeButton = self::elementCenter(
+                $page,
+                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"code-block\\"]")',
+            );
+            self::clickAt($page, $codeButton['x'], $codeButton['y']);
+            self::assertSame(
+                "- one\n\n```\nnested a\nnested b\n```\n\n- two",
+                $page->evaluate('window.__canonical.control.value'),
+            );
+        } finally {
+            $browser->close();
+        }
+    }
+
+    private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
+    {
+        if ($grantClipboard) {
+            $browser->sendCommand('Browser.grantPermissions', [
+                'permissions' => ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+                'origin' => 'file://',
+            ]);
+        }
+        $page = $browser->createPage();
+        $page->sendCommand('Page.bringToFront');
+        $page->sendCommand('Emulation.setFocusEmulationEnabled', ['enabled' => true]);
+        $page->navigate('file://' . ROOT_DIR . self::FIXTURE_PATH);
+        self::assertTrue($page->evaluate('window.__cdpFixtureReady === true'));
+        self::assertTrue($page->evaluate('document.hasFocus() === true'));
+        return $page;
+    }
+
+    /** @param array<string, string> $attributes */
+    private static function mountEditor(CdpPage $page, string $value, array $attributes = []): void
+    {
+        $payload = json_encode([
+            'value' => $value,
+            'attributes' => $attributes,
+        ]);
+        $mounted = $page->evaluate(<<<JS
+(() => {
+    const {controller, fixture} = window.__canonicalModules;
+    window.__canonical?.editor?.destroy();
+    fixture.replaceChildren();
+    const control = document.createElement('textarea');
+    const payload = {$payload};
+    control.value = payload.value;
+    for (const [name, attributeValue] of Object.entries(payload.attributes)) {
+        control.setAttribute(name, attributeValue);
+    }
+    fixture.append(control);
+    const editor = controller.attachCanonicalWysiwygEditor(control);
+    window.__canonical = {control, editor};
+    return true;
+})()
+JS);
+        self::assertTrue($mounted);
+        self::assertTrue($page->evaluate('window.__canonical.control.value === ' . json_encode($value)));
+    }
+
+    private static function selectRange(
+        CdpPage $page,
+        array $startPath,
+        int $startOffset,
+        array $endPath,
+        int $endOffset,
+    ): void {
+        $anchors = json_encode(['startPath' => $startPath, 'startOffset' => $startOffset,
+            'endPath' => $endPath, 'endOffset' => $endOffset]);
+        $page->evaluate(<<<JS
+(() => {
+    const {selection} = window.__canonicalModules;
+    const {editor, control} = window.__canonical;
+    const data = {$anchors};
+    editor.surface.focus();
+    editor.setSelection(
+        selection.createAnchor(data.startPath, data.startOffset),
+        selection.createAnchor(data.endPath, data.endOffset),
+    );
+    document.dispatchEvent(new Event('selectionchange'));
+    return true;
+})()
+JS);
+        self::assertTrue($page->evaluate('document.activeElement === window.__canonical.editor.surface'));
+    }
+
+    /** @return array<string, mixed> */
+    private static function editorSnapshot(CdpPage $page): array
+    {
+        $snapshot = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__canonical;
+    const edit = editor;
+    return {
+        value: control.value,
+        surfaceText: edit.surface.textContent,
+        strongText: edit.surface.querySelector('strong')?.textContent ?? null,
+        boldPressed: edit.toolbar.querySelector('[data-wysiwyg-command="bold"]').getAttribute('aria-pressed'),
+        hasSentinel: edit.surface.innerHTML.includes('\u200b'),
+    };
+})()
+JS);
+        self::assertIsArray($snapshot);
+        return $snapshot;
+    }
+
+    /** @return array{x: float, y: float} */
+    private static function elementCenter(CdpPage $page, string $elementExpression): array
+    {
+        $center = $page->evaluate(
+            '(() => { const element = ' . $elementExpression . '; '
+            . 'if (!(element instanceof Element)) { throw new Error("Element not found."); } '
+            . 'const rect = element.getBoundingClientRect(); '
+            . 'return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()',
+        );
+        self::assertIsArray($center);
+        self::assertIsNumeric($center['x'] ?? null);
+        self::assertIsNumeric($center['y'] ?? null);
+        return ['x' => (float) $center['x'], 'y' => (float) $center['y']];
+    }
+
+    private static function clickAt(CdpPage $page, float $x, float $y, int $clickCount = 1): void
+    {
+        $page->sendCommand('Input.dispatchMouseEvent', [
+            'type' => 'mousePressed',
+            'x' => $x,
+            'y' => $y,
+            'button' => 'left',
+            'clickCount' => $clickCount,
+        ]);
+        $page->sendCommand('Input.dispatchMouseEvent', [
+            'type' => 'mouseReleased',
+            'x' => $x,
+            'y' => $y,
+            'button' => 'left',
+            'clickCount' => $clickCount,
+        ]);
+    }
+
+    /** @param list<string> $commands */
+    private static function pressKey(
+        CdpPage $page,
+        string $key,
+        string $code,
+        int $virtualKeyCode,
+        int $modifiers = 0,
+        ?string $text = null,
+        array $commands = [],
+    ): void {
+        self::dispatchKey($page, $text === null ? 'rawKeyDown' : 'keyDown', $key, $code, $virtualKeyCode, $modifiers, $text, $commands);
+        self::dispatchKey($page, 'keyUp', $key, $code, $virtualKeyCode, $modifiers, null, []);
+    }
+
+    /** @param list<string> $commands */
+    private static function dispatchKey(
+        CdpPage $page,
+        string $type,
+        string $key,
+        string $code,
+        int $virtualKeyCode,
+        int $modifiers,
+        ?string $text,
+        array $commands,
+    ): void {
+        $params = [
+            'type' => $type,
+            'key' => $key,
+            'code' => $code,
+            'windowsVirtualKeyCode' => $virtualKeyCode,
+            'nativeVirtualKeyCode' => $virtualKeyCode,
+            'modifiers' => $modifiers,
+        ];
+        if ($text !== null) {
+            $params['text'] = $text;
+            $params['unmodifiedText'] = $text;
+        }
+        if ($commands !== []) {
+            $params['commands'] = $commands;
+        }
+        $page->sendCommand('Input.dispatchKeyEvent', $params);
+    }
+
+    private static function typeText(CdpPage $page, string $text): void
+    {
+        foreach (str_split($text) as $character) {
+            [$key, $code, $virtualKeyCode] = self::characterKey($character);
+            self::pressKey($page, $key, $code, $virtualKeyCode, 0, $character);
+        }
+    }
+
+    /** @return array{string, string, int} */
+    private static function characterKey(string $character): array
+    {
+        return match (true) {
+            ctype_alpha($character) => [
+                $character,
+                'Key' . strtoupper($character),
+                ord(strtoupper($character)),
+            ],
+            ctype_digit($character) => [$character, 'Digit' . $character, ord($character)],
+            $character === ' ' => [' ', 'Space', 32],
+            $character === '*' => ['*', 'Digit8', 56],
+            $character === '#' => ['#', 'Digit3', 51],
+            $character === '-' => ['-', 'Minus', 189],
+            $character === '.' => ['.', 'Period', 190],
+            $character === '!' => ['!', 'Digit1', 49],
+            default => throw new InvalidArgumentException('Unsupported trusted typing character: ' . $character),
+        };
+    }
+
+    private static function waitForCondition(
+        CdpPage $page,
+        string $expression,
+        string $description,
+        float $timeout = 3.0,
+    ): void {
+        $deadline = microtime(true) + $timeout;
+        do {
+            if ($page->evaluate($expression)) {
+                return;
+            }
+            usleep(10000);
+        } while (microtime(true) < $deadline);
+        self::fail('Timed out waiting for ' . $description . '; condition: ' . $expression);
+    }
+}

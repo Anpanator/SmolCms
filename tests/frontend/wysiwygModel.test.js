@@ -1,0 +1,329 @@
+import {assertDeepEqual, assertEqual, assertFalse, assertTrue} from './assert.js';
+import {
+    cloneDocument,
+    inlineVisibleText,
+    parseDocument,
+    parseInline,
+    render,
+    serialize,
+    serializeCodeSpan,
+    serializeDocument,
+    serializeInline,
+    sourceOffsetToVisibleOffset,
+    splitInlineAt,
+} from '../../public/js/wysiwygModel.js';
+
+const ROUND_TRIP_INPUTS = [
+    '',
+    '\n',
+    '\n\n',
+    '\n\n\n',
+    '\n\n\n\n',
+    '\n\na',
+    'a\n',
+    'a\n\n',
+    'a\n\n\n',
+    'a\n\n\nb',
+    'a\n\n\n\nb',
+    'bold\n',
+    'a\n\n b\n',
+    '*italic* and **bold** and __under__ and a_b_c',
+    '* two',
+    '2. two',
+    '-   spaced',
+    '+ three',
+    '-> arrow',
+    '<-> both',
+    'a_b_c',
+    '> quote',
+    '> first\n> second',
+    '> outer\n> > inner',
+    '>>> multi\nline two\n\nline four',
+    '```\ncode\n```',
+    '```js\nconst x = 1;\n```',
+    '```const x = 1;```',
+    '---',
+    'above\n\n---\n\nbelow',
+    '# Heading\n\n## Second\n\n### Third\n\n-# Subtle',
+    '- one\n  - nested\n    - deeper\n- two',
+    '- one\n  two\n- three',
+    '1. first\n2. second',
+    '- bullet\n1. ordered\n2. item',
+    '\\*not italic\\* \\`not code\\` \\\\ \\~\\~x\\~\\~ \\|\\|y\\|\\|',
+    'a \\|b\\| c',
+    '~~strike~~ ||spoiler|| `code`',
+    '***bold italic*** __*underline italic*__ __**underline bold**__',
+    '[docs](https://example.com/path) [mail](mailto:test@example.com)',
+    '[bad](javascript:alert(1)) [ok](https://example.com/?q="<x>")',
+    '<img src=x onerror="alert(1)"> **bold**',
+    'line one\\\nline two',
+    '**bold**\r\n\r\n> quote',
+    'a\n\n- one\n  - two\n\n> q\n\n```\nc\n```\n',
+    '  # indented heading',
+];
+
+export function testRoundTripMatrixPreservesSourceExactly() {
+    for (const input of ROUND_TRIP_INPUTS) {
+        const documentModel = parseDocument(input);
+        assertEqual(
+            serialize(documentModel),
+            input,
+            `unchanged markdown must round-trip exactly: ${JSON.stringify(input)}`,
+        );
+        assertEqual(
+            serialize(cloneDocument(documentModel)),
+            input,
+            `cloned markdown must round-trip exactly: ${JSON.stringify(input)}`,
+        );
+    }
+}
+
+export function testEditingOneBlockDoesNotRewriteUnrelatedBlocks() {
+    const documentModel = parseDocument('*italic* and a_b_c\n\n2.   two\n\n-> arrow\n\n```js\ncode\n```');
+    const blocks = documentModel.blocks;
+    assertEqual(blocks.length, 4);
+    blocks[0].inline = [...blocks[0].inline, {type: 'text', text: 'X'}];
+    delete blocks[0].source;
+    const serialized = serialize(documentModel);
+    assertEqual(serialized, '*italic* and a_b_cX\n\n2.   two\n\n-> arrow\n\n```js\ncode\n```');
+    assertEqual(serialize(parseDocument(serialized)), serialized);
+}
+
+export function testListMarkerNumberAndSpacingSurviveTextEdit() {
+    const documentModel = parseDocument('-   first\n\n2.   second');
+    const listBlocks = documentModel.blocks.filter((block) => block.type === 'list');
+    assertEqual(listBlocks.length, 2);
+    const first = listBlocks[0];
+    assertEqual(first.source, '-   first');
+    first.items[0].inline = [...first.items[0].inline, {type: 'text', text: '!'}];
+    delete first.source;
+    const second = listBlocks[1];
+    second.items[0].inline = [{type: 'text', text: 'changed'}];
+    delete second.source;
+    const serialized = serialize(documentModel);
+    assertEqual(serialized, '-   first!\n\n2.   changed');
+}
+
+export function testUnmatchedInlineTokensStayLiteralAndRoundTrip() {
+    const source = '**bold *italic __under ~~strike ||spoiler `code';
+    const nodes = parseInline(source);
+    assertEqual(serializeInline(nodes), source);
+    assertEqual(inlineVisibleText(nodes), source);
+}
+
+export function testCanonicalSerializationForNewNodes() {
+    const documentModel = parseDocument('');
+    documentModel.blocks = [{
+        type: 'paragraph',
+        inline: [
+            {type: 'text', text: 'plain '},
+            {type: 'strong', marker: '**', children: [{type: 'text', text: 'bold'}]},
+            {type: 'text', text: ' and '},
+            {type: 'emphasis', marker: '*', children: [{type: 'text', text: 'italic'}]},
+            {type: 'text', text: ' '},
+            {type: 'underline', marker: '__', children: [{type: 'text', text: 'under'}]},
+            {type: 'text', text: ' '},
+            {type: 'strike', marker: '~~', children: [{type: 'text', text: 'strike'}]},
+            {type: 'text', text: ' '},
+            {type: 'spoiler', marker: '||', children: [{type: 'text', text: 'spoiler'}]},
+            {type: 'text', text: ' '},
+            {type: 'code', text: 'code'},
+            {type: 'text', text: ' '},
+            {type: 'link', url: 'https://example.com', children: [{type: 'text', text: 'link'}]},
+        ],
+    }];
+    const serialized = serialize(documentModel);
+    assertEqual(
+        serialized,
+        'plain **bold** and *italic* __under__ ~~strike~~ ||spoiler|| `code` [link](https://example.com)',
+    );
+    assertEqual(serialize(parseDocument(serialized)), serialized);
+}
+
+export function testCanonicalTextEscapingRoundTrips() {
+    const documentModel = parseDocument('');
+    documentModel.blocks = [{
+        type: 'paragraph',
+        inline: [{type: 'text', text: '*literal* _under_ `tick` [x] \\ a_b_c'}],
+    }];
+    const serialized = serialize(documentModel);
+    assertEqual(serialized, '\\*literal\\* \\_under\\_ \\`tick\\` \\[x\\] \\\\ a_b_c');
+    assertEqual(inlineVisibleText(parseInline(serialized)), '*literal* _under_ `tick` [x] \\ a_b_c');
+}
+
+export function testCodeSpanSerializationPicksSafeFence() {
+    assertEqual(serializeCodeSpan('code'), '`code`');
+    assertEqual(serializeCodeSpan('a ` b'), '``a ` b``');
+    assertEqual(serializeCodeSpan(' leading'), '`  leading `');
+    assertEqual(serializeCodeSpan(''), '');
+}
+
+export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
+    const nodes = parseInline('a\\*b->c **bold**');
+    const source = serializeInline(nodes);
+    assertEqual(source, 'a\\*b->c **bold**');
+    assertEqual(sourceOffsetToVisibleOffset(nodes, 0), 0);
+    assertEqual(sourceOffsetToVisibleOffset(nodes, source.length), inlineVisibleText(nodes).length);
+    assertEqual(inlineVisibleText(nodes), 'a*b→c bold');
+    const afterArrow = source.indexOf('c') + 1;
+    assertEqual(sourceOffsetToVisibleOffset(nodes, afterArrow), 5);
+}
+
+export function testSplitInlineAtPreservesCleanSource() {
+    const nodes = parseInline('plain **bold** tail');
+    const split = splitInlineAt(nodes, 8);
+    assertEqual(serializeInline(split.before), 'plain **bo**');
+    assertEqual(serializeInline(split.after), '**ld** tail');
+    assertEqual(inlineVisibleText([...split.before, ...split.after]), 'plain bold tail');
+    const inside = splitInlineAt(parseInline('hello'), 2);
+    assertEqual(serializeInline(inside.before), 'he');
+    assertEqual(serializeInline(inside.after), 'llo');
+}
+
+export function testDocumentBlockStructures() {
+    const paragraph = parseDocument('hello');
+    assertEqual(paragraph.blocks[0].type, 'paragraph');
+
+    const heading = parseDocument('## Heading');
+    assertEqual(heading.blocks[0].type, 'heading');
+    assertEqual(heading.blocks[0].level, 2);
+
+    const subtext = parseDocument('-# Subtle');
+    assertEqual(subtext.blocks[0].type, 'subtext');
+
+    const hr = parseDocument('---');
+    assertEqual(hr.blocks[0].type, 'hr');
+
+    const list = parseDocument('- one\n  1. nested\n- two');
+    assertEqual(list.blocks.length, 1);
+    assertEqual(list.blocks[0].type, 'list');
+    assertEqual(list.blocks[0].ordered, false);
+    assertEqual(list.blocks[0].items.length, 2);
+    assertEqual(list.blocks[0].items[0].children.length, 1);
+    assertEqual(list.blocks[0].items[0].children[0].ordered, true);
+
+    const quote = parseDocument('> first\n> > inner');
+    assertEqual(quote.blocks[0].type, 'blockquote');
+    assertEqual(quote.blocks[0].contentDoc.blocks[0].type, 'paragraph');
+    assertEqual(quote.blocks[0].contentDoc.blocks[1].type, 'blockquote');
+
+    const code = parseDocument('```js\nconst x = 1;\n```');
+    assertEqual(code.blocks[0].type, 'codeBlock');
+    assertEqual(code.blocks[0].language, 'js');
+    assertEqual(code.blocks[0].content, 'const x = 1;');
+}
+
+export function testRenderUsesSafeDiscordMarkdownDomSubset() {
+    const fragment = render(parseDocument(
+        '# Heading\n\n**bold** *italic* _also_ __under__ ~~strike~~ ||spoiler|| '
+        + '`code` [link](https://example.com) [bad](javascript:alert(1))\n\n'
+        + '- one\n  - nested\n\n> quote\n\n```js\nconst x = 1;\n```\n\n---',
+    ));
+    const container = document.createElement('div');
+    container.append(fragment);
+
+    const heading = container.querySelector('.wysiwyg-heading--1');
+    assertEqual(heading?.tagName, 'P');
+    assertEqual(heading?.getAttribute('role'), 'heading');
+    assertEqual(heading?.getAttribute('aria-level'), '1');
+    assertEqual(container.querySelector('strong')?.textContent, 'bold');
+    assertEqual(container.querySelectorAll('em').length, 2);
+    assertEqual(container.querySelector('u')?.textContent, 'under');
+    assertEqual(container.querySelector('s')?.textContent, 'strike');
+    const spoiler = container.querySelector('.wysiwyg-spoiler');
+    assertEqual(spoiler?.textContent, 'spoiler');
+    assertEqual(spoiler?.getAttribute('tabindex'), '0');
+    assertEqual(container.querySelector('code.wysiwyg-inline-code')?.textContent, 'code');
+    const links = [...container.querySelectorAll('a.wysiwyg-link')];
+    assertEqual(links.length, 1);
+    assertEqual(links[0].getAttribute('href'), 'https://example.com');
+    assertEqual(links[0].getAttribute('target'), '_blank');
+    assertEqual(links[0].getAttribute('rel'), 'noopener noreferrer');
+    assertEqual(container.querySelector('ul.wysiwyg-list > li > ul.wysiwyg-list > li')?.textContent, 'nested');
+    assertEqual(container.querySelector('blockquote.wysiwyg-blockquote')?.textContent, 'quote');
+    const pre = container.querySelector('pre.wysiwyg-code-block');
+    assertEqual(pre?.getAttribute('data-language'), 'js');
+    assertEqual(pre?.querySelector('code')?.textContent, 'const x = 1;');
+    assertEqual(container.querySelector('hr.wysiwyg-hr') !== null, true);
+    assertTrue(container.textContent.includes('[bad](javascript:alert(1))'));
+}
+
+export function testRenderNeverInjectsRawHtmlOrSentinels() {
+    const source = '<img src=x onerror="window.__modelXss = 1"> <script>window.__modelXss = 1</script> '
+        + '[tab](java\tscript:alert(1)) [c1](javascript:\u0080alert(1))';
+    const container = document.createElement('div');
+    container.append(render(parseDocument(source)));
+    assertEqual(window.__modelXss, undefined);
+    assertEqual(container.querySelectorAll('img, script, a').length, 0);
+    assertTrue(container.textContent.includes('<img src=x onerror='));
+    const html = container.innerHTML;
+    assertFalse(html.includes('\u200b'), 'render must not emit zero-width space sentinels');
+    assertFalse(html.includes('data-md-marker'), 'render must not emit DOM source marker metadata');
+}
+
+export function testRenderEmptyBlocksUsePlaceholderBreaks() {
+    const container = document.createElement('div');
+    container.append(render(parseDocument('a\n\n')));
+    const paragraphs = [...container.querySelectorAll('p.wysiwyg-paragraph')];
+    assertEqual(paragraphs.length, 2);
+    assertEqual(paragraphs[0].textContent, 'a');
+    assertTrue(paragraphs[1].querySelector('br[data-wysiwyg-placeholder]') !== null);
+    assertFalse(container.textContent.includes('\u200b'));
+}
+
+export function testRenderPreservesSafeLinkSchemesAndNestedQuotes() {
+    for (const url of [
+        'https://example.com/a?b=1',
+        'http://example.com',
+        'mailto:test@example.com',
+    ]) {
+        const container = document.createElement('div');
+        container.append(render(parseDocument(`[x](${url})`)));
+        assertEqual(container.querySelector('a')?.getAttribute('href'), url);
+    }
+    for (const url of [
+        'javascript:alert(1)',
+        'data:text/html,alert(1)',
+        'vbscript:msgbox(1)',
+        'java\u0001script:alert(1)',
+    ]) {
+        const container = document.createElement('div');
+        container.append(render(parseDocument(`[x](${url})`)));
+        assertEqual(container.querySelector('a'), null, `unsafe scheme ${url} must stay text`);
+    }
+
+    const deep = '> '.repeat(20) + 'x';
+    const container = document.createElement('div');
+    container.append(render(parseDocument(deep)));
+    assertTrue(container.querySelectorAll('blockquote').length <= 8);
+    assertTrue(container.textContent.includes('x'));
+}
+
+export function testEditedBlockDirtySerializationIsDeterministic() {
+    const documentModel = parseDocument('> quoted **bold**');
+    const paragraph = documentModel.blocks[0].contentDoc.blocks[0];
+    paragraph.inline = [...paragraph.inline, {type: 'text', text: '!'}];
+    delete paragraph.source;
+    const quote = documentModel.blocks[0];
+    // The blockquote still has source, but its child is no longer clean.
+    assertEqual(serialize(documentModel), '> quoted **bold**!');
+    assertEqual(serializeDocument(parseDocument(serialize(documentModel))), '> quoted **bold**!');
+}
+
+export function testDeepQuoteAndLargeInputDoNotThrow() {
+    const source = '> '.repeat(2600) + 'x';
+    const documentModel = parseDocument(source);
+    assertEqual(serialize(documentModel), source);
+    const container = document.createElement('div');
+    container.append(render(documentModel));
+    assertTrue(container.textContent.includes('x'));
+}
+
+export function testParseInlineProducesExpectedNodeTypes() {
+    const nodes = parseInline('**bold** *em* _em2_ __under__ ~~s~~ ||sp|| `c` [l](https://e.test)');
+    assertDeepEqual(
+        nodes.map((node) => node.type),
+        ['strong', 'text', 'emphasis', 'text', 'emphasis', 'text', 'underline', 'text', 'strike', 'text', 'spoiler', 'text', 'code', 'text', 'link'],
+    );
+    assertEqual(serializeInline(nodes), '**bold** *em* _em2_ __under__ ~~s~~ ||sp|| `c` [l](https://e.test)');
+}

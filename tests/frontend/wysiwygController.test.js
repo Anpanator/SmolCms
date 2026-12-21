@@ -1,0 +1,906 @@
+import {assertEqual, assertFalse, assertTrue} from './assert.js';
+import {
+    applyCommand,
+    applyEscape,
+    attachCanonicalWysiwygEditor,
+    createEditorState,
+    insertLineBreak,
+    insertText,
+    pressEnter,
+    deleteBackward,
+    deleteForward,
+    undo,
+    redo,
+    pasteMarkdown,
+    copySelection,
+    cutSelection,
+    selectionToMarkdown,
+    selectionToPlainText,
+    activeFormatting,
+} from '../../public/js/wysiwygController.js';
+import {createAnchor, createSelection} from '../../public/js/wysiwygSelection.js';
+import {parseDocument, render, serializeDocument} from '../../public/js/wysiwygModel.js';
+
+function stateAt(source, path, offset, focusPath = path, focusOffset = offset) {
+    const state = createEditorState(source);
+    return {
+        ...state,
+        selection: createSelection(createAnchor(path, offset), createAnchor(focusPath, focusOffset)),
+    };
+}
+
+export function testCreateStateParsesAndRoundTrips() {
+    const state = createEditorState('*italic* and **bold**\n\n- one\n- two\n');
+    assertEqual(serializeDocument(state.document), '*italic* and **bold**\n\n- one\n- two\n');
+    assertEqual(state.maxLength, null);
+    assertEqual(state.selection.anchor.path.length, 1);
+}
+
+export function testLiveMarkdownTypingAndUndoRedo() {
+    let state = createEditorState('');
+    for (const character of '**bold**') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '**bold**');
+    assertEqual(state.document.blocks[0].inline[0].type, 'strong');
+    assertEqual(state.document.blocks[0].inline[0].children[0].text, 'bold');
+    assertEqual(state.selection.anchor.offset, 4);
+    const typedState = state;
+    state = undo(state);
+    assertEqual(serializeDocument(state.document), '**bold*');
+    state = redo(state);
+    assertEqual(serializeDocument(state.document), '**bold**');
+    assertEqual(state.selection.anchor.offset, 4);
+    assertTrue(typedState.undoStack.length >= 1);
+}
+
+export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
+    let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '*italic* and __under__ and a_b_cX');
+}
+
+export function testArrowsStaySourcePrefixPreservedAndRenderArrows() {
+    let state = createEditorState('-> arrow');
+    assertEqual(serializeDocument(state.document), '-> arrow');
+    const container = document.createElement('div');
+    container.append(render(state.document));
+    assertEqual(container.textContent, '→ arrow');
+    state = insertText({...state, selection: createSelection(createAnchor([0], 8), createAnchor([0], 8))}, '!');
+    assertEqual(serializeDocument(state.document), '-> arrow!');
+}
+
+export function testEnterSplitsAndConvertsMarkdownLines() {
+    let state = stateAt('hello', [0], 5);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), 'hello\n\n');
+    assertEqual(state.document.blocks.length, 2);
+    state = insertText(state, 'world');
+    assertEqual(serializeDocument(state.document), 'hello\n\nworld');
+
+    state = stateAt('mid', [0], 1);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), 'm\n\nid');
+    assertEqual(state.selection.anchor.path[0], 1);
+
+    state = stateAt('a', [0], 0);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '\n\na');
+    assertEqual(state.selection.anchor.path[0], 0);
+
+    state = stateAt('- first item', [0, 'items', 0], 10);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '- first item\n- ');
+    assertEqual(state.document.blocks[0].items.length, 2);
+    state = insertText(state, 'second');
+    assertEqual(serializeDocument(state.document), '- first item\n- second');
+
+    state = stateAt('1. first', [0, 'items', 0], 5);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '1. first\n2. ');
+    state = insertText(state, 'second');
+    assertEqual(serializeDocument(state.document), '1. first\n2. second');
+
+    state = stateAt('# Headline', [0], 10);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '# Headline\n\n');
+    assertEqual(state.document.blocks[0].type, 'heading');
+}
+
+export function testShiftEnterInsertSoftBreak() {
+    let state = stateAt('hello world', [0], 5);
+    state = insertLineBreak(state);
+    assertEqual(serializeDocument(state.document), 'hello\n world');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].inline[1].type, 'break');
+    state = insertText(state, 'big');
+    assertEqual(serializeDocument(state.document), 'hello\nbig world');
+
+    state = stateAt('- one', [0, 'items', 0], 3);
+    state = insertLineBreak(state);
+    state = insertText(state, 'line');
+    assertEqual(serializeDocument(state.document), '- one\n  line');
+}
+
+export function testBackspaceAndDeleteBoundaries() {
+    let state = stateAt('abc', [0], 2);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'ac');
+    assertEqual(state.selection.anchor.offset, 1);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), 'a');
+
+    state = stateAt('one\n\ntwo', [1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'onetwo');
+    assertEqual(state.selection.anchor.path[0], 0);
+    assertEqual(state.selection.anchor.offset, 3);
+
+    state = stateAt('one\n\ntwo', [0], 3);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), 'onetwo');
+    assertEqual(state.selection.anchor.offset, 3);
+
+    state = stateAt('- item\n\nafter', [1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- itemafter');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+
+    state = stateAt('- one\n- ', [0, 'items', 1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- one');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 3);
+
+    state = stateAt('- one\n  two', [0, 'items', 0], 4);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- onetwo');
+}
+
+export function testInlineToolbarFormattingToggleAndSelection() {
+    let state = stateAt('hello world', [0], 6, [0], 11);
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), 'hello **world**');
+    assertEqual(activeFormatting(state).inline.bold, true);
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), 'hello world');
+
+    state = stateAt('hello world', [0], 0, [0], 5);
+    state = applyCommand(state, 'italic');
+    assertEqual(serializeDocument(state.document), '*hello* world');
+    state = applyCommand(state, 'underline');
+    assertEqual(serializeDocument(state.document), '__*hello*__ world');
+    state = applyCommand(state, 'strikethrough');
+    assertEqual(serializeDocument(state.document), '~~__*hello*__~~ world');
+    state = applyCommand(state, 'spoiler');
+    assertEqual(serializeDocument(state.document), '||~~__*hello*__~~|| world');
+    state = applyCommand(state, 'inline-code');
+    assertEqual(serializeDocument(state.document), '`hello` world');
+
+    state = stateAt('a b c', [0], 4, [0], 5);
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), 'a b **c**');
+
+    state = stateAt('**bold** rest', [0], 0, [0], 4);
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), 'bold rest');
+}
+
+export function testMultiBlockInlineFormatting() {
+    let state = stateAt('one\n\ntwo', [0], 0, [1], 3);
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), '**one**\n\n**two**');
+    state = applyCommand(state, 'bold');
+    assertEqual(serializeDocument(state.document), 'one\n\ntwo');
+}
+
+export function testBlockCommandsAndNestedListConversion() {
+    let state = stateAt('Title', [0], 5);
+    state = applyCommand(state, 'heading');
+    assertEqual(serializeDocument(state.document), '# Title');
+    assertEqual(activeFormatting(state).block.heading, true);
+    state = applyCommand(state, 'heading');
+    assertEqual(serializeDocument(state.document), 'Title');
+
+    state = stateAt('- one\n- two', [0, 'items', 0], 3, [0, 'items', 1], 3);
+    state = applyCommand(state, 'ordered-list');
+    assertEqual(serializeDocument(state.document), '1. one\n2. two');
+    state = applyCommand(state, 'bullet-list');
+    assertEqual(serializeDocument(state.document), '- one\n- two');
+
+    state = stateAt('- one\n  - nested\n- two', [0, 'items', 0, 'lists', 0, 'items', 0], 3);
+    state = applyCommand(state, 'ordered-list');
+    assertEqual(serializeDocument(state.document), '- one\n  1. nested\n- two');
+
+    state = stateAt('quoted', [0], 6);
+    state = applyCommand(state, 'blockquote');
+    assertEqual(serializeDocument(state.document), '> quoted\n\n');
+    assertTrue(activeFormatting(state).block.blockquote === true);
+
+    state = stateAt('const x = 1;', [0], 12);
+    state = applyCommand(state, 'code-block');
+    assertEqual(serializeDocument(state.document), '```\nconst x = 1;\n```\n\n');
+    assertEqual(serializeDocument(state.document), '```\nconst x = 1;\n```\n\n');
+    assertTrue(activeFormatting(state).block['code-block'] === true);
+
+    state = stateAt('above', [0], 5);
+    state = applyCommand(state, 'horizontal-rule');
+    assertEqual(serializeDocument(state.document), 'above\n\n---\n\n');
+}
+
+export function testEscapeSuppressesInlineAndBlockFormatting() {
+    let state = stateAt('hello **bold**', [0], 6, [0], 10);
+    assertEqual(activeFormatting(state).inline.bold, true);
+    state = applyEscape(state);
+    assertEqual(serializeDocument(state.document), 'hello **bold**');
+    assertEqual(activeFormatting(state).inline.bold, false);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'hello X');
+
+    state = stateAt('# Title', [0], 7);
+    assertEqual(activeFormatting(state).block.heading, true);
+    state = applyEscape(state);
+    assertEqual(serializeDocument(state.document), '# Title');
+    assertEqual(activeFormatting(state).block.heading, false);
+    state = insertText(state, 'plain');
+    assertEqual(serializeDocument(state.document), '# Title\n\nplain');
+
+    state = stateAt('quoted', [0], 6);
+    state = applyCommand(state, 'blockquote');
+    state = applyEscape(state);
+    state = insertText(state, 'after');
+    assertEqual(serializeDocument(state.document), '> quoted\n\nafter');
+}
+
+export function testMaxLengthIsAtomicForTypingPasteAndCommands() {
+    let state = createEditorState('', {maxLength: 5});
+    state = insertText(state, '12345');
+    assertEqual(serializeDocument(state.document), '12345');
+    state = insertText(state, '6');
+    assertEqual(serializeDocument(state.document), '12345');
+    state = pasteMarkdown(state, 'abcdef');
+    assertEqual(serializeDocument(state.document), '12345');
+
+    state = createEditorState('abc', {maxLength: 5});
+    state = {...state, selection: createSelection(createAnchor([0], 0), createAnchor([0], 3))};
+    const before = state;
+    const rejected = applyCommand(state, 'bold');
+    assertTrue(rejected === before, 'rejected toolbar commands must leave the state unchanged');
+    assertEqual(serializeDocument(rejected.document), 'abc');
+    assertEqual(state.selection.anchor.offset, 0);
+    assertEqual(state.selection.focus.offset, 3);
+
+    let exact = createEditorState('abc', {maxLength: 9});
+    exact = {...exact, selection: createSelection(createAnchor([0], 1), createAnchor([0], 2))};
+    exact = applyCommand(exact, 'bold');
+    assertEqual(serializeDocument(exact.document), 'a**b**c');
+}
+
+export function testCopyCutPasteAndTrailingNewline() {
+    let state = stateAt('**bold** text', [0], 0, [0], 4);
+    const copied = copySelection(state);
+    assertEqual(copied.markdown, '**bold**');
+    assertEqual(copied.plain, 'bold');
+    assertFalse(copied.markdown.includes('\u200b'));
+    assertFalse(copied.plain.includes('\u200b'));
+
+    const pasted = pasteMarkdown(createEditorState(''), '**bold** text');
+    assertEqual(serializeDocument(pasted.document), '**bold** text');
+    assertEqual(pasted.document.blocks[0].inline[0].type, 'strong');
+
+    const trailing = pasteMarkdown(createEditorState(''), 'bold\n');
+    assertEqual(serializeDocument(trailing.document), 'bold\n');
+    assertEqual(trailing.document.blocks.length, 1);
+
+    const multiBlock = pasteMarkdown(createEditorState(''), '# H\n\n- a\n- b\n');
+    assertEqual(serializeDocument(multiBlock.document), '# H\n\n- a\n- b\n');
+    assertEqual(multiBlock.document.blocks.length, 2);
+
+    const cutState = stateAt('hello **world**', [0], 6, [0], 13);
+    const cut = cutSelection(cutState);
+    assertEqual(serializeDocument(cut.state.document), 'hello ');
+    assertEqual(cut.markdown, '**world**');
+
+    const outside = stateAt('**bold**', [0], 0, [0], 4);
+    assertEqual(selectionToMarkdown(outside.document, outside.selection), '**bold**');
+    assertEqual(selectionToPlainText(outside.document, outside.selection), 'bold');
+
+    let inlinePasteState = stateAt('hello world', [0], 5);
+    inlinePasteState = pasteMarkdown(inlinePasteState, ' **bold**');
+    assertEqual(inlinePasteState.document.blocks[0].inline.some((node) => node.type === 'strong'), true);
+}
+
+export function testPasteAtCaretAndSelectionReplacement() {
+    let state = stateAt('one two', [0], 4);
+    state = pasteMarkdown(state, '**three**');
+    assertEqual(serializeDocument(state.document), 'one **three**two');
+    assertTrue(state.document.blocks[0].inline.some((node) => node.type === 'strong'));
+
+    state = stateAt('hello world', [0], 0, [0], 5);
+    state = pasteMarkdown(state, 'hi');
+    assertEqual(serializeDocument(state.document), 'hi world');
+}
+
+export function testUndoRedoAfterLiveMarkdownAndCommands() {
+    let state = createEditorState('');
+    for (const character of '**bold**') {
+        state = insertText(state, character);
+    }
+    state = {...state, selection: createSelection(createAnchor([0], 0), createAnchor([0], 4))};
+    state = applyCommand(state, 'italic');
+    assertEqual(serializeDocument(state.document), '***bold***');
+    state = undo(state);
+    assertEqual(serializeDocument(state.document), '**bold**');
+    state = undo(state);
+    assertEqual(serializeDocument(state.document), '**bold*');
+    state = redo(state);
+    assertEqual(serializeDocument(state.document), '**bold**');
+    state = redo(state);
+    assertEqual(serializeDocument(state.document), '***bold***');
+}
+
+export function testAttachCanonicalEditorIntegratesControlAccessibilityAndEvents() {
+    const field = document.createElement('div');
+    field.className = 'field';
+    const label = document.createElement('label');
+    label.textContent = 'Description';
+    const control = document.createElement('textarea');
+    control.id = 'canonical-test-control';
+    control.name = 'description';
+    control.value = '';
+    control.setAttribute('maxlength', '40');
+    control.setAttribute('placeholder', 'Write something');
+    const error = document.createElement('p');
+    error.className = 'field-error';
+    error.hidden = true;
+    error.textContent = 'Too long.';
+    label.setAttribute('for', control.id);
+    field.append(label, control, error);
+    document.body.append(field);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        assertTrue(editor.surface.getAttribute('contenteditable') === 'true');
+        assertEqual(editor.surface.getAttribute('role'), 'textbox');
+        assertEqual(editor.surface.getAttribute('aria-label'), 'Description');
+        assertEqual(label.getAttribute('for'), editor.surface.id);
+        assertTrue(control.classList.contains('wysiwyg-source'));
+        assertEqual(control.getAttribute('aria-hidden'), 'true');
+        assertEqual(editor.surface.getAttribute('maxlength'), '40');
+        assertEqual(editor.surface.getAttribute('data-placeholder'), 'Write something');
+        assertEqual(editor.surface.getAttribute('data-empty'), 'true');
+        assertEqual(editor.toolbar.querySelector('[data-wysiwyg-command="bold"]') !== null, true);
+        assertEqual(control.value, '');
+        let inputEvents = 0;
+        control.addEventListener('input', () => { inputEvents++; });
+
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        const before = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertText',
+            data: 'X',
+        });
+        editor.surface.dispatchEvent(before);
+        assertTrue(before.defaultPrevented);
+        assertEqual(control.value, 'X');
+        assertEqual(inputEvents, 1);
+        assertFalse(editor.surface.hasAttribute('data-empty'));
+        editor.surface.dispatchEvent(new InputEvent('beforeinput', {
+            bubbles: true, cancelable: true, inputType: 'insertText', data: '**bold**',
+        }));
+        assertEqual(control.value, 'X**bold**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+        control.setAttribute('aria-invalid', 'true');
+        error.id = 'canonical-test-error';
+        editor.syncValidation();
+        assertEqual(editor.surface.getAttribute('aria-invalid'), 'true');
+        assertTrue((editor.surface.getAttribute('aria-describedby') ?? '').includes('canonical-test-error'));
+
+        editor.setValue('- ');
+        assertEqual(control.value, '- ');
+        assertEqual(editor.surface.querySelector('ul.wysiwyg-list li')?.textContent ?? '', '');
+        editor.setValue('**bold** baseline');
+        assertEqual(control.value, '**bold** baseline');
+        editor.destroy();
+        assertEqual(control.parentNode, field);
+        assertFalse(control.classList.contains('wysiwyg-source'));
+        assertEqual(label.getAttribute('for'), control.id);
+        assertEqual(control.getAttribute('tabindex'), null);
+    } finally {
+        editor.destroy();
+        field.remove();
+    }
+}
+
+export function testDomBeforeInputTypingPasteAndClipboardEvents() {
+    const control = document.createElement('textarea');
+    control.value = '';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        for (const character of '**bold**') {
+            const event = new InputEvent('beforeinput', {
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertText',
+                data: character,
+            });
+            editor.surface.dispatchEvent(event);
+            assertTrue(event.defaultPrevented);
+        }
+        assertEqual(control.value, '**bold**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 4));
+        const copyClipboard = {
+            data: {},
+            setData(type, value) {
+                this.data[type] = value;
+            },
+            getData(type) {
+                return this.data[type] ?? '';
+            },
+        };
+        const copyEvent = new Event('copy', {bubbles: true, cancelable: true});
+        Object.defineProperty(copyEvent, 'clipboardData', {value: copyClipboard});
+        editor.surface.dispatchEvent(copyEvent);
+        assertTrue(copyEvent.defaultPrevented);
+        assertEqual(copyClipboard.data['text/plain'], '**bold**');
+        assertFalse(copyClipboard.data['text/plain'].includes('\u200b'));
+        assertFalse(copyClipboard.data['text/markdown'].includes('\u200b'));
+
+        const pasteEvent = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(pasteEvent, 'clipboardData', {
+            value: {
+                getData(type) {
+                    return type === 'text/plain' ? 'tail\n' : '';
+                },
+            },
+        });
+        editor.setSelection(createAnchor([0], 4), createAnchor([0], 4));
+        editor.surface.dispatchEvent(pasteEvent);
+        assertTrue(pasteEvent.defaultPrevented);
+        assertEqual(control.value, '**bold**tail\n');
+
+        const undoEvent = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'historyUndo',
+        });
+        editor.surface.dispatchEvent(undoEvent);
+        assertTrue(undoEvent.defaultPrevented);
+        assertEqual(control.value, '**bold**');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
+
+export function testNestedListBlockCommandsExtractSelectedItems() {
+    const source = '- one\n  - nested a\n  - nested b\n- two';
+    const nestedFirst = [0, 'items', 0, 'lists', 0, 'items', 0];
+    const nestedSecond = [0, 'items', 0, 'lists', 0, 'items', 1];
+    let state = stateAt(source, nestedFirst, 0, nestedSecond, 8);
+    state = applyCommand(state, 'blockquote');
+    assertEqual(serializeDocument(state.document), '- one\n\n> nested a\n>\n> nested b\n\n- two');
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks.length, 3);
+
+    state = stateAt(source, nestedFirst, 0, nestedSecond, 8);
+    state = applyCommand(state, 'code-block');
+    assertEqual(serializeDocument(state.document), '- one\n\n```\nnested a\nnested b\n```\n\n- two');
+
+    let caret = stateAt(source, nestedFirst, 3);
+    caret = applyCommand(caret, 'ordered-list');
+    assertEqual(serializeDocument(caret.document), '- one\n  1. nested a\n  2. nested b\n- two');
+    caret = applyCommand(caret, 'bullet-list');
+    assertEqual(serializeDocument(caret.document), '- one\n  - nested a\n  - nested b\n- two');
+}
+
+export function testMultiBlockAndNestedSelectionFormatting() {
+    let state = stateAt(
+        '> one\n>\n> two\n\n- alpha\n  - beta\n- gamma',
+        [0, 'children', 0], 0,
+        [1, 'items', 0, 'lists', 0, 'items', 0], 4,
+    );
+    state = applyCommand(state, 'bold');
+    const raw = serializeDocument(state.document);
+    assertTrue(raw.startsWith('> **one**'));
+    assertTrue(raw.includes('> **two**'));
+    assertTrue(raw.includes('- **alpha**'));
+    assertTrue(raw.includes('  - **beta**'));
+    assertTrue(raw.endsWith('- gamma'));
+}
+
+export function testBlockEscapePreservesFollowingTextAndReusesTrailingParagraph() {
+    let state = stateAt('# Title\n\nafter', [0], 7);
+    state = applyEscape(state);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '# Title\n\nX\n\nafter');
+
+    state = stateAt('# Title\n\n', [0], 7);
+    state = applyEscape(state);
+    state = insertText(state, 'new');
+    assertEqual(serializeDocument(state.document), '# Title\n\nnew');
+
+    state = stateAt('> quoted', [0, 'children', 0], 6);
+    state = applyEscape(state);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '> quoted\n\nX');
+
+    state = stateAt('```\ncode\n```', [0], 4);
+    state = applyEscape(state);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '```\ncode\n```\n\nX');
+
+    state = stateAt('- item', [0, 'items', 0], 4);
+    state = applyEscape(state);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '- item\n\nX');
+}
+
+export function testMaxLengthRejectedEditingAfterEscapePreservesPendingState() {
+    let state = stateAt('# Title\n\naf', [0], 7);
+    state = {...state, maxLength: 20};
+    state = applyEscape(state);
+    state = insertText(state, '1234567890');
+    assertEqual(serializeDocument(state.document), '# Title\n\naf');
+    assertEqual(activeFormatting(state).block.heading, false);
+    assertEqual(state.selection.anchor.path.join(','), '0');
+    assertEqual(state.selection.anchor.offset, 7);
+    state = insertText(state, 'Z');
+    assertEqual(serializeDocument(state.document), '# Title\n\nZ\n\naf');
+}
+
+export function testMultiBlockPasteAtCaretSplitsAndInsertsBlocks() {
+    let state = stateAt('one two', [0], 4);
+    state = pasteMarkdown(state, 'a\n\nb');
+    const raw = serializeDocument(state.document);
+    assertEqual(raw, 'one \n\na\n\nb\n\ntwo');
+    assertEqual(state.selection.anchor.path[0], 2);
+    assertEqual(state.selection.anchor.offset, 1);
+
+    state = stateAt('hello', [0], 5);
+    state = pasteMarkdown(state, '# Heading\n\n- item');
+    assertEqual(serializeDocument(state.document), 'hello\n\n# Heading\n\n- item');
+    assertEqual(state.document.blocks[1].type, 'heading');
+    assertEqual(state.document.blocks[2].type, 'list');
+}
+
+export function testCopyMarkdownForListsQuotesAndMultiBlockSelections() {
+    let state = stateAt('> quote\n\n- one\n- two', [0, 'children', 0], 0, [1, 'items', 1], 3);
+    const copied = copySelection(state);
+    assertEqual(copied.markdown, '> quote\n\n- one\n- two');
+    assertFalse(copied.markdown.includes('\u200b'));
+
+    const pasteState = pasteMarkdown(createEditorState(''), copied.markdown);
+    assertEqual(serializeDocument(pasteState.document), '> quote\n\n- one\n- two');
+    assertEqual(pasteState.document.blocks[0].type, 'blockquote');
+    assertEqual(pasteState.document.blocks[1].type, 'list');
+}
+
+export function testCrossBlockSelectionDeletionAndReplacement() {
+    let state = stateAt('one\n\ntwo', [0], 1, [1], 2);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'oXo');
+    assertEqual(state.document.blocks.length, 1);
+
+    state = stateAt('one\n\ntwo', [0], 1, [1], 2);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'oo');
+
+    state = stateAt('one\n\ntwo', [0], 1, [1], 2);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), 'o\n\no');
+}
+
+export function testDomToolbarSelectionEscapeAndMaxlength() {
+    const control = document.createElement('textarea');
+    control.value = 'hello **bold**';
+    control.setAttribute('maxlength', '30');
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 6), createAnchor([0], 10));
+        assertEqual(editor.toolbar.querySelector('[data-wysiwyg-command="bold"]').getAttribute('aria-pressed'), 'true');
+        const boldButton = editor.toolbar.querySelector('[data-wysiwyg-command="bold"]');
+        const down = new MouseEvent('mousedown', {bubbles: true, cancelable: true});
+        boldButton.dispatchEvent(down);
+        assertTrue(down.defaultPrevented);
+        boldButton.click();
+        assertEqual(control.value, 'hello bold');
+        assertEqual(editor.surface.querySelector('strong'), null);
+
+        editor.setValue('# Title');
+        editor.setSelection(createAnchor([0], 7), createAnchor([0], 7));
+        assertEqual(editor.toolbar.querySelector('[data-wysiwyg-command="heading"]').getAttribute('aria-pressed'), 'true');
+        editor.surface.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+        assertEqual(editor.toolbar.querySelector('[data-wysiwyg-command="heading"]').getAttribute('aria-pressed'), 'false');
+        assertEqual(control.value, '# Title');
+        const before = new InputEvent('beforeinput', {
+            bubbles: true, cancelable: true, inputType: 'insertText', data: 'plain',
+        });
+        editor.surface.dispatchEvent(before);
+        assertEqual(control.value, '# Title\n\nplain');
+
+        editor.setValue('abc');
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 3));
+        assertEqual(control.value, 'abc');
+        const bold = editor.toolbar.querySelector('[data-wysiwyg-command="bold"]');
+        bold.click();
+        assertEqual(control.value, '**abc**');
+        editor.surface.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, bubbles: true, cancelable: true}));
+        assertEqual(control.value, 'abc');
+        editor.surface.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true}));
+        assertEqual(control.value, '**abc**');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
+export function testDomCompositionCommitsThroughModel() {
+    const control = document.createElement('textarea');
+    control.value = '**bold** tail';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 4), createAnchor([0], 4));
+        editor.surface.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, data: ''}));
+        editor.surface.dispatchEvent(new CompositionEvent('compositionupdate', {bubbles: true, data: 'にほ'}));
+        editor.surface.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: '日本'}));
+        assertEqual(control.value, '**bold日本** tail');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold日本');
+
+        editor.setValue('- one');
+        editor.setSelection(createAnchor([0, 'items', 0], 3), createAnchor([0, 'items', 0], 3));
+        editor.surface.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, data: ''}));
+        editor.surface.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: '日本'}));
+        assertEqual(control.value, '- one日本');
+        assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'one日本');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
+export function testDomCutPasteAndDropSerialization() {
+    const control = document.createElement('textarea');
+    control.value = 'alpha **bold** omega';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 6), createAnchor([0], 10));
+        const cutClipboard = {
+            data: {},
+            setData(type, value) { this.data[type] = value; },
+            getData(type) { return this.data[type] ?? ''; },
+        };
+        const cutEvent = new Event('cut', {bubbles: true, cancelable: true});
+        Object.defineProperty(cutEvent, 'clipboardData', {value: cutClipboard});
+        editor.surface.dispatchEvent(cutEvent);
+        assertTrue(cutEvent.defaultPrevented);
+        assertEqual(control.value, 'alpha  omega');
+        assertEqual(cutClipboard.data['text/plain'], '**bold**');
+        assertFalse(cutClipboard.data['text/plain'].includes('\u200b'));
+
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 6));
+        const pasteEvent = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(pasteEvent, 'clipboardData', {
+            value: {
+                getData(type) {
+                    if (type === 'text/markdown') return cutClipboard.data['text/markdown'];
+                    if (type === 'text/plain') return 'wrong plain';
+                    return '';
+                },
+            },
+        });
+        editor.surface.dispatchEvent(pasteEvent);
+        assertEqual(control.value, '**bold** omega');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+        editor.setValue('');
+        const dropEvent = new Event('drop', {bubbles: true, cancelable: true});
+        Object.defineProperty(dropEvent, 'dataTransfer', {
+            value: {
+                getData(type) {
+                    return type === 'text/plain' ? 'dropped **text**' : '';
+                },
+            },
+            'clientX': {value: 10},
+            'clientY': {value: 10},
+        });
+        editor.surface.dispatchEvent(dropEvent);
+        assertTrue(dropEvent.defaultPrevented);
+        assertEqual(control.value, 'dropped **text**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'text');
+
+        const htmlOnlyDrop = new Event('drop', {bubbles: true, cancelable: true});
+        Object.defineProperty(htmlOnlyDrop, 'dataTransfer', {
+            value: {
+                getData(type) {
+                    return type === 'text/html' ? '<img src=x onerror=window.__dropXss=1>' : '';
+                },
+            },
+        });
+        editor.setValue('');
+        editor.surface.dispatchEvent(htmlOnlyDrop);
+        assertEqual(control.value, '');
+        assertEqual(window.__dropXss, undefined);
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
+
+export function testMultiBlockHeadingAndSoftBreakBoundaries() {
+    let state = stateAt('one\n\ntwo', [0], 0, [1], 3);
+    state = applyCommand(state, 'heading');
+    assertEqual(serializeDocument(state.document), '# one\n\n# two');
+    state = applyCommand(state, 'heading');
+    assertEqual(serializeDocument(state.document), 'one\n\ntwo');
+
+    state = stateAt('hello **bold**', [0], 6);
+    state = insertLineBreak(state);
+    assertEqual(serializeDocument(state.document), 'hello \n**bold**');
+    const reparsed = parseDocument(serializeDocument(state.document));
+    assertEqual(serializeDocument(reparsed), serializeDocument(state.document));
+
+    state = stateAt('a\nb', [0], 2);
+    assertEqual(state.document.blocks[0].inline[1].type, 'break');
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'ab');
+    assertEqual(state.selection.anchor.offset, 1);
+}
+
+export function testCrossSelectionInsideQuoteAndList() {
+    let state = stateAt('> one\n>\n> two', [0, 'children', 0], 1, [0, 'children', 1], 2);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '> oXo');
+    assertEqual(state.document.blocks.length, 1);
+
+    state = stateAt('> one\n>\n> two', [0, 'children', 0], 1, [0, 'children', 1], 2);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '> oo');
+
+    state = stateAt('- one\n- two', [0, 'items', 0], 1, [0, 'items', 1], 2);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '- oXo');
+
+    // Backspace at the start of a paragraph after a quote must not cross the
+    // blockquote boundary.
+    state = stateAt('> quote\n\nafter', [1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '> quote\n\nafter');
+}
+
+export function testEnterInHeadingQuoteCodeAndListItems() {
+    let state = stateAt('Heading', [0], 0);
+    state = applyCommand(state, 'heading');
+    state = stateAt('# Heading', [0], 2);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '# He\n\nading');
+    assertEqual(state.document.blocks[0].type, 'heading');
+    assertEqual(state.document.blocks[1].type, 'paragraph');
+
+    state = stateAt('> quote', [0, 'children', 0], 5);
+    state = pressEnter(state);
+    state = insertText(state, 'next');
+    assertEqual(serializeDocument(state.document), '> quote\n>\n> next');
+
+    state = stateAt('```\ncode\n```', [0], 4);
+    state = pressEnter(state);
+    state = insertText(state, 'more');
+    assertEqual(serializeDocument(state.document), '```\ncode\nmore\n```');
+
+    state = stateAt('- ', [0, 'items', 0], 0);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '');
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+
+    state = stateAt('- one\n- two', [0, 'items', 1], 0);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- onetwo');
+    assertEqual(state.selection.anchor.offset, 3);
+
+    state = stateAt('- one\n- two', [0, 'items', 0], 3);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), '- onetwo');
+    assertEqual(state.selection.anchor.offset, 3);
+}
+
+export function testSingleBlockFullCopyPreservesSyntax() {
+    let state = stateAt('> quote\n\nparagraph', [0, 'children', 0], 0, [0, 'children', 0], 5);
+    let copied = copySelection(state);
+    assertEqual(copied.markdown, '> quote');
+    let pasted = pasteMarkdown(createEditorState(''), copied.markdown);
+    assertEqual(serializeDocument(pasted.document), '> quote');
+
+    state = stateAt('```js\ncode\n```\n\nparagraph', [0], 0, [0], 4);
+    copied = copySelection(state);
+    assertEqual(copied.markdown, '```js\ncode\n```');
+
+    state = stateAt('- one\n- two\n\nparagraph', [0, 'items', 0], 0, [0, 'items', 1], 3);
+    copied = copySelection(state);
+    assertEqual(copied.markdown, '- one\n- two');
+}
+
+export function testPasteHostileTextRemainsSafeText() {
+    const hostile = '<img src=x onerror="window.__controllerPasteXss=1"> **bold**';
+    let state = stateAt('start ', [0], 6);
+    state = pasteMarkdown(state, hostile);
+    assertEqual(serializeDocument(state.document), `start ${hostile}`);
+    assertEqual(window.__controllerPasteXss, undefined);
+    const container = document.createElement('div');
+    container.append(render(state.document));
+    assertEqual(container.querySelector('img'), null);
+    assertTrue(container.textContent.includes('<img src=x'));
+    assertEqual(container.querySelector('strong')?.textContent, 'bold');
+}
+
+export function testShiftEnterAndBackspaceAfterFormattedSpansRoundTrip() {
+    let state = stateAt('**bold** tail', [0], 4);
+    state = insertLineBreak(state);
+    assertEqual(serializeDocument(state.document), '**bold**\n**tail**'.replace('**tail**', ' tail'));
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '**bold** tail');
+
+    state = stateAt('hello **bold**', [0], 6, [0], 10);
+    const copied = copySelection(state);
+    assertEqual(copied.markdown, '**bold**');
+    state = pasteMarkdown(stateAt('x ', [0], 2), copied.markdown);
+    assertEqual(serializeDocument(state.document), 'x **bold**');
+}
+
+
+export function testMultiBlockPasteInsideTopLevelListItem() {
+    let state = stateAt('- one two', [0, 'items', 0], 3);
+    state = pasteMarkdown(state, 'a\n\nb');
+    assertEqual(serializeDocument(state.document), '- one\n\na\n\nb\n\n-  two');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'list,paragraph,paragraph,list');
+
+    state = stateAt('- one two', [0, 'items', 0], 7);
+    state = pasteMarkdown(state, '**bold**');
+    assertEqual(serializeDocument(state.document), '- one two**bold**');
+}
+
+
+export function testTypedMarkdownConversionFromParagraphUsesRemainingInline() {
+    let state = stateAt('\\- first item', [0], 12);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '- first item\n- ');
+    assertEqual(state.document.blocks[0].items[0].inline.some((node) => node.type === 'text' && node.text === 'first item'), true);
+
+    state = stateAt('\\# Heading', [0], 9);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '# Heading\n\n');
+    assertEqual(state.document.blocks[0].inline.some((node) => node.type === 'text' && node.text === 'Heading'), true);
+
+    state = stateAt('1\\. first', [0], 8);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '1. first\n2. ');
+}
+
+export function testCrossTopLevelDeletionAcrossQuoteAndListContainers() {
+    let state = stateAt('> one\n\ntwo', [0, 'children', 0], 1, [1], 2);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '> oX\n\no');
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks.length, 2);
+
+    state = stateAt('- one\n\ntwo', [0, 'items', 0], 1, [1], 2);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- o\n\no');
+
+    state = stateAt('- one\n- two\n\n> quote', [0, 'items', 0], 1, [1, 'children', 0], 4);
+    state = insertText(state, 'X');
+    assertTrue(serializeDocument(state.document).startsWith('- oX'));
+    assertEqual(parseDocument(serializeDocument(state.document)).blocks.length, 2);
+}
