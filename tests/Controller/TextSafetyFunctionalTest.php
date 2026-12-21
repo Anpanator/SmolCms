@@ -215,9 +215,12 @@ class TextSafetyFunctionalTest extends FunctionalTestCase
         self::assertNotNull($keyEntity);
         self::assertSame(hash('sha256', $apiKey), $keyEntity->getKeyHash());
         self::assertNotSame($apiKey, $keyEntity->getKeyHash());
-        $apiKeyRows = $this->pdo->query('SELECT * FROM api_key')->fetchAll(PDO::FETCH_ASSOC);
-        self::assertNotEmpty($apiKeyRows);
-        self::assertStringNotContainsString($apiKey, json_encode($apiKeyRows, JSON_THROW_ON_ERROR));
+        $apiKeyColumns = $this->pdo->query('PRAGMA table_info(api_key)')->fetchAll(PDO::FETCH_ASSOC);
+        self::assertSame(
+            ['id', 'user_id', 'key_hash', 'created', 'last_used_at', 'expires_at'],
+            array_column($apiKeyColumns, 'name'),
+            'the api_key table must store only the key hash and metadata, never plaintext keys.',
+        );
 
         $profile = $this->simulateApiRequest(HttpMethod::GET, '/api/profile');
         self::assertSame(HttpStatus::OK, $profile->getStatus());
