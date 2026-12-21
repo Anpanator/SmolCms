@@ -195,15 +195,18 @@ across soft and hard breaks, and canonicalize mixed/nested formatting so
 reparsed markdown renders equivalently to the model. Dirty empty paragraph
 blocks use doubled canonical newline gaps so empty child blocks inside
 quotes survive reparsing, and dirty multiline `>>>` quotes append the newline
-needed to preserve trailing empty child blocks. Untouched indented root-list
-transitions keep single newlines (including CR/CRLF) when decreasing
-indentation or changed list orderedness keeps the boundary unambiguous;
-structural block edits use canonical `\n\n` separators only where a single
-newline cannot separate the adjacent block kinds (such as consecutive
-paragraphs, adjacent blockquotes, same-depth same-kind lists, or a list
-followed by an indented leaf block) while untouched clean single-newline
-sources stay byte-exact. A single trailing newline is kept
-as the document suffix rather than becoming an extra paragraph.
+needed to preserve trailing empty child blocks unless the document suffix
+already supplies that trailing newline, so an edited quote never duplicates a
+trailing content newline. Untouched indented root-list transitions keep single
+newlines (including CR/CRLF) when decreasing indentation or changed list
+orderedness keeps the boundary unambiguous, and a following leaf line stays
+single-newline separated when its indentation does not exceed the list's
+trailing nested-item indentation. Structural block edits use canonical `\n\n`
+separators only where a single newline cannot separate the adjacent block
+kinds (such as consecutive paragraphs, adjacent blockquotes, same-depth
+same-kind lists, or a list followed by a more deeply indented leaf block)
+while untouched clean single-newline sources stay byte-exact. A single trailing
+newline is kept as the document suffix rather than becoming an extra paragraph.
 
 `render(model)` builds the documented Discord-style subset directly with DOM
 nodes and existing CSS classes, never `innerHTML`. Raw HTML stays text, only
@@ -229,7 +232,10 @@ parsing would otherwise consume, and split list items canonicalize leading
 marker-spacing whitespace. Whitespace-only edited lines are removed with their
 unused break, whitespace-only document suffixes are stripped, and whitespace-
 only edited paragraphs normalize to empty paragraphs so reparsed
-continuations cannot reattach spaces. Documents without editable leaves (such
+continuations cannot reattach spaces. When all content is deleted down to one
+empty paragraph, leading and trailing document newlines collapse to a single
+canonical trailing suffix so the empty state cannot reparse as two empty
+paragraphs. Documents without editable leaves (such
 as a horizontal-rule-only value) synthesize an editable paragraph in
 `createEditorState` and after every committed paste or cross-block deletion;
 for a trailing multiline `>>>` blockquote the leaf is added inside the quote's
@@ -251,7 +257,9 @@ preserves loaded soft/hard break nodes and applies live block conversions:
 fence turns the surrounded paragraph text into a fenced code block followed by
 an editable paragraph; live block conversion and boundary editing trim orphaned
 soft/hard break nodes at block boundaries so rendered DOM, model, and serialized
-markdown remain equivalent. Inline toolbar formatting removes and replaces
+markdown remain equivalent. Typed insertions normalize CR/CRLF to LF and map
+the caret into the following paragraph when multi-line insertText splits a
+heading or subtext block. Inline toolbar formatting removes and replaces
 existing same-command wrappers instead of nesting them, splits at soft/hard
 breaks so each line serializes as valid parseable markdown, and keeps mixed
 formatted/plain selections round-tripping between the model and raw markdown.
@@ -288,7 +296,9 @@ trailing, repeated, and empty-block newline gap intact, splits pasted newlines
 inside headings or subtext into following paragraph blocks instead of creating
 multi-line headings, preserves canonical block gaps even when the insert point
 is at the end of a trailing quote, and drag-over/drop handlers cancel every
-surface drag while unsupported HTML and file payloads are ignored. Maxlength
+surface drag while unsupported HTML and file payloads are ignored. A resolved
+drop anchor commits at the actual drop point without resynchronizing from the
+stale DOM selection. Maxlength
 checks are atomic: a transaction whose resulting markdown would exceed the
 limit is rejected without changing the model, DOM, selection, or pending
 Escape state.

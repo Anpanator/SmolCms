@@ -2599,3 +2599,115 @@ export function testCodeBlockCommandConvertsQuoteContainedList() {
     assertEqual(children[0].content, 'a');
     assertEqual(inlineVisibleText(children[1].items[0].inline), 'b');
 }
+
+
+export function testEditedMultilineQuoteTrailingDocumentSuffixDoesNotDuplicateNewline() {
+    let state = createEditorState('>>> multi\n\n');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '>>> Xmulti\n\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+    assertEqual(state.document.blocks[0].contentDoc.suffix, '\n');
+    assertEqual(state.document.suffix, '\n');
+
+    state = createEditorState('>>> \n\n');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '>>> X\n\n');
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+
+    state = createEditorState('>>> multi\n\n');
+    state = insertText(state, 'X');
+    state = insertLineBreak(state);
+    assertEqual(assertRenderRoundTrip(state), '>>> X\nmulti\n\n');
+    assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+    const rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelectorAll('blockquote p').length, 1);
+}
+
+export function testDeletingToEmptyDocumentCanonicalizesBoundaryNewlines() {
+    let state = stateAt('\na\n', [0], 0, [0], 1);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.prefix, '');
+    assertEqual(state.document.suffix, '\n');
+
+    state = stateAt('\n1. \n', [0, 'items', 0], 0);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+    assertEqual(state.document.prefix, '');
+    assertEqual(state.document.suffix, '\n');
+
+    state = stateAt('\n1. y\n', [0, 'items', 0], 0);
+    state = deleteForward(state);
+    assertRenderRoundTrip(state);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '\n');
+    assertEqual(state.document.blocks.length, 1);
+    assertEqual(state.document.blocks[0].type, 'paragraph');
+}
+
+export function testDomDropCommitsAtResolvedPointWithoutStaleDomSelection() {
+    const control = document.createElement('textarea');
+    control.value = 'hello world';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    const previousCaretRangeFromPoint = document.caretRangeFromPoint;
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        const textNode = [...editor.surface.querySelector('p').childNodes]
+            .find((node) => node.nodeType === Node.TEXT_NODE);
+        const range = document.createRange();
+        range.setStart(textNode, 8);
+        range.collapse(true);
+        document.caretRangeFromPoint = () => range;
+        const dropEvent = new Event('drop', {bubbles: true, cancelable: true});
+        Object.defineProperty(dropEvent, 'dataTransfer', {
+            value: {
+                types: ['text/plain'],
+                getData(type) {
+                    return type === 'text/plain' ? 'X' : '';
+                },
+            },
+        });
+        Object.defineProperty(dropEvent, 'clientX', {value: 10});
+        Object.defineProperty(dropEvent, 'clientY', {value: 10});
+        editor.surface.dispatchEvent(dropEvent);
+        assertTrue(dropEvent.defaultPrevented);
+        assertEqual(control.value, 'hello woXrld');
+        assertEqual(editor.getState().selection.anchor.path.join(','), '0');
+        assertEqual(editor.getState().selection.anchor.offset, 9);
+    } finally {
+        document.caretRangeFromPoint = previousCaretRangeFromPoint;
+        editor.destroy();
+        control.remove();
+    }
+}
+
+export function testInsertTextNormalizesNewlinesAndMapsHeadingSplitSelection() {
+    let state = stateAt('abc', [0], 1);
+    state = insertText(state, 'a\rb');
+    assertEqual(assertRenderRoundTrip(state), 'aa\nbbc');
+
+    state = stateAt('abc', [0], 1);
+    state = insertText(state, 'a\r\nb');
+    assertEqual(assertRenderRoundTrip(state), 'aa\nbbc');
+
+    state = stateAt('# head', [0], 2);
+    state = insertText(state, 'a\nb');
+    assertEqual(assertRenderRoundTrip(state), '# hea\n\nbad');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'heading,paragraph');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 1);
+
+    state = stateAt('-# head', [0], 2);
+    state = insertText(state, 'a\nb');
+    assertEqual(assertRenderRoundTrip(state), '-# hea\n\nbad');
+    assertEqual(state.document.blocks.map((block) => block.type).join(','), 'subtext,paragraph');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 1);
+}

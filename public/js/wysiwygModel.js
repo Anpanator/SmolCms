@@ -2103,7 +2103,7 @@ function serializeListItem(item, fallbackIndent, orderedHint, itemIndex) {
     return result;
 }
 
-function serializeBlock(block) {
+function serializeBlock(block, options = {}) {
     if (isCleanBlock(block)) {
         return block.source;
     }
@@ -2126,7 +2126,7 @@ function serializeBlock(block) {
         case 'codeBlock':
             return serializeCodeBlock(block);
         case 'blockquote':
-            return serializeBlockquote(block);
+            return serializeBlockquote(block, options);
         case 'list':
             return serializeListBlock(block);
         default:
@@ -2162,10 +2162,12 @@ function serializeCodeBlock(block) {
     lines.push(closing);
     return lines.join('\n');
 }
-function serializeBlockquote(block) {
+function serializeBlockquote(block, options = {}) {
     const inner = serializeDocument(block.contentDoc);
     if (block.kind === 'multiline') {
-        const quotedInner = inner.endsWith('\n') ? `${inner}\n` : inner;
+        const needsTrailingNewline = inner.endsWith('\n')
+            && options.documentSuffixEndsWithNewline !== true;
+        const quotedInner = needsTrailingNewline ? `${inner}\n` : inner;
         return `${block.leading ?? ''}>>> ${quotedInner}`;
     }
     const lines = inner.split('\n').map((line) => (line === '' ? '>' : `> ${line}`));
@@ -2201,6 +2203,24 @@ function blockLeadingSpaceCount(block) {
     }
 }
 
+function trailingListIndentLength(list) {
+    let items = list.items ?? [];
+    let item = items[items.length - 1];
+    let indentLength = typeof item?.indent === 'string' ? item.indent.length : 0;
+    while (item !== undefined) {
+        const childLists = item.children ?? [];
+        const lastChildList = childLists[childLists.length - 1];
+        const childItems = lastChildList?.items ?? [];
+        const lastChildItem = childItems[childItems.length - 1];
+        if (lastChildItem === undefined) {
+            break;
+        }
+        item = lastChildItem;
+        indentLength = typeof item.indent === 'string' ? item.indent.length : indentLength;
+    }
+    return indentLength;
+}
+
 function singleNewlineSeparatesBlocks(previous, block) {
     if (previous.type === 'paragraph' && block.type === 'paragraph') {
         return false;
@@ -2218,7 +2238,7 @@ function singleNewlineSeparatesBlocks(previous, block) {
             && Boolean(previous.ordered) !== Boolean(block.ordered);
     }
     if (previous.type === 'list') {
-        return blockLeadingSpaceCount(block) <= rootListIndentLength(previous);
+        return blockLeadingSpaceCount(block) <= trailingListIndentLength(previous);
     }
     return true;
 }
@@ -2244,14 +2264,18 @@ export function serializeDocument(doc) {
     }
     let output = doc.prefix ?? '';
     const blocks = doc.blocks ?? [];
+    const suffix = typeof doc.suffix === 'string' ? doc.suffix : '';
+    const suffixEndsWithNewline = /[\r\n]$/.test(suffix);
     for (let index = 0; index < blocks.length; index++) {
         const block = blocks[index];
         if (index > 0) {
             output += serializedBlockGap(blocks[index - 1], block);
         }
-        output += serializeBlock(block);
+        output += serializeBlock(block, {
+            documentSuffixEndsWithNewline: index === blocks.length - 1 && suffixEndsWithNewline,
+        });
     }
-    output += doc.suffix ?? '';
+    output += suffix;
     return output;
 }
 

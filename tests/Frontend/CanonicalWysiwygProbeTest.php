@@ -445,6 +445,54 @@ JS);
         }
     }
 
+    public function testTrustedDropCommitsAtDropPointInsteadOfStaleCaret(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            self::mountEditor($page, 'hello world');
+            self::selectRange($page, [0], 0, [0], 0);
+            $point = $page->evaluate(<<<'JS'
+(() => {
+    const paragraph = window.__canonical.editor.surface.querySelector('p');
+    const textNode = [...paragraph.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
+    const range = document.createRange();
+    range.setStart(textNode, 8);
+    range.setEnd(textNode, 9);
+    const rect = range.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const caret = document.caretRangeFromPoint(x, y);
+    return {x, y, caretOffset: caret?.startOffset ?? null};
+})()
+JS);
+            self::assertIsArray($point);
+            self::assertSame(8, $point['caretOffset'] ?? null);
+            $dragData = [
+                'items' => [
+                    ['mimeType' => 'text/plain', 'data' => 'X', 'title' => '', 'baseURL' => ''],
+                ],
+                'dragOperationsMask' => 1,
+            ];
+            foreach (['dragEnter', 'dragOver', 'drop'] as $type) {
+                $page->sendCommand('Input.dispatchDragEvent', [
+                    'type' => $type,
+                    'x' => $point['x'],
+                    'y' => $point['y'],
+                    'data' => $dragData,
+                ]);
+            }
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value !== "hello world"',
+                'trusted drop to commit at the drop point',
+            );
+            self::assertSame('hello woXrld', $page->evaluate('window.__canonical.control.value'));
+        } finally {
+            $browser->close();
+        }
+    }
+
     private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
     {
         if ($grantClipboard) {

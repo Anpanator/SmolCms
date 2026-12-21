@@ -477,6 +477,24 @@ function canonicalizeDocumentWhitespaceSuffix(doc) {
     }
 }
 
+function canonicalizeEmptyDocumentBoundaries(doc) {
+    const blocks = doc.blocks ?? [];
+    if (blocks.length !== 1) {
+        return;
+    }
+    const block = blocks[0];
+    if (block?.type !== 'paragraph' || inlineVisibleLength(block.inline ?? []) !== 0) {
+        return;
+    }
+    const prefix = typeof doc.prefix === 'string' ? doc.prefix : '';
+    const suffix = typeof doc.suffix === 'string' ? doc.suffix : '';
+    if (!/[\r\n]/.test(prefix) && !/[\r\n]/.test(suffix)) {
+        return;
+    }
+    doc.prefix = '';
+    doc.suffix = '\n';
+}
+
 function setCodeContent(doc, path, content) {
     const leaf = locateLeaf(doc, path);
     if (leaf === null || leaf.kind !== 'code') {
@@ -580,6 +598,7 @@ function commitState(state, nextDocument, nextSelection, extras = {}) {
     ensureEditableLeaf(nextDocument);
     canonicalizeDocumentWhitespaceSuffix(nextDocument);
     canonicalizeDirtyInlineLeaves(nextDocument);
+    canonicalizeEmptyDocumentBoundaries(nextDocument);
     const previousRaw = serializeStateDocument(state);
     const nextRaw = serializeDocument(nextDocument);
     if (!maxLengthAllows(previousRaw, nextRaw, state.maxLength)) {
@@ -1666,7 +1685,7 @@ function applyLiveTypingBlockConversion(doc, path, caretOffset, value) {
 /* ------------------------------------------------------------------ */
 
 export function insertText(state, text) {
-    const value = String(text ?? '');
+    const value = String(text ?? '').replace(/\r\n?/g, '\n');
     if (value === '') {
         return state;
     }
@@ -1735,6 +1754,35 @@ export function insertText(state, text) {
         result.inline = replaceInlineRangeWithNodes(result.inline, result.caretOffset, result.caretOffset, [
             {type: 'break', kind: 'soft', source: '\n'},
         ]).inline;
+    }
+    if (leaf.item === undefined
+        && (leaf.block.type === 'heading' || leaf.block.type === 'subtext')) {
+        const lines = splitInlineIntoLines(result.inline);
+        if (lines.length > 1) {
+            const caretLocation = locateInlineCaretAcrossLines(result.inline, result.caretOffset);
+            setLeafInline(nextDoc, ordered.start.path, lines[0]);
+            const newBlocks = [];
+            for (let lineIndex = 1; lineIndex < lines.length; lineIndex++) {
+                const paragraph = createEmptyParagraph();
+                paragraph.inline = parseInlineSource(serializeInline(lines[lineIndex]));
+                paragraph.gapBefore = '\n\n';
+                newBlocks.push(paragraph);
+            }
+            leaf.blocks.splice(leaf.blockIndex + 1, 0, ...newBlocks);
+            return commitState(
+                state,
+                nextDoc,
+                selectionAtLeaf(
+                    [...ordered.start.path.slice(0, -1), leaf.blockIndex + caretLocation.lineIndex],
+                    caretLocation.offset,
+                ),
+                {
+                    suppressedInline: [],
+                    pendingInline: [],
+                    pendingBlockEscape: null,
+                },
+            );
+        }
     }
     if (leaf.item === undefined && leaf.block.type === 'paragraph') {
         const segments = decomposeInlineBreakRuns(result.inline);
@@ -5223,8 +5271,10 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         }
     }
 
-    function runTransition(transition) {
-        syncSelectionFromDom();
+    function runTransition(transition, syncFromDom = true) {
+        if (syncFromDom) {
+            syncSelectionFromDom();
+        }
         const previous = state;
         const next = transition(previous);
         if (next === previous) {
@@ -5539,7 +5589,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         } else {
             syncSelectionFromDom();
         }
-        runTransition((current) => pasteMarkdown(current, markdown));
+        runTransition((current) => pasteMarkdown(current, markdown), false);
     }
 
     function handleCompositionStart() {
