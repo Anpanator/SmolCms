@@ -329,6 +329,9 @@ export function supportsTextSelection(control) {
     if (control instanceof HTMLTextAreaElement) {
         return true;
     }
+    if (control instanceof HTMLElement && control.isContentEditable) {
+        return true;
+    }
     if (!(control instanceof HTMLInputElement)) {
         return false;
     }

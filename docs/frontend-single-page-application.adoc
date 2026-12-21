@@ -105,20 +105,24 @@ tokens. There is no separate preview. The original control stays in the DOM as
 the hidden source of truth for raw markdown, validation, drafts, auto-save, and
 form submission, and the editor serializes edited DOM content back into raw
 markdown so formatting tokens remain reconstructible. Formatting buttons sit
-inside the top-right edge of the attached field; inline buttons (including
-bold) wrap the marked text with the matching tokens and update the visible
-formatting immediately, while block buttons create lists, block quotes, code
-blocks, headings, and horizontal rules. The list button moves marked text into
-a new line as the first list item. Inside lists, Enter at the end adds an item,
-Shift+Enter inserts a line break in the same item, and Enter on an empty item
-removes it and returns to normal paragraph editing. Generated block quotes and
-code blocks are followed by an editable newline/paragraph so the caret can
-leave them with arrow keys or a click. Typing substitutes `<-`, `<->`, and
-`->` with arrow symbols and turns `---` into a horizontal rule; substitutions
-do not run inside code. Unmatched tokens stay literal and formatting applies
-as soon as the closing token is present; for example the first
-triple-backtick fence does nothing, while the second turns the surrounded text
-into a monospace code block.
+above the attached field at its right edge, outside the edit field's border
+box. Inline buttons (including bold) wrap the marked text with the matching
+tokens and update the visible formatting immediately, and typing markdown
+tokens directly formats text live once the closing token is entered; block
+buttons create lists, block quotes, code blocks, headings, and horizontal
+rules. The list button moves marked text into a new line as the first list
+item. Inside lists, Enter at the end adds an item, Shift+Enter inserts a line
+break in the same item, and Enter on an empty item removes it and returns to
+normal paragraph editing. Generated block quotes and code blocks are followed
+by an editable newline/paragraph so the caret can leave them with arrow keys
+or a click. Typing substitutes `<-`, `<->`, and `->` with arrow symbols and
+turns `---` into a horizontal rule; substitutions do not run inside code.
+Labels, validation state, error associations, and maxlength apply to the
+visible edit surface, and preserved task-panel refreshes restore surface focus
+and caret position. Unmatched tokens stay literal and formatting applies as
+soon as the closing token is present; for example the first triple-backtick
+fence does nothing, while the second turns the surrounded text into a
+monospace code block.
 
 `renderMarkdown()` builds DOM nodes directly (never `innerHTML`) for the
 Discord-style subset: bold, italic, underline, strikethrough, spoilers, inline

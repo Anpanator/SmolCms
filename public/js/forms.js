@@ -4,6 +4,7 @@
  */
 import {ApiError} from './api.js';
 import {el} from './dom.js';
+import {getWysiwygEditor} from './wysiwygEditor.js';
 
 /** Generic fallback for conflicts without a more specific operation message. */
 export const DEFAULT_CONFLICT_MESSAGE = 'This change conflicts with existing data.';
@@ -92,6 +93,10 @@ export function setFieldErrors(fields, errors) {
             field.errorElement.textContent = '';
             field.errorElement.hidden = true;
             field.input.removeAttribute('aria-invalid');
+        }
+        const editor = getWysiwygEditor(field.input);
+        if (editor !== null) {
+            editor.syncValidation?.();
         }
     }
 }

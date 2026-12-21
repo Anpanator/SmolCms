@@ -346,9 +346,10 @@ one of `optionId` or `customText`; every comment response carries its
 Task descriptions and comment bodies use the shared WYSIWYG markdown editor
 from the frontend shell. The description, comment composer, and comment edit
 fields directly show formatted text without markdown tokens, with formatting
-buttons overlaid at the top-right of each field, while raw markdown stays in
+buttons above each field aligned to its right edge, while raw markdown stays in
 the original control for saving, drafts, and revision conflicts. Typing
-supports arrow substitutions and `---` horizontal rules, lists handle
+markdown tokens applies formatting live once a closing token is entered,
+typing supports arrow substitutions and `---` horizontal rules, lists handle
 Enter/Shift+Enter as described in the frontend guide, and saved comment bodies
 render the same safe Discord-style markdown subset.
 

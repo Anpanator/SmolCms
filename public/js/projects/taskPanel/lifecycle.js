@@ -140,17 +140,87 @@ export function createLifecycleController(ctx) {
         pendingDiscardAction = null;
     }
 
+    function captureContentEditableSelection(surface) {
+        const selection = window.getSelection();
+        if (selection === null || selection.rangeCount === 0) {
+            return null;
+        }
+        const range = selection.getRangeAt(0);
+        if ((!surface.contains(range.startContainer) && range.startContainer !== surface)
+            || (!surface.contains(range.endContainer) && range.endContainer !== surface)) {
+            return null;
+        }
+        const startRange = document.createRange();
+        startRange.setStart(surface, 0);
+        startRange.setEnd(range.startContainer, range.startOffset);
+        const endRange = document.createRange();
+        endRange.setStart(surface, 0);
+        endRange.setEnd(range.endContainer, range.endOffset);
+        return {
+            kind: 'contenteditable',
+            start: startRange.toString().length,
+            end: endRange.toString().length,
+            direction: selection.direction ?? 'none',
+        };
+    }
+
+    function restoreContentEditableSelection(surface, selection) {
+        const textNodes = [];
+        let total = 0;
+        const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            const length = node.nodeValue?.length ?? 0;
+            textNodes.push({node, start: total, end: total + length});
+            total += length;
+        }
+        const locate = (offset) => {
+            const target = Math.max(0, Number.isFinite(offset) ? offset : 0);
+            if (textNodes.length === 0) {
+                return {node: surface, offset: 0};
+            }
+            for (const entry of textNodes) {
+                if (target <= entry.end) {
+                    return {
+                        node: entry.node,
+                        offset: Math.max(0, Math.min(entry.node.nodeValue.length, target - entry.start)),
+                    };
+                }
+            }
+            const last = textNodes[textNodes.length - 1];
+            return {node: last.node, offset: last.node.nodeValue.length};
+        };
+        const start = locate(selection.start);
+        const end = locate(selection.end);
+        const range = document.createRange();
+        range.setStart(start.node, start.offset);
+        range.setEnd(end.node, end.offset);
+        const nativeSelection = window.getSelection();
+        if (nativeSelection === null) {
+            return;
+        }
+        if (selection.direction === 'backward' && typeof nativeSelection.setBaseAndExtent === 'function') {
+            nativeSelection.setBaseAndExtent(end.node, end.offset, start.node, start.offset);
+        } else {
+            nativeSelection.removeAllRanges();
+            nativeSelection.addRange(range);
+        }
+    }
+
     function captureViewState() {
         const documentedActive = document.activeElement;
         const active = documentedActive instanceof HTMLElement && ctx.element.contains(documentedActive)
             ? documentedActive
             : null;
+        const editableSurface = active !== null && active.isContentEditable;
         const selection = active !== null && supportsTextSelection(active)
-            ? {
-                start: active.selectionStart,
-                end: active.selectionEnd,
-                direction: active.selectionDirection,
-            }
+            ? (editableSurface
+                ? captureContentEditableSelection(active)
+                : {
+                    start: active.selectionStart,
+                    end: active.selectionEnd,
+                    direction: active.selectionDirection,
+                })
             : null;
         const projectDraft = ctx.drafts.project;
         const dependencyDraft = ctx.drafts.dependency;
@@ -219,11 +289,15 @@ export function createLifecycleController(ctx) {
         if (target instanceof HTMLElement) {
             target.focus({preventScroll: true});
             if (state.selection !== null && supportsTextSelection(target)) {
-                target.setSelectionRange(
-                    state.selection.start,
-                    state.selection.end,
-                    state.selection.direction,
-                );
+                if (target.isContentEditable) {
+                    restoreContentEditableSelection(target, state.selection);
+                } else {
+                    target.setSelectionRange(
+                        state.selection.start,
+                        state.selection.end,
+                        state.selection.direction,
+                    );
+                }
             }
         }
         ctx.element.scrollTop = state.panelScroll;
