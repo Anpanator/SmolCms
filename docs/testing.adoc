@@ -43,7 +43,6 @@ and other PHPUnit issues as failures.
 Use `#[Mock(...)]` and `#[Stub(...)]` properties typed as `Type|MockObject`;
 functional tests use `#[Autowire]` and call `parent::setUpBeforeClass()` before
 `registerTestServices(...)`. For test-only Chrome DevTools Protocol coverage
-For test-only Chrome DevTools Protocol coverage
 (trusted input, evaluation, browser events), use
 `SmolCms\TestUtils\Chromium\ChromiumBrowser` under `tests/TestUtils/Chromium/`;
 do not add another browser automation framework. It launches headless Chromium
@@ -65,6 +64,33 @@ extreme time zones, and locale-sensitive tag ordering. The app currently has
 no dedicated `prefers-reduced-motion` CSS branch. See
 `tests/frontend/README.md` for verified headless Chromium/CDP quirks (transport,
 clipboard, drag-and-drop, file upload, virtual time, and viewport changes).
+
+`FrontendPerformanceBudgetTest` runs separate CDP checks against
+`tests/frontend/fixtures/performanceBoard.html`, a representative production
+board with an open task panel that mounts the real stylesheet, header, sidebar,
+board, task panel, and comments with deterministic API fixtures. It does not
+change the default runner. Budgets are generous to tolerate scheduler variance
+while structural metrics catch regressions:
+
+* Load at 1280x900 (`Performance.getMetrics`): at most 1500 DOM nodes, 20
+  layouts, 40 style recalcs, 0.5 s layout time, 2 s main-thread task time, and
+  16 MiB JS heap. Baselines are about 860 nodes, 8 layouts, 12 recalcs, 0.04 s
+  layout, 0.09 s task time, and 2 MiB heap.
+* Panel close/reopen delta: at most 10 layouts, 25 style recalcs, 0.25 s layout
+  time, and 0.5 s task time (baseline 4 layouts, 9 recalcs, 0.002 s, 0.01 s).
+* CSS coverage (`CSS.startRuleUsageTracking`/`stopRuleUsageTracking`): at least
+  20% of parsed production style rules must match on the page (baseline
+  172/615, about 28%). Chromium's stop result lists only matched rules, so the
+  denominator comes from the CSSOM including `@import` sheets.
+* JavaScript coverage (`Profiler.startPreciseCoverage`): at least 25% of
+  production functions loaded by the page must execute, every loaded production
+  script must execute at least its module body, and the core board/task render
+  functions must appear in the result (baseline 285/903, about 32%). This
+  catches adding eager, unexercised JavaScript.
+
+Update the constants and these documented baselines together when the
+representative page intentionally changes.
+
 Build fixtures through entity services and the shared helpers
 (`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
 `FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL tests
