@@ -8,9 +8,8 @@ import {
 } from '../../public/js/projects/taskPanel.js';
 import {VALIDATION_CONTRACT} from '../../public/js/validationContract.js';
 import {
-    POST_DEPENDENCIES_FONT_SIZES_DB7,
-    snapshotPostDependenciesFontSizes,
-} from './fixtures/postDependenciesDb7.js';
+    assertPostDependenciesTypography,
+} from './fixtures/postDependenciesTypography.js';
 import {
     TASK_STATES as STATES,
     optionsDecision,
@@ -6825,7 +6824,7 @@ export async function testStateChangeRestoresSelectAfterContentFlushFailureAndRe
     }
 }
 
-export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies() {
+async function mountPostDependenciesTypographyPanel() {
     const detail = withSecondMembership(taskDetail());
     detail.projects[0].projectIdValue = 'WWWWWWWW-1';
     detail.projects[1].projectIdValue = 'WWWWWWWWWW-1';
@@ -6840,7 +6839,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
         decidedByDisplayName: 'Bob',
         decidedAt: '2026-12-06 12:00:00',
     });
-    const {panel, restore} = await mountPanel((url) => {
+    const mounted = await mountPanel((url) => {
         const path = new URL(url, 'http://localhost').pathname;
         if (path === '/api/projects/tasks/101/comments') {
             return {
@@ -6857,38 +6856,43 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
         }
         return {status: 204};
     });
+    try {
+        openDependencyDraft(mounted.panel);
+        openProjectForm(mounted.panel);
+        changeValue(mounted.panel.element.querySelector('.project-task-decision-toggle'), true);
+        changeValue(mounted.panel.element.querySelector('#project-task-comment-decision-options'), true);
+        mounted.panel.element.querySelector('[data-comment-id="202"] .project-task-decision-custom-choose').click();
+        mounted.panel.element.querySelector('[data-comment-id="201"] .project-task-comment-edit').click();
+        assertTrue(!mounted.panel.element.querySelector('.project-task-decision-fields').hidden,
+            'the decision composer should be open for computed-style coverage');
+        assertTrue(!mounted.panel.element.querySelector('.project-task-decision-options').hidden,
+            'the decision options composer should be open for computed-style coverage');
+        assertTrue(!mounted.panel.element.querySelector(
+            '[data-comment-id="202"] .project-task-decision-custom-input',
+        ).hidden, 'the custom decision input should be visible for computed-style coverage');
+        assertTrue(mounted.panel.element.querySelector('[data-comment-id="201"] .project-task-comment-edit-body') !== null,
+            'the comment editor should be open for computed-style coverage');
+        return mounted;
+    } catch (error) {
+        mounted.restore();
+        throw error;
+    }
+}
+
+function wrapWithTestWrapper(element, className = 'test-typography-wrapper') {
+    const wrapper = element.ownerDocument.createElement('div');
+    wrapper.className = className;
+    element.replaceWith(wrapper);
+    wrapper.append(element);
+    return wrapper;
+}
+
+export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies() {
+    const {panel, restore} = await mountPostDependenciesTypographyPanel();
     const previousTheme = document.documentElement.getAttribute('data-theme');
     let frame = null;
 
-    const assertBaseline = (root, label) => {
-        const actual = snapshotPostDependenciesFontSizes(root);
-        const expected = POST_DEPENDENCIES_FONT_SIZES_DB7;
-        assertDeepEqual(
-            Object.keys(actual).sort(),
-            Object.keys(expected).sort(),
-            `${label}: the complete post-Dependencies DOM should match the db7aeb7 fixture`,
-        );
-        for (const [path, fontSize] of Object.entries(expected)) {
-            assertEqual(actual[path], fontSize, `${label}: ${path} must retain its db7aeb7 size`);
-        }
-    };
-
     try {
-        openDependencyDraft(panel);
-        openProjectForm(panel);
-        changeValue(panel.element.querySelector('.project-task-decision-toggle'), true);
-        changeValue(panel.element.querySelector('#project-task-comment-decision-options'), true);
-        panel.element.querySelector('[data-comment-id="202"] .project-task-decision-custom-choose').click();
-        panel.element.querySelector('[data-comment-id="201"] .project-task-comment-edit').click();
-        assertTrue(!panel.element.querySelector('.project-task-decision-fields').hidden,
-            'the decision composer should be open for computed-style coverage');
-        assertTrue(!panel.element.querySelector('.project-task-decision-options').hidden,
-            'the decision options composer should be open for computed-style coverage');
-        assertTrue(!panel.element.querySelector('[data-comment-id="202"] .project-task-decision-custom-input').hidden,
-            'the custom decision input should be visible for computed-style coverage');
-        assertTrue(panel.element.querySelector('[data-comment-id="201"] .project-task-comment-edit-body') !== null,
-            'the comment editor should be open for computed-style coverage');
-
         const rootFontSize = Number.parseFloat(styleFor(document.documentElement).fontSize);
         const expectedSize = (rem) => `${Number((rootFontSize * rem).toFixed(4))}px`;
         const compactSize = expectedSize(0.75);
@@ -7086,7 +7090,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
             assertTargeted(panel.element, theme);
             assertProjectMetrics(panel.element, theme);
             desktopDependencySnapshots.push(snapshotDependencies(panel.element));
-            assertBaseline(panel.element, theme);
+            assertPostDependenciesTypography(panel.element, theme);
             for (const control of [
                 panel.element.querySelector('input[name="projectId"]'),
                 panel.element.querySelector('input[name="title"]'),
@@ -7181,7 +7185,7 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
             assertTargeted(narrowPanel, `mobile ${theme}`);
             assertProjectMetrics(narrowPanel, `mobile ${theme}`);
             narrowDependencySnapshots.push(snapshotDependencies(narrowPanel));
-            assertBaseline(narrowPanel, `mobile ${theme}`);
+            assertPostDependenciesTypography(narrowPanel, `mobile ${theme}`);
         }
         assertDeepEqual(narrowDependencySnapshots[1], narrowDependencySnapshots[0],
             'mobile light/dark Dependencies geometry and draft metrics must remain identical');
@@ -7192,6 +7196,53 @@ export async function testPanelTypographyTargetsOnlyCoreProjectsAndDependencies(
         } else {
             document.documentElement.setAttribute('data-theme', previousTheme);
         }
+        restore();
+    }
+}
+
+export async function testPostDependenciesTypographyAllowsNewWrappers() {
+    const {panel, restore} = await mountPostDependenciesTypographyPanel();
+    try {
+        assertPostDependenciesTypography(panel.element, 'unwrapped');
+
+        const description = panel.element.querySelector('[data-task-section="description"]');
+        const comments = panel.element.querySelector('[data-task-section="comments"]');
+        assertTrue(description !== null && comments !== null,
+            'the typography wrapper fixture needs description and comments sections');
+        const postDependenciesWrapper = document.createElement('div');
+        postDependenciesWrapper.className = 'task-post-dependencies-wrapper';
+        description.before(postDependenciesWrapper);
+        postDependenciesWrapper.append(description, comments);
+
+        wrapWithTestWrapper(description.querySelector('.project-task-description-form'), 'task-description-form-wrapper');
+        const descriptionField = description.querySelector('.project-task-description-field');
+        assertTrue(descriptionField !== null, 'the description field should exist');
+        for (const child of [...descriptionField.children]) {
+            wrapWithTestWrapper(child, 'task-description-field-child-wrapper');
+        }
+
+        wrapWithTestWrapper(comments.querySelector('.project-task-comments'), 'task-comments-list-wrapper');
+        const commentForm = comments.querySelector('.project-task-comment-form');
+        assertTrue(commentForm !== null, 'the comment composer should exist');
+        for (const child of [...commentForm.children]) {
+            wrapWithTestWrapper(child, 'task-comment-form-child-wrapper');
+        }
+        for (const comment of comments.querySelectorAll('.project-task-comment')) {
+            for (const child of [...comment.children]) {
+                wrapWithTestWrapper(child, 'task-comment-child-wrapper');
+            }
+        }
+
+        assertPostDependenciesTypography(panel.element, 'wrapped');
+
+        const date = panel.element.querySelector('.project-task-comment-date');
+        assertTrue(date !== null, 'the wrapper regression check needs a comment date');
+        date.style.fontSize = '0.5rem';
+        assertThrows(
+            () => assertPostDependenciesTypography(panel.element, 'regressed'),
+            'wrapped post-Dependencies typography assertions must still detect a real regression',
+        );
+    } finally {
         restore();
     }
 }
