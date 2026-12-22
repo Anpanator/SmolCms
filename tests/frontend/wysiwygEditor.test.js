@@ -2674,8 +2674,8 @@ export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     assertPendingBreak('Shift+Enter in an empty paragraph');
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '\n\nX',
-        'a leading Shift+Enter in an empty paragraph creates a blank line before X');
+    assertEqual(control.value, '\\\nX',
+        'a leading Shift+Enter in an empty paragraph creates a round-trippable hard break before X');
     assertTrue(editor.surface.querySelector('p')?.querySelector('br') !== null,
         'a leading Shift+Enter line break must render a break element');
     assertHeightParity('Shift+Enter at the start of a paragraph');
@@ -2686,8 +2686,8 @@ export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     assertPendingBreak('repeated leading Shift+Enter', {count: 2});
     typeCharacters(editor, 'X');
-    assertEqual(control.value, '\n\n\n\nX',
-        'repeated leading Shift+Enter preserves both blank lines');
+    assertEqual(control.value, '\\\n\\\nX',
+        'repeated leading Shift+Enter preserves both blank lines as hard breaks');
     assertHeightParity('repeated leading Shift+Enter');
 
     editor.setValue('> quote');
@@ -2865,7 +2865,7 @@ export function testConsecutiveAndBoundaryShiftEnterBreaksRoundTrip(fixture) {
     pressKey(editor.surface, 'Enter');
     pressKey(editor.surface, 'Enter', {shiftKey: true});
     typeCharacters(editor, 'x');
-    assertEqual(control.value, 'a\n\n\n\nx');
+    assertEqual(control.value, 'a\n\n\\\nx');
     assertHeightParity('leading Shift+Enter break in a new paragraph');
 
     editor.setValue('a');
@@ -3691,4 +3691,212 @@ export function testMarkdownHandlesEdgeCases() {
     assertEqual(adjacent.querySelector('strong')?.textContent, 'one');
     assertEqual(adjacent.querySelector('s')?.textContent, 'two');
     assertEqual(adjacent.querySelector('.wysiwyg-spoiler')?.textContent, 'three');
+}
+
+export function testPendingBreakLayoutCaretAndHardBreakRoundTripReviewParity(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const lineHeight = () => {
+        const block = editor.surface.querySelector('p, li') ?? editor.surface;
+        return Number.parseFloat(getComputedStyle(block).lineHeight);
+    };
+    const caretInfo = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const rects = range.getClientRects();
+        return {collapsed: range.collapsed, count: rects.length, top: rects[0]?.top ?? null};
+    };
+    const assertRenderedParity = (label) => {
+        const raw = control.value;
+        const liveHtml = editor.surface.innerHTML;
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(raw);
+        assertEqual(editor.surface.innerHTML, liveHtml,
+            `${label} live DOM must match reparsed state DOM`);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} live height must match reparsed state height`);
+    };
+
+    try {
+        editor.setValue('');
+        const emptyParagraph = editor.surface.querySelector('p');
+        const baselineHeight = editor.surface.getBoundingClientRect().height;
+        placeCaretInBlock(emptyParagraph);
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertEqual(control.value, '');
+        assertEqual(editor.getState().pendingBreak.count, 1);
+        assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1,
+            'empty paragraph pending Shift+Enter must render exactly one placeholder');
+        assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-pending-break]').length, 1);
+        const pendingParagraph = editor.surface.querySelector('p');
+        const pendingParagraphHeight = pendingParagraph.getBoundingClientRect().height;
+        assertTrue(Math.abs(pendingParagraphHeight - lineHeight() * 2) <= 2,
+            'empty paragraph pending Shift+Enter must render exactly two lines');
+        assertTrue(editor.surface.getBoundingClientRect().height > baselineHeight + 10);
+        const emptyCaret = caretInfo();
+        assertTrue(emptyCaret.collapsed && emptyCaret.count > 0,
+            'empty paragraph pending Shift+Enter must leave a visible caret');
+        assertTrue(emptyCaret.top > pendingParagraph.getBoundingClientRect().top + lineHeight() * 0.5,
+            'empty paragraph pending Shift+Enter caret must sit on the pending line');
+        const pendingEmptyHeight = editor.surface.getBoundingClientRect().height;
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '\\\nX');
+        assertEqual(editor.serialize(), '\\\nX');
+        assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - pendingEmptyHeight) <= 1,
+            'empty pending line must keep height parity after typing');
+        assertRenderedParity('empty pending hard break');
+
+        for (const [raw, needle, expected, label] of [
+            ['a', 'a', 'a\nX', 'paragraph'],
+            ['> quote', 'quote', '> quote\n> X', 'quote'],
+            ['- one', 'one', '- one\n  X', 'list item'],
+        ]) {
+            editor.setValue(raw);
+            placeCaretInText(editor.surface, needle, 'end');
+            const lineOneTop = caretInfo().top;
+            pressKey(editor.surface, 'Enter', {shiftKey: true});
+            assertEqual(control.value, raw, `${label} pending Shift+Enter must keep raw text`);
+            assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1,
+                `${label} pending Shift+Enter must render one placeholder`);
+            assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-pending-break]').length, 1);
+            const pendingCaret = caretInfo();
+            assertTrue(pendingCaret.collapsed && pendingCaret.count > 0,
+                `${label} pending Shift+Enter must keep a visible caret`);
+            assertTrue(pendingCaret.top > lineOneTop + lineHeight() * 0.5,
+                `${label} pending Shift+Enter caret must move to the new line immediately`);
+            const pendingHeight = editor.surface.getBoundingClientRect().height;
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, expected);
+            assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - pendingHeight) <= 1,
+                `${label} pending line must keep height parity after typing`);
+            assertRenderedParity(`${label} trailing pending break`);
+        }
+
+        editor.setValue('- parent\n  - child');
+        placeCaretInText(editor.surface, 'parent', 'end');
+        const parentLineTop = caretInfo().top;
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertEqual(control.value, '- parent\n  - child');
+        assertEqual(editor.getState().pendingBreak.path.join(','), '0,items,0');
+        const parentItem = editor.surface.querySelector('ul > li');
+        const childElements = [...parentItem.children];
+        const pendingIndex = childElements.findIndex((child) => (
+            child.matches('br[data-wysiwyg-pending-break]')
+        ));
+        const placeholderIndex = childElements.findIndex((child) => (
+            child.matches('br[data-wysiwyg-placeholder]')
+        ));
+        const nestedListIndex = childElements.findIndex((child) => (
+            child.matches('ul, ol')
+        ));
+        assertTrue(pendingIndex >= 0 && placeholderIndex >= 0 && nestedListIndex >= 0,
+            'nested list pending artifacts must be rendered');
+        assertTrue(pendingIndex < nestedListIndex && placeholderIndex < nestedListIndex,
+            'nested list pending break and placeholder must render before the child list');
+        assertEqual(parentItem.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1);
+        const nestedCaret = caretInfo();
+        assertTrue(nestedCaret.collapsed && nestedCaret.count > 0,
+            'nested list pending Shift+Enter must leave a visible caret');
+        assertTrue(nestedCaret.top > parentLineTop + lineHeight() * 0.5,
+            'nested list pending Shift+Enter caret must move below the parent line');
+        const nestedPendingHeight = editor.surface.getBoundingClientRect().height;
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '- parent\n  X\n  - child');
+        assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-pending-break], br[data-wysiwyg-placeholder]').length, 0);
+        assertEqual(editor.surface.querySelector('li > ul li')?.textContent, 'child');
+        assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - nestedPendingHeight) <= 1,
+            'nested list pending line must keep height parity after typing');
+        assertRenderedParity('nested list trailing pending break');
+
+        for (const mode of ['type', 'paste']) {
+            editor.setValue('hi');
+            placeCaretInText(editor.surface, 'hi', 'start');
+            const firstLineTop = caretInfo().top;
+            pressKey(editor.surface, 'Enter', {shiftKey: true});
+            assertEqual(control.value, 'hi');
+            assertEqual(editor.getState().pendingBreak.side, 'leading');
+            const leadingCaret = caretInfo();
+            assertTrue(leadingCaret.collapsed && leadingCaret.count > 0,
+                `leading pending ${mode} must leave a visible caret`);
+            assertTrue(leadingCaret.top > firstLineTop + lineHeight() * 0.5,
+                `leading pending ${mode} caret must move to the new line`);
+            const leadingPendingHeight = editor.surface.getBoundingClientRect().height;
+            if (mode === 'type') {
+                typeCharacters(editor, 'X');
+            } else {
+                pasteIntoEditor(editor, 'X');
+            }
+            assertEqual(control.value, '\\\nXhi');
+            assertEqual(editor.serialize(), '\\\nXhi');
+            const typedCaret = caretInfo();
+            assertTrue(typedCaret.collapsed && typedCaret.count > 0);
+            assertTrue(typedCaret.top > firstLineTop + lineHeight() * 0.5,
+                `leading pending ${mode} must insert on the second line before existing text`);
+            assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - leadingPendingHeight) <= 1,
+                `leading pending ${mode} must keep height parity after insertion`);
+            assertTrue(editor.surface.innerHTML.includes('<br data-wysiwyg-break="hard">Xhi'));
+            assertRenderedParity(`leading pending ${mode}`);
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testModifiedWordDeletionAcrossRootListQuoteBlocks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    try {
+        editor.setValue('hello world\n\nafter');
+        placeCaretInText(editor.surface, 'after', 'start');
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, 'hello \n\nafter');
+        assertEqual(editor.surface.querySelectorAll('p').length, 2);
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, 'after');
+        assertEqual(editor.surface.querySelectorAll('p').length, 1);
+
+        editor.setValue('before words\n\nafter more');
+        placeCaretInText(editor.surface, 'before words', 'end');
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertEqual(control.value, 'before words\n\n more');
+        assertEqual(editor.surface.querySelectorAll('p').length, 2);
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertEqual(control.value, 'before words');
+        assertEqual(editor.surface.querySelectorAll('p').length, 1);
+
+        editor.setValue('- hello world\n- two');
+        placeCaretInText(editor.surface, 'two', 'start');
+        pressKey(editor.surface, 'Backspace', {metaKey: true});
+        assertEqual(control.value, '- hello \n- two');
+        assertEqual(editor.surface.querySelectorAll('li').length, 2);
+        pressKey(editor.surface, 'Backspace', {metaKey: true});
+        assertEqual(control.value, '- two');
+        assertEqual(editor.surface.querySelectorAll('li').length, 1);
+
+        editor.setValue('- hello\n- world wide');
+        placeCaretInText(editor.surface, 'hello', 'end');
+        pressKey(editor.surface, 'Delete', {altKey: true});
+        assertEqual(control.value, '- hello\n- wide');
+        assertEqual(editor.surface.querySelectorAll('li').length, 2);
+        pressKey(editor.surface, 'Delete', {altKey: true});
+        assertEqual(control.value, '- hello');
+        assertEqual(editor.surface.querySelectorAll('li').length, 1);
+
+        editor.setValue('> hello world\n>\n> after');
+        placeCaretInText(editor.surface, 'after', 'start');
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, '> hello \n>\n> after');
+        assertEqual(editor.surface.querySelectorAll('blockquote p').length, 2);
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, '> after');
+        assertEqual(editor.surface.querySelectorAll('blockquote p').length, 1);
+
+        editor.setValue('> before words\n>\n> after more');
+        placeCaretInText(editor.surface, 'before words', 'end');
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertEqual(control.value, '> before words\n>\n>  more');
+        assertEqual(editor.surface.querySelectorAll('blockquote p').length, 2);
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertEqual(control.value, '> before words');
+        assertEqual(editor.surface.querySelectorAll('blockquote p').length, 1);
+    } finally {
+        editor.destroy();
+    }
 }

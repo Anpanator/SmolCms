@@ -159,11 +159,39 @@ function isPlaceholderBreak(node) {
             || node.hasAttribute('data-wysiwyg-pending-break'));
 }
 
+function isCaretAnchorNode(node) {
+    return node instanceof Element && node.hasAttribute('data-wysiwyg-caret-anchor');
+}
+
+function directCaretAnchor(container) {
+    for (const child of container.children ?? []) {
+        if (isCaretAnchorNode(child)) {
+            return child;
+        }
+    }
+    return null;
+}
+
+function caretAnchorTextPoint(anchor) {
+    const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+    let last = null;
+    while (walker.nextNode()) {
+        last = walker.currentNode;
+    }
+    if (last !== null) {
+        return {node: last, offset: last.nodeValue?.length ?? 0};
+    }
+    return {node: anchor, offset: 0};
+}
+
 function domNodeVisibleLength(node) {
     if (node.nodeType === Node.TEXT_NODE) {
         return node.nodeValue?.length ?? 0;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) {
+        return 0;
+    }
+    if (isCaretAnchorNode(node)) {
         return 0;
     }
     if (node.tagName === 'BR') {
@@ -235,6 +263,9 @@ function domLeafAtOffset(domLeaf, offset) {
             if (child.nodeType === Node.TEXT_NODE) {
                 segments.push({kind: 'text', node: child, length: child.nodeValue.length});
             } else if (child.nodeType === Node.ELEMENT_NODE) {
+                if (isCaretAnchorNode(child)) {
+                    continue;
+                }
                 if (child.tagName === 'BR') {
                     if (!isPlaceholderBreak(child)) {
                         segments.push({kind: 'break', node: child, length: 1});
@@ -246,6 +277,14 @@ function domLeafAtOffset(domLeaf, offset) {
         }
     };
     collectSegments(container);
+
+    const anchor = directCaretAnchor(container);
+    if (anchor !== null) {
+        const total = segments.reduce((sum, segment) => sum + segment.length, 0);
+        if (offset >= total) {
+            return caretAnchorTextPoint(anchor);
+        }
+    }
 
     let start = 0;
     for (const segment of segments) {
@@ -302,6 +341,12 @@ function offsetWithinLeaf(container, targetNode, targetOffset, excludeLists) {
         let prefix = 0;
         for (const child of parent.childNodes) {
             if (isLeafRoot && isListElement(child)) {
+                continue;
+            }
+            if (isCaretAnchorNode(child)) {
+                if (child === targetNode || child.contains(targetNode)) {
+                    return prefix;
+                }
                 continue;
             }
             if (child === targetNode) {

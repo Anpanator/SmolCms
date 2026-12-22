@@ -1803,7 +1803,7 @@ export function testBoundaryBreaksEmptyQuoteChildHeadingPasteAndArrows() {
     state = insertLineBreak(state);
     assertEqual(assertRenderRoundTrip(state), 'one');
     state = insertText(state, 'X');
-    assertEqual(assertRenderRoundTrip(state), 'X\none');
+    assertEqual(assertRenderRoundTrip(state), '\\\nXone');
 
     state = stateAt('one', [0], 3);
     state = insertLineBreak(state);
@@ -1819,7 +1819,7 @@ export function testBoundaryBreaksEmptyQuoteChildHeadingPasteAndArrows() {
     state = stateAt('one', [0], 0);
     state = insertLineBreak(state);
     state = pasteMarkdown(state, 'X');
-    assertEqual(assertRenderRoundTrip(state), 'X\none');
+    assertEqual(assertRenderRoundTrip(state), '\\\nXone');
 
     state = stateAt('> a\n> > b', [0, 'children', 0], 0);
     state = deleteForward(state);
@@ -5370,7 +5370,7 @@ export function testPendingBlockEscapeAndPendingBreakReviewParity() {
     emptyPending = insertLineBreak(emptyPending);
     emptyPending = insertLineBreak(emptyPending);
     assertEqual(emptyPending.pendingBreak.count, 2);
-    assertEqual(serializeDocument(insertText(emptyPending, 'X').document), '\n\n\n\nX');
+    assertEqual(serializeDocument(insertText(emptyPending, 'X').document), '\\\n\\\nX');
 }
 
 export function testWordDeletionInlineCodeBoundaryAndListMergeReviewParity() {
@@ -5482,4 +5482,128 @@ export function testNestedListSelectionDeletionReviewParity() {
     state = deleteBackward(state);
     assertEqual(serializeDocument(state.document), '- ');
     assertEqual(serializeDocument(insertText(state, 'X').document), '- X');
+}
+
+export function testPendingShiftEnterBoundaryMaterializationRoundTrips() {
+    let state = stateAt('hi', [0], 2);
+    state = insertLineBreak(state);
+    assertEqual(assertRenderRoundTrip(state), 'hi');
+    assertEqual(state.pendingBreak.side, 'trailing');
+    assertEqual(state.pendingBreak.count, 1);
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), 'hi\nX');
+    assertEqual(state.selection.anchor.offset, 4);
+    assertEqual(state.pendingBreak, null);
+
+    let leading = stateAt('hi', [0], 0);
+    leading = insertLineBreak(leading);
+    assertEqual(assertRenderRoundTrip(leading), 'hi');
+    assertEqual(leading.pendingBreak.side, 'leading');
+    assertEqual(leading.pendingBreak.path.join(','), '0');
+    leading = insertText(leading, 'X');
+    assertEqual(assertRenderRoundTrip(leading), '\\\nXhi');
+    assertEqual(leading.selection.anchor.offset, 2);
+    assertEqual(leading.selection.anchor.path.join(','), '0');
+
+    let leadingPaste = stateAt('hi', [0], 0);
+    leadingPaste = insertLineBreak(leadingPaste);
+    leadingPaste = pasteMarkdown(leadingPaste, 'X');
+    assertEqual(assertRenderRoundTrip(leadingPaste), '\\\nXhi');
+    assertEqual(leadingPaste.selection.anchor.offset, 2);
+
+    let empty = stateAt('', [0], 0);
+    empty = insertLineBreak(empty);
+    assertEqual(assertRenderRoundTrip(empty), '');
+    assertEqual(empty.pendingBreak.side, 'trailing');
+    empty = insertText(empty, 'X');
+    assertEqual(assertRenderRoundTrip(empty), '\\\nX');
+    assertEqual(empty.selection.anchor.offset, 2);
+
+    let repeated = stateAt('', [0], 0);
+    repeated = insertLineBreak(repeated);
+    repeated = insertLineBreak(repeated);
+    assertEqual(repeated.pendingBreak.count, 2);
+    repeated = insertText(repeated, 'X');
+    assertEqual(assertRenderRoundTrip(repeated), '\\\n\\\nX');
+    assertEqual(repeated.selection.anchor.offset, 3);
+
+    let leadingRepeated = stateAt('hi', [0], 0);
+    leadingRepeated = insertLineBreak(leadingRepeated);
+    leadingRepeated = insertLineBreak(leadingRepeated);
+    assertEqual(leadingRepeated.pendingBreak.count, 2);
+    leadingRepeated = insertText(leadingRepeated, 'X');
+    assertEqual(assertRenderRoundTrip(leadingRepeated), '\\\n\\\nXhi');
+    assertEqual(leadingRepeated.selection.anchor.offset, 3);
+}
+
+export function testModifiedWordDeletionAcrossBlockBoundariesPreservesBlocks() {
+    let rootBack = stateAt('hello world\n\nafter', [1], 0);
+    rootBack = deleteWordBackward(rootBack);
+    assertEqual(assertRenderRoundTrip(rootBack), 'hello \n\nafter');
+    assertEqual(rootBack.document.blocks.length, 2);
+    assertEqual(rootBack.selection.anchor.path.join(','), '1');
+    assertEqual(rootBack.selection.anchor.offset, 0);
+    rootBack = deleteWordBackward(rootBack);
+    assertEqual(assertRenderRoundTrip(rootBack), 'after');
+    assertEqual(rootBack.selection.anchor.path.join(','), '0');
+    assertEqual(rootBack.selection.anchor.offset, 0);
+
+    let rootForward = stateAt('before words\n\nafter more', [0], 12);
+    rootForward = deleteWordForward(rootForward);
+    assertEqual(assertRenderRoundTrip(rootForward), 'before words\n\n more');
+    assertEqual(rootForward.document.blocks.length, 2);
+    assertEqual(rootForward.selection.anchor.path.join(','), '0');
+    assertEqual(rootForward.selection.anchor.offset, 12);
+    rootForward = deleteWordForward(rootForward);
+    assertEqual(assertRenderRoundTrip(rootForward), 'before words');
+    assertEqual(rootForward.document.blocks.length, 1);
+
+    let listBack = stateAt('- hello world\n- two', [0, 'items', 1], 0);
+    listBack = deleteWordBackward(listBack);
+    assertEqual(assertRenderRoundTrip(listBack), '- hello \n- two');
+    assertEqual(listBack.document.blocks[0].items.length, 2);
+    assertEqual(listBack.selection.anchor.path.join(','), '0,items,1');
+    listBack = deleteWordBackward(listBack);
+    assertEqual(assertRenderRoundTrip(listBack), '- two');
+    assertEqual(listBack.document.blocks[0].items.length, 1);
+    assertEqual(listBack.selection.anchor.path.join(','), '0,items,0');
+
+    let listForward = stateAt('- hello\n- world wide', [0, 'items', 0], 5);
+    listForward = deleteWordForward(listForward);
+    assertEqual(assertRenderRoundTrip(listForward), '- hello\n- wide');
+    assertEqual(listForward.document.blocks[0].items.length, 2);
+    assertEqual(listForward.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(listForward.selection.anchor.offset, 5);
+    listForward = deleteWordForward(listForward);
+    assertEqual(assertRenderRoundTrip(listForward), '- hello');
+    assertEqual(listForward.document.blocks[0].items.length, 1);
+
+    let quoteBack = stateAt('> hello world\n>\n> after', [0, 'children', 1], 0);
+    quoteBack = deleteWordBackward(quoteBack);
+    assertEqual(assertRenderRoundTrip(quoteBack), '> hello \n>\n> after');
+    assertEqual(quoteBack.document.blocks[0].contentDoc.blocks.length, 2);
+    assertEqual(quoteBack.selection.anchor.path.join(','), '0,children,1');
+    quoteBack = deleteWordBackward(quoteBack);
+    assertEqual(assertRenderRoundTrip(quoteBack), '> after');
+    assertEqual(quoteBack.document.blocks[0].contentDoc.blocks.length, 1);
+    assertEqual(quoteBack.selection.anchor.path.join(','), '0,children,0');
+
+    let quoteForward = stateAt('> before words\n>\n> after more', [0, 'children', 0], 12);
+    quoteForward = deleteWordForward(quoteForward);
+    assertEqual(assertRenderRoundTrip(quoteForward), '> before words\n>\n>  more');
+    assertEqual(quoteForward.document.blocks[0].contentDoc.blocks.length, 2);
+    assertEqual(quoteForward.selection.anchor.path.join(','), '0,children,0');
+    quoteForward = deleteWordForward(quoteForward);
+    assertEqual(assertRenderRoundTrip(quoteForward), '> before words');
+    assertEqual(quoteForward.document.blocks[0].contentDoc.blocks.length, 1);
+
+    let nested = stateAt(
+        '- one\n  - alpha beta\n  - gamma',
+        [0, 'items', 0, 'lists', 0, 'items', 1],
+        0,
+    );
+    nested = deleteWordBackward(nested);
+    assertEqual(assertRenderRoundTrip(nested), '- one\n  - alpha \n  - gamma');
+    assertEqual(nested.document.blocks[0].items[0].children[0].items.length, 2);
+    assertEqual(nested.selection.anchor.path.join(','), '0,items,0,lists,0,items,1');
 }

@@ -138,9 +138,11 @@ consist solely of inline code (including whitespace surrounding that code).
 Block Escape keeps pending plain-paragraph state across Backspace/Delete and
 rejected maxlength edits; Enter or Shift+Enter then materializes the fresh
 plain paragraph. Modified Backspace/Delete (`Ctrl`/`Meta`/`Alt`) delete words
-across soft breaks and block boundaries without merging blocks, and deleting a
-nested list item selection prunes emptied nested items and returns the caret to
-the parent text boundary. Block buttons create lists, block quotes, code blocks,
+across soft breaks and block boundaries while preserving root paragraphs, list
+items, quote children, and nested lists; only emptied leaf blocks/items are
+pruned, so multi-word edits never merge adjacent blocks. Deleting a nested list
+item selection prunes emptied nested items and returns the caret to the parent
+text boundary. Block buttons create lists, block quotes, code blocks,
 headings, and horizontal rules. Enter on a plain line beginning with `#`, `##`, or `###`
 converts it to a heading, and Enter on a line beginning with `1.` or a bullet
 marker converts it to an ordered or unordered list with a fresh next item.
@@ -320,19 +322,27 @@ so a multiline quote is always the last block in its container. Shift+Enter at a
 paragraph or list-item boundary records a pending line break until surrounding
 text or a paste makes it internal, so no
 orphaned leading/trailing break nodes are stored in the document. Repeated
-boundary Shift+Enter presses accumulate pending breaks, the attached editor
-renders them as explicit non-model pending line breaks plus one placeholder
-line, and Backspace/Delete consumes pending breaks before touching text.
-Inserting,
-pasting, or deleting text into a pair of consecutive soft/hard breaks splits
-the paragraph along the resulting blank line instead of leaving consecutive
-break nodes in one block, and boundary breaks are trimmed consistently. Typing
-preserves loaded soft/hard break nodes and applies live block conversions:
-`---` becomes a horizontal rule outside code, and a closing triple-backtick
-fence turns the surrounded paragraph text into a fenced code block followed by
-an editable paragraph; live block conversion and boundary editing trim orphaned
-soft/hard break nodes at block boundaries so rendered DOM, model, and serialized
-markdown remain equivalent. Typed insertions normalize CR/CRLF to LF and map
+boundary Shift+Enter presses accumulate pending breaks. Each affected leaf
+renders its pending breaks explicitly (before any nested child list) plus
+exactly one trailing placeholder line, reusing an empty leaf's existing
+placeholder instead of duplicating it, and a non-model caret anchor places the
+visible caret on the pending line immediately. Backspace/Delete consumes
+pending breaks before touching text. Inserting or pasting on a leading
+boundary or an empty leaf materializes round-trippable hard breaks before the
+inserted text (and repeated pending breaks materialize as repeated hard breaks
+where representable), while a single trailing break on non-empty text becomes
+a soft break; rendered line count and height match the reparsed serialized
+state. Inserting, pasting, or deleting text into a pair of consecutive
+soft/hard breaks from ordinary text splits the paragraph along the resulting
+blank line instead of leaving consecutive break nodes in one block, and
+trailing/orphaned boundary breaks are trimmed consistently while
+representable leading hard breaks from pending boundary input are preserved.
+Typing preserves loaded soft/hard break nodes and applies live block
+conversions: `---` becomes a horizontal rule outside code, and a closing
+triple-backtick fence turns the surrounded paragraph text into a fenced code
+block followed by an editable paragraph; live block conversion and boundary
+editing trim orphaned soft/hard break nodes at block boundaries so rendered
+DOM, model, and serialized markdown remain equivalent. Typed insertions normalize CR/CRLF to LF and map
 the caret into the following paragraph when multi-line insertText splits a
 heading or subtext block. Inline toolbar formatting removes and replaces
 existing same-command wrappers instead of nesting them, splits at soft/hard
