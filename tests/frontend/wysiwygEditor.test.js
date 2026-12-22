@@ -50,6 +50,24 @@ function pasteWithData(editor, payload) {
     return event;
 }
 
+function cutWithEvent(editor) {
+    const data = {};
+    const event = new Event('cut', {bubbles: true, cancelable: true});
+    Object.defineProperty(event, 'clipboardData', {
+        value: {
+            setData(type, value) {
+                data[type] = value;
+            },
+            getData(type) {
+                return data[type] ?? '';
+            },
+        },
+    });
+    editor.surface.dispatchEvent(event);
+    assertTrue(event.defaultPrevented);
+    return data;
+}
+
 function renderContainer(source, fixture = null) {
     const container = document.createElement('div');
     container.append(renderMarkdown(source));
@@ -3928,6 +3946,184 @@ export function testEscapeSuppressedTypingAtCodeBoundaryInsideLinkPreservesLink(
         assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
         assertEqual(editor.surface.querySelector('a')?.textContent, 'x Xab y');
         assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testInlineCodeSelectionDeletionCutAndPasteAffinity(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '`ab`');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const assertCaretInCode = (label, text) => {
+        const range = window.getSelection().getRangeAt(0);
+        const container = range.startContainer;
+        const element = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+        assertTrue(range.collapsed, `${label} selection must be collapsed`);
+        assertEqual(
+            element?.closest('code.wysiwyg-inline-code')?.textContent,
+            text,
+            `${label} DOM caret must stay inside inline code`,
+        );
+    };
+    try {
+        selectTextOffsets(editor.surface, 'ab', 0, 1);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '`b`');
+        assertEqual(editor.getState().selection.anchor.offset, 0);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('backspace selection at code start', 'b');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`Xb`');
+
+        editor.setValue('`ab`');
+        selectTextOffsets(editor.surface, 'ab', 0, 1);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '`b`');
+        assertEqual(editor.getState().selection.anchor.offset, 0);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('delete selection at code start', 'b');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`Xb`');
+
+        editor.setValue('`ab`');
+        selectTextOffsets(editor.surface, 'ab', 1, 2);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '`a`');
+        assertEqual(editor.getState().selection.anchor.offset, 1);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('backspace selection at code end', 'a');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`aX`');
+
+        editor.setValue('`ab`');
+        selectTextOffsets(editor.surface, 'ab', 1, 2);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '`a`');
+        assertEqual(editor.getState().selection.anchor.offset, 1);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('delete selection at code end', 'a');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`aX`');
+
+        for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+            for (const key of ['Backspace', 'Delete']) {
+                editor.setValue('`ab`');
+                selectTextOffsets(editor.surface, 'ab', 0, 1);
+                pressKey(editor.surface, key, {[modifier]: true});
+                assertEqual(control.value, '`b`', `${modifier} ${key} selection`);
+                assertEqual(editor.getState().selection.anchor.offset, 0);
+                assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+                assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+                assertCaretInCode(`${modifier} ${key} selection`, 'b');
+                typeCharacters(editor, 'X');
+                assertEqual(control.value, '`Xb`');
+            }
+        }
+
+        editor.setValue('[x `ab` y](https://e.com)');
+        selectTextOffsets(editor.surface, 'ab', 0, 1);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '[x `b` y](https://e.com)');
+        assertEqual(editor.getState().selection.anchor.offset, 2);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('nested link code selection', 'b');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[x `Xb` y](https://e.com)');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+
+        editor.setValue('[x `ab` y](https://e.com)');
+        selectTextOffsets(editor.surface, 'ab', 1, 2);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '[x `a` y](https://e.com)');
+        assertEqual(editor.getState().selection.anchor.offset, 3);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[x `aX` y](https://e.com)');
+
+        editor.setValue('**[x `ab` y](https://e.com)**');
+        selectTextOffsets(editor.surface, 'ab', 0, 1);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '**[x `b` y](https://e.com)**');
+        assertEqual(editor.getState().selection.anchor.offset, 2);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertCaretInCode('wrapper nested link code selection', 'b');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '**[x `Xb` y](https://e.com)**');
+
+        editor.setValue('**`ab`**');
+        selectTextOffsets(editor.surface, 'ab', 1, 2);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '**`a`**');
+        assertEqual(editor.getState().selection.anchor.offset, 1);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+        assertCaretInCode('wrapper code end selection', 'a');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '**`aX`**');
+
+        editor.setValue('`ab`');
+        selectTextOffsets(editor.surface, 'ab', 0, 1);
+        const cutData = cutWithEvent(editor);
+        assertEqual(cutData['text/plain'], '`a`');
+        assertEqual(control.value, '`b`');
+        assertEqual(editor.getState().selection.anchor.offset, 0);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('cut selection at code start', 'b');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`Xb`');
+
+        editor.setValue('`abc`');
+        selectTextOffsets(editor.surface, 'abc', 0, 1);
+        pasteIntoEditor(editor, 'X');
+        assertEqual(control.value, '`Xbc`');
+        assertEqual(editor.getState().selection.anchor.offset, 1);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('paste replacement at code start', 'Xbc');
+        typeCharacters(editor, 'Y');
+        assertEqual(control.value, '`XYbc`');
+
+        editor.setValue('`abc`');
+        selectTextOffsets(editor.surface, 'abc', 2, 3);
+        pasteIntoEditor(editor, 'X');
+        assertEqual(control.value, '`abX`');
+        assertEqual(editor.getState().selection.anchor.offset, 3);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        assertCaretInCode('paste replacement at code end', 'abX');
+        typeCharacters(editor, 'Y');
+        assertEqual(control.value, '`abXY`');
+
+        editor.setValue('[x `abc` y](https://e.com)');
+        selectTextOffsets(editor.surface, 'abc', 0, 1);
+        pasteIntoEditor(editor, 'X');
+        assertEqual(control.value, '[x `Xbc` y](https://e.com)');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        typeCharacters(editor, 'Y');
+        assertEqual(control.value, '[x `XYbc` y](https://e.com)');
+
+        editor.setValue('**[x `abc` y](https://e.com)**');
+        selectTextOffsets(editor.surface, 'abc', 0, 1);
+        pasteIntoEditor(editor, 'X');
+        assertEqual(control.value, '**[x `Xbc` y](https://e.com)**');
+        assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        typeCharacters(editor, 'Y');
+        assertEqual(control.value, '**[x `XYbc` y](https://e.com)**');
     } finally {
         editor.destroy();
     }

@@ -358,6 +358,27 @@ export function testInlineCodeBoundaryInsideWrapperLinkRoundTripsThroughDom() {
     }
 }
 
+export function testInlineCodeRangeSelectionInsideWrapperLinkMapsStartAffinity() {
+    const {documentModel, surface} = renderFixture('**[x `ab` y](https://e.com)**');
+    try {
+        const selection = createSelection(
+            createAnchor([0], 2, 'inside-code'),
+            createAnchor([0], 3),
+        );
+        const range = selectionToDomRange(surface, documentModel, selection);
+        assertEqual(range.toString(), 'a');
+        const domSelection = window.getSelection();
+        domSelection.removeAllRanges();
+        domSelection.addRange(range);
+        const mapped = domSelectionToModel(surface, documentModel, domSelection);
+        assertTrue(mapped !== null);
+        assertTrue(anchorsEqual(mapped.anchor, createAnchor([0], 2, 'inside-code')));
+        assertTrue(anchorsEqual(mapped.focus, createAnchor([0], 3)));
+    } finally {
+        removeSurface(surface);
+    }
+}
+
 export function testClampAndInvalidPoints() {
     const {documentModel, surface} = renderFixture('abc');
     try {

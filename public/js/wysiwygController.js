@@ -2245,6 +2245,37 @@ function selectionWithInlineCodeAffinity(doc, selection, preserve) {
     return selectionAtLeaf(selection.anchor.path, selection.anchor.offset, affinity);
 }
 
+function selectionIntersectsInlineCode(doc, selection) {
+    const ordered = orderedSelection(doc, selection);
+    const leaves = collectLeavesForSelection(doc);
+    const startKey = JSON.stringify(ordered.start.path);
+    const endKey = JSON.stringify(ordered.end.path);
+    const startIndex = leaves.findIndex((leaf) => JSON.stringify(leaf.path) === startKey);
+    const endIndex = leaves.findIndex((leaf) => JSON.stringify(leaf.path) === endKey);
+    if (startIndex === -1 || endIndex === -1) {
+        return false;
+    }
+    for (let index = startIndex; index <= endIndex; index++) {
+        const leafInfo = leaves[index];
+        const leaf = locateLeaf(doc, leafInfo.path);
+        if (leaf === null || leaf.kind !== 'inline') {
+            continue;
+        }
+        const ranges = inlineCodeRanges(leaf.node.inline ?? []);
+        if (ranges.length === 0) {
+            continue;
+        }
+        const start = index === startIndex ? ordered.start.offset : 0;
+        const end = index === endIndex ? ordered.end.offset : leafInfo.length;
+        if (start < end && ranges.some((range) => (
+            range.start < end && start < range.end
+        ))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function selectionAtLeaf(path, offset, affinity = null) {
     const anchor = createAnchor(path, offset, affinity);
     return createSelection(anchor, anchor);
@@ -2363,11 +2394,14 @@ export function insertText(state, text, options = {}) {
         return state;
     }
     if (!anchorsEqual(ordered.start, ordered.end) && !sameLeafPath(ordered.start.path, ordered.end.path)) {
-        const deleted = deleteSelectionDocument(nextDoc, createSelection(ordered.start, ordered.end));
+        const deleted = deleteSelectionPreservingInlineCode(
+            nextDoc,
+            createSelection(ordered.start, ordered.end),
+        );
         if (deleted === null) {
             return state;
         }
-        selection = selectionWithoutCodeAffinity(deleted.selection);
+        selection = deleted.selection;
         ordered = orderedSelection(nextDoc, selection);
         leaf = locateLeaf(nextDoc, ordered.start.path);
         if (leaf === null) {
@@ -3034,11 +3068,11 @@ export function deleteBackward(state) {
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
     if (!selectionIsCollapsed(selection)) {
-        const deleted = deleteSelectionDocument(nextDoc, selection);
+        const deleted = deleteSelectionPreservingInlineCode(nextDoc, selection);
         if (deleted === null) {
             return state;
         }
-        return commitState(state, nextDoc, selectionWithoutCodeAffinity(deleted.selection));
+        return commitState(state, nextDoc, deleted.selection);
     }
     const ordered = orderedSelection(nextDoc, selection);
     const path = ordered.start.path;
@@ -3689,11 +3723,11 @@ export function deleteForward(state) {
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
     if (!selectionIsCollapsed(selection)) {
-        const deleted = deleteSelectionDocument(nextDoc, selection);
+        const deleted = deleteSelectionPreservingInlineCode(nextDoc, selection);
         if (deleted === null) {
             return state;
         }
-        return commitState(state, nextDoc, selectionWithoutCodeAffinity(deleted.selection));
+        return commitState(state, nextDoc, deleted.selection);
     }
     const ordered = orderedSelection(nextDoc, selection);
     const path = ordered.start.path;
@@ -4087,7 +4121,7 @@ function deleteWord(state, direction) {
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
     if (!selectionIsCollapsed(selection)) {
-        const deleted = deleteSelectionDocument(nextDoc, selection);
+        const deleted = deleteSelectionPreservingInlineCode(nextDoc, selection);
         if (deleted === null) {
             return state;
         }
@@ -4354,6 +4388,18 @@ function deleteSelectionDocument(doc, selection) {
         return deleteCrossLeavesSameTopBlock(doc, ordered, startLeaf, endLeaf);
     }
     return deleteCrossTopLevelBlocks(doc, ordered, startLeaf, endLeaf);
+}
+
+function deleteSelectionPreservingInlineCode(doc, selection) {
+    const preserveInsideCode = selectionIntersectsInlineCode(doc, selection);
+    const deleted = deleteSelectionDocument(doc, selection);
+    if (deleted === null) {
+        return null;
+    }
+    return {
+        ...deleted,
+        selection: selectionWithInlineCodeAffinity(doc, deleted.selection, preserveInsideCode),
+    };
 }
 
 function deleteCrossTopLevelBlocks(doc, ordered, startLeaf, endLeaf) {
@@ -7960,7 +8006,7 @@ export function cutSelection(state) {
     const clipboard = copySelection(state);
     const nextDoc = cloneDocument(state.document);
     const selection = normalizeSelection(nextDoc, state.selection);
-    const deleted = deleteSelectionDocument(nextDoc, selection);
+    const deleted = deleteSelectionPreservingInlineCode(nextDoc, selection);
     if (deleted === null) {
         return {state, ...clipboard};
     }
@@ -8185,11 +8231,14 @@ export function pasteMarkdown(state, markdown) {
     }
     let ordered = orderedSelection(nextDoc, selection);
     if (!anchorsEqual(ordered.start, ordered.end)) {
-        const deleted = deleteSelectionDocument(nextDoc, createSelection(ordered.start, ordered.end));
+        const deleted = deleteSelectionPreservingInlineCode(
+            nextDoc,
+            createSelection(ordered.start, ordered.end),
+        );
         if (deleted === null) {
             return state;
         }
-        selection = selectionWithoutCodeAffinity(deleted.selection);
+        selection = deleted.selection;
         ordered = orderedSelection(nextDoc, selection);
     }
     const leaf = locateLeaf(nextDoc, ordered.start.path);

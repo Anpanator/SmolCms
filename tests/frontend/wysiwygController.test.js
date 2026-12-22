@@ -570,6 +570,99 @@ export function testEscapeSuppressionAtCodeStartInsideLinkPreservesLink() {
     assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
 }
 
+export function testInlineCodeSelectionDeletionCutAndPasteAffinity() {
+    const deletionCases = [
+        ['`ab` start', '`ab`', 0, 1, '`b`', 0, '`Xb`'],
+        ['`ab` end', '`ab`', 1, 2, '`a`', 1, '`aX`'],
+        ['[x `ab` y] start', '[x `ab` y](https://e.com)', 2, 3,
+            '[x `b` y](https://e.com)', 2, '[x `Xb` y](https://e.com)'],
+        ['[x `ab` y] end', '[x `ab` y](https://e.com)', 3, 4,
+            '[x `a` y](https://e.com)', 3, '[x `aX` y](https://e.com)'],
+        ['**`ab`** start', '**`ab`**', 0, 1, '**`b`**', 0, '**`Xb`**'],
+        ['**[x `ab` y] end', '**[x `ab` y](https://e.com)**', 3, 4,
+            '**[x `a` y](https://e.com)**', 3, '**[x `aX` y](https://e.com)**'],
+    ];
+    for (const [label, source, start, end, remaining, remainingOffset, typed] of deletionCases) {
+        for (const [operationName, operation] of [
+            ['deleteBackward', deleteBackward],
+            ['deleteForward', deleteForward],
+            ['deleteWordBackward', deleteWordBackward],
+            ['deleteWordForward', deleteWordForward],
+        ]) {
+            let state = stateAt(source, [0], start, [0], end);
+            state = operation(state);
+            assertEqual(
+                assertRenderRoundTrip(state),
+                remaining,
+                `${operationName} ${label}`,
+            );
+            assertEqual(state.selection.anchor.offset, remainingOffset, `${operationName} ${label} caret`);
+            assertEqual(state.selection.anchor.affinity, 'inside-code', `${operationName} ${label} affinity`);
+            assertEqual(activeFormatting(state).inline['inline-code'], true);
+            state = insertText(state, 'X');
+            assertEqual(
+                assertRenderRoundTrip(state),
+                typed,
+                `${operationName} ${label} typing`,
+            );
+        }
+    }
+
+    for (const [label, source, start, end, remaining, remainingOffset, typed, plain] of [
+        ['`ab` start', '`ab`', 0, 1, '`b`', 0, '`Xb`', 'a'],
+        ['`ab` end', '`ab`', 1, 2, '`a`', 1, '`aX`', 'b'],
+        ['[x `ab` y] start', '[x `ab` y](https://e.com)', 2, 3,
+            '[x `b` y](https://e.com)', 2, '[x `Xb` y](https://e.com)', 'a'],
+        ['**`ab`** end', '**`ab`**', 1, 2, '**`a`**', 1, '**`aX`**', 'b'],
+        ['**[x `ab` y] start', '**[x `ab` y](https://e.com)**', 2, 3,
+            '**[x `b` y](https://e.com)**', 2, '**[x `Xb` y](https://e.com)**', 'a'],
+    ]) {
+        const cut = cutSelection(stateAt(source, [0], start, [0], end));
+        assertEqual(cut.plain, plain, `cut ${label} plain`);
+        assertEqual(assertRenderRoundTrip(cut.state), remaining, `cut ${label}`);
+        assertEqual(cut.state.selection.anchor.offset, remainingOffset);
+        assertEqual(cut.state.selection.anchor.affinity, 'inside-code');
+        assertEqual(activeFormatting(cut.state).inline['inline-code'], true);
+        assertEqual(
+            assertRenderRoundTrip(insertText(cut.state, 'X')),
+            typed,
+            `cut ${label} typing`,
+        );
+    }
+
+    for (const [label, source, start, end, pasted, typed] of [
+        ['`abc` start', '`abc`', 0, 1, '`Xbc`', '`XYbc`'],
+        ['`abc` end', '`abc`', 2, 3, '`abX`', '`abXY`'],
+        ['[x `abc` y] start', '[x `abc` y](https://e.com)', 2, 3,
+            '[x `Xbc` y](https://e.com)', '[x `XYbc` y](https://e.com)'],
+        ['[x `abc` y] end', '[x `abc` y](https://e.com)', 4, 5,
+            '[x `abX` y](https://e.com)', '[x `abXY` y](https://e.com)'],
+        ['**`abc`** start', '**`abc`**', 0, 1, '**`Xbc`**', '**`XYbc`**'],
+        ['**[x `abc` y] start', '**[x `abc` y](https://e.com)**', 2, 3,
+            '**[x `Xbc` y](https://e.com)**', '**[x `XYbc` y](https://e.com)**'],
+    ]) {
+        let state = stateAt(source, [0], start, [0], end);
+        state = pasteMarkdown(state, 'X');
+        assertEqual(assertRenderRoundTrip(state), pasted, `paste replacement ${label}`);
+        assertEqual(activeFormatting(state).inline['inline-code'], true);
+        state = insertText(state, 'Y');
+        assertEqual(assertRenderRoundTrip(state), typed, `paste replacement ${label} typing`);
+    }
+
+    let outside = stateAt('`ab` x', [0], 2, [0], 3);
+    outside = pasteMarkdown(outside, 'X');
+    assertEqual(assertRenderRoundTrip(outside), '`ab`Xx');
+    outside = insertText(outside, 'Y');
+    assertEqual(assertRenderRoundTrip(outside), '`ab`XYx');
+
+    outside = stateAt('`ab` x', [0], 2, [0], 3);
+    outside = deleteBackward(outside);
+    assertEqual(assertRenderRoundTrip(outside), '`ab`x');
+    assertEqual(outside.selection.anchor.affinity ?? null, null);
+    outside = insertText(outside, 'X');
+    assertEqual(assertRenderRoundTrip(outside), '`ab`Xx');
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');
