@@ -5607,3 +5607,89 @@ export function testModifiedWordDeletionAcrossBlockBoundariesPreservesBlocks() {
     assertEqual(nested.document.blocks[0].items[0].children[0].items.length, 2);
     assertEqual(nested.selection.anchor.path.join(','), '0,items,0,lists,0,items,1');
 }
+
+export function testModifiedWordDeletionConsumesPendingBoundaryBreaks() {
+    let trailing = stateAt('hi', [0], 2);
+    trailing = insertLineBreak(trailing);
+    assertEqual(trailing.pendingBreak.side, 'trailing');
+    let consumed = deleteWordBackward(trailing);
+    assertEqual(serializeDocument(consumed.document), 'hi');
+    assertEqual(consumed.pendingBreak, null);
+    assertEqual(consumed.selection.anchor.path.join(','), '0');
+    assertEqual(consumed.selection.anchor.offset, 2);
+
+    let trailingForward = stateAt('hi', [0], 2);
+    trailingForward = insertLineBreak(trailingForward);
+    consumed = deleteWordForward(trailingForward);
+    assertEqual(serializeDocument(consumed.document), 'hi');
+    assertEqual(consumed.pendingBreak, null);
+    assertEqual(consumed.selection.anchor.offset, 2);
+
+    let repeated = stateAt('hi', [0], 2);
+    repeated = insertLineBreak(repeated);
+    repeated = insertLineBreak(repeated);
+    assertEqual(repeated.pendingBreak.count, 2);
+    consumed = deleteWordForward(repeated);
+    assertEqual(serializeDocument(consumed.document), 'hi');
+    assertEqual(consumed.pendingBreak.count, 1);
+    consumed = deleteWordForward(consumed);
+    assertEqual(serializeDocument(consumed.document), 'hi');
+    assertEqual(consumed.pendingBreak, null);
+    consumed = deleteWordBackward(consumed);
+    assertEqual(serializeDocument(consumed.document), '');
+
+    let leadingForward = stateAt('hi', [0], 0);
+    leadingForward = insertLineBreak(leadingForward);
+    assertEqual(leadingForward.pendingBreak.side, 'leading');
+    consumed = deleteWordForward(leadingForward);
+    assertEqual(serializeDocument(consumed.document), 'hi');
+    assertEqual(consumed.pendingBreak, null);
+    assertEqual(consumed.selection.anchor.offset, 0);
+
+    let leadingBackward = stateAt('hi', [0], 0);
+    leadingBackward = insertLineBreak(leadingBackward);
+    consumed = deleteWordBackward(leadingBackward);
+    assertEqual(serializeDocument(consumed.document), 'hi');
+    assertEqual(consumed.pendingBreak, null);
+    assertEqual(consumed.selection.anchor.offset, 0);
+}
+
+export function testMultiBlockPasteMaterializesPendingBoundaryBreaksRoundTrip() {
+    let empty = createEditorState('');
+    empty = insertLineBreak(empty);
+    empty = insertLineBreak(empty);
+    let pasted = pasteMarkdown(empty, 'a\n\nb');
+    assertEqual(assertRenderRoundTrip(pasted), '\\\n\\\na\n\nb');
+    assertEqual(pasted.pendingBreak, null);
+    assertEqual(pasted.document.blocks.length, 2);
+    assertEqual(pasted.document.blocks[0].type, 'paragraph');
+    assertEqual(pasted.document.blocks[0].inline[0].type, 'break');
+    assertEqual(pasted.document.blocks[0].inline[0].kind, 'hard');
+    assertEqual(pasted.document.blocks[0].inline[1].kind, 'hard');
+
+    let emptySimple = createEditorState('');
+    emptySimple = insertLineBreak(emptySimple);
+    const simplePasted = pasteMarkdown(emptySimple, 'X');
+    assertEqual(assertRenderRoundTrip(simplePasted), '\\\nX');
+    assertEqual(simplePasted.pendingBreak, null);
+
+    let leading = stateAt('hi', [0], 0);
+    leading = insertLineBreak(leading);
+    pasted = pasteMarkdown(leading, 'a\n\nb');
+    assertEqual(assertRenderRoundTrip(pasted), '\\\na\n\nb\n\nhi');
+    assertEqual(pasted.pendingBreak, null);
+    assertEqual(pasted.document.blocks.length, 3);
+
+    let leadingRepeated = stateAt('hi', [0], 0);
+    leadingRepeated = insertLineBreak(leadingRepeated);
+    leadingRepeated = insertLineBreak(leadingRepeated);
+    pasted = pasteMarkdown(leadingRepeated, 'a\n\nb');
+    assertEqual(assertRenderRoundTrip(pasted), '\\\n\\\na\n\nb\n\nhi');
+    assertEqual(pasted.pendingBreak, null);
+
+    let trailing = stateAt('hi', [0], 2);
+    trailing = insertLineBreak(trailing);
+    pasted = pasteMarkdown(trailing, 'a\n\nb');
+    assertEqual(assertRenderRoundTrip(pasted), 'hi\n\na\n\nb');
+    assertEqual(pasted.pendingBreak, null);
+}

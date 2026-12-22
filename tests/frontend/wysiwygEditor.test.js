@@ -3900,3 +3900,175 @@ export function testModifiedWordDeletionAcrossRootListQuoteBlocks(fixture) {
         editor.destroy();
     }
 }
+
+export function testPendingShiftEnterCancellationAndModifiedDeleteParity(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertClean = (label, expected = 'hi') => {
+        assertEqual(editor.getState().pendingBreak, null, `${label} must clear pending break state`);
+        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0,
+            `${label} must remove pending DOM artifacts`);
+        assertEqual(editor.surface.innerHTML, `<p class="wysiwyg-paragraph">${expected}</p>`,
+            `${label} must reconcile the DOM to the model projection`);
+        assertEqual(control.value, expected, `${label} must keep the raw value`);
+    };
+    const freshPending = (position = 'end') => {
+        editor.setValue('hi');
+        placeCaretInText(editor.surface, 'hi', position);
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertTrue(editor.getState().pendingBreak !== null);
+        assertTrue(editor.surface.querySelector('br[data-wysiwyg-pending-break]') !== null);
+    };
+    const trailingArtifacts = () => ({
+        pending: editor.surface.querySelectorAll('br[data-wysiwyg-pending-break]').length,
+        anchors: editor.surface.querySelectorAll('[data-wysiwyg-caret-anchor]').length,
+        placeholders: editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length,
+    });
+
+    try {
+        freshPending();
+        pressKey(editor.surface, 'Escape');
+        assertClean('Escape after pending Shift+Enter');
+
+        freshPending();
+        placeCaretInText(editor.surface, 'hi', 'start');
+        assertClean('selectionchange after pending Shift+Enter');
+        assertEqual(editor.getSelection().anchor.offset, 0);
+        assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+
+        freshPending();
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        document.dispatchEvent(new Event('selectionchange'));
+        assertClean('setSelection after pending Shift+Enter');
+        assertEqual(editor.getSelection().anchor.offset, 0);
+        assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+
+        freshPending();
+        pressKey(editor.surface, 'b', {ctrlKey: true});
+        assertClean('Ctrl+B after pending Shift+Enter');
+        assertEqual(editor.getState().pendingInline.includes('bold'), true);
+
+        freshPending();
+        clickCommand(editor, 'bold');
+        assertClean('toolbar toggle after pending Shift+Enter');
+        assertEqual(editor.getState().pendingInline.includes('bold'), true);
+
+        freshPending();
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertClean('Ctrl+Backspace consuming trailing pending break');
+        assertEqual(editor.getSelection().anchor.offset, 2);
+
+        freshPending();
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertClean('Ctrl+Delete consuming trailing pending break');
+        assertEqual(editor.getSelection().anchor.offset, 2);
+
+        freshPending();
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertEqual(editor.getState().pendingBreak.count, 2);
+        assertEqual(trailingArtifacts().pending, 2);
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, 'hi');
+        assertEqual(editor.getState().pendingBreak.count, 1);
+        assertEqual(trailingArtifacts().pending, 1);
+        assertEqual(trailingArtifacts().anchors, 1);
+        assertEqual(trailingArtifacts().placeholders, 1);
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertClean('second Ctrl+Backspace consuming repeated pending breaks');
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, '', 'word deletion after pending breaks are exhausted must delete text');
+        assertEqual(editor.getState().pendingBreak, null);
+
+        freshPending('start');
+        assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 0);
+        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-caret-anchor]').length, 0);
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertClean('Ctrl+Delete consuming leading pending break');
+        assertEqual(editor.getSelection().anchor.offset, 0);
+
+        freshPending('start');
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertClean('Ctrl+Backspace consuming leading pending break');
+        assertEqual(editor.getSelection().anchor.offset, 0);
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testMultiBlockPasteMaterializesPendingBoundaryBreaks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertRenderedParity = (label) => {
+        const raw = control.value;
+        const liveHtml = editor.surface.innerHTML;
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(raw);
+        assertEqual(editor.surface.innerHTML, liveHtml,
+            `${label} live DOM must match reparsed state DOM`);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} live height must match reparsed state height`);
+    };
+
+    try {
+        editor.setValue('');
+        editor.surface.focus();
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertEqual(editor.getState().pendingBreak.count, 2);
+        pasteIntoEditor(editor, 'a\n\nb');
+        assertEqual(control.value, '\\\n\\\na\n\nb');
+        assertEqual(editor.serialize(), '\\\n\\\na\n\nb');
+        assertEqual(editor.getState().pendingBreak, null);
+        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
+        const emptyParagraphs = [...editor.surface.querySelectorAll('p')];
+        assertEqual(emptyParagraphs.length, 2);
+        assertEqual(emptyParagraphs[0].querySelectorAll('br[data-wysiwyg-break="hard"]').length, 2);
+        assertEqual(emptyParagraphs[0].textContent, 'a');
+        assertEqual(emptyParagraphs[1].textContent, 'b');
+        assertRenderedParity('empty-field multi-block paste with pending breaks');
+
+        editor.setValue('');
+        editor.surface.focus();
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pasteIntoEditor(editor, 'X');
+        assertEqual(control.value, '\\\nX');
+        assertEqual(editor.getState().pendingBreak, null);
+        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
+        assertRenderedParity('empty-field simple paste with pending break');
+
+        editor.setValue('hi');
+        placeCaretInText(editor.surface, 'hi', 'start');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pasteIntoEditor(editor, 'a\n\nb');
+        assertEqual(control.value, '\\\na\n\nb\n\nhi');
+        assertEqual(editor.serialize(), '\\\na\n\nb\n\nhi');
+        assertEqual(editor.getState().pendingBreak, null);
+        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
+        const leadingParagraphs = [...editor.surface.querySelectorAll('p')];
+        assertEqual(leadingParagraphs.length, 3);
+        assertEqual(leadingParagraphs[0].querySelectorAll('br[data-wysiwyg-break="hard"]').length, 1);
+        assertEqual(leadingParagraphs[0].textContent, 'a');
+        assertEqual(leadingParagraphs[1].textContent, 'b');
+        assertEqual(leadingParagraphs[2].textContent, 'hi');
+        assertRenderedParity('leading-boundary multi-block paste with pending break');
+
+        editor.setValue('hi');
+        placeCaretInText(editor.surface, 'hi', 'start');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pasteIntoEditor(editor, 'a\n\nb');
+        assertEqual(control.value, '\\\n\\\na\n\nb\n\nhi');
+        assertEqual(editor.getState().pendingBreak, null);
+        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
+        assertRenderedParity('repeated leading-boundary multi-block paste');
+
+        editor.setValue('hi');
+        placeCaretInText(editor.surface, 'hi', 'end');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pasteIntoEditor(editor, 'a\n\nb');
+        assertEqual(control.value, 'hi\n\na\n\nb');
+        assertEqual(editor.getState().pendingBreak, null);
+        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
+        assertRenderedParity('trailing-boundary multi-block paste clears pending artifacts');
+    } finally {
+        editor.destroy();
+    }
+}

@@ -2211,6 +2211,24 @@ function sameLeafPath(first, second) {
     return first.length === second.length && first.every((part, index) => part === second[index]);
 }
 
+function pendingBreakEqual(first, second) {
+    if (first === second) {
+        return true;
+    }
+    const firstMissing = first === null || first === undefined;
+    const secondMissing = second === null || second === undefined;
+    if (firstMissing || secondMissing) {
+        return false;
+    }
+    if (first.side !== second.side
+        || Math.max(1, first.count ?? 1) !== Math.max(1, second.count ?? 1)) {
+        return false;
+    }
+    return Array.isArray(first.path)
+        && Array.isArray(second.path)
+        && sameLeafPath(first.path, second.path);
+}
+
 function splitParagraphOrHeadingAt(doc, path, offset, endOffset = offset) {
     const leaf = locateLeaf(doc, path);
     if (leaf === null || leaf.kind !== 'inline') {
@@ -3689,6 +3707,21 @@ function deleteWord(state, direction) {
     const leaf = locateLeaf(nextDoc, path);
     if (leaf === null) {
         return state;
+    }
+    const pending = state.pendingBreak ?? null;
+    if (pending !== null && sameLeafPath(pending.path, path)) {
+        const length = leafWordText(leaf).length;
+        const atBoundary = length === 0
+            || (pending.side === 'trailing' && offset === length)
+            || (pending.side === 'leading' && offset === 0);
+        if (atBoundary) {
+            const count = Math.max(1, pending.count ?? 1) - 1;
+            return {
+                ...state,
+                document: nextDoc,
+                pendingBreak: count > 0 ? {...pending, count} : null,
+            };
+        }
     }
     const leaves = collectLeavesForSelection(nextDoc);
     const currentIndex = leaves.findIndex((entry) => sameLeafPath(entry.path, path));
@@ -6866,6 +6899,56 @@ function applyPastedTrailingNewline(nextDoc) {
     }
 }
 
+function pendingHardBreakNodes(count) {
+    return Array.from({length: Math.max(1, count)}, () => ({
+        type: 'break',
+        kind: 'hard',
+        source: '\\\n',
+    }));
+}
+
+function prependHardBreaksToFirstInlineTarget(blocks, count) {
+    if (!Array.isArray(blocks) || blocks.length === 0) {
+        return false;
+    }
+    for (const block of blocks) {
+        if (block === null || typeof block !== 'object') {
+            continue;
+        }
+        if (block.type === 'paragraph' || block.type === 'heading'
+            || block.type === 'subtext') {
+            block.inline = [
+                ...pendingHardBreakNodes(count),
+                ...(block.inline ?? []),
+            ];
+            delete block.source;
+            return true;
+        }
+        if (block.type === 'list') {
+            const firstItem = (block.items ?? [])[0];
+            if (firstItem !== undefined) {
+                firstItem.inline = [
+                    ...pendingHardBreakNodes(count),
+                    ...(firstItem.inline ?? []),
+                ];
+                delete firstItem.source;
+                delete block.source;
+                return true;
+            }
+            continue;
+        }
+        if (block.type === 'blockquote'
+            && prependHardBreaksToFirstInlineTarget(
+                block.contentDoc?.blocks ?? [],
+                count,
+            )) {
+            delete block.source;
+            return true;
+        }
+    }
+    return false;
+}
+
 export function pasteMarkdown(state, markdown) {
     const text = String(markdown ?? '').replace(/\r\n?/g, '\n');
     if (text === '') {
@@ -6880,6 +6963,13 @@ export function pasteMarkdown(state, markdown) {
     }
     if (documentIsEmpty(nextDoc)) {
         const pastedDoc = parseDocument(text);
+        const pendingBreak = state.pendingBreak ?? null;
+        if (pendingBreak !== null) {
+            prependHardBreaksToFirstInlineTarget(
+                pastedDoc.blocks,
+                Math.max(1, pendingBreak.count ?? 1),
+            );
+        }
         // Preserve exact trailing newline policy when pasting into an empty field.
         const leaves = collectLeavesForSelection(pastedDoc);
         const nextSelection = leaves.length > 0
@@ -7081,6 +7171,20 @@ export function pasteMarkdown(state, markdown) {
         if (startBlock === undefined) {
             return state;
         }
+        const pendingBreak = state.pendingBreak ?? null;
+        let materializePendingCount = 0;
+        if (pendingBreak !== null
+            && anchorsEqual(ordered.start, ordered.end)
+            && sameLeafPath(ordered.start.path, pendingBreak.path)) {
+            const inlineLength = inlineVisibleLength(leaf.node.inline ?? []);
+            const leadingBoundary = pendingBreak.side === 'leading'
+                && ordered.start.offset === 0;
+            const emptyBoundary = inlineLength === 0
+                && ordered.start.offset === 0;
+            if (leadingBoundary || emptyBoundary) {
+                materializePendingCount = Math.max(1, pendingBreak.count ?? 1);
+            }
+        }
         const originalGap = startBlock.gapBefore;
         const prefixBlocks = takeBlocksBefore(
             container.blocks,
@@ -7095,6 +7199,12 @@ export function pasteMarkdown(state, markdown) {
         const atDocumentEnd = isInsertionAtDocumentEnd(nextDoc, container, suffixBlocks);
         deleteSourcesAlongPath(nextDoc, ordered.start.path);
         const insertedBlocks = cloneDocument(pastedBlocks);
+        if (materializePendingCount > 0) {
+            prependHardBreaksToFirstInlineTarget(
+                insertedBlocks,
+                materializePendingCount,
+            );
+        }
         const insertedStart = prefixBlocks.length;
         insertedBlocks.forEach((block, index) => {
             block.gapBefore = index === 0
@@ -7576,10 +7686,19 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             if (mapped === null) {
                 return;
             }
-            const next = updateSelection(state, mapped.anchor, mapped.focus);
-            if (next !== state) {
+            const previous = state;
+            const next = updateSelection(previous, mapped.anchor, mapped.focus);
+            if (next !== previous) {
+                const pendingChanged = !pendingBreakEqual(
+                    previous.pendingBreak,
+                    next.pendingBreak,
+                );
                 state = next;
-                updateToolbar();
+                if (pendingChanged) {
+                    applyStateToDom();
+                } else {
+                    updateToolbar();
+                }
             }
         } catch {
             // Ignore transient selection positions outside rendered leaves.
@@ -7597,8 +7716,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             return false;
         }
         const documentChanged = next.document !== previous.document;
+        const pendingChanged = !pendingBreakEqual(
+            previous.pendingBreak,
+            next.pendingBreak,
+        );
         state = next;
-        if (documentChanged) {
+        if (documentChanged || pendingChanged) {
             applyStateToDom();
         } else {
             updateToolbar();
@@ -7763,7 +7886,14 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
                     const first = createAnchor(leaves[0].path, 0);
                     const lastPath = leaves[leaves.length - 1];
                     const last = createAnchor(lastPath.path, lastPath.length);
-                    state = updateSelection(state, first, last);
+                    const previous = state;
+                    state = updateSelection(previous, first, last);
+                    if (!pendingBreakEqual(
+                        previous.pendingBreak,
+                        state.pendingBreak,
+                    )) {
+                        renderSurface();
+                    }
                     applySelectionToDom(surface, state.document, state.selection, window.getSelection());
                     updateToolbar();
                 }
@@ -8134,7 +8264,11 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             }
         },
         setSelection(anchor, focus = anchor) {
-            state = updateSelection(state, anchor, focus);
+            const previous = state;
+            state = updateSelection(previous, anchor, focus);
+            if (!pendingBreakEqual(previous.pendingBreak, state.pendingBreak)) {
+                renderSurface();
+            }
             applySelectionToDom(surface, state.document, state.selection, window.getSelection());
             updateToolbar();
         },
