@@ -123,6 +123,7 @@ class ImageVariantGeneratorTest extends SimpleTestCase
             ImagePathLayout::relativePathForFileName($variants->thumbFilename),
             $storedContent['thumbRelativePath'],
         );
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\.avif$/', $variants->thumbFilename);
         self::assertSame(
             ImagePathLayout::relativePathForFileName($variants->downloadFilename),
             $storedContent['downloadRelativePath'],

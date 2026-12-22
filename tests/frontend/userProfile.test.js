@@ -13,13 +13,13 @@ const PROFILE = {
     recentUploads: [
         {
             id: 18,
-            thumbSrc: '/public/img/thumb/18.avif',
+            thumbSrc: '/public/img/thumb/ab/18.avif',
             status: 'accepted',
             uploadDate: '2026-10-20 12:00:00',
         },
         {
             id: 19,
-            thumbSrc: '/public/img/thumb/19.avif',
+            thumbSrc: '/public/img/thumb/ab/19.avif',
             status: 'pending_review',
             uploadDate: '2026-10-20 13:00:00',
         },
@@ -210,7 +210,7 @@ export async function testHostileUserProfileValuesRenderAsText() {
             recentUploads: [
                 {
                     id: 18,
-                    thumbSrc: '/public/img/thumb/18.avif',
+                    thumbSrc: '/public/img/thumb/ab/18.avif',
                     status: 'accepted',
                     uploadDate: '2026-10-20 12:00:00',
                 },
@@ -238,7 +238,7 @@ export async function testHostileUserProfileValuesRenderAsText() {
         assertEqual(view.querySelector('.user-profile-mod-action time')?.getAttribute('datetime'), hostileTime);
         const tile = view.querySelector('.profile-recent-uploads-grid > a');
         assertEqual(tile?.getAttribute('href'), '/image?id=18');
-        assertEqual(tile?.querySelector('img')?.getAttribute('src'), '/public/img/thumb/18.avif');
+        assertEqual(tile?.querySelector('img')?.getAttribute('src'), '/public/img/thumb/ab/18.avif');
 
         assertNoMarkup(view.querySelector('.user-profile-details'));
         assertNoMarkup(view.querySelector('.user-profile-mod-actions'));

@@ -73,12 +73,17 @@ class SecurityHeaderParityTest extends SimpleTestCase
             $serverBlock = $this->block($configuration, 'server {');
             $serverLevel = $this->withoutBlocks($serverBlock, 'location');
 
-            self::assertSame(2, substr_count($configuration, self::INCLUDE_DIRECTIVE), "$name: snippet include count");
+            self::assertSame(3, substr_count($configuration, self::INCLUDE_DIRECTIVE), "$name: snippet include count");
             self::assertStringContainsString(self::INCLUDE_DIRECTIVE, $serverLevel, "$name: server level");
             self::assertStringContainsString(
                 self::INCLUDE_DIRECTIVE,
                 $this->block($serverBlock, 'location /public/ {'),
                 "$name: /public/ location",
+            );
+            self::assertStringContainsString(
+                self::INCLUDE_DIRECTIVE,
+                $this->locationBlock($serverBlock, 'location ~ "^/public/img/thumb/'),
+                "$name: static thumbnail location",
             );
 
             foreach (array_keys($this->snippetHeaders()) as $headerName) {
@@ -161,6 +166,18 @@ class SecurityHeaderParityTest extends SimpleTestCase
             $offset = $this->closingBrace($block, $open) + 1;
         }
         return $result . substr($block, $offset);
+    }
+
+    private function locationBlock(string $configuration, string $locationPrefix): string
+    {
+        $pattern = '~' . preg_quote($locationPrefix, '~') . '[^\n]*\{~';
+        self::assertSame(
+            1,
+            preg_match($pattern, $configuration, $match, PREG_OFFSET_CAPTURE),
+            "Missing location: $locationPrefix",
+        );
+        $open = $match[0][1] + strlen($match[0][0]) - 1;
+        return substr($configuration, $open + 1, $this->closingBrace($configuration, $open) - $open - 1);
     }
 
     private function closingBrace(string $text, int $open): int

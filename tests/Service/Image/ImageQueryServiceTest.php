@@ -55,7 +55,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-01 10:00:00'),
         );
-        $newerThumb = ImageTestUtils::storedFileName('newer-thumb');
+        $newerThumb = ImageTestUtils::storedFileName('newer-thumb', 'avif');
         $newer = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -78,7 +78,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
 
         self::assertSame(
             [
-                ['id' => $newer->getId(), 'thumbSrc' => RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($newerThumb), 'status' => 'accepted'],
+                ['id' => $newer->getId(), 'thumbSrc' => ImageTestUtils::expectedThumbSrc($newerThumb), 'status' => 'accepted'],
                 ['id' => $older->getId(), 'thumbSrc' => null, 'status' => 'accepted'],
             ],
             $result['images'],
@@ -92,7 +92,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
     public function testImageDetailMapsUploaderVariantUrlsAndTags(): void
     {
         $user = $this->createUserFixture('image-detail-' . bin2hex(random_bytes(4)), 'Image Detail Uploader');
-        $thumbFilename = ImageTestUtils::storedFileName('detail-thumb');
+        $thumbFilename = ImageTestUtils::storedFileName('detail-thumb', 'avif');
         $sampleFilename = ImageTestUtils::storedFileName('detail-sample');
         $downloadFilename = ImageTestUtils::storedFileName('detail-download');
         $image = ImageTestUtils::createImageEntity(
@@ -126,7 +126,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             $this->imageQueryService->getImageDetail($image->getId()),
         );
         self::assertSame(
-            RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($thumbFilename),
+            ImageTestUtils::expectedThumbSrc($thumbFilename),
             $this->imageQueryService->getThumbSrc($image),
         );
         self::assertNull($this->imageQueryService->getImageDetail(PHP_INT_MAX));
@@ -135,7 +135,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
 
     public function testThumbSrcTrustsTheStoredFilenameEvenWhenTheFileIsMissing(): void
     {
-        $thumbFilename = ImageTestUtils::storedFileName('missing-thumb');
+        $thumbFilename = ImageTestUtils::storedFileName('missing-thumb', 'avif');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -143,7 +143,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
         );
 
         self::assertSame(
-            RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($thumbFilename),
+            ImageTestUtils::expectedThumbSrc($thumbFilename),
             $this->imageQueryService->getThumbSrc($image),
         );
     }
@@ -155,6 +155,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             'dot-prefixed basename' => ['..escape.avif'],
             'leading dot' => ['.hidden.avif'],
             'unsupported extension' => [str_repeat('a', 64) . '.gif'],
+            'non-avif thumbnail extension' => [str_repeat('a', 64) . '.webp'],
         ];
     }
 

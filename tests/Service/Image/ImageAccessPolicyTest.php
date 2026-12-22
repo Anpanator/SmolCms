@@ -239,29 +239,6 @@ class ImageAccessPolicyTest extends SimpleTestCase
                 self::OTHER_USER_ID,
             ),
         );
-        self::assertSame(
-            $accepted,
-            $this->policy->findVisibleThumb(
-                [$pending, $accepted, $queued],
-                AccessLevel::NOVICE,
-                self::OTHER_USER_ID,
-            ),
-        );
-        self::assertNull(
-            $this->policy->findVisibleThumb(
-                [$pending, $queued],
-                AccessLevel::NOVICE,
-                self::OTHER_USER_ID,
-            ),
-        );
-        self::assertSame(
-            $queued,
-            $this->policy->findVisibleThumb(
-                [$queued, $pending],
-                AccessLevel::MOD,
-                self::OTHER_USER_ID,
-            ),
-        );
     }
 
     public function testForeignPendingReviewTagmeLookupLoadsTheTagsOnce(): void

@@ -106,6 +106,17 @@ class RoutingConfigurationTest extends SimpleTestCase
         }
     }
 
+    public function testRetiredThumbnailRouteIsNotRegistered(): void
+    {
+        $paths = array_map(
+            static fn($route): string => $route->path,
+            $this->routingConfiguration->getRoutes(),
+        );
+
+        self::assertNotContains('/api/image/thumb', $paths);
+        self::assertNotContains('/internal/img/thumb/', $paths);
+    }
+
     public function testTaskSuggestRoutePrecedesTaskIdAndAllowsApiKeys(): void
     {
         $routes = $this->routingConfiguration->getRoutes();

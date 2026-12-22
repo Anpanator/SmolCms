@@ -116,8 +116,8 @@ class ImageApiControllerTest extends FunctionalTestCase
         $this->assertSame(
             [
                 'images' => [
-                    ['id' => $newerAccepted->getId(), 'thumbSrc' => '/api/image/thumb?name=' . rawurlencode($newerAccepted->getThumbFilename()), 'status' => 'accepted'],
-                    ['id' => $olderAccepted->getId(), 'thumbSrc' => '/api/image/thumb?name=' . rawurlencode($olderAccepted->getThumbFilename()), 'status' => 'accepted'],
+                    ['id' => $newerAccepted->getId(), 'thumbSrc' => ImageTestUtils::expectedThumbSrc($newerAccepted->getThumbFilename()), 'status' => 'accepted'],
+                    ['id' => $olderAccepted->getId(), 'thumbSrc' => ImageTestUtils::expectedThumbSrc($olderAccepted->getThumbFilename()), 'status' => 'accepted'],
                 ],
                 'page' => 1,
                 'perPage' => 20,
@@ -153,7 +153,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             [
                 'images' => [[
                     'id' => $image->getId(),
-                    'thumbSrc' => '/api/image/thumb?name=' . rawurlencode($thumbFilename),
+                    'thumbSrc' => ImageTestUtils::expectedThumbSrc($thumbFilename),
                     'status' => 'accepted',
                 ]],
                 'page' => 1,

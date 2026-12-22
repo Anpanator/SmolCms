@@ -61,7 +61,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
     public function testReviewQueueMapsPendingReviewImagesAndUploader(): void
     {
         $user = $this->createUserFixture('image-review-queue-' . bin2hex(random_bytes(4)), 'Review Queue Uploader');
-        $thumbFilename = ImageTestUtils::storedFileName('review-thumb');
+        $thumbFilename = ImageTestUtils::storedFileName('review-thumb', 'avif');
         $sampleFilename = ImageTestUtils::storedFileName('review-sample');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
@@ -94,7 +94,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
     public function testDeletionQueueMapsQueuedImagesAndExcludesActiveOnes(): void
     {
         $user = $this->createUserFixture('image-delete-queue-' . bin2hex(random_bytes(4)), 'Delete Queue Uploader');
-        $thumbFilename = ImageTestUtils::storedFileName('delete-thumb');
+        $thumbFilename = ImageTestUtils::storedFileName('delete-thumb', 'avif');
         $sampleFilename = ImageTestUtils::storedFileName('delete-sample');
         $queued = ImageTestUtils::createImageEntity(
             $this->imageEntityService,

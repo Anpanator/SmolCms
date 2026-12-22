@@ -8,15 +8,17 @@ CGI-compatible PHP runtime.
 Every page `GET` route returns the same HTML shell in
 `private/assets/index.html`, which loads the SPA into `<div id="app"></div>`.
 API routes return JSON; unmatched paths and framework errors return empty
-status responses. Protected image delivery uses internal Nginx locations with
-`X-Accel-Redirect`.
+status responses. Protected sample and download image delivery uses internal
+Nginx locations with `X-Accel-Redirect`.
 
 The reference Nginx configuration (`private/references/nginx.conf`) serves
-`/public/` statically except protected thumbnails, denies `/private/`, and
-sends other requests to `src/app.php`. Both shipped configurations enable
-global gzip compression with `Vary: Accept-Encoding` for compressible text
-responses (HTML, CSS, JavaScript, JSON, XML, plain text, and SVG) and leave
-binary image responses, including the internal image locations, uncompressed.
+`/public/` statically, including generated AVIF thumbnails under
+`/public/img/thumb/` as immutable public files, denies other paths below
+`/public/img/thumb/` and all of `/private/`, and sends other requests to
+`src/app.php`. Both shipped configurations enable global gzip compression with
+`Vary: Accept-Encoding` for compressible text responses (HTML, CSS,
+JavaScript, JSON, XML, plain text, and SVG) and leave binary image responses,
+including static thumbnails and internal image locations, uncompressed.
 Copy
 `docker/nginx-security-headers.conf` next to the main configuration on a manual
 host, for example into `/etc/nginx/`. See <<_security_considerations>> and

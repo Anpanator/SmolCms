@@ -18,7 +18,8 @@ new Route(
 Handlers take a `Request` or readonly `ValidatedRequest` subclass named
 `$request` and return a `Response`. Client-page `GET` routes serve the SPA
 shell; API handlers return `JsonResponse`. Protected sample and download routes
-return a `Response` with `X-Accel-Redirect`.
+return a `Response` with `X-Accel-Redirect`; generated thumbnails are static
+files under `/public/img/thumb/` and have no server route.
 
 At startup `ApplicationCore::init()` validates every route handler's metadata.
 An unknown controller, missing or non-public method, or unreadable attribute

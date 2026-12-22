@@ -121,9 +121,10 @@ and focus.
 The upload view sends files one at a time as multipart `image[]`. A failed file
 does not stop the batch; the view keeps a persistent list of failed names and
 reasons and resets the form only after a fully successful batch. The home view
-shows accepted thumbnails and any pending-review images visible to the viewer.
-The image view loads metadata and a protected sample, with previous/next
-controls and `ArrowLeft`/`ArrowRight` navigation.
+shows accepted thumbnails and any pending-review images visible to the viewer;
+thumbnail images load directly from the returned `/public/img/thumb/` URLs. The
+image view loads metadata and a protected sample, with previous/next controls
+and `ArrowLeft`/`ArrowRight` navigation.
 
 Moderation and tag queues act on the selected item; success messages remain
 visible. The Mod Actions delete button and `Delete` hotkey move an image to the

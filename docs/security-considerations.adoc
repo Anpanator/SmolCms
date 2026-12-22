@@ -84,6 +84,12 @@ fails validation with `400`. `GET /api/tagme/random` returns `404` when no image
 is eligible. `MOD`-only review and delete-queue routes rely on
 `#[Authenticated(AccessLevel::MOD)]`.
 
+Generated AVIF thumbnails under `/public/img/thumb/` are intentionally public
+static files: anyone who knows a content-addressed thumbnail URL can fetch it,
+including for pending-review, rejected, deleted, and delete-queue images while
+the file exists. Do not treat this as an authorization bypass; sample and
+download delivery remains controller-authorized.
+
 .Object-level image route matrix
 [cols="2,2,1,1,1", options="header"]
 |===
@@ -92,7 +98,6 @@ is eligible. `MOD`-only review and delete-queue routes rely on
 | `GET /api/images` | `canViewAllPending` (filter) | `200` accepted | `200` own pending-review + accepted; MOD+ all pending-review | n/a
 | `GET /api/image/detail` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
 | `GET /api/image/neighbor` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
-| `GET /api/image/thumb` | `canViewThumb` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
 | `GET /api/image/sample` | `canViewSampleForTagme` | accepted `200`, else `403` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
 | `GET /api/image/download` | `canDownload` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
 | `POST /api/image/tags` | `canMutateTags` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
@@ -101,10 +106,11 @@ is eligible. `MOD`-only review and delete-queue routes rely on
 | `GET /api/tagme/random` | `canViewSampleForTagme` | `401` | eligible tagme image `200`, none `404` | `404`
 |===
 
-Queued images are `MOD`-only on every path. Audit entries are written by the
-domain service in the same transaction as the row change, with the actor id
-supplied by the caller; actions without an actor store a null user and display
-as "Anonymous". See <<_database_and_persistence>>.
+Queued images are `MOD`-only on every protected route listed above; the
+intentional public static thumbnail policy still applies. Audit entries are
+written by the domain service in the same transaction as the row change, with
+the actor id supplied by the caller; actions without an actor store a null user
+and display as "Anonymous". See <<_database_and_persistence>>.
 
 === Deployment configuration and headers
 
@@ -122,14 +128,16 @@ PHP-FPM unreachable directly. Trusted proxies supply the right-most
 `X-Forwarded-For` client address and `X-Forwarded-Proto` scheme; untrusted
 peers cannot.
 
-The shipped Nginx configuration serves `/public/` statically, denies
-`/private/` and dotfiles/PHP paths, marks protected image locations internal,
-and sends `Cross-Origin-Resource-Policy: same-site`, a strict Content Security
-Policy, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and
-`X-Frame-Options: DENY`. It enables gzip compression with
-`Vary: Accept-Encoding` for compressible text responses including SVG and
-explicitly leaves binary image responses uncompressed. PHP sends the same
-headers (plus HSTS on HTTPS);
+The shipped Nginx configuration serves `/public/` statically (including only
+generated sharded AVIF files under `/public/img/thumb/` as immutable public
+thumbnails), denies other paths below `/public/img/thumb/`, denies
+`/private/` and dotfiles/PHP paths, marks protected sample and download image
+locations internal, and sends `Cross-Origin-Resource-Policy: same-site`, a
+strict Content Security Policy, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`. It enables gzip
+compression with `Vary: Accept-Encoding` for compressible text responses
+including SVG and explicitly leaves binary image responses uncompressed. PHP
+sends the same headers (plus HSTS on HTTPS);
 Nginx hides PHP's upstream copies so each response has one instance. Nginx does
 not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP to
 HTTPS, and add HSTS there. Treat `/src/` as deployment guidance and never serve

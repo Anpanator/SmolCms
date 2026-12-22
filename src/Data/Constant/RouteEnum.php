@@ -45,7 +45,6 @@ enum RouteEnum
     case API_TAG_CATEGORIES;
     case API_TAG_CATEGORIES_POST;
     case API_TAG_DELETE;
-    case API_IMAGE_THUMB;
     case API_IMAGE_SAMPLE;
     case API_IMAGE_DOWNLOAD;
     case API_REVIEW_QUEUE;
@@ -142,7 +141,6 @@ enum RouteEnum
             self::API_TAG_CATEGORIES,
             self::API_TAG_CATEGORIES_POST => '/api/tag-categories',
             self::API_TAG_DELETE => '/api/tags/delete',
-            self::API_IMAGE_THUMB => '/api/image/thumb',
             self::API_IMAGE_SAMPLE => '/api/image/sample',
             self::API_IMAGE_DOWNLOAD => '/api/image/download',
             self::API_REVIEW_QUEUE => '/api/review/queue',

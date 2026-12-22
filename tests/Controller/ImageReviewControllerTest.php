@@ -140,7 +140,7 @@ class ImageReviewControllerTest extends FunctionalTestCase
                 'images' => [
                     [
                         'id' => $older->getId(),
-                        'thumbSrc' => '/api/image/thumb?name=' . rawurlencode($older->getThumbFilename()),
+                        'thumbSrc' => ImageTestUtils::expectedThumbSrc($older->getThumbFilename()),
                         'sampleSrc' => '/api/image/sample?name=' . $older->getSampleFilename(),
                         'uploadDate' => '2026-10-19 09:00:00',
                         'uploaderId' => $uploaderId,
@@ -148,7 +148,7 @@ class ImageReviewControllerTest extends FunctionalTestCase
                     ],
                     [
                         'id' => $newer->getId(),
-                        'thumbSrc' => '/api/image/thumb?name=' . rawurlencode($newer->getThumbFilename()),
+                        'thumbSrc' => ImageTestUtils::expectedThumbSrc($newer->getThumbFilename()),
                         'sampleSrc' => '/api/image/sample?name=' . $newer->getSampleFilename(),
                         'uploadDate' => '2026-10-19 11:00:00',
                         'uploaderId' => $uploaderId,

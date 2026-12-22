@@ -613,7 +613,7 @@ export async function testProfileRendersAtMostFifteenRecentUploadsInFiveColumnGr
     const recentUploads = Array.from({length: 18}, (_, index) => ({
         id: 100 + index,
         status: index === 4 ? 'pending_review' : 'accepted',
-        thumbSrc: `/public/img/thumb/${index}.avif`,
+        thumbSrc: `/public/img/thumb/ab/${100 + index}.avif`,
         uploadDate: `2026-10-01 00:${String(index).padStart(2, '0')}:00`,
     }));
     const {session, restore} = await createLoggedInSession(testUser(), {
@@ -789,8 +789,8 @@ export async function testHostileProfileValuesAndApiKeyRenderAsText() {
         body: {
             approvedTagSuggestions: 3,
             recentUploads: [
-                {id: 7, status: 'pending_review', thumbSrc: '/public/img/thumb/7.avif'},
-                {id: hostileInvalidUploadId, status: 'accepted', thumbSrc: '/public/img/thumb/x.avif'},
+                {id: 7, status: 'pending_review', thumbSrc: '/public/img/thumb/ab/7.avif'},
+                {id: hostileInvalidUploadId, status: 'accepted', thumbSrc: '/public/img/thumb/ab/x.avif'},
             ],
             hasApiKey: false,
         },
@@ -808,7 +808,7 @@ export async function testHostileProfileValuesAndApiKeyRenderAsText() {
         const tiles = [...view.querySelectorAll('.profile-recent-uploads-grid > a')];
         assertEqual(tiles.length, 1, 'invalid hostile upload IDs should be skipped');
         assertEqual(tiles[0]?.getAttribute('href'), '/image?id=7');
-        assertEqual(tiles[0]?.querySelector('img')?.getAttribute('src'), '/public/img/thumb/7.avif');
+        assertEqual(tiles[0]?.querySelector('img')?.getAttribute('src'), '/public/img/thumb/ab/7.avif');
 
         view.querySelector('.profile-api-key-generate-button').click();
         await settle();

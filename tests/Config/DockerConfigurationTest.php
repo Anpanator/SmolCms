@@ -76,26 +76,26 @@ class DockerConfigurationTest extends SimpleTestCase
         );
     }
 
-    public function testNginxProtectsStaticThumbnailsAndUsesInternalAuthorizedDelivery(): void
+    public function testNginxServesGeneratedThumbnailsStaticallyAndKeepsProtectedImagesInternal(): void
     {
-        $nginx = file_get_contents(dirname(__DIR__, 2) . '/docker/nginx.conf');
-        self::assertIsString($nginx);
-        self::assertStringContainsString('location ^~ /internal/img/thumb/', $nginx);
-        self::assertStringContainsString('alias /var/www/html/public/img/thumb/', $nginx);
-        self::assertStringContainsString('location ^~ /public/img/thumb/', $nginx);
-        self::assertMatchesRegularExpression(
-            '/location \^~ \/public\/img\/thumb\/\s*\{\s*return 404;/',
-            $nginx,
-        );
-
-        $reference = file_get_contents(dirname(__DIR__, 2) . '/private/references/nginx.conf');
-        self::assertIsString($reference);
-        self::assertStringContainsString('location ^~ /internal/img/thumb/', $reference);
-        self::assertStringContainsString('location ^~ /public/img/thumb/', $reference);
-        self::assertMatchesRegularExpression(
-            '/location \^~ \/public\/img\/thumb\/\s*\{\s*return 404;/',
-            $reference,
-        );
+        foreach (['docker/nginx.conf', 'private/references/nginx.conf'] as $path) {
+            $configuration = file_get_contents(dirname(__DIR__, 2) . '/' . $path);
+            self::assertIsString($configuration);
+            self::assertStringContainsString(
+                'location ~ "^/public/img/thumb/[0-9a-f]{2}/[0-9a-f]{64}[.]avif$" {',
+                $configuration,
+                $path,
+            );
+            self::assertStringNotContainsString('/internal/img/thumb/', $configuration, $path);
+            self::assertStringNotContainsString('location ^~ /public/img/thumb/', $configuration, $path);
+            self::assertMatchesRegularExpression(
+                '/location \/public\/img\/thumb\/\s*\{\s*return 404;/',
+                $configuration,
+                $path,
+            );
+            self::assertStringContainsString('location ^~ /internal/img/sample/', $configuration, $path);
+            self::assertStringContainsString('location ^~ /internal/img/dl/', $configuration, $path);
+        }
     }
 
     public function testImageShipsTheNginxSecurityHeaderSnippet(): void

@@ -7,6 +7,7 @@ use InvalidArgumentException;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
+use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
@@ -21,6 +22,8 @@ use SmolCms\Service\Tag\TagQueryService;
 readonly class ImageQueryService
 {
     public const int IMAGES_PER_PAGE = 20;
+
+    private const string THUMBNAIL_URL_PREFIX = '/public/img/thumb/';
 
     public function __construct(
         private ImageEntityService    $imageEntityService,
@@ -188,23 +191,25 @@ readonly class ImageQueryService
     }
 
     /**
-     * Protected URL of a processed image thumbnail, or null while unprocessed.
-     * The endpoint authorizes every referencing row before nginx uses an
-     * internal-only location; the old static public URL is not exposed.
+     * Public static URL of a processed AVIF thumbnail, or null while unprocessed.
+     * Thumbnails are intentionally public content-addressed files; Nginx serves
+     * only the sharded AVIF path below the thumbnail directory.
      */
     public function getThumbSrc(ImageEntity $entity): ?string
     {
         $thumbFilename = $entity->getThumbFilename();
-        if ($thumbFilename === null) {
+        if ($thumbFilename === null
+            || !str_ends_with($thumbFilename, '.' . ImageType::AVIF->getFileExtension())
+        ) {
             return null;
         }
         try {
-            ImagePathLayout::relativePathForFileName($thumbFilename);
+            $relativePath = ImagePathLayout::relativePathForFileName($thumbFilename);
         } catch (InvalidArgumentException) {
             // A malformed stored filename cannot be turned into a safe URL.
             return null;
         }
-        return RouteEnum::API_IMAGE_THUMB->path() . '?name=' . rawurlencode($thumbFilename);
+        return self::THUMBNAIL_URL_PREFIX . $relativePath;
     }
 
     /**

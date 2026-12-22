@@ -29,6 +29,53 @@ class NginxConfigurationTest extends SimpleTestCase
             self::assertStringContainsString('internal;', $active, $name);
             self::assertStringContainsString('/internal/img/sample/', $active, $name);
             self::assertStringContainsString('/internal/img/dl/', $active, $name);
+            self::assertStringNotContainsString('/internal/img/thumb/', $active, $name);
+        }
+    }
+
+    public function testStaticThumbnailsServeOnlyGeneratedAvifFilesWithSafeHeaders(): void
+    {
+        foreach ($this->configurations() as $name => $configuration) {
+            $active = $this->activeConfiguration($configuration);
+            self::assertStringContainsString(
+                'location ~ "^/public/img/thumb/[0-9a-f]{2}/[0-9a-f]{64}[.]avif$" {',
+                $active,
+                $name,
+            );
+            self::assertStringNotContainsString('location ^~ /public/img/thumb/', $active, $name);
+
+            $thumbnailLocation = $this->locationBlock($active, 'location ~ "^/public/img/thumb/');
+            self::assertStringNotContainsString('internal;', $thumbnailLocation, $name);
+            self::assertStringContainsString('gzip off;', $thumbnailLocation, $name);
+            self::assertStringContainsString('autoindex off;', $thumbnailLocation, $name);
+            self::assertStringContainsString('types {', $thumbnailLocation, $name);
+            self::assertStringContainsString('image/avif avif;', $thumbnailLocation, $name);
+            self::assertStringContainsString(
+                'add_header Cache-Control "public, max-age=31536000, immutable";',
+                $thumbnailLocation,
+                $name,
+            );
+            self::assertStringContainsString('include nginx-security-headers.conf;', $thumbnailLocation, $name);
+            self::assertStringContainsString('try_files $uri =404;', $thumbnailLocation, $name);
+
+            $denyLocation = $this->locationBlock($active, 'location /public/img/thumb/');
+            self::assertStringContainsString('return 404;', $denyLocation, $name);
+        }
+    }
+
+    public function testDocumentationRecordsTheIntentionalPublicThumbnailPolicy(): void
+    {
+        foreach (['docs/image-uploads.adoc', 'docs/security-considerations.adoc'] as $path) {
+            $documentation = file_get_contents(dirname(__DIR__, 2) . '/' . $path);
+            self::assertIsString($documentation);
+            self::assertStringContainsString('intentionally public', $documentation, $path);
+            self::assertStringContainsString('/public/img/thumb/', $documentation, $path);
+        }
+        foreach (['docs/image-uploads.adoc', 'docs/security-considerations.adoc', 'docs/running-the-application.adoc'] as $path) {
+            $documentation = file_get_contents(dirname(__DIR__, 2) . '/' . $path);
+            self::assertIsString($documentation);
+            self::assertStringNotContainsString('/api/image/thumb', $documentation, $path);
+            self::assertStringNotContainsString('/internal/img/thumb/', $documentation, $path);
         }
     }
 
@@ -126,13 +173,19 @@ class NginxConfigurationTest extends SimpleTestCase
                 self::assertNotContains($binaryType, $types, "$name must not gzip $binaryType");
             }
 
-            foreach (['thumb', 'sample', 'dl'] as $kind) {
+            foreach (['sample', 'dl'] as $kind) {
                 self::assertMatchesRegularExpression(
                     '#location \^~ /internal/img/' . $kind . '/\s*\{[^}]*^\s*gzip off;#m',
                     $active,
                     "$name must explicitly disable gzip for the internal $kind image location",
                 );
             }
+            $thumbnailBlock = $this->locationBlock($active, 'location ~ "^/public/img/thumb/');
+            self::assertMatchesRegularExpression(
+                '/^\s*gzip off;$/m',
+                $thumbnailBlock,
+                "$name must explicitly disable gzip for static thumbnails",
+            );
         }
     }
 
@@ -158,6 +211,32 @@ class NginxConfigurationTest extends SimpleTestCase
         self::assertIsArray($types);
 
         return array_values($types);
+    }
+
+    private function locationBlock(string $activeConfiguration, string $locationPrefix): string
+    {
+        $pattern = '~' . preg_quote($locationPrefix, '~') . '[^\n]*\{~';
+        self::assertSame(
+            1,
+            preg_match($pattern, $activeConfiguration, $match, PREG_OFFSET_CAPTURE),
+            "Missing location: $locationPrefix",
+        );
+        $open = $match[0][1] + strlen($match[0][0]) - 1;
+        return substr($activeConfiguration, $open + 1, $this->closingBrace($activeConfiguration, $open) - $open - 1);
+    }
+
+    private function closingBrace(string $configuration, int $open): int
+    {
+        $depth = 0;
+        $length = strlen($configuration);
+        for ($position = $open; $position < $length; $position++) {
+            if ($configuration[$position] === '{') {
+                $depth++;
+            } elseif ($configuration[$position] === '}' && --$depth === 0) {
+                return $position;
+            }
+        }
+        self::fail('Unbalanced braces in configuration');
     }
 
     private function activeConfiguration(string $configuration): string

@@ -36,7 +36,6 @@ export const RoutePath = Object.freeze({
     API_TAG_CATEGORIES: '/api/tag-categories',
     API_TAG_CATEGORIES_POST: '/api/tag-categories',
     API_TAG_DELETE: '/api/tags/delete',
-    API_IMAGE_THUMB: '/api/image/thumb',
     API_IMAGE_SAMPLE: '/api/image/sample',
     API_IMAGE_DOWNLOAD: '/api/image/download',
     API_REVIEW_QUEUE: '/api/review/queue',

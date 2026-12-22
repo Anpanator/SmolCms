@@ -128,7 +128,7 @@ class ImageListingQueryCostTest extends FunctionalTestCase
                 userId: 1,
                 status: ImageStatus::ACCEPTED,
                 uploadDate: $uploadDate,
-                thumbFilename: ImageTestUtils::storedFileName('listing-' . $index),
+                thumbFilename: ImageTestUtils::storedFileName('listing-' . $index, 'avif'),
             );
         }
 
@@ -140,7 +140,10 @@ class ImageListingQueryCostTest extends FunctionalTestCase
         self::assertSame(25, $page['total']);
         foreach ($page['images'] as $image) {
             self::assertNotNull($image['thumbSrc']);
-            self::assertStringStartsWith('/api/image/thumb?name=', $image['thumbSrc']);
+            self::assertMatchesRegularExpression(
+                '/^\/public\/img\/thumb\/[0-9a-f]{2}\/[0-9a-f]{64}\.avif$/',
+                $image['thumbSrc'],
+            );
         }
         self::assertSame(0, $this->fileSystemCallCounter->fileExistsCalls);
         self::assertSame(0, $this->fileSystemCallCounter->readFileCalls);
@@ -171,7 +174,7 @@ class ImageListingQueryCostTest extends FunctionalTestCase
                 uploadDate: $uploadDate,
                 thumbFilename: $status === ImageStatus::PENDING
                     ? null
-                    : ImageTestUtils::storedFileName('page-' . $index),
+                    : ImageTestUtils::storedFileName('page-' . $index, 'avif'),
             );
         }
 

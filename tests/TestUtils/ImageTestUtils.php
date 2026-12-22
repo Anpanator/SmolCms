@@ -69,9 +69,15 @@ final class ImageTestUtils
         return bin2hex(random_bytes(32));
     }
 
-    public static function storedFileName(string $label): string
+    public static function storedFileName(string $label, string $extension = 'jpeg'): string
     {
-        return hash('sha256', $label . bin2hex(random_bytes(8))) . '.jpeg';
+        return hash('sha256', $label . bin2hex(random_bytes(8))) . '.' . $extension;
+    }
+
+    /** Public static URL for a generated sharded thumbnail file. */
+    public static function expectedThumbSrc(string $fileName): string
+    {
+        return '/public/img/thumb/' . substr($fileName, 0, 2) . '/' . $fileName;
     }
 
     /**

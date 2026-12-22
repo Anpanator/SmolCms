@@ -40,6 +40,18 @@ export function testThemeEndpointUsesTheSharedRouteConstant() {
     assertEqual(RoutePath.API_PROFILE_THEME, '/api/profile/theme');
 }
 
+export function testThumbnailsUseStaticPathsWithoutAnApiRoute() {
+    assertTrue(!('API_IMAGE_THUMB' in RoutePath), 'thumbnails must not have a protected API route');
+    assertTrue(
+        !Object.values(RoutePath).includes('/api/image/thumb'),
+        'no client route should target /api/image/thumb',
+    );
+    assertTrue(
+        Object.values(RoutePath).every((path) => !path.startsWith('/public/img/thumb/')),
+        'static thumbnails are not routed SPA paths',
+    );
+}
+
 export function testRoutePathsAreImmutableAndWellFormed() {
     assertTrue(Object.isFrozen(RoutePath));
     assertTrue(Object.keys(RoutePath).every((name) => /^[A-Z][A-Z0-9_]*$/.test(name)));

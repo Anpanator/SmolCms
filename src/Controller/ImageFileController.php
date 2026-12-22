@@ -18,11 +18,11 @@ use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImagePathLayout;
 
 /**
- * Serves protected image variants through internal-only nginx locations. Sample
- * and download files live below /private/; thumbnails remain in the existing
- * storage directory, but direct /public/img/thumb/ requests are denied by nginx
- * and every thumbnail response passes through this controller's policy checks.
- * On success the endpoints respond with X-Accel-Redirect and an empty body.
+ * Serves protected sample and download image variants through internal-only
+ * nginx locations. Sample and download files live below /private/. Generated
+ * AVIF thumbnails are intentionally public static files under public/img/thumb
+ * and are not routed through this controller. On success the endpoints respond
+ * with X-Accel-Redirect and an empty body.
  */
 readonly class ImageFileController
 {
@@ -44,18 +44,6 @@ readonly class ImageFileController
         private FileSystemAccessService $fileSystemAccessService,
     )
     {
-    }
-
-    public function thumbAction(ImageFileRequest $request): Response
-    {
-        return $this->serveFile(
-            $request->name,
-            findEntities: $this->imageEntityService->findAllByThumbFilename(...),
-            findVisibleEntity: $this->imageAccessPolicy->findVisibleThumb(...),
-            baseDir: IMAGE_THUMB_DIR,
-            internalLocation: '/internal/img/thumb/',
-            asAttachment: false,
-        );
     }
 
     public function sampleAction(ImageFileRequest $request): Response

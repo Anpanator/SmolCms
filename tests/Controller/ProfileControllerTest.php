@@ -269,8 +269,7 @@ class ProfileControllerTest extends FunctionalTestCase
                 |> array_map(
                     static fn($image): array => [
                         'id' => $image->getId(),
-                        'thumbSrc' => RouteEnum::API_IMAGE_THUMB->path()
-                            . '?name=' . rawurlencode($image->getThumbFilename()),
+                        'thumbSrc' => ImageTestUtils::expectedThumbSrc($image->getThumbFilename()),
                         'status' => $image->getStatus()->value,
                         'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
                     ],
@@ -364,8 +363,7 @@ class ProfileControllerTest extends FunctionalTestCase
                 |> array_map(
                     static fn($image): array => [
                         'id' => $image->getId(),
-                        'thumbSrc' => RouteEnum::API_IMAGE_THUMB->path()
-                            . '?name=' . rawurlencode($image->getThumbFilename()),
+                        'thumbSrc' => ImageTestUtils::expectedThumbSrc($image->getThumbFilename()),
                         'status' => ImageStatus::ACCEPTED->value,
                         'uploadDate' => $image->getUploadDate()->format('Y-m-d H:i:s'),
                     ],

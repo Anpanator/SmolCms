@@ -63,21 +63,31 @@ unprocessed rows.
 The processing worker moves images to the accepted collection or moderation
 queue according to the uploader's role. Access rules:
 
-* Accepted images are public for detail, thumbnail, and viewing sample;
-  downloads require authentication.
+* Accepted images are public for detail and viewing sample; downloads require
+  authentication.
 * The uploader and `MOD` or higher can view and download a pending-review image.
 * A pending-review image tagged `tagme` is available to authenticated users
   for its sample, download, and tag mutations; anonymous users only receive
-  accepted images. Detail and thumbnail access remains restricted to the owner
-  and moderators.
+  accepted images. Detail access remains restricted to the owner and
+  moderators.
 * A pending-review image without `tagme` is invisible to other users on every
-  path.
-* Queued-for-deletion, unprocessed, and rejected images are `MOD`-only.
+  protected path.
+* Queued-for-deletion, unprocessed, and rejected images are `MOD`-only on every
+  protected path.
 
-Content-addressed variant filenames may be shared by several image rows, so
-variant routes authorize against all referencing rows and serve the file when
-any row is visible; queued-only files remain `MOD`-only. Stored variant names
-must match `<sha-256>.<extension>`.
+Generated thumbnails are content-addressed AVIF files served as public static
+files from `/public/img/thumb/<first-two-hex>/<file>.avif`. Thumbnail delivery
+is intentionally public and independent of image status: anyone who knows the
+content-addressed URL can fetch the thumbnail, including for pending-review,
+rejected, deleted, and delete-queue images while the file exists. This is not
+an authorization bypass; sample and download delivery remains protected.
+`GET /api/images`, review queues, and profile responses return these direct
+thumbnail URLs.
+
+Protected sample and download filenames may be shared by several image rows,
+so their variant routes authorize against all referencing rows and serve the
+file when any row is visible; queued-only files remain `MOD`-only. Stored
+variant names must match `<sha-256>.<extension>`.
 
 Endpoints:
 
@@ -85,11 +95,13 @@ Endpoints:
   pending-review images; `MOD`+ sees all pending-review images.
   `GET /api/image/detail` and `GET /api/image/neighbor` follow detail
   visibility.
-* `GET /api/image/thumb` follows detail visibility; `GET /api/image/sample`
-  follows sample access; `GET /api/image/download` returns an attachment and
-  requires authentication. Files are delivered through internal Nginx
-  locations with `X-Accel-Redirect`. Direct `/public/img/thumb/` requests
-  return `404`.
+* Generated thumbnail files are served directly at
+  `/public/img/thumb/<first-two-hex>/<file>.avif` with immutable cache
+  headers; only generated sharded AVIF paths are served and other paths below
+  `/public/img/thumb/` return `404`.
+* `GET /api/image/sample` follows sample access; `GET /api/image/download`
+  returns an attachment and requires authentication. Protected files are
+  delivered through internal Nginx locations with `X-Accel-Redirect`.
 * `POST /api/image/tags` adds tags and `POST /api/image/tags/remove` removes
   tags. Tagging is open to every registered user; suggestions require `FELLOW`
   and enter moderation. Tag input is capped at 2,048 characters, 20 names, and
