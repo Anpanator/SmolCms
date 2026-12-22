@@ -5478,6 +5478,366 @@ export function testEscapeLiteralRunEndsOnDeleteAndClearsWhitespaceOnlyRuns(fixt
     }
 }
 
+export function testModifiedWordDeletionEndsEscapeLiteralRun(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const selectionElement = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const node = range.startContainer;
+        return node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    };
+    const typePayload = (payload) => {
+        for (const character of payload) {
+            if (character === '\n') {
+                pressKey(editor.surface, 'Enter');
+            } else {
+                insertSurfaceText(editor, character);
+            }
+        }
+    };
+    const escapeAt = (source, place) => {
+        editor.setValue(source);
+        place();
+        pressKey(editor.surface, 'Escape');
+        assertTrue(
+            editor.getState().suppressedInline.includes('inline-code'),
+            'Escape must suppress inline code',
+        );
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+    };
+    const assertOutsideCode = (label, path, offset) => {
+        const selection = editor.getState().selection;
+        assertEqual(selection.anchor.path.join(','), path.join(','), `${label} path`);
+        assertEqual(selection.anchor.offset, offset, `${label} offset`);
+        assertEqual(selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} toolbar`);
+        assertEqual(
+            selectionElement()?.closest('code.wysiwyg-inline-code'),
+            null,
+            `${label} DOM caret outside code`,
+        );
+    };
+    const assertRunEnded = (label) => {
+        const state = editor.getState();
+        assertEqual(state.literalInlineRun, null, `${label} literal run ended`);
+        assertEqual(state.suppressedInline.length, 0, `${label} suppression cleared`);
+        assertEqual(state.pendingInline.length, 0, `${label} pending inline cleared`);
+    };
+    const assertCodeText = (label, codeText) => {
+        assertEqual(
+            editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+            codeText,
+            `${label} code text`,
+        );
+    };
+    const modifiers = [
+        ['Ctrl', {ctrlKey: true}],
+        ['Meta', {metaKey: true}],
+        ['Alt', {altKey: true}],
+    ];
+    const blocks = [
+        {
+            label: 'heading',
+            source: '# `abc`',
+            path: [0],
+            expectedP: '# **P**`abc`',
+            leadingForward: '# P',
+            leadingForwardTyped: '# P**B**',
+            emptyMarker: '# ',
+        },
+        {
+            label: 'subtext',
+            source: '-# `abc`',
+            path: [0],
+            expectedP: '-# **P**`abc`',
+            leadingForward: '-# P',
+            leadingForwardTyped: '-# P**B**',
+            emptyMarker: '-# ',
+        },
+        {
+            label: 'list',
+            source: '- `abc`',
+            path: [0, 'items', 0],
+            expectedP: '- **P**`abc`',
+            leadingForward: '- P',
+            leadingForwardTyped: '- P**B**',
+            emptyMarker: '- ',
+        },
+        {
+            label: 'ordered',
+            source: '1. `abc`',
+            path: [0, 'items', 0],
+            expectedP: '1. **P**`abc`',
+            leadingForward: '1. P',
+            leadingForwardTyped: '1. P**B**',
+            emptyMarker: '1. ',
+        },
+        {
+            label: 'nested',
+            source: '- parent\n  - `abc`',
+            path: [0, 'items', 0, 'lists', 0, 'items', 0],
+            expectedP: '- parent\n  - **P**`abc`',
+            leadingForward: '- parent\n  - P',
+            leadingForwardTyped: '- parent\n  - P**B**',
+            emptyMarker: '- parent\n  - ',
+        },
+        {
+            label: 'quote-list',
+            source: '> - `abc`',
+            path: [0, 'children', 0, 'items', 0],
+            expectedP: '> - **P**`abc`',
+            leadingForward: '> - P',
+            leadingForwardTyped: '> - P**B**',
+            emptyMarker: '> - ',
+        },
+        {
+            label: 'wrapper heading',
+            source: '# **`abc`**',
+            path: [0],
+            expectedP: '# **P****`abc`**',
+            leadingForward: '# **P**',
+            leadingForwardTyped: '# **P**\\**B*\\*',
+            emptyMarker: '# ',
+        },
+    ];
+
+    try {
+        for (const [modifierLabel, modifier] of modifiers) {
+            escapeAt('`abc`', () => {
+                placeCaretAtOffset(editor.surface, 'abc', 3);
+            });
+            assertEqual(editor.getState().selection.anchor.offset, 3);
+            assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+            typePayload('Z');
+            assertEqual(control.value, '`abc`Z');
+            assertTrue(editor.getState().literalInlineRun !== null);
+            assertEqual(editor.getState().literalInlineRun.visible, true);
+            assertOutsideCode(`paragraph trailing Z ${modifierLabel}`, [0], 4);
+            pressKey(editor.surface, 'Delete', modifier);
+            assertEqual(control.value, '`abc`Z');
+            assertRunEnded(`paragraph trailing Z ${modifierLabel} Delete`);
+            assertOutsideCode(`paragraph trailing Z ${modifierLabel} Delete`, [0], 4);
+            assertCodeText(`paragraph trailing Z ${modifierLabel} Delete`, 'abc');
+            typeCharacters(editor, '**B**');
+            assertEqual(control.value, '`abc`Z**B**');
+            assertRunEnded(`paragraph trailing Z ${modifierLabel} markdown`);
+            assertEqual(editor.surface.querySelector('strong')?.textContent, 'B');
+        }
+
+        for (const [modifierLabel, modifier] of modifiers) {
+            for (const key of ['Backspace', 'Delete']) {
+                const label = `heading trimmed Space ${modifierLabel} ${key}`;
+                escapeAt('# `abc`', () => {
+                    placeCaretAtOffset(editor.surface, 'abc', 0);
+                });
+                typePayload(' ');
+                assertEqual(control.value, '# `abc`');
+                assertTrue(editor.getState().literalInlineRun !== null);
+                assertEqual(editor.getState().literalInlineRun.visible, false);
+                assertOutsideCode(label, [0], 0);
+                pressKey(editor.surface, key, modifier);
+                assertEqual(control.value, '# `abc`');
+                assertRunEnded(label);
+                assertOutsideCode(`${label} cleared`, [0], 0);
+                assertCodeText(`${label} cleared`, 'abc');
+                typeCharacters(editor, '**P**');
+                assertEqual(control.value, '# **P**`abc`');
+                assertRunEnded(`${label} markdown`);
+                assertOutsideCode(`${label} markdown`, [0], 1);
+                assertEqual(editor.surface.querySelector('strong')?.textContent, 'P');
+                assertCodeText(`${label} markdown`, 'abc');
+            }
+        }
+
+        for (const block of blocks) {
+            for (const [kind, payload] of [['Space', ' '], ['Enter', '\n']]) {
+                for (const key of ['Backspace', 'Delete']) {
+                    const label = `${block.label} trimmed ${kind} Ctrl ${key}`;
+                    escapeAt(block.source, () => {
+                        placeCaretAtOffset(editor.surface, 'abc', 0);
+                    });
+                    typePayload(payload);
+                    assertEqual(control.value, block.source);
+                    assertTrue(editor.getState().literalInlineRun !== null);
+                    assertEqual(editor.getState().literalInlineRun.visible, false);
+                    assertOutsideCode(label, block.path, 0);
+                    pressKey(editor.surface, key, {ctrlKey: true});
+                    assertEqual(control.value, block.source);
+                    assertRunEnded(label);
+                    assertOutsideCode(`${label} cleared`, block.path, 0);
+                    assertCodeText(`${label} cleared`, 'abc');
+                    typeCharacters(editor, '**P**');
+                    assertEqual(control.value, block.expectedP);
+                    assertRunEnded(`${label} markdown`);
+                    assertOutsideCode(`${label} markdown`, block.path, 1);
+                    assertEqual(editor.surface.querySelector('strong')?.textContent, 'P');
+                    assertCodeText(`${label} markdown`, 'abc');
+                }
+            }
+        }
+
+        for (const [modifierLabel, modifier] of modifiers.slice(1)) {
+            for (const label of ['heading', 'list', 'quote-list', 'wrapper heading']) {
+                const block = blocks.find((entry) => entry.label === label);
+                for (const key of ['Backspace', 'Delete']) {
+                    const textLabel = `${block.label} trimmed Space ${modifierLabel} ${key}`;
+                    escapeAt(block.source, () => {
+                        placeCaretAtOffset(editor.surface, 'abc', 0);
+                    });
+                    typePayload(' ');
+                    assertEqual(control.value, block.source);
+                    assertTrue(editor.getState().literalInlineRun !== null);
+                    assertEqual(editor.getState().literalInlineRun.visible, false);
+                    assertOutsideCode(textLabel, block.path, 0);
+                    pressKey(editor.surface, key, modifier);
+                    assertEqual(control.value, block.source);
+                    assertRunEnded(textLabel);
+                    assertOutsideCode(`${textLabel} cleared`, block.path, 0);
+                    typeCharacters(editor, '**P**');
+                    assertEqual(control.value, block.expectedP);
+                    assertRunEnded(`${textLabel} markdown`);
+                    assertOutsideCode(`${textLabel} markdown`, block.path, 1);
+                    assertCodeText(`${textLabel} markdown`, 'abc');
+                }
+            }
+        }
+
+        for (const label of ['heading', 'list', 'quote-list', 'wrapper heading']) {
+            const block = blocks.find((entry) => entry.label === label);
+            for (const key of ['Backspace', 'Delete']) {
+                const textLabel = `${block.label} selection Space Ctrl ${key}`;
+                escapeAt(block.source, () => {
+                    selectTextOffsets(editor.surface, 'abc', 0, 1);
+                });
+                typePayload(' ');
+                const rest = block.source.replace('`abc`', '`bc`');
+                assertEqual(control.value, rest);
+                assertTrue(editor.getState().literalInlineRun !== null);
+                assertEqual(editor.getState().literalInlineRun.visible, false);
+                assertOutsideCode(textLabel, block.path, 0);
+                pressKey(editor.surface, key, {ctrlKey: true});
+                assertEqual(control.value, rest);
+                assertRunEnded(textLabel);
+                assertOutsideCode(`${textLabel} cleared`, block.path, 0);
+                typeCharacters(editor, '**P**');
+                const expected = block.label === 'wrapper heading'
+                    ? '# **P****`bc`**'
+                    : block.source.replace('`abc`', '**P**`bc`');
+                assertEqual(control.value, expected);
+                assertRunEnded(`${textLabel} markdown`);
+                assertOutsideCode(`${textLabel} markdown`, block.path, 1);
+                assertCodeText(`${textLabel} markdown`, 'bc');
+            }
+        }
+
+        for (const block of blocks) {
+            const mid = block.source.replace('`abc`', 'P`abc`');
+            escapeAt(block.source, () => {
+                placeCaretAtOffset(editor.surface, 'abc', 0);
+            });
+            typePayload('P');
+            assertEqual(control.value, mid);
+            assertTrue(editor.getState().literalInlineRun !== null);
+            assertEqual(editor.getState().literalInlineRun.visible, true);
+            assertOutsideCode(`${block.label} leading P`, block.path, 1);
+            pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+            assertEqual(control.value, block.source);
+            assertRunEnded(`${block.label} leading P Backspace`);
+            assertOutsideCode(`${block.label} leading P Backspace`, block.path, 0);
+            assertCodeText(`${block.label} leading P Backspace`, 'abc');
+            typeCharacters(editor, '**B**');
+            assertEqual(control.value, block.expectedP.replace('P', 'B'));
+            assertRunEnded(`${block.label} leading P Backspace markdown`);
+            assertOutsideCode(`${block.label} leading P Backspace markdown`, block.path, 1);
+            assertEqual(editor.surface.querySelector('strong')?.textContent, 'B');
+            assertCodeText(`${block.label} leading P Backspace markdown`, 'abc');
+
+            escapeAt(block.source, () => {
+                placeCaretAtOffset(editor.surface, 'abc', 0);
+            });
+            typePayload('P');
+            pressKey(editor.surface, 'Delete', {ctrlKey: true});
+            assertEqual(control.value, block.leadingForward);
+            assertRunEnded(`${block.label} leading P Delete`);
+            assertOutsideCode(`${block.label} leading P Delete`, block.path, 1);
+            assertCodeText(`${block.label} leading P Delete`, null);
+            typeCharacters(editor, '**B**');
+            assertEqual(control.value, block.leadingForwardTyped);
+            assertRunEnded(`${block.label} leading P Delete markdown`);
+        }
+
+        for (const block of blocks) {
+            const mid = block.source.replace('`abc`', '`abc`Z');
+            escapeAt(block.source, () => {
+                placeCaretAtOffset(editor.surface, 'abc', 3);
+            });
+            typePayload('Z');
+            assertEqual(control.value, mid);
+            assertTrue(editor.getState().literalInlineRun !== null);
+            assertEqual(editor.getState().literalInlineRun.visible, true);
+            assertOutsideCode(`${block.label} trailing Z`, block.path, 4);
+            pressKey(editor.surface, 'Delete', {ctrlKey: true});
+            assertEqual(control.value, mid);
+            assertRunEnded(`${block.label} trailing Z Delete`);
+            assertOutsideCode(`${block.label} trailing Z Delete`, block.path, 4);
+            assertCodeText(`${block.label} trailing Z Delete`, 'abc');
+            if (block.label !== 'wrapper heading') {
+                typeCharacters(editor, '**B**');
+                assertEqual(control.value, `${mid}**B**`);
+                assertRunEnded(`${block.label} trailing Z Delete markdown`);
+                assertEqual(editor.surface.querySelector('strong')?.textContent, 'B');
+            }
+
+            escapeAt(block.source, () => {
+                placeCaretAtOffset(editor.surface, 'abc', 3);
+            });
+            typePayload('Z');
+            pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+            assertEqual(control.value, block.emptyMarker);
+            assertRunEnded(`${block.label} trailing Z Backspace`);
+            assertOutsideCode(`${block.label} trailing Z Backspace`, block.path, 0);
+            assertCodeText(`${block.label} trailing Z Backspace`, null);
+        }
+
+        {
+            const link = '[x y `abc`](https://e.com)';
+            escapeAt(link, () => {
+                placeCaretAtOffset(editor.surface, 'abc', 3);
+            });
+            typePayload('Z');
+            assertEqual(control.value, '[x y `abc`Z](https://e.com)');
+            assertOutsideCode('link container trailing Z', [0], 8);
+            pressKey(editor.surface, 'Delete', {ctrlKey: true});
+            assertEqual(control.value, '[x y `abc`Z](https://e.com)');
+            assertRunEnded('link container trailing Z Delete');
+            assertOutsideCode('link container trailing Z Delete', [0], 8);
+            assertCodeText('link container trailing Z Delete', 'abc');
+            typeCharacters(editor, '**B**');
+            assertEqual(control.value, '[x y `abc`Z**B**](https://e.com)');
+            assertRunEnded('link container trailing Z Delete markdown');
+            assertEqual(editor.surface.querySelector('strong')?.textContent, 'B');
+            assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.textContent, 'x y abcZB');
+
+            escapeAt(link, () => {
+                placeCaretAtOffset(editor.surface, 'abc', 3);
+            });
+            typePayload('Z');
+            pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+            assertEqual(control.value, '[x y ](https://e.com)');
+            assertRunEnded('link container trailing Z Backspace');
+            assertOutsideCode('link container trailing Z Backspace', [0], 4);
+            assertCodeText('link container trailing Z Backspace', null);
+            typeCharacters(editor, '**B**');
+            assertEqual(control.value, '[x y **B**](https://e.com)');
+            assertRunEnded('link container trailing Z Backspace markdown');
+            assertEqual(editor.surface.querySelector('strong')?.textContent, 'B');
+            assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.textContent, 'x y B');
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
 function assertEscapeSuppressedInlineCode(editor) {
     assertTrue(editor.getState().suppressedInline.includes('inline-code'));
 }

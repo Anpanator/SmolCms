@@ -2116,6 +2116,307 @@ export function testLiteralTypingRunEndsOnDeleteAndClearsWhitespaceOnlyRuns() {
     }
 }
 
+export function testWordDeletionEndsLiteralRunAndClearsWhitespaceOnlyRuns() {
+    const typePayload = (state, payload) => {
+        let next = state;
+        for (const character of payload) {
+            next = character === '\n'
+                ? pressEnter(next)
+                : insertText(next, character);
+        }
+        return next;
+    };
+    const escapedAt = (source, path, start = 0, end = start) => {
+        let state = createEditorState(source);
+        state = {...state, selection: createSelection(
+            createAnchor(path, start, 'inside-code'),
+            createAnchor(path, end, start === end ? 'inside-code' : null),
+        )};
+        state = applyEscape(state);
+        assertTrue(state.suppressedInline.includes('inline-code'), 'Escape suppresses inline code');
+        return state;
+    };
+    const assertOutsideCode = (label, state, path, offset) => {
+        assertEqual(state.selection.anchor.path.join(','), path.join(','), `${label} path`);
+        assertEqual(state.selection.anchor.offset, offset, `${label} offset`);
+        assertEqual(state.selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertEqual(activeFormatting(state).inline['inline-code'], false, `${label} toolbar`);
+    };
+    const assertRunEnded = (label, state) => {
+        assertEqual(state.literalInlineRun, null, `${label} literal run ended`);
+        assertEqual(state.suppressedInline.length, 0, `${label} suppression cleared`);
+        assertEqual(state.pendingInline.length, 0, `${label} pending inline cleared`);
+    };
+    const assertCodeText = (label, state, codeText) => {
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(
+            rendered.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+            codeText,
+            `${label} code text`,
+        );
+    };
+
+    const blocks = [
+        {
+            label: 'heading',
+            source: '# `abc`',
+            path: [0],
+            expectedP: '# **P**`abc`',
+            leadingForward: '# P',
+            leadingForwardTyped: '# P**B**',
+            emptyMarker: '# ',
+        },
+        {
+            label: 'subtext',
+            source: '-# `abc`',
+            path: [0],
+            expectedP: '-# **P**`abc`',
+            leadingForward: '-# P',
+            leadingForwardTyped: '-# P**B**',
+            emptyMarker: '-# ',
+        },
+        {
+            label: 'list',
+            source: '- `abc`',
+            path: [0, 'items', 0],
+            expectedP: '- **P**`abc`',
+            leadingForward: '- P',
+            leadingForwardTyped: '- P**B**',
+            emptyMarker: '- ',
+        },
+        {
+            label: 'ordered',
+            source: '1. `abc`',
+            path: [0, 'items', 0],
+            expectedP: '1. **P**`abc`',
+            leadingForward: '1. P',
+            leadingForwardTyped: '1. P**B**',
+            emptyMarker: '1. ',
+        },
+        {
+            label: 'nested',
+            source: '- parent\n  - `abc`',
+            path: [0, 'items', 0, 'lists', 0, 'items', 0],
+            expectedP: '- parent\n  - **P**`abc`',
+            leadingForward: '- parent\n  - P',
+            leadingForwardTyped: '- parent\n  - P**B**',
+            emptyMarker: '- parent\n  - ',
+        },
+        {
+            label: 'quote-list',
+            source: '> - `abc`',
+            path: [0, 'children', 0, 'items', 0],
+            expectedP: '> - **P**`abc`',
+            leadingForward: '> - P',
+            leadingForwardTyped: '> - P**B**',
+            emptyMarker: '> - ',
+        },
+        {
+            label: 'wrapper heading',
+            source: '# **`abc`**',
+            path: [0],
+            expectedP: '# **P****`abc`**',
+            leadingForward: '# **P**',
+            leadingForwardTyped: '# **P**\\**B*\\*',
+            emptyMarker: '# ',
+        },
+    ];
+
+    for (const block of blocks) {
+        for (const [kind, payload] of [['Space', ' '], ['Enter', '\n']]) {
+            for (const [keyLabel, clear] of [
+                ['Backspace', deleteWordBackward],
+                ['Delete', deleteWordForward],
+            ]) {
+                const label = `${block.label} Escape ${kind} word ${keyLabel}`;
+                const state = typePayload(escapedAt(block.source, block.path), payload);
+                assertEqual(assertRenderRoundTrip(state), block.source, `${label} whitespace value`);
+                assertTrue(state.literalInlineRun !== null, `${label} run active`);
+                assertEqual(state.literalInlineRun.visible, false, `${label} whitespace trimmed`);
+                assertOutsideCode(label, state, block.path, 0);
+                const cleared = clear(state);
+                assertRunEnded(label, cleared);
+                assertEqual(assertRenderRoundTrip(cleared), block.source, `${label} raw unchanged`);
+                assertOutsideCode(`${label} cleared`, cleared, block.path, 0);
+                const typed = typePayload(cleared, '**P**');
+                assertEqual(assertRenderRoundTrip(typed), block.expectedP, `${label} markdown value`);
+                assertRunEnded(`${label} markdown`, typed);
+                assertOutsideCode(`${label} markdown`, typed, block.path, 1);
+                assertCodeText(`${label} markdown`, typed, 'abc');
+            }
+        }
+    }
+
+    for (const block of blocks) {
+        for (const [keyLabel, clear] of [
+            ['Backspace', deleteWordBackward],
+            ['Delete', deleteWordForward],
+        ]) {
+            const label = `${block.label} selection Space word ${keyLabel}`;
+            const state = typePayload(escapedAt(block.source, block.path, 0, 1), ' ');
+            const rest = block.source.replace('`abc`', '`bc`');
+            assertEqual(assertRenderRoundTrip(state), rest, `${label} value`);
+            assertTrue(state.literalInlineRun !== null, `${label} run active`);
+            assertEqual(state.literalInlineRun.visible, false, `${label} whitespace trimmed`);
+            assertOutsideCode(label, state, block.path, 0);
+            const cleared = clear(state);
+            assertRunEnded(label, cleared);
+            assertEqual(assertRenderRoundTrip(cleared), rest, `${label} raw unchanged`);
+            assertOutsideCode(`${label} cleared`, cleared, block.path, 0);
+            const expected = block.label === 'wrapper heading'
+                ? '# **P****`bc`**'
+                : block.source.replace('`abc`', '**P**`bc`');
+            const typed = typePayload(cleared, '**P**');
+            assertEqual(assertRenderRoundTrip(typed), expected, `${label} markdown value`);
+            assertRunEnded(`${label} markdown`, typed);
+            assertOutsideCode(`${label} markdown`, typed, block.path, 1);
+            assertCodeText(`${label} markdown`, typed, 'bc');
+        }
+    }
+
+    for (const block of blocks) {
+        const mid = block.source.replace('`abc`', 'P`abc`');
+        const state = typePayload(escapedAt(block.source, block.path), 'P');
+        assertEqual(assertRenderRoundTrip(state), mid, `${block.label} leading P value`);
+        assertTrue(state.literalInlineRun !== null, `${block.label} leading P run active`);
+        assertEqual(state.literalInlineRun.visible, true, `${block.label} leading P visible`);
+        assertOutsideCode(`${block.label} leading P`, state, block.path, 1);
+
+        const backward = deleteWordBackward(state);
+        assertRunEnded(`${block.label} leading P Backspace`, backward);
+        assertEqual(assertRenderRoundTrip(backward), block.source, `${block.label} leading P Backspace value`);
+        assertOutsideCode(`${block.label} leading P Backspace`, backward, block.path, 0);
+        const typedBackward = typePayload(backward, '**B**');
+        assertEqual(
+            assertRenderRoundTrip(typedBackward),
+            block.expectedP.replace('P', 'B'),
+            `${block.label} leading P Backspace markdown`,
+        );
+        assertRunEnded(`${block.label} leading P Backspace markdown`, typedBackward);
+        assertCodeText(`${block.label} leading P Backspace markdown`, typedBackward, 'abc');
+
+        const forward = deleteWordForward(state);
+        assertRunEnded(`${block.label} leading P Delete`, forward);
+        assertEqual(
+            assertRenderRoundTrip(forward),
+            block.leadingForward,
+            `${block.label} leading P Delete value`,
+        );
+        assertOutsideCode(`${block.label} leading P Delete`, forward, block.path, 1);
+        const typedForward = typePayload(forward, '**B**');
+        assertEqual(
+            assertRenderRoundTrip(typedForward),
+            block.leadingForwardTyped,
+            `${block.label} leading P Delete markdown`,
+        );
+        assertRunEnded(`${block.label} leading P Delete markdown`, typedForward);
+    }
+
+    for (const block of blocks) {
+        const mid = block.source.replace('`abc`', '`abc`Z');
+        const state = typePayload(escapedAt(block.source, block.path, 3, 3), 'Z');
+        assertEqual(assertRenderRoundTrip(state), mid, `${block.label} trailing Z value`);
+        assertTrue(state.literalInlineRun !== null, `${block.label} trailing Z run active`);
+        assertEqual(state.literalInlineRun.visible, true, `${block.label} trailing Z visible`);
+        assertOutsideCode(`${block.label} trailing Z`, state, block.path, 4);
+
+        const forward = deleteWordForward(state);
+        assertRunEnded(`${block.label} trailing Z Delete`, forward);
+        assertEqual(assertRenderRoundTrip(forward), mid, `${block.label} trailing Z Delete value`);
+        assertOutsideCode(`${block.label} trailing Z Delete`, forward, block.path, 4);
+        assertCodeText(`${block.label} trailing Z Delete`, forward, 'abc');
+        if (block.label !== 'wrapper heading') {
+            const typedForward = typePayload(forward, '**B**');
+            assertEqual(
+                assertRenderRoundTrip(typedForward),
+                `${mid}**B**`,
+                `${block.label} trailing Z Delete markdown`,
+            );
+            assertRunEnded(`${block.label} trailing Z Delete markdown`, typedForward);
+        }
+
+        const backward = deleteWordBackward(state);
+        assertRunEnded(`${block.label} trailing Z Backspace`, backward);
+        assertEqual(
+            assertRenderRoundTrip(backward),
+            block.emptyMarker,
+            `${block.label} trailing Z Backspace value`,
+        );
+        assertOutsideCode(`${block.label} trailing Z Backspace`, backward, block.path, 0);
+    }
+
+    {
+        const state = typePayload(escapedAt('`abc`', [0], 3, 3), 'Z');
+        assertEqual(assertRenderRoundTrip(state), '`abc`Z', 'paragraph trailing Z value');
+        assertOutsideCode('paragraph trailing Z', state, [0], 4);
+        const forward = deleteWordForward(state);
+        assertRunEnded('paragraph trailing Z Delete', forward);
+        assertEqual(assertRenderRoundTrip(forward), '`abc`Z', 'paragraph trailing Z Delete value');
+        assertOutsideCode('paragraph trailing Z Delete', forward, [0], 4);
+        assertCodeText('paragraph trailing Z Delete', forward, 'abc');
+        const typed = typePayload(forward, '**B**');
+        assertEqual(assertRenderRoundTrip(typed), '`abc`Z**B**', 'paragraph trailing Z markdown');
+        assertRunEnded('paragraph trailing Z markdown', typed);
+        const rendered = document.createElement('div');
+        rendered.append(render(typed.document));
+        assertEqual(rendered.querySelector('strong')?.textContent, 'B');
+    }
+
+    {
+        const source = '[x y `abc`](https://e.com)';
+        const state = typePayload(escapedAt(source, [0], 7, 7), 'Z');
+        assertEqual(
+            assertRenderRoundTrip(state),
+            '[x y `abc`Z](https://e.com)',
+            'link container trailing Z value',
+        );
+        assertOutsideCode('link container trailing Z', state, [0], 8);
+        const forward = deleteWordForward(state);
+        assertRunEnded('link container trailing Z Delete', forward);
+        assertEqual(
+            assertRenderRoundTrip(forward),
+            '[x y `abc`Z](https://e.com)',
+            'link container trailing Z Delete value',
+        );
+        assertOutsideCode('link container trailing Z Delete', forward, [0], 8);
+        assertCodeText('link container trailing Z Delete', forward, 'abc');
+        const typedForward = typePayload(forward, '**B**');
+        assertEqual(
+            assertRenderRoundTrip(typedForward),
+            '[x y `abc`Z**B**](https://e.com)',
+            'link container trailing Z Delete markdown',
+        );
+        assertRunEnded('link container trailing Z Delete markdown', typedForward);
+        const renderedForward = document.createElement('div');
+        renderedForward.append(render(typedForward.document));
+        assertEqual(renderedForward.querySelectorAll('a').length, 1);
+        assertEqual(renderedForward.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertEqual(renderedForward.querySelector('a')?.textContent, 'x y abcZB');
+        assertEqual(renderedForward.querySelector('strong')?.textContent, 'B');
+
+        const backward = deleteWordBackward(state);
+        assertRunEnded('link container trailing Z Backspace', backward);
+        assertEqual(
+            assertRenderRoundTrip(backward),
+            '[x y ](https://e.com)',
+            'link container trailing Z Backspace value',
+        );
+        assertOutsideCode('link container trailing Z Backspace', backward, [0], 4);
+        const typedBackward = typePayload(backward, '**B**');
+        assertEqual(
+            assertRenderRoundTrip(typedBackward),
+            '[x y **B**](https://e.com)',
+            'link container trailing Z Backspace markdown',
+        );
+        const renderedBackward = document.createElement('div');
+        renderedBackward.append(render(typedBackward.document));
+        assertEqual(renderedBackward.querySelectorAll('a').length, 1);
+        assertEqual(renderedBackward.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertEqual(renderedBackward.querySelector('a')?.textContent, 'x y B');
+    }
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');

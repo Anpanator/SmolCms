@@ -4337,6 +4337,782 @@ JS);
         }
     }
 
+    public function testWysiwygTrustedWordDeletionEndsEscapeLiteralRun(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__wordLiteralTypingMount = (value) => {
+        window.__wordLiteralTyping?.editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__wordLiteralTyping = {control, editor};
+        return true;
+    };
+    return true;
+})()
+JS);
+            self::assertTrue($page->evaluate(<<<'JS'
+(() => {
+    window.__wordLiteralSelect = (start, end) => {
+        const {editor} = window.__wordLiteralTyping;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const current = walker.currentNode;
+            const index = current.nodeValue.indexOf('abc');
+            if (index !== -1 && current.parentElement?.closest('code.wysiwyg-inline-code')) {
+                node = current;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Inline code text not found.');
+        }
+        const range = document.createRange();
+        range.setStart(node, base + start);
+        range.setEnd(node, base + end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            offset: state.anchor.offset,
+            focusOffset: state.focus.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    return true;
+})()
+JS));
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__wordLiteralTyping;
+    const state = editor.getState();
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+        value: control.value,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+        linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkCount: editor.surface.querySelectorAll('a.wysiwyg-link').length,
+        linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
+        strongText: editor.surface.querySelector('strong')?.textContent ?? null,
+        strongCount: editor.surface.querySelectorAll('strong').length,
+        listCount: editor.surface.querySelectorAll('ul, ol').length,
+        quoteCount: editor.surface.querySelectorAll('blockquote').length,
+        pressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        suppressedInline: state.suppressedInline,
+        literalRun: state.literalInlineRun !== null && state.literalInlineRun !== undefined,
+        literalVisible: state.literalInlineRun?.visible ?? null,
+        selection: {
+            path: state.selection.anchor.path,
+            offset: state.selection.anchor.offset,
+            affinity: state.selection.anchor.affinity ?? null,
+        },
+        domInCode: element?.closest('code.wysiwyg-inline-code') !== null
+            && element?.closest('code.wysiwyg-inline-code') !== undefined,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $assertOutsideCode = static function (
+                array $state,
+                string $label,
+                string $value,
+                array $path,
+                int $offset,
+                ?string $codeText = 'abc',
+            ): void {
+                self::assertSame($value, $state['value'], $label . ' value');
+                self::assertFalse($state['literalRun'], $label . ' literal run ended');
+                self::assertSame([], $state['suppressedInline'], $label . ' suppression cleared');
+                self::assertSame($path, $state['selection']['path'], $label . ' path');
+                self::assertSame($offset, $state['selection']['offset'], $label . ' offset');
+                self::assertNull($state['selection']['affinity'], $label . ' affinity');
+                self::assertSame('false', $state['pressed'], $label . ' toolbar');
+                self::assertFalse($state['domInCode'], $label . ' DOM caret outside code');
+                self::assertSame($codeText, $state['codeText'], $label . ' code text');
+                self::assertSame($codeText === null ? 0 : 1, $state['codeCount'], $label . ' code count');
+            };
+            $assertWhitespaceRun = static function (
+                array $state,
+                string $label,
+                string $value,
+                array $path,
+            ): void {
+                self::assertSame($value, $state['value'], $label . ' value');
+                self::assertTrue($state['literalRun'], $label . ' run active');
+                self::assertFalse($state['literalVisible'], $label . ' whitespace trimmed');
+                self::assertSame($path, $state['selection']['path'], $label . ' path');
+                self::assertSame(0, $state['selection']['offset'], $label . ' offset');
+                self::assertNull($state['selection']['affinity'], $label . ' affinity');
+                self::assertSame('false', $state['pressed'], $label . ' toolbar');
+                self::assertFalse($state['domInCode'], $label . ' DOM caret outside code');
+                self::assertSame('abc', $state['codeText'], $label . ' code text');
+                self::assertSame(1, $state['codeCount'], $label . ' code count');
+            };
+
+            $modifiers = [['Ctrl', 2], ['Meta', 4], ['Alt', 1]];
+            $keys = [['Backspace', 'Backspace', 8], ['Delete', 'Delete', 46]];
+            $blocks = [
+                [
+                    'label' => 'heading',
+                    'source' => '# `abc`',
+                    'path' => [0],
+                    'expectedP' => '# **P**`abc`',
+                    'expectedB' => '# **B**`abc`',
+                    'leadingForward' => '# P',
+                    'leadingForwardTyped' => '# P**B**',
+                    'emptyMarker' => '# ',
+                ],
+                [
+                    'label' => 'subtext',
+                    'source' => '-# `abc`',
+                    'path' => [0],
+                    'expectedP' => '-# **P**`abc`',
+                    'expectedB' => '-# **B**`abc`',
+                    'leadingForward' => '-# P',
+                    'leadingForwardTyped' => '-# P**B**',
+                    'emptyMarker' => '-# ',
+                ],
+                [
+                    'label' => 'list',
+                    'source' => '- `abc`',
+                    'path' => [0, 'items', 0],
+                    'expectedP' => '- **P**`abc`',
+                    'expectedB' => '- **B**`abc`',
+                    'leadingForward' => '- P',
+                    'leadingForwardTyped' => '- P**B**',
+                    'emptyMarker' => '- ',
+                ],
+                [
+                    'label' => 'ordered',
+                    'source' => '1. `abc`',
+                    'path' => [0, 'items', 0],
+                    'expectedP' => '1. **P**`abc`',
+                    'expectedB' => '1. **B**`abc`',
+                    'leadingForward' => '1. P',
+                    'leadingForwardTyped' => '1. P**B**',
+                    'emptyMarker' => '1. ',
+                ],
+                [
+                    'label' => 'nested',
+                    'source' => "- parent\n  - `abc`",
+                    'path' => [0, 'items', 0, 'lists', 0, 'items', 0],
+                    'expectedP' => "- parent\n  - **P**`abc`",
+                    'expectedB' => "- parent\n  - **B**`abc`",
+                    'leadingForward' => "- parent\n  - P",
+                    'leadingForwardTyped' => "- parent\n  - P**B**",
+                    'emptyMarker' => "- parent\n  - ",
+                ],
+                [
+                    'label' => 'quote-list',
+                    'source' => '> - `abc`',
+                    'path' => [0, 'children', 0, 'items', 0],
+                    'expectedP' => '> - **P**`abc`',
+                    'expectedB' => '> - **B**`abc`',
+                    'leadingForward' => '> - P',
+                    'leadingForwardTyped' => '> - P**B**',
+                    'emptyMarker' => '> - ',
+                ],
+                [
+                    'label' => 'wrapper heading',
+                    'source' => '# **`abc`**',
+                    'path' => [0],
+                    'expectedP' => '# **P****`abc`**',
+                    'expectedB' => '# **B****`abc`**',
+                    'leadingForward' => '# **P**',
+                    'leadingForwardTyped' => '# **P**\\**B*\\*',
+                    'emptyMarker' => '# ',
+                ],
+            ];
+
+            foreach ($modifiers as [$modifierLabel, $modifier]) {
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode('`abc`') . ')'));
+                $selected = $page->evaluate('window.__wordLiteralSelect(3, 3)');
+                self::assertIsArray($selected);
+                self::assertSame(3, $selected['offset']);
+                self::assertSame('inside-code', $selected['affinity']);
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                $escaped = $snapshot($page);
+                self::assertContains('inline-code', $escaped['suppressedInline']);
+                self::assertSame('false', $escaped['pressed']);
+                self::typeText($page, 'Z');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === "`abc`Z"',
+                    'paragraph visible literal Z',
+                );
+                $visible = $snapshot($page);
+                self::assertTrue($visible['literalRun']);
+                self::assertTrue($visible['literalVisible']);
+                self::assertSame([0], $visible['selection']['path']);
+                self::assertSame(4, $visible['selection']['offset']);
+                self::assertNull($visible['selection']['affinity']);
+                self::assertSame('false', $visible['pressed']);
+                self::assertFalse($visible['domInCode']);
+                self::assertSame('abc', $visible['codeText']);
+                self::pressKey($page, 'Delete', 'Delete', 46, $modifier);
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                    'paragraph ' . $modifierLabel . ' Delete clear',
+                );
+                $cleared = $snapshot($page);
+                $assertOutsideCode(
+                    $cleared,
+                    'paragraph ' . $modifierLabel . ' Delete',
+                    '`abc`Z',
+                    [0],
+                    4,
+                );
+                self::typeText($page, '**B**');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === "`abc`Z**B**"',
+                    'paragraph ' . $modifierLabel . ' markdown after Delete',
+                );
+                $typed = $snapshot($page);
+                $assertOutsideCode(
+                    $typed,
+                    'paragraph ' . $modifierLabel . ' markdown',
+                    '`abc`Z**B**',
+                    [0],
+                    5,
+                );
+                self::assertSame('B', $typed['strongText']);
+                self::assertSame(1, $typed['strongCount']);
+            }
+
+            foreach ($modifiers as [$modifierLabel, $modifier]) {
+                foreach ($keys as [$keyLabel, $key, $vk]) {
+                    $label = 'heading trimmed Space ' . $modifierLabel . ' ' . $keyLabel;
+                    self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode('# `abc`') . ')'));
+                    $selected = $page->evaluate('window.__wordLiteralSelect(0, 0)');
+                    self::assertIsArray($selected);
+                    self::assertSame(0, $selected['offset']);
+                    self::assertSame('inside-code', $selected['affinity']);
+                    self::pressKey($page, 'Escape', 'Escape', 27);
+                    $escaped = $snapshot($page);
+                    self::assertContains('inline-code', $escaped['suppressedInline']);
+                    self::assertSame('false', $escaped['pressed']);
+                    self::typeText($page, ' ');
+                    self::waitForCondition(
+                        $page,
+                        'window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
+                        $label . ' trimmed run',
+                    );
+                    $assertWhitespaceRun($snapshot($page), $label, '# `abc`', [0]);
+                    self::pressKey($page, $key, $key, $vk, $modifier);
+                    self::waitForCondition(
+                        $page,
+                        'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                        $label . ' clear',
+                    );
+                    $assertOutsideCode($snapshot($page), $label . ' cleared', '# `abc`', [0], 0);
+                    self::typeText($page, '**P**');
+                    self::waitForCondition(
+                        $page,
+                        'window.__wordLiteralTyping.control.value === "# **P**`abc`"',
+                        $label . ' markdown',
+                    );
+                    $typedP = $snapshot($page);
+                    $assertOutsideCode($typedP, $label . ' markdown', '# **P**`abc`', [0], 1);
+                    self::assertSame('P', $typedP['strongText']);
+                }
+            }
+
+            foreach ($blocks as $block) {
+                foreach ([['Space', ' '], ['Enter', "\n"]] as [$kind, $whitespace]) {
+                    foreach ($keys as [$keyLabel, $key, $vk]) {
+                        $label = $block['label'] . ' trimmed ' . $kind . ' Ctrl ' . $keyLabel;
+                        self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
+                        $selected = $page->evaluate('window.__wordLiteralSelect(0, 0)');
+                        self::assertIsArray($selected);
+                        self::assertSame(0, $selected['offset']);
+                        self::assertSame('inside-code', $selected['affinity']);
+                        self::pressKey($page, 'Escape', 'Escape', 27);
+                        $escaped = $snapshot($page);
+                        self::assertContains('inline-code', $escaped['suppressedInline']);
+                        self::assertSame('false', $escaped['pressed']);
+                        self::typeText($page, $whitespace);
+                        self::waitForCondition(
+                            $page,
+                            'window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
+                            $label . ' trimmed run',
+                        );
+                        $assertWhitespaceRun(
+                            $snapshot($page),
+                            $label,
+                            $block['source'],
+                            $block['path'],
+                        );
+                        self::pressKey($page, $key, $key, $vk, 2);
+                        self::waitForCondition(
+                            $page,
+                            'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                            $label . ' clear',
+                        );
+                        $assertOutsideCode(
+                            $snapshot($page),
+                            $label . ' cleared',
+                            $block['source'],
+                            $block['path'],
+                            0,
+                        );
+                        self::typeText($page, '**P**');
+                        self::waitForCondition(
+                            $page,
+                            'window.__wordLiteralTyping.control.value === ' . json_encode($block['expectedP']),
+                            $label . ' markdown',
+                        );
+                        $typedP = $snapshot($page);
+                        $assertOutsideCode(
+                            $typedP,
+                            $label . ' markdown',
+                            $block['expectedP'],
+                            $block['path'],
+                            1,
+                        );
+                        self::assertSame('P', $typedP['strongText']);
+                    }
+                }
+            }
+
+            foreach ($modifiers as [$modifierLabel, $modifier]) {
+                if ($modifierLabel === 'Ctrl') {
+                    continue;
+                }
+                foreach (['heading', 'list', 'quote-list', 'wrapper heading'] as $blockLabel) {
+                    foreach ($blocks as $block) {
+                        if ($block['label'] !== $blockLabel) {
+                            continue;
+                        }
+                        foreach ($keys as [$keyLabel, $key, $vk]) {
+                            $label = $block['label'] . ' trimmed Space ' . $modifierLabel . ' ' . $keyLabel;
+                            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
+                            self::assertIsArray($page->evaluate('window.__wordLiteralSelect(0, 0)'));
+                            self::pressKey($page, 'Escape', 'Escape', 27);
+                            self::typeText($page, ' ');
+                            self::waitForCondition(
+                                $page,
+                                'window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
+                                $label . ' trimmed run',
+                            );
+                            $assertWhitespaceRun(
+                                $snapshot($page),
+                                $label,
+                                $block['source'],
+                                $block['path'],
+                            );
+                            self::pressKey($page, $key, $key, $vk, $modifier);
+                            self::waitForCondition(
+                                $page,
+                                'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                                $label . ' clear',
+                            );
+                            $assertOutsideCode(
+                                $snapshot($page),
+                                $label . ' cleared',
+                                $block['source'],
+                                $block['path'],
+                                0,
+                            );
+                            self::typeText($page, '**P**');
+                            self::waitForCondition(
+                                $page,
+                                'window.__wordLiteralTyping.control.value === ' . json_encode($block['expectedP']),
+                                $label . ' markdown',
+                            );
+                            $assertOutsideCode(
+                                $snapshot($page),
+                                $label . ' markdown',
+                                $block['expectedP'],
+                                $block['path'],
+                                1,
+                            );
+                        }
+                    }
+                }
+            }
+
+            foreach (['heading', 'list', 'quote-list', 'wrapper heading'] as $blockLabel) {
+                foreach ($blocks as $block) {
+                    if ($block['label'] !== $blockLabel) {
+                        continue;
+                    }
+                    foreach ($keys as [$keyLabel, $key, $vk]) {
+                        $label = $block['label'] . ' selection Space Ctrl ' . $keyLabel;
+                        $rest = str_replace('`abc`', '`bc`', $block['source']);
+                        $expected = $block['label'] === 'wrapper heading'
+                            ? '# **P****`bc`**'
+                            : str_replace('`abc`', '**P**`bc`', $block['source']);
+                        self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
+                        $selected = $page->evaluate('window.__wordLiteralSelect(0, 1)');
+                        self::assertIsArray($selected);
+                        self::assertSame(0, $selected['offset']);
+                        self::assertSame(1, $selected['focusOffset']);
+                        self::assertSame('inside-code', $selected['affinity']);
+                        self::pressKey($page, 'Escape', 'Escape', 27);
+                        self::typeText($page, ' ');
+                        self::waitForCondition(
+                            $page,
+                            'window.__wordLiteralTyping.control.value === ' . json_encode($rest)
+                            . ' && window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
+                            $label . ' trimmed run',
+                        );
+                        $mid = $snapshot($page);
+                        self::assertTrue($mid['literalRun'], $label . ' run active');
+                        self::assertFalse($mid['literalVisible'], $label . ' whitespace trimmed');
+                        self::assertSame($block['path'], $mid['selection']['path'], $label . ' path');
+                        self::assertSame(0, $mid['selection']['offset'], $label . ' offset');
+                        self::assertNull($mid['selection']['affinity'], $label . ' affinity');
+                        self::assertSame('bc', $mid['codeText'], $label . ' code text');
+                        self::pressKey($page, $key, $key, $vk, 2);
+                        self::waitForCondition(
+                            $page,
+                            'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                            $label . ' clear',
+                        );
+                        $assertOutsideCode(
+                            $snapshot($page),
+                            $label . ' cleared',
+                            $rest,
+                            $block['path'],
+                            0,
+                            'bc',
+                        );
+                        self::typeText($page, '**P**');
+                        self::waitForCondition(
+                            $page,
+                            'window.__wordLiteralTyping.control.value === ' . json_encode($expected),
+                            $label . ' markdown',
+                        );
+                        $assertOutsideCode(
+                            $snapshot($page),
+                            $label . ' markdown',
+                            $expected,
+                            $block['path'],
+                            1,
+                            'bc',
+                        );
+                    }
+                }
+            }
+
+            foreach ($blocks as $block) {
+                $mid = str_replace('`abc`', 'P`abc`', $block['source']);
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
+                self::assertIsArray($page->evaluate('window.__wordLiteralSelect(0, 0)'));
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                self::typeText($page, 'P');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
+                    $block['label'] . ' leading P',
+                );
+                $visible = $snapshot($page);
+                self::assertTrue($visible['literalRun'], $block['label'] . ' leading P run active');
+                self::assertTrue($visible['literalVisible'], $block['label'] . ' leading P visible');
+                self::assertSame($block['path'], $visible['selection']['path'], $block['label'] . ' path');
+                self::assertSame(1, $visible['selection']['offset'], $block['label'] . ' offset');
+                self::assertNull($visible['selection']['affinity'], $block['label'] . ' affinity');
+                self::assertSame('false', $visible['pressed'], $block['label'] . ' toolbar');
+                self::assertFalse($visible['domInCode'], $block['label'] . ' DOM caret outside code');
+                self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['source']),
+                    $block['label'] . ' leading P Backspace',
+                );
+                $assertOutsideCode(
+                    $snapshot($page),
+                    $block['label'] . ' leading P Backspace',
+                    $block['source'],
+                    $block['path'],
+                    0,
+                );
+                self::typeText($page, '**B**');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['expectedB']),
+                    $block['label'] . ' leading P Backspace markdown',
+                );
+                $typedBack = $snapshot($page);
+                $assertOutsideCode(
+                    $typedBack,
+                    $block['label'] . ' leading P Backspace markdown',
+                    $block['expectedB'],
+                    $block['path'],
+                    1,
+                );
+                self::assertSame('B', $typedBack['strongText']);
+
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
+                self::assertIsArray($page->evaluate('window.__wordLiteralSelect(0, 0)'));
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                self::typeText($page, 'P');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
+                    $block['label'] . ' leading P before Delete',
+                );
+                self::pressKey($page, 'Delete', 'Delete', 46, 2);
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['leadingForward']),
+                    $block['label'] . ' leading P Delete',
+                );
+                $forward = $snapshot($page);
+                self::assertSame($block['leadingForward'], $forward['value']);
+                self::assertFalse($forward['literalRun'], $block['label'] . ' leading P Delete run ended');
+                self::assertSame([], $forward['suppressedInline']);
+                self::assertSame($block['path'], $forward['selection']['path']);
+                self::assertSame(1, $forward['selection']['offset']);
+                self::assertNull($forward['selection']['affinity']);
+                self::assertSame('false', $forward['pressed']);
+                self::assertFalse($forward['domInCode']);
+                self::assertSame(0, $forward['codeCount']);
+                self::typeText($page, '**B**');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['leadingForwardTyped']),
+                    $block['label'] . ' leading P Delete markdown',
+                );
+                $typedForward = $snapshot($page);
+                self::assertFalse($typedForward['literalRun']);
+                self::assertSame([], $typedForward['suppressedInline']);
+                self::assertSame($block['leadingForwardTyped'], $typedForward['value']);
+            }
+
+            foreach ($blocks as $block) {
+                $mid = str_replace('`abc`', '`abc`Z', $block['source']);
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
+                self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                self::typeText($page, 'Z');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
+                    $block['label'] . ' trailing Z',
+                );
+                $visible = $snapshot($page);
+                self::assertTrue($visible['literalRun'], $block['label'] . ' trailing Z run active');
+                self::assertTrue($visible['literalVisible'], $block['label'] . ' trailing Z visible');
+                self::assertSame($block['path'], $visible['selection']['path']);
+                self::assertSame(4, $visible['selection']['offset']);
+                self::assertNull($visible['selection']['affinity']);
+                self::assertSame('false', $visible['pressed']);
+                self::assertFalse($visible['domInCode']);
+                self::pressKey($page, 'Delete', 'Delete', 46, 2);
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                    $block['label'] . ' trailing Z Clear',
+                );
+                $assertOutsideCode(
+                    $snapshot($page),
+                    $block['label'] . ' trailing Z Delete',
+                    $mid,
+                    $block['path'],
+                    4,
+                );
+                if ($block['label'] !== 'wrapper heading') {
+                    self::typeText($page, '**B**');
+                    self::waitForCondition(
+                        $page,
+                        'window.__wordLiteralTyping.control.value === ' . json_encode($mid . '**B**'),
+                        $block['label'] . ' trailing Z markdown',
+                    );
+                    $typed = $snapshot($page);
+                    self::assertFalse($typed['literalRun']);
+                    self::assertSame([], $typed['suppressedInline']);
+                    self::assertSame($mid . '**B**', $typed['value']);
+                    self::assertSame('B', $typed['strongText']);
+                }
+
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
+                self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                self::typeText($page, 'Z');
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
+                    $block['label'] . ' trailing Z before Backspace',
+                );
+                self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
+                self::waitForCondition(
+                    $page,
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['emptyMarker']),
+                    $block['label'] . ' trailing Z Backspace',
+                );
+                $assertOutsideCode(
+                    $snapshot($page),
+                    $block['label'] . ' trailing Z Backspace',
+                    $block['emptyMarker'],
+                    $block['path'],
+                    0,
+                    null,
+                );
+            }
+
+            $link = '[x y `abc`](https://e.com)';
+            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($link) . ')'));
+            $selected = $page->evaluate('window.__wordLiteralSelect(3, 3)');
+            self::assertIsArray($selected);
+            self::assertSame(7, $selected['offset']);
+            self::assertSame('inside-code', $selected['affinity']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::typeText($page, 'Z');
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.control.value === "[x y `abc`Z](https://e.com)"',
+                'link container trailing Z',
+            );
+            $linkVisible = $snapshot($page);
+            self::assertTrue($linkVisible['literalRun']);
+            self::assertSame(8, $linkVisible['selection']['offset']);
+            self::assertNull($linkVisible['selection']['affinity']);
+            self::assertFalse($linkVisible['domInCode']);
+            self::pressKey($page, 'Delete', 'Delete', 46, 2);
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                'link container trailing Z Delete clear',
+            );
+            $linkCleared = $snapshot($page);
+            $assertOutsideCode(
+                $linkCleared,
+                'link container trailing Z Delete',
+                '[x y `abc`Z](https://e.com)',
+                [0],
+                8,
+            );
+            self::assertSame('x y abcZ', $linkCleared['linkText']);
+            self::assertSame(1, $linkCleared['linkCount']);
+            self::assertSame('https://e.com', $linkCleared['linkHref']);
+            self::typeText($page, '**B**');
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.control.value === "[x y `abc`Z**B**](https://e.com)"',
+                'link container trailing Z Delete markdown',
+            );
+            $linkTyped = $snapshot($page);
+            $assertOutsideCode(
+                $linkTyped,
+                'link container trailing Z Delete markdown',
+                '[x y `abc`Z**B**](https://e.com)',
+                [0],
+                9,
+            );
+            self::assertSame('B', $linkTyped['strongText']);
+            self::assertSame('x y abcZB', $linkTyped['linkText']);
+            self::assertSame(1, $linkTyped['linkCount']);
+            self::assertSame('https://e.com', $linkTyped['linkHref']);
+
+            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($link) . ')'));
+            self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::typeText($page, 'Z');
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.control.value === "[x y `abc`Z](https://e.com)"',
+                'link container trailing Z before Backspace',
+            );
+            self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.control.value === "[x y ](https://e.com)"',
+                'link container trailing Z Backspace',
+            );
+            $linkBack = $snapshot($page);
+            $assertOutsideCode(
+                $linkBack,
+                'link container trailing Z Backspace',
+                '[x y ](https://e.com)',
+                [0],
+                4,
+                null,
+            );
+            self::assertSame('x y ', $linkBack['linkText']);
+            self::assertSame(1, $linkBack['linkCount']);
+            self::assertSame('https://e.com', $linkBack['linkHref']);
+            self::typeText($page, '**B**');
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.control.value === "[x y **B**](https://e.com)"',
+                'link container trailing Z Backspace markdown',
+            );
+            $linkBackTyped = $snapshot($page);
+            self::assertFalse($linkBackTyped['literalRun']);
+            self::assertSame([], $linkBackTyped['suppressedInline']);
+            self::assertSame('B', $linkBackTyped['strongText']);
+            self::assertSame('x y B', $linkBackTyped['linkText']);
+            self::assertSame(1, $linkBackTyped['linkCount']);
+            self::assertSame('https://e.com', $linkBackTyped['linkHref']);
+
+            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode('# `abc`') . ')'));
+            self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::typeText($page, ' ');
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.control.value === "# `abc` "',
+                'heading trailing whitespace run',
+            );
+            $trailingWhitespace = $snapshot($page);
+            self::assertTrue($trailingWhitespace['literalRun']);
+            self::assertTrue($trailingWhitespace['literalVisible']);
+            self::assertSame(4, $trailingWhitespace['selection']['offset']);
+            self::pressKey($page, 'Delete', 'Delete', 46, 2);
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
+                'heading trailing whitespace Delete clear',
+            );
+            $assertOutsideCode(
+                $snapshot($page),
+                'heading trailing whitespace Delete',
+                '# `abc` ',
+                [0],
+                4,
+            );
+            self::typeText($page, '**B**');
+            self::waitForCondition(
+                $page,
+                'window.__wordLiteralTyping.control.value === "# `abc` **B**"',
+                'heading trailing whitespace markdown',
+            );
+            $whitespaceTyped = $snapshot($page);
+            $assertOutsideCode(
+                $whitespaceTyped,
+                'heading trailing whitespace markdown',
+                '# `abc` **B**',
+                [0],
+                5,
+            );
+            self::assertSame('B', $whitespaceTyped['strongText']);
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testHotkeysAndModalsUseTrustedKeyboardAndFocus(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);

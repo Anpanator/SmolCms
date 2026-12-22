@@ -4431,6 +4431,13 @@ function adjacentLeafCanPrune(doc, path) {
 }
 
 function deleteWord(state, direction) {
+    const activeLiteralRun = literalInlineRunContinuation(state);
+    if (activeLiteralRun !== null) {
+        if (activeLiteralRun.visible === false) {
+            return clearLiteralInlineRunState(state);
+        }
+        state = clearLiteralInlineRunState(state);
+    }
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         return state;
     }

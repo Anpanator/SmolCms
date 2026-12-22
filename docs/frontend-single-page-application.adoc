@@ -102,9 +102,10 @@ starting selection, so canonical whitespace trimming at heading, list, link,
 and wrapper boundaries keeps existing code and formatted containers intact.
 The caret follows the retained visible text after trimming, staying outside
 inline code so toolbar and deletion behavior target the inserted literal text.
-Backspace or Delete ends the run; Delete removes the following character when
-it is outside inline code, and Backspace/Delete on a whitespace-only trimmed
-Space/Enter run clears the run without changing raw markdown so subsequent
+Backspace, Delete, and their Ctrl/Meta/Alt word-deletion forms end the run;
+Delete removes the following character when it is outside inline code, and
+word deletion on a whitespace-only trimmed Space/Enter run clears the run
+without changing raw markdown even at a no-target boundary, so subsequent
 typed markdown formats normally.
 `renderMarkdown()` builds DOM nodes directly (never
 `innerHTML`), caps quote nesting, and renders saved description and comment

@@ -1008,6 +1008,160 @@ export function testSuppressedWhitespaceBoundarySourcesKeepContainers() {
     }
 }
 
+export function testWordDeletionLiteralRunSourcesRoundTripAndRender() {
+    for (const {
+        source,
+        text,
+        codeText,
+        codeCount = 1,
+        linkText = null,
+        linkCount = linkText === null ? 0 : 1,
+        strongText = null,
+        strongCount = strongText === null ? 0 : 1,
+        listCount = 0,
+        quoteCount = 0,
+    } of [
+        {
+            source: '`abc`Z**B**',
+            text: 'abcZB',
+            codeText: 'abc',
+            strongText: 'B',
+        },
+        {
+            source: '# `abc`Z**B**',
+            text: 'abcZB',
+            codeText: 'abc',
+            strongText: 'B',
+        },
+        {
+            source: '-# `abc`Z**B**',
+            text: 'abcZB',
+            codeText: 'abc',
+            strongText: 'B',
+        },
+        {
+            source: '- `abc`Z**B**',
+            text: 'abcZB',
+            codeText: 'abc',
+            strongText: 'B',
+            listCount: 1,
+        },
+        {
+            source: '1. `abc`Z**B**',
+            text: 'abcZB',
+            codeText: 'abc',
+            strongText: 'B',
+            listCount: 1,
+        },
+        {
+            source: '- parent\n  - `abc`Z**B**',
+            text: 'parentabcZB',
+            codeText: 'abc',
+            strongText: 'B',
+            listCount: 2,
+        },
+        {
+            source: '> - `abc`Z**B**',
+            text: 'abcZB',
+            codeText: 'abc',
+            strongText: 'B',
+            listCount: 1,
+            quoteCount: 1,
+        },
+        {
+            source: '# `abc`Z',
+            text: 'abcZ',
+            codeText: 'abc',
+        },
+        {
+            source: '# **`abc`Z**',
+            text: 'abcZ',
+            codeText: 'abc',
+            strongText: 'abcZ',
+        },
+        {
+            source: '# **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+        },
+        {
+            source: '-# **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+        },
+        {
+            source: '- **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 1,
+        },
+        {
+            source: '1. **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 1,
+        },
+        {
+            source: '- parent\n  - **P**`abc`',
+            text: 'parentPabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 2,
+        },
+        {
+            source: '> - **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 1,
+            quoteCount: 1,
+        },
+        {
+            source: '# **P****`abc`**',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            strongCount: 2,
+        },
+        {
+            source: '[x y `abc`Z**B**](https://e.com)',
+            text: 'x y abcZB',
+            codeText: 'abc',
+            linkText: 'x y abcZB',
+            strongText: 'B',
+        },
+        {
+            source: '[x y `abc`Z](https://e.com)',
+            text: 'x y abcZ',
+            codeText: 'abc',
+            linkText: 'x y abcZ',
+        },
+    ]) {
+        const parsed = parseDocument(source);
+        assertEqual(serializeDocument(parsed), source);
+        const rendered = document.createElement('div');
+        rendered.append(render(parsed));
+        assertEqual(rendered.textContent, text);
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, codeCount);
+        assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, codeText);
+        assertEqual(rendered.querySelectorAll('a').length, linkCount);
+        assertEqual(rendered.querySelector('a a'), null);
+        if (linkText !== null) {
+            assertEqual(rendered.querySelector('a')?.textContent, linkText);
+        }
+        assertEqual(rendered.querySelectorAll('strong').length, strongCount);
+        if (strongText !== null) {
+            assertEqual(rendered.querySelector('strong')?.textContent, strongText);
+        }
+        assertEqual(rendered.querySelectorAll('ul, ol').length, listCount);
+        assertEqual(rendered.querySelectorAll('blockquote').length, quoteCount);
+    }
+}
+
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
     const nodes = parseInline('a\\*b->c **bold**');
     const source = serializeInline(nodes);
