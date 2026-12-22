@@ -25,65 +25,92 @@ const MAX_BLOCKQUOTE_DEPTH = 8;
 const MAX_LINK_DEPTH = 4;
 const PLACEHOLDER_ATTRIBUTE = 'data-wysiwyg-placeholder';
 
-export const INLINE_FORMAT_MARKERS = Object.freeze({
-    bold: '**',
-    italic: '*',
-    underline: '__',
-    strikethrough: '~~',
-    spoiler: '||',
-    'inline-code': '`',
+const INLINE_FORMATS = Object.freeze({
+    bold: Object.freeze({
+        type: 'strong',
+        marker: '**',
+        element: Object.freeze({tag: 'strong'}),
+        danger: Object.freeze(['*']),
+    }),
+    italic: Object.freeze({
+        type: 'emphasis',
+        marker: '*',
+        element: Object.freeze({tag: 'em'}),
+        leading: Object.freeze(['*', '_']),
+        danger: Object.freeze(['*', '_']),
+    }),
+    underline: Object.freeze({
+        type: 'underline',
+        marker: '__',
+        element: Object.freeze({tag: 'u'}),
+        danger: Object.freeze(['_']),
+    }),
+    strikethrough: Object.freeze({
+        type: 'strike',
+        marker: '~~',
+        element: Object.freeze({tag: 's'}),
+        danger: Object.freeze(['~']),
+    }),
+    spoiler: Object.freeze({
+        type: 'spoiler',
+        marker: '||',
+        element: Object.freeze({tag: 'span', className: 'wysiwyg-spoiler', tabindex: '0'}),
+        danger: Object.freeze(['|']),
+    }),
+    'inline-code': Object.freeze({type: 'code', marker: '`'}),
 });
+const INLINE_FORMAT_ENTRIES = Object.entries(INLINE_FORMATS);
+const WRAPPER_FORMAT_ENTRIES = INLINE_FORMAT_ENTRIES.filter(
+    ([, format]) => format.element !== undefined,
+);
 
-const WRAPPER_MARKERS = Object.freeze({
-    strong: '**',
-    emphasis: '*',
-    underline: '__',
-    strike: '~~',
-    spoiler: '||',
-});
+export const INLINE_FORMAT_MARKERS = Object.freeze(Object.fromEntries(
+    INLINE_FORMAT_ENTRIES.map(([command, format]) => [command, format.marker]),
+));
 
-const WRAPPER_ELEMENTS = Object.freeze({
-    strong: {tag: 'strong'},
-    emphasis: {tag: 'em'},
-    underline: {tag: 'u'},
-    strike: {tag: 's'},
-    spoiler: {tag: 'span', className: 'wysiwyg-spoiler', tabindex: '0'},
-});
+export const INLINE_COMMAND_TYPES = Object.freeze(Object.fromEntries(
+    INLINE_FORMAT_ENTRIES.map(([command, format]) => [command, format.type]),
+));
 
-const LEADING_MARKER_CHARACTERS = Object.freeze({
-    strong: new Set(['*']),
-    emphasis: new Set(['*', '_']),
-    underline: new Set(['_']),
-    strike: new Set(['~']),
-    spoiler: new Set(['|']),
-    code: new Set(['`']),
-    link: new Set(['[']),
-});
+export const INLINE_TYPE_COMMANDS = Object.freeze(Object.fromEntries(
+    INLINE_FORMAT_ENTRIES.map(([command, format]) => [format.type, command]),
+));
 
-const WRAPPER_DANGER_CHARACTERS = Object.freeze({
-    strong: ['*'],
-    emphasis: ['*', '_'],
-    underline: ['_'],
-    strike: ['~'],
-    spoiler: ['|'],
-});
+export const INLINE_COMMANDS = new Set(Object.keys(INLINE_FORMATS));
 
-const FIRST_SERIALIZED_CHARACTERS = Object.freeze({
-    strong: '*',
-    emphasis: '*',
-    underline: '_',
-    strike: '~',
-    spoiler: '|',
-    code: '`',
-    link: '[',
-});
+const WRAPPER_ELEMENTS = Object.freeze(Object.fromEntries(
+    WRAPPER_FORMAT_ENTRIES.map(([, format]) => [format.type, format.element]),
+));
 
-function makeElement(tag, className = '') {
+const LEADING_MARKER_CHARACTERS = Object.freeze(Object.fromEntries([
+    ...WRAPPER_FORMAT_ENTRIES.map(([, format]) => [
+        format.type,
+        new Set(format.leading ?? [format.marker[0]]),
+    ]),
+    ['code', new Set(['`'])],
+    ['link', new Set(['['])],
+]));
+
+const WRAPPER_DANGER_CHARACTERS = Object.freeze(Object.fromEntries(
+    WRAPPER_FORMAT_ENTRIES.map(([, format]) => [format.type, format.danger ?? []]),
+));
+
+const FIRST_SERIALIZED_CHARACTERS = Object.freeze(Object.fromEntries([
+    ...INLINE_FORMAT_ENTRIES.map(([, format]) => [format.type, format.marker[0]]),
+    ['link', '['],
+]));
+
+export function makeElement(tag, className = '') {
     const element = document.createElement(tag);
     if (className !== '') {
         element.className = className;
     }
     return element;
+}
+
+export function isInlineBlock(block) {
+    return block !== null && block !== undefined
+        && (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext');
 }
 
 function isWhitespace(character) {
@@ -509,8 +536,25 @@ export function isCleanInline(node) {
     return true;
 }
 
+export function inlineNodeVisibleLength(node) {
+    if (node.type === 'text' || node.type === 'code') {
+        return String(node.text ?? '').length;
+    }
+    if (node.type === 'break') {
+        return 1;
+    }
+    if (node.type === 'link' || Array.isArray(node.children)) {
+        return inlineVisibleLength(node.children ?? []);
+    }
+    return 0;
+}
+
 export function inlineVisibleLength(nodes) {
-    return inlineVisibleText(nodes).length;
+    let length = 0;
+    for (const node of nodes) {
+        length += inlineNodeVisibleLength(node);
+    }
+    return length;
 }
 
 export function inlineVisibleText(nodes) {
@@ -532,7 +576,7 @@ export function inlineCodeRanges(nodes) {
     const walk = (list, base) => {
         let cursor = base;
         for (const node of list ?? []) {
-            const length = inlineVisibleLength([node]);
+            const length = inlineNodeVisibleLength(node);
             const start = cursor;
             const end = start + length;
             cursor = end;
@@ -547,6 +591,38 @@ export function inlineCodeRanges(nodes) {
     };
     walk(nodes, 0);
     return ranges;
+}
+
+export function inlineCodeAtOffset(nodes, offset) {
+    let atStart = false;
+    let atEnd = false;
+    let inside = false;
+    const walk = (list, base) => {
+        let cursor = base;
+        for (const node of list ?? []) {
+            const length = inlineNodeVisibleLength(node);
+            const start = cursor;
+            const end = start + length;
+            cursor = end;
+            if (node?.type === 'code') {
+                if (length > 0) {
+                    if (start === offset) {
+                        atStart = true;
+                    }
+                    if (end === offset) {
+                        atEnd = true;
+                    }
+                    if (start < offset && offset < end) {
+                        inside = true;
+                    }
+                }
+            } else if (Array.isArray(node?.children)) {
+                walk(node.children, start);
+            }
+        }
+    };
+    walk(nodes, 0);
+    return {atStart, atEnd, inside};
 }
 
 function escapeInlineText(text, previousContext = undefined, nextContext = undefined) {
@@ -581,6 +657,14 @@ function escapeInlineText(text, previousContext = undefined, nextContext = undef
     }).join('\n');
 }
 
+export function backtickFenceLength(text, minimum = 3) {
+    let longestRun = 0;
+    for (const match of String(text ?? '').matchAll(/`+/g)) {
+        longestRun = Math.max(longestRun, match[0].length);
+    }
+    return Math.max(minimum, longestRun + 1);
+}
+
 export function serializeCodeSpan(content) {
     const clean = String(content ?? '');
     if (clean === '') {
@@ -603,7 +687,7 @@ export function serializeCodeSpan(content) {
     return `${fence}${body}${fence}`;
 }
 
-function flattenSameTypeWrappers(nodes, type) {
+export function flattenSameTypeWrappers(nodes, type) {
     const flattened = [];
     for (const node of nodes ?? []) {
         if (node !== null && typeof node === 'object' && node.type === type
@@ -647,7 +731,7 @@ function escapeRunBoundaryInfo(content, marker) {
 }
 
 function wrapperMarkerForLine(node, content, prevChar = undefined) {
-    const fallback = defaultMarkerForType(node.type);
+    const fallback = defaultMarkerForNode({type: node.type});
     let marker = typeof node.marker === 'string' && node.marker !== ''
         ? node.marker
         : fallback;
@@ -760,7 +844,7 @@ function normalizeInlineCodeSequence(nodes) {
     return normalized;
 }
 
-function isInlineWrapperNode(node) {
+export function isInlineWrapperNode(node) {
     return node !== null && typeof node === 'object'
         && WRAPPER_ELEMENTS[node.type] !== undefined;
 }
@@ -1031,8 +1115,11 @@ function serializeInlineSequence(
     return {text: output, targetEnd};
 }
 
-function defaultMarkerForType(type) {
-    return WRAPPER_MARKERS[type] ?? '';
+export function defaultMarkerForNode(node) {
+    if (node.marker !== undefined) {
+        return node.marker;
+    }
+    return INLINE_FORMAT_MARKERS[INLINE_TYPE_COMMANDS[node.type]] ?? '';
 }
 
 export function serializeInlineWithTargetEnd(nodes, targetNode) {
@@ -1163,7 +1250,7 @@ export function sourceOffsetToVisibleOffset(nodes, sourceOffset) {
     const walk = (list) => {
         for (const node of list) {
             const nodeSourceLength = sourceLengthInline(node);
-            const nodeVisibleLength = inlineVisibleLength([node]);
+            const nodeVisibleLength = inlineNodeVisibleLength(node);
             if (sourceOffset <= sourceCursor + nodeSourceLength) {
                 const localSource = Math.max(0, sourceOffset - sourceCursor);
                 if (node.type === 'text') {
@@ -1218,7 +1305,7 @@ export function sourceOffsetToVisibleOffset(nodes, sourceOffset) {
                 }
                 if (Array.isArray(node.children)) {
                     if (isCleanInline(node)) {
-                        const marker = node.marker ?? defaultMarkerForType(node.type);
+                        const marker = node.marker ?? defaultMarkerForNode({type: node.type});
                         const openLength = marker.length;
                         if (localSource <= openLength) {
                             return visibleCursor;
@@ -1264,7 +1351,7 @@ export function splitInlineAt(nodes, offset) {
             after.push(node);
             return;
         }
-        const nodeLength = inlineVisibleLength([node]);
+        const nodeLength = inlineNodeVisibleLength(node);
         if (remaining >= nodeLength) {
             remaining -= nodeLength;
             before.push(node);
@@ -1292,10 +1379,10 @@ export function splitInlineAt(nodes, offset) {
             const inner = splitInlineAt(node.children, remaining);
             remaining = 0;
             if (inner.before.length > 0) {
-                before.push(cloneInlineNodeWithChildren(node, inner.before));
+                before.push(rebuildInlineNode(node, inner.before));
             }
             if (inner.after.length > 0) {
-                after.push(cloneInlineNodeWithChildren(node, inner.after));
+                after.push(rebuildInlineNode(node, inner.after));
             }
             return;
         }
@@ -1310,12 +1397,14 @@ export function splitInlineAt(nodes, offset) {
     return {before, after};
 }
 
-function cloneInlineNodeWithChildren(node, children) {
+export function rebuildInlineNode(node, children, forceMarker = false) {
     if (node.type === 'link') {
         return {type: 'link', url: node.url, children};
     }
     const copy = {type: node.type, children};
-    if (node.marker !== undefined) {
+    if (forceMarker) {
+        copy.marker = defaultMarkerForNode(node);
+    } else if (node.marker !== undefined) {
         copy.marker = node.marker;
     }
     return copy;
@@ -1745,18 +1834,16 @@ export function isCleanBlock(block) {
     if (block === null || typeof block !== 'object' || typeof block.source !== 'string') {
         return false;
     }
-    switch (block.type) {
-        case 'paragraph':
-        case 'heading':
-        case 'subtext':
-            return inlineNodesClean(block.inline);
-        case 'list':
-            return listItemsClean(block);
-        case 'blockquote':
-            return isCleanDocument(block.contentDoc);
-        default:
-            return true;
+    if (isInlineBlock(block)) {
+        return inlineNodesClean(block.inline);
     }
+    if (block.type === 'list') {
+        return listItemsClean(block);
+    }
+    if (block.type === 'blockquote') {
+        return isCleanDocument(block.contentDoc);
+    }
+    return true;
 }
 
 export function isCleanDocument(doc) {
@@ -2056,12 +2143,8 @@ function serializeBlock(block, options = {}) {
 
 function serializeCodeBlock(block) {
     const content = String(block.content ?? '');
-    let longestRun = 0;
-    for (const match of content.matchAll(/`+/g)) {
-        longestRun = Math.max(longestRun, match[0].length);
-    }
     const originalFenceLength = block.fenceLength ?? block.fence?.length ?? 3;
-    const fenceLength = Math.max(3, originalFenceLength, longestRun + 1);
+    const fenceLength = Math.max(originalFenceLength, backtickFenceLength(content));
     const fence = '`'.repeat(fenceLength);
     const leading = block.leading ?? '';
     if (block.singleLine && content !== '' && !content.includes('\n')

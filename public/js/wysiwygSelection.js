@@ -7,7 +7,7 @@
  * deterministic rendered DOM and model in parallel; no WeakMap metadata keyed
  * by DOM text nodes and no zero-width-space sentinels are used.
  */
-import {inlineCodeRanges, inlineVisibleLength} from './wysiwygModel.js';
+import {inlineCodeAtOffset, inlineVisibleLength, isInlineBlock} from './wysiwygModel.js';
 
 function pathKey(path) {
     return JSON.stringify(path ?? []);
@@ -66,7 +66,7 @@ function collectListLeaves(list, path, out) {
 }
 
 function collectBlockLeaves(block, path, out) {
-    if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext') {
+    if (isInlineBlock(block)) {
         out.push({
             path,
             kind: 'inline',
@@ -122,10 +122,12 @@ export function normalizeAnchor(doc, anchor) {
     }
     const offset = Math.max(0, Math.min(Number(anchor.offset) || 0, leaf.length));
     let affinity = anchor?.affinity === 'inside-code' ? 'inside-code' : null;
-    if (affinity !== null && (leaf.kind !== 'inline'
-        || !inlineCodeRanges(leaf.node.inline ?? []).some((range) => (
-            range.start === offset || range.end === offset
-        )))) {
+    if (affinity !== null && leaf.kind === 'inline') {
+        const {atStart, atEnd} = inlineCodeAtOffset(leaf.node.inline ?? [], offset);
+        if (!atStart && !atEnd) {
+            affinity = null;
+        }
+    } else if (affinity !== null) {
         affinity = null;
     }
     return createAnchor(leaf.path, offset, affinity);
@@ -602,11 +604,11 @@ export function domPointToModel(root, doc, node, offset) {
     const clamped = Math.max(0, Math.min(rawOffset, best.model.length));
     let affinity = null;
     const codeElement = inlineCodeElementContaining(best.dom, node);
-    if (codeElement !== null && best.model.kind === 'inline'
-        && inlineCodeRanges(best.model.node.inline ?? []).some((range) => (
-            range.start === clamped || range.end === clamped
-        ))) {
-        affinity = 'inside-code';
+    if (codeElement !== null && best.model.kind === 'inline') {
+        const {atStart, atEnd} = inlineCodeAtOffset(best.model.node.inline ?? [], clamped);
+        if (atStart || atEnd) {
+            affinity = 'inside-code';
+        }
     }
     return createAnchor(best.model.path, clamped, affinity);
 }

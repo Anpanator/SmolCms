@@ -7,16 +7,28 @@
  * rendered DOM afterwards. Importing this module has no side effects.
  */
 import {
+    INLINE_COMMAND_TYPES,
+    INLINE_COMMANDS,
     INLINE_FORMAT_MARKERS,
+    INLINE_TYPE_COMMANDS,
+    backtickFenceLength,
     cloneDocument,
     createEmptyParagraph,
+    defaultMarkerForNode,
+    flattenSameTypeWrappers,
+    inlineCodeAtOffset,
     inlineCodeRanges,
+    inlineNodeVisibleLength,
     inlineVisibleLength,
     inlineVisibleText,
     isCleanBlock,
     isCleanInline,
+    isInlineBlock,
+    isInlineWrapperNode,
+    makeElement,
     parseDocument,
     parseInlineSource,
+    rebuildInlineNode,
     renderDocumentFragment,
     serializeDocument,
     serializeInline,
@@ -30,7 +42,6 @@ import {
     anchorsEqual,
     cloneAnchor,
     collectDomLeaves,
-    compareAnchors,
     createAnchor,
     createSelection,
     domPointToModel,
@@ -40,10 +51,6 @@ import {
     selectionIsCollapsed,
     collectModelLeaves,
 } from './wysiwygSelection.js';
-
-const INLINE_COMMANDS = new Set([
-    'bold', 'italic', 'underline', 'strikethrough', 'spoiler', 'inline-code',
-]);
 
 const BLOCK_COMMANDS = new Set([
     'blockquote', 'code-block', 'bullet-list', 'ordered-list', 'heading', 'horizontal-rule',
@@ -56,26 +63,6 @@ const BLOCK_COMMAND_HANDLERS = Object.freeze({
     blockquote: applyBlockquoteCommand,
     'code-block': applyCodeBlockCommand,
 });
-
-const INLINE_COMMAND_TYPES = Object.freeze({
-    bold: 'strong',
-    italic: 'emphasis',
-    underline: 'underline',
-    strikethrough: 'strike',
-    spoiler: 'spoiler',
-    'inline-code': 'code',
-});
-
-const INLINE_TYPE_COMMANDS = Object.freeze({
-    strong: 'bold',
-    emphasis: 'italic',
-    underline: 'underline',
-    strike: 'strikethrough',
-    spoiler: 'spoiler',
-    code: 'inline-code',
-});
-
-const WRAPPER_TYPES = new Set(['strong', 'emphasis', 'underline', 'strike', 'spoiler']);
 
 export const TOOLBAR_COMMANDS = Object.freeze([
     {name: 'bold', label: 'Bold', text: 'B', title: 'Bold'},
@@ -96,37 +83,8 @@ export const TOOLBAR_COMMANDS = Object.freeze([
 /* Shared model helpers                                                */
 /* ------------------------------------------------------------------ */
 
-function isWrapperNode(node) {
-    return node !== null && typeof node === 'object' && WRAPPER_TYPES.has(node.type);
-}
-
-function defaultMarkerForNode(node) {
-    if (node.marker !== undefined) {
-        return node.marker;
-    }
-    return INLINE_FORMAT_MARKERS[INLINE_TYPE_COMMANDS[node.type]] ?? '';
-}
-
-function rebuildInlineNode(node, children, forceMarker = false) {
-    if (node.type === 'link') {
-        return {type: 'link', url: node.url, children};
-    }
-    const copy = {type: node.type, children};
-    if (forceMarker) {
-        copy.marker = defaultMarkerForNode(node);
-    } else if (node.marker !== undefined) {
-        copy.marker = node.marker;
-    }
-    return copy;
-}
-
 function rebuildInlineContainer(node, children) {
     return rebuildInlineNode(node, children, true);
-}
-
-function isInlineBlock(block) {
-    return block !== null && block !== undefined
-        && (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext');
 }
 
 function isInlineLeaf(leaf) {
@@ -190,14 +148,20 @@ function leafTextSlice(leaf, start, end) {
         : inlineVisibleText(leaf.node.inline ?? []).slice(start, end);
 }
 
-function clearTransientState(state, overrides = {}) {
+function transientStateDefaults() {
     return {
-        ...state,
         suppressedInline: [],
         pendingInline: [],
         literalInlineRun: null,
         pendingBlockEscape: null,
         pendingBreak: null,
+    };
+}
+
+function clearTransientState(state, overrides = {}) {
+    return {
+        ...state,
+        ...transientStateDefaults(),
         ...overrides,
     };
 }
@@ -677,11 +641,7 @@ export function createEditorState(source = '', options = {}) {
         selection,
         undoStack: [],
         redoStack: [],
-        suppressedInline: [],
-        pendingInline: [],
-        literalInlineRun: null,
-        pendingBlockEscape: null,
-        pendingBreak: null,
+        ...transientStateDefaults(),
         maxLength: options.maxLength ?? null,
     };
 }
@@ -742,17 +702,9 @@ export function redo(state) {
 /* ------------------------------------------------------------------ */
 
 function flattenSameTypeInlineChildren(children, type) {
-    const flattened = [];
-    let changed = false;
-    for (const child of children ?? []) {
-        if (isWrapperNode(child) && child.type === type && Array.isArray(child.children)) {
-            const nested = flattenSameTypeInlineChildren(child.children, type);
-            flattened.push(...nested.children);
-            changed = true;
-        } else {
-            flattened.push(child);
-        }
-    }
+    const flattened = flattenSameTypeWrappers(children, type);
+    const changed = flattened.length !== (children ?? []).length
+        || flattened.some((child, index) => child !== (children ?? [])[index]);
     return {children: flattened, changed};
 }
 
@@ -767,7 +719,7 @@ function mergeAdjacentInline(nodes) {
             };
             return;
         }
-        if (previous !== undefined && isWrapperNode(previous) && isWrapperNode(normalized)
+        if (previous !== undefined && isInlineWrapperNode(previous) && isInlineWrapperNode(normalized)
             && previous.type === normalized.type
             && (previous.type === 'emphasis'
                 || defaultMarkerForNode(previous) === defaultMarkerForNode(normalized))) {
@@ -796,7 +748,7 @@ function mergeAdjacentInline(nodes) {
         if (node.type === 'code' && node.text === '') {
             continue;
         }
-        if (isWrapperNode(node) && Array.isArray(node.children)) {
+        if (isInlineWrapperNode(node) && Array.isArray(node.children)) {
             let children = mergeAdjacentInline(node.children);
             let childrenChanged = children.length !== node.children.length
                 || children.some((child, index) => child !== node.children[index]);
@@ -866,7 +818,7 @@ function inlineNodeEntries(nodes, base = 0) {
     let position = base;
     for (let index = 0; index < (nodes ?? []).length; index++) {
         const node = nodes[index];
-        const length = inlineVisibleLength([node]);
+        const length = inlineNodeVisibleLength(node);
         entries.push({
             index,
             node,
@@ -919,7 +871,7 @@ function activeWrappersAtSelection(nodes, start, end, collapsed, options = {}) {
                 }
                 continue;
             }
-            if (!isWrapperNode(node)) {
+            if (!isInlineWrapperNode(node)) {
                 continue;
             }
             if (covers) {
@@ -938,7 +890,7 @@ function nodeSourceLength(node) {
     if (isCleanInline(node)) {
         return node.source.length;
     }
-    if (isWrapperNode(node)) {
+    if (isInlineWrapperNode(node)) {
         const marker = defaultMarkerForNode(node);
         return marker.length * 2
             + (node.children ?? []).reduce((sum, child) => sum + nodeSourceLength(child), 0);
@@ -958,7 +910,7 @@ function nodeEndSourceOffset(nodes, target) {
                 found = cursor + nodeSourceLength(node);
                 return;
             }
-            if (isWrapperNode(node)) {
+            if (isInlineWrapperNode(node)) {
                 const markerLength = defaultMarkerForNode(node).length;
                 cursor += markerLength;
                 visit(node.children);
@@ -1065,7 +1017,7 @@ function specialNodeRangeCovers(
         return false;
     }
     if (node.type === 'code'
-        || (Array.isArray(node.children) && (isWrapperNode(node) || node.type === 'link'))) {
+        || (Array.isArray(node.children) && (isInlineWrapperNode(node) || node.type === 'link'))) {
         return (nodeStart < start && start === nodeEnd)
             || (nodeStart === start && start < nodeEnd);
     }
@@ -1210,7 +1162,7 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
     }
     let wrapperTarget = null;
     for (const {index, node, nodeStart, nodeEnd} of inlineNodeEntries(inline)) {
-        if (!isWrapperNode(node) || !containsSpecialInlineTarget(
+        if (!isInlineWrapperNode(node) || !containsSpecialInlineTarget(
             node.children ?? [],
             start - nodeStart,
             end - nodeStart,
@@ -1369,7 +1321,7 @@ function replaceInlineRangeWithNodes(inline, start, end, newNodes, options = {})
 function insertInlineNodesPreservingContainers(nodes, start, end, newNodes) {
     const collapsed = start === end;
     for (const {index, node, nodeStart, nodeEnd, length} of inlineNodeEntries(nodes)) {
-        if (length <= 0 || (node.type !== 'link' && !isWrapperNode(node))) {
+        if (length <= 0 || (node.type !== 'link' && !isInlineWrapperNode(node))) {
             continue;
         }
         if (!inlineRangeStrictlyInside(nodeStart, nodeEnd, start, end, collapsed)) {
@@ -1461,7 +1413,7 @@ function dirtyInlineEdgeNode(node, side) {
     if (node.type === 'text') {
         return dirtyBoundaryTextNode(node);
     }
-    if ((isWrapperNode(node) || node.type === 'link')
+    if ((isInlineWrapperNode(node) || node.type === 'link')
         && Array.isArray(node.children) && node.children.length > 0) {
         const copy = {
             ...node,
@@ -1494,7 +1446,7 @@ function dirtyInlineNode(node) {
     if (node.type === 'code') {
         return typeof node.source === 'string' ? {type: 'code', text: node.text} : node;
     }
-    if (node.type === 'link' || isWrapperNode(node)) {
+    if (node.type === 'link' || isInlineWrapperNode(node)) {
         return rebuildInlineNode(node, dirtyInlineNodes(node.children ?? []));
     }
     return node;
@@ -1600,7 +1552,7 @@ function decomposeInlineBreakRuns(inline) {
             continue;
         }
         current.push(node);
-        cursor += inlineVisibleLength([node]);
+        cursor += inlineNodeVisibleLength(node);
         index++;
     }
     pushCurrent(cursor);
@@ -1772,7 +1724,7 @@ function deleteInlineNodesRange(nodes, start, end) {
             }
             continue;
         }
-        if ((isWrapperNode(node) || node.type === 'link') && Array.isArray(node.children)) {
+        if ((isInlineWrapperNode(node) || node.type === 'link') && Array.isArray(node.children)) {
             const children = deleteInlineNodesRange(node.children, localStart, localEnd);
             if (children.length > 0) {
                 middle.push(rebuildInlineContainer(node, children));
@@ -1857,7 +1809,7 @@ function removeCommandFromNodes(nodes, command) {
             }
             continue;
         }
-        if (isWrapperNode(node) || node.type === 'link') {
+        if (isInlineWrapperNode(node) || node.type === 'link') {
             if (!nodeContainsInlineCommand(node, targetType)) {
                 result.push(node);
                 continue;
@@ -1921,7 +1873,7 @@ function inlineCodeRelationAtRange(inline, start, end) {
                 }
                 continue;
             }
-            if ((isWrapperNode(node) || node.type === 'link')
+            if ((isInlineWrapperNode(node) || node.type === 'link')
                 && Array.isArray(node.children)) {
                 walk(node.children, nodeStart);
             }
@@ -1941,7 +1893,7 @@ function inlineNodesAreCodeOnly(nodes) {
             sawCode = true;
             continue;
         }
-        if ((isWrapperNode(node) || node.type === 'link') && Array.isArray(node.children)) {
+        if ((isInlineWrapperNode(node) || node.type === 'link') && Array.isArray(node.children)) {
             if (node.children.length === 0) {
                 return false;
             }
@@ -1959,21 +1911,21 @@ function inlineNodesAreCodeOnly(nodes) {
 function applyInlineCommandToInline(inline, start, end, command) {
     const trimmed = trimInlineSelection(inline, start, end);
     if (trimmed.start >= trimmed.end) {
-        return {inline, changed: false, selectionStart: start, selectionEnd: end};
+        return {inline, changed: false};
     }
     const slice = sliceInline(inline, trimmed.start, trimmed.end);
     if (slice.selected.length === 0) {
-        return {inline, changed: false, selectionStart: start, selectionEnd: end};
+        return {inline, changed: false};
     }
     const codeRelation = inlineCodeRelationAtRange(inline, trimmed.start, trimmed.end);
     if (codeRelation.intersects) {
         const trimmedSelection = trimmed.start !== start || trimmed.end !== end;
         if (command === 'inline-code') {
             if (!codeRelation.exactWholeCode || trimmedSelection) {
-                return {inline, changed: false, selectionStart: start, selectionEnd: end};
+                return {inline, changed: false};
             }
         } else if (inlineNodesAreCodeOnly(slice.selected)) {
-            return {inline, changed: false, selectionStart: start, selectionEnd: end};
+            return {inline, changed: false};
         }
     }
     const active = inlineNodesCoveredByCommand(slice.selected, command);
@@ -2049,8 +2001,6 @@ function applyInlineCommandToInline(inline, start, end, command) {
     return {
         inline: reparsed,
         changed: true,
-        selectionStart: start,
-        selectionEnd: end,
     };
 }
 
@@ -2224,29 +2174,24 @@ function detectParagraphMarkdownConversion(state) {
 }
 
 function inlineCodeEndsAt(inline, offset) {
-    return inlineCodeRanges(inline).some((range) => range.end === offset);
+    return inlineCodeAtOffset(inline, offset).atEnd;
 }
 
 function inlineCodeStartsAt(inline, offset) {
-    return inlineCodeRanges(inline).some((range) => range.start === offset);
+    return inlineCodeAtOffset(inline, offset).atStart;
 }
 
 function inlineCodeBoundaryAffinity(inline, offset) {
-    return inlineCodeEndsAt(inline, offset) || inlineCodeStartsAt(inline, offset)
-        ? 'inside-code'
-        : null;
+    const {atStart, atEnd} = inlineCodeAtOffset(inline, offset);
+    return atStart || atEnd ? 'inside-code' : null;
 }
 
 function inlineCodeContextAtAnchor(inline, anchor) {
-    const ranges = inlineCodeRanges(inline);
-    if (ranges.some((range) => (
-        range.start < anchor.offset && anchor.offset < range.end
-    ))) {
+    const {atStart, atEnd, inside} = inlineCodeAtOffset(inline, anchor.offset);
+    if (inside) {
         return true;
     }
-    return anchor.affinity === 'inside-code'
-        && (inlineCodeEndsAt(inline, anchor.offset)
-            || inlineCodeStartsAt(inline, anchor.offset));
+    return anchor.affinity === 'inside-code' && (atStart || atEnd);
 }
 
 function inlineCodePasteTarget(doc, selection) {
@@ -2580,11 +2525,8 @@ export function insertText(state, text, options = {}) {
             selection: cloneSelection(activeLiteralRun.baseSelection),
             undoStack: [],
             redoStack: [],
+            ...transientStateDefaults(),
             suppressedInline: [...(activeLiteralRun.suppressedInline ?? [])],
-            pendingInline: [],
-            literalInlineRun: null,
-            pendingBlockEscape: null,
-            pendingBreak: null,
             maxLength: null,
         };
         const recomputed = insertText(baseState, combined);
@@ -2754,7 +2696,6 @@ function splitParagraphOrHeadingAt(doc, path, offset, endOffset = offset) {
         leaf.blocks.splice(insertIndex, 0, newBlock);
         return {
             selection: selectionAtLeaf([...path.slice(0, -1), insertIndex], 0),
-            insertedPath: [...path.slice(0, -1), insertIndex],
         };
     }
     if (offset === 0 && endOffset === 0) {
@@ -2765,7 +2706,6 @@ function splitParagraphOrHeadingAt(doc, path, offset, endOffset = offset) {
         leaf.blocks.splice(leaf.blockIndex, 0, newBlock);
         return {
             selection: selectionAtLeaf([...path.slice(0, -1), leaf.blockIndex], 0),
-            insertedPath: [...path.slice(0, -1), leaf.blockIndex],
         };
     }
     leaf.node.inline = before;
@@ -2776,7 +2716,6 @@ function splitParagraphOrHeadingAt(doc, path, offset, endOffset = offset) {
     const newPath = [...path.slice(0, -1), insertIndex];
     return {
         selection: selectionAtLeaf(newPath, 0),
-        insertedPath: newPath,
     };
 }
 
@@ -2995,7 +2934,7 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
     const after = trimBlockBoundaryBreaks(dirtyInlineStart(slice.after));
     if (inlineVisibleLength(before) === 0 && inlineVisibleLength(after) === 0) {
         const selection = leaveListModeAtEmptyListItem(doc, leaf, path);
-        return selection === null ? null : {selection, emptyList: true};
+        return selection === null ? null : {selection};
     }
     if (inlineVisibleLength(before) === 0) {
         const emptyItem = makeListItem(
@@ -3013,7 +2952,6 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
         list.items.splice(itemIndex, 0, emptyItem);
         return {
             selection: selectionAtLeaf([...path.slice(0, -1), itemIndex], 0),
-            newItem: true,
         };
     }
     item.inline = canonicalizeListItemInline(item, before);
@@ -3037,7 +2975,6 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
     list.items.splice(itemIndex + 1, 0, nextItem);
     return {
         selection: selectionAtLeaf([...path.slice(0, -1), itemIndex + 1], 0),
-        newItem: true,
     };
 }
 
@@ -4014,7 +3951,7 @@ function stripBoundaryBreaks(nodes, side) {
             count++;
             continue;
         }
-        if ((isWrapperNode(edge) || edge?.type === 'link') && Array.isArray(edge.children)) {
+        if ((isInlineWrapperNode(edge) || edge?.type === 'link') && Array.isArray(edge.children)) {
             const inner = stripBoundaryBreaks(edge.children, side);
             if (inner.count > 0) {
                 count += inner.count;
@@ -4301,7 +4238,7 @@ function convertTypedMarkdownTokenAtCaret(inline, caretOffset, insertedValue) {
         && node.source.includes('\\'))) {
         return null;
     }
-    if (!isWrapperNode(slice.after[0])) {
+    if (!isInlineWrapperNode(slice.after[0])) {
         return null;
     }
     const nextInline = [...slice.before, ...parsed, ...slice.after];
@@ -5059,14 +4996,10 @@ export function applyCommand(state, command) {
                 suppressed.delete(command);
                 pending.add(command);
             }
-            return {
-                ...state,
+            return clearTransientState(state, {
                 suppressedInline: [...suppressed],
                 pendingInline: [...pending],
-                literalInlineRun: null,
-                pendingBlockEscape: null,
-                pendingBreak: null,
-            };
+            });
         }
         return applyInlineCommandAcrossLeaves(state, command);
     }
@@ -5076,14 +5009,7 @@ export function applyCommand(state, command) {
 function applyInlineCommandAcrossLeaves(state, command) {
     const nextDoc = cloneDocument(state.document);
     const segments = activeSelectedSegments(nextDoc, state.selection);
-    const cleared = () => ({
-        ...state,
-        suppressedInline: [],
-        pendingInline: [],
-        literalInlineRun: null,
-        pendingBlockEscape: null,
-        pendingBreak: null,
-    });
+    const cleared = () => clearTransientState(state);
     let blockedByCode = false;
     for (const segment of segments) {
         const leaf = locateLeaf(nextDoc, segment.leaf.path);
@@ -5172,7 +5098,7 @@ function mapOffsetAcrossInlineLines(inline, offset) {
         if (node.type === 'break') {
             lengths.push(0);
         } else {
-            lengths[lengths.length - 1] += inlineVisibleLength([node]);
+            lengths[lengths.length - 1] += inlineNodeVisibleLength(node);
         }
     }
     let remaining = Math.max(0, offset);
@@ -5613,14 +5539,14 @@ function applyBlockquoteCommand(doc, selection) {
         gapBefore: firstGap,
     };
     blocks.splice(startIndex, 0, quote);
-    const trailingIndex = ensureTrailingParagraphAfter(doc, startIndex);
+    ensureTrailingParagraphAfter(doc, startIndex);
     const newPath = [
         ...orderedRange.start.path.slice(0, -1),
         startIndex,
         'children',
         0,
     ];
-    return {selection: selectionAtLeaf(newPath, orderedRange.start.offset), trailingIndex};
+    return {selection: selectionAtLeaf(newPath, orderedRange.start.offset)};
 }
 
 function inlineNodesFromPlainText(text) {
@@ -5772,13 +5698,12 @@ function applyCodeBlockCommand(doc, selection) {
     });
     deleteSourcesAlongPath(doc, orderedRange.start.path);
     blocks.splice(startIndex, endIndex - startIndex + 1, codeBlock);
-    const trailing = ensureTrailingParagraphAfter(doc, startIndex, blocks);
+    ensureTrailingParagraphAfter(doc, startIndex, blocks);
     return {
         selection: selectionAtLeaf(
             [...orderedRange.start.path.slice(0, -1), startIndex],
             content.length,
         ),
-        trailingIndex: trailing,
     };
 }
 
@@ -6536,14 +6461,12 @@ function replaceRootListWithSelection(
     container.blocks.splice(topIndex, 1, ...replacement);
     pruneEmptyListsThroughout(doc);
     const newBlockIndex = container.blocks.indexOf(newBlock);
-    let trailingIndex = null;
     if (!isListKind(kind)
         && !hasAfter && newBlockIndex === container.blocks.length - 1) {
-        trailingIndex = ensureTrailingParagraphAfter(doc, newBlockIndex, container.blocks);
+        ensureTrailingParagraphAfter(doc, newBlockIndex, container.blocks);
     }
     return {
         selection: selectionResultForGeneratedBlock(doc, newBlock, kind),
-        trailingIndex,
     };
 }
 
@@ -6999,17 +6922,12 @@ export function applyEscape(state) {
         .filter((command) => selectionHasInlineFormat(state.document, state.selection, command));
     const linkActive = selectionHasLinkAtSelection(state.document, state.selection);
     if (activeInlineWrappers.length > 0 || linkActive) {
-        return {
-            ...state,
+        return clearTransientState(state, {
             suppressedInline: [
                 ...activeInlineWrappers,
                 ...(linkActive ? ['link'] : []),
             ],
-            pendingInline: [],
-            literalInlineRun: null,
-            pendingBlockEscape: null,
-            pendingBreak: null,
-        };
+        });
     }
     const leaf = locateLeaf(state.document, state.selection.anchor.path);
     const isBlockFormatted = leaf !== null && (
@@ -7124,11 +7042,7 @@ function serializeClipboardInline(nodes) {
 
 function serializeClipboardCode(content) {
     const text = String(content ?? '');
-    let longestRun = 0;
-    for (const match of text.matchAll(/`+/g)) {
-        longestRun = Math.max(longestRun, match[0].length);
-    }
-    const fenceLength = Math.max(3, longestRun + 1);
+    const fenceLength = backtickFenceLength(text);
     const block = makeCodeBlock(text, {fenceLength});
     const raw = serializeSingleBlock(block);
     const parsed = parseDocument(raw);
@@ -7344,7 +7258,7 @@ function locateInlineCaretAcrossLines(nodes, caretOffset) {
             lineStart = cursor;
             continue;
         }
-        cursor += inlineVisibleLength([node]);
+        cursor += inlineNodeVisibleLength(node);
     }
     return {
         lineIndex,
@@ -7409,7 +7323,7 @@ function flattenedInlinePasteText(pastedDoc, sourceText) {
 function inlinePasteTargetContext(nodes, start, end) {
     const collapsed = start === end;
     for (const {node, nodeStart, nodeEnd, length} of inlineNodeEntries(nodes)) {
-        if (length <= 0 || (node.type !== 'link' && !isWrapperNode(node))) {
+        if (length <= 0 || (node.type !== 'link' && !isInlineWrapperNode(node))) {
             continue;
         }
         if (inlineRangeStrictlyInside(nodeStart, nodeEnd, start, end, collapsed)) {
@@ -7851,14 +7765,6 @@ let surfaceCounter = 0;
 const editorInstances = new WeakMap();
 const surfaceEditorInstances = new WeakMap();
 
-function makeElement(tag, className = '') {
-    const element = document.createElement(tag);
-    if (className !== '') {
-        element.className = className;
-    }
-    return element;
-}
-
 function setElementAttributes(element, attributes) {
     for (const [name, value] of Object.entries(attributes)) {
         setOrRemoveAttribute(element, name, value);
@@ -7879,6 +7785,30 @@ function transferMarkdown(transfer) {
         return '';
     }
     return transfer.getData('text/markdown') || transfer.getData('text/plain');
+}
+
+function setCustomClipboardData(data, clipboard, atomic) {
+    const customTypes = [
+        ['text/markdown', clipboard.markdown],
+        ['text/x-wysiwyg-plain', clipboard.plain],
+    ];
+    if (atomic) {
+        try {
+            for (const [type, value] of customTypes) {
+                data.setData(type, value);
+            }
+        } catch {
+            // Optional custom types.
+        }
+        return;
+    }
+    for (const [type, value] of customTypes) {
+        try {
+            data.setData(type, value);
+        } catch {
+            // Optional custom types.
+        }
+    }
 }
 
 export function attachCanonicalWysiwygEditor(control, options = {}) {
@@ -8391,7 +8321,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         const transition = inputTransitions.get(inputType);
         if (transition !== undefined) {
             event.preventDefault();
-            runTransition((current) => transition(current));
+            runTransition(transition);
             return;
         }
         const command = formatInputCommands.get(inputType);
@@ -8461,12 +8391,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             const key = event.key.toLowerCase();
             if (key === 'z' && !event.shiftKey) {
                 event.preventDefault();
-                runTransition((current) => undo(current));
+                runTransition(undo);
                 return;
             }
             if ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) {
                 event.preventDefault();
-                runTransition((current) => redo(current));
+                runTransition(redo);
                 return;
             }
             if (key === 'a') {
@@ -8503,7 +8433,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         }[event.key];
         if (keyTransition !== undefined) {
             event.preventDefault();
-            runTransition((current) => keyTransition(current));
+            runTransition(keyTransition);
             return;
         }
         // Native caret movement is reflected through selectionchange.
@@ -8517,27 +8447,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         }
         event.preventDefault();
         data.setData('text/plain', clipboard.markdown);
-        const customTypes = [
-            ['text/markdown', clipboard.markdown],
-            ['text/x-wysiwyg-plain', clipboard.plain],
-        ];
-        if (combined) {
-            try {
-                for (const [type, value] of customTypes) {
-                    data.setData(type, value);
-                }
-            } catch {
-                // Optional custom types.
-            }
-            return true;
-        }
-        for (const [type, value] of customTypes) {
-            try {
-                data.setData(type, value);
-            } catch {
-                // Optional custom types.
-            }
-        }
+        setCustomClipboardData(data, clipboard, combined);
         return true;
     }
 
@@ -8647,10 +8557,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         compositionSelection = cloneSelection(state.selection);
     }
 
-    function handleCompositionUpdate() {
-        // Native DOM shows the in-progress composition until compositionend.
-    }
-
     function handleCompositionEnd(event) {
         if (destroyed) {
             return;
@@ -8733,7 +8639,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         dragover: handleDragOver,
         drop: handleDrop,
         compositionstart: handleCompositionStart,
-        compositionupdate: handleCompositionUpdate,
         compositionend: handleCompositionEnd,
         input: handleInput,
     })) {
