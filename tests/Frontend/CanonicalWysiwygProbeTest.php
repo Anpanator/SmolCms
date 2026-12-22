@@ -836,6 +836,206 @@ JS);
         }
     }
 
+    public function testTrustedInlineCodeNestedContainerDeletionPasteAndEscape(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__canonical;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+        value: control.value,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
+        strongText: editor.surface.querySelector('strong')?.textContent ?? null,
+        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        suppressedInline: editor.getState().suppressedInline,
+        anchor: editor.getState().selection.anchor,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+        inLink: element?.closest('a.wysiwyg-link')?.textContent ?? null,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $setInsideCode = static function (CdpPage $page, array $path, int $offset): void {
+                $payload = json_encode(['path' => $path, 'offset' => $offset]);
+                $placed = $page->evaluate(<<<JS
+(() => {
+    const {selection} = window.__canonicalModules;
+    const {editor} = window.__canonical;
+    const data = {$payload};
+    editor.surface.focus();
+    editor.setSelection(
+        selection.createAnchor(data.path, data.offset, 'inside-code'),
+        selection.createAnchor(data.path, data.offset, 'inside-code'),
+    );
+    document.dispatchEvent(new Event('selectionchange'));
+    const anchor = editor.getState().selection.anchor;
+    return anchor.offset === data.offset
+        && JSON.stringify(anchor.path) === JSON.stringify(data.path);
+})()
+JS);
+                self::assertTrue($placed);
+            };
+            $pastePlain = static function (CdpPage $page, string $text, string $expected): void {
+                self::assertTrue($page->evaluate(
+                    'navigator.clipboard.writeText(' . json_encode($text) . ').then(() => true)',
+                ));
+                self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+                self::waitForCondition(
+                    $page,
+                    'window.__canonical.control.value === ' . json_encode($expected),
+                    'plain-text paste ' . json_encode($text),
+                );
+            };
+
+            // Linked inline code keeps a single link when Backspace/Delete or
+            // word deletion removes code characters.
+            self::mountEditor($page, '[x `ab` y](https://e.com)');
+            $setInsideCode($page, [0], 3);
+            self::pressKey($page, 'Backspace', 'Backspace', 8);
+            $backspaced = $snapshot($page);
+            self::assertSame('[x `b` y](https://e.com)', $backspaced['value']);
+            self::assertSame('b', $backspaced['codeText']);
+            self::assertSame('x b y', $backspaced['linkText']);
+            self::assertSame('https://e.com', $backspaced['linkHref']);
+            self::assertSame('inside-code', $backspaced['anchor']['affinity'] ?? null);
+            self::typeText($page, 'X');
+            $backspacedTyped = $snapshot($page);
+            self::assertSame('[x `Xb` y](https://e.com)', $backspacedTyped['value']);
+            self::assertSame('Xb', $backspacedTyped['codeText']);
+            self::assertSame('x Xb y', $backspacedTyped['linkText']);
+
+            self::mountEditor($page, '[x `ab` y](https://e.com)');
+            $setInsideCode($page, [0], 3);
+            self::pressKey($page, 'Delete', 'Delete', 46);
+            $deleted = $snapshot($page);
+            self::assertSame('[x `a` y](https://e.com)', $deleted['value']);
+            self::assertSame('a', $deleted['codeText']);
+            self::assertSame('x a y', $deleted['linkText']);
+            self::assertSame('https://e.com', $deleted['linkHref']);
+            self::typeText($page, 'X');
+            $deletedTyped = $snapshot($page);
+            self::assertSame('[x `aX` y](https://e.com)', $deletedTyped['value']);
+            self::assertSame('aX', $deletedTyped['codeText']);
+            self::assertSame('x aX y', $deletedTyped['linkText']);
+
+            self::mountEditor($page, '[`test more`](https://e.com)');
+            $setInsideCode($page, [0], 5);
+            self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
+            $wordBackward = $snapshot($page);
+            self::assertSame('[`more`](https://e.com)', $wordBackward['value']);
+            self::assertSame('more', $wordBackward['codeText']);
+            self::assertSame('more', $wordBackward['linkText']);
+            self::assertSame('https://e.com', $wordBackward['linkHref']);
+            self::typeText($page, 'X');
+            self::assertSame('[`Xmore`](https://e.com)', $snapshot($page)['value']);
+
+            self::mountEditor($page, '[`test more`](https://e.com)');
+            $setInsideCode($page, [0], 4);
+            self::pressKey($page, 'Delete', 'Delete', 46, 2);
+            $wordForward = $snapshot($page);
+            self::assertSame('[`test`](https://e.com)', $wordForward['value']);
+            self::assertSame('test', $wordForward['codeText']);
+            self::assertSame('test', $wordForward['linkText']);
+            self::assertSame('https://e.com', $wordForward['linkHref']);
+
+            self::mountEditor($page, '**`ab`**');
+            $setInsideCode($page, [0], 1);
+            self::pressKey($page, 'Backspace', 'Backspace', 8);
+            $wrappedBackspace = $snapshot($page);
+            self::assertSame('**`b`**', $wrappedBackspace['value']);
+            self::assertSame('b', $wrappedBackspace['strongText']);
+            self::assertSame('b', $wrappedBackspace['codeText']);
+
+            self::mountEditor($page, '**[x `ab` y](https://e.com)**');
+            $setInsideCode($page, [0], 3);
+            self::pressKey($page, 'Delete', 'Delete', 46);
+            $wrappedLink = $snapshot($page);
+            self::assertSame('**[x `a` y](https://e.com)**', $wrappedLink['value']);
+            self::assertSame('x a y', $wrappedLink['strongText']);
+            self::assertSame('x a y', $wrappedLink['linkText']);
+            self::assertSame('https://e.com', $wrappedLink['linkHref']);
+            self::assertSame('a', $wrappedLink['codeText']);
+
+            // Plain-text paste at/inside wrapper-nested inline code follows the
+            // same container-preserving path as typing.
+            self::mountEditor($page, '**[`ab`](https://e.com)**');
+            $setInsideCode($page, [0], 0);
+            $pastePlain($page, 'Y', '**[`Yab`](https://e.com)**');
+            $pastedStart = $snapshot($page);
+            self::assertSame('Yab', $pastedStart['strongText']);
+            self::assertSame('Yab', $pastedStart['linkText']);
+            self::assertSame('Yab', $pastedStart['codeText']);
+            self::assertSame('https://e.com', $pastedStart['linkHref']);
+            self::assertSame('Yab', $pastedStart['inCode']);
+            self::assertSame('Yab', $pastedStart['inLink']);
+
+            self::mountEditor($page, '**[`ab`](https://e.com)**');
+            $setInsideCode($page, [0], 2);
+            $pastePlain($page, 'Y', '**[`abY`](https://e.com)**');
+            $pastedEnd = $snapshot($page);
+            self::assertSame('abY', $pastedEnd['linkText']);
+            self::assertSame('abY', $pastedEnd['codeText']);
+            self::assertSame('https://e.com', $pastedEnd['linkHref']);
+
+            self::mountEditor($page, '**[`ab`](https://e.com)**');
+            $setInsideCode($page, [0], 1);
+            $pastePlain($page, 'Y', '**[`aYb`](https://e.com)**');
+            $pastedInside = $snapshot($page);
+            self::assertSame('aYb', $pastedInside['strongText']);
+            self::assertSame('aYb', $pastedInside['linkText']);
+            self::assertSame('aYb', $pastedInside['codeText']);
+            self::assertSame('https://e.com', $pastedInside['linkHref']);
+
+            self::mountEditor($page, '**`ab`**');
+            $setInsideCode($page, [0], 0);
+            $pastePlain($page, 'Y', '**`Yab`**');
+            self::assertSame('Yab', $snapshot($page)['strongText']);
+
+            self::mountEditor($page, '**`ab`**');
+            $setInsideCode($page, [0], 1);
+            $pastePlain($page, 'Y', '**`aYb`**');
+            $pastedWrapperInside = $snapshot($page);
+            self::assertSame('aYb', $pastedWrapperInside['strongText']);
+            self::assertSame('aYb', $pastedWrapperInside['codeText']);
+
+            self::mountEditor($page, '**`ab`**');
+            $setInsideCode($page, [0], 2);
+            $pastePlain($page, 'Y', '**`abY`**');
+            self::assertSame('abY', $snapshot($page)['strongText']);
+
+            // Escape suppression at a code start inside a labeled link must
+            // insert plain text without splitting or duplicating the link.
+            self::mountEditor($page, '[x `ab` y](https://e.com)');
+            $setInsideCode($page, [0], 2);
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $escaped = $snapshot($page);
+            self::assertSame('false', $escaped['codePressed']);
+            self::assertContains('inline-code', $escaped['suppressedInline']);
+            self::assertContains('link', $escaped['suppressedInline']);
+            self::typeText($page, 'X');
+            $escapedTyped = $snapshot($page);
+            self::assertSame('[x X`ab` y](https://e.com)', $escapedTyped['value']);
+            self::assertSame('x Xab y', $escapedTyped['linkText']);
+            self::assertSame('https://e.com', $escapedTyped['linkHref']);
+            self::assertSame('ab', $escapedTyped['codeText']);
+            self::assertSame('x Xab y', $escapedTyped['inLink']);
+            self::assertNull($escapedTyped['inCode']);
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);

@@ -3808,6 +3808,131 @@ export function testInlineCodeBoundaryToolbarAndEscapeAffinity(fixture) {
     }
 }
 
+export function testInlineCodeDeletionInsideLinkAndWrapperPreservesStructure(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '[x `ab` y](https://e.com)');
+    try {
+        placeCaretAtOffset(editor.surface, 'ab', 1);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '[x `b` y](https://e.com)');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertEqual(editor.surface.querySelector('a')?.textContent, 'x b y');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'b');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[x `Xb` y](https://e.com)');
+
+        editor.setValue('[x `ab` y](https://e.com)');
+        placeCaretAtOffset(editor.surface, 'ab', 1);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '[x `a` y](https://e.com)');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'a');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[x `aX` y](https://e.com)');
+
+        editor.setValue('[`test more`](https://e.com)');
+        placeCaretAtOffset(editor.surface, 'test more', 5);
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, '[`more`](https://e.com)');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.textContent, 'more');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'more');
+
+        editor.setValue('[`test more`](https://e.com)');
+        placeCaretAtOffset(editor.surface, 'test more', 4);
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertEqual(control.value, '[`test`](https://e.com)');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.textContent, 'test');
+
+        editor.setValue('**`ab`**');
+        placeCaretAtOffset(editor.surface, 'ab', 1);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '**`b`**');
+        assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'b');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'b');
+
+        editor.setValue('**`ab`**');
+        placeCaretAtOffset(editor.surface, 'ab', 1);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '**`a`**');
+        assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'a');
+
+        editor.setValue('**[x `ab` y](https://e.com)**');
+        placeCaretAtOffset(editor.surface, 'ab', 1);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '**[x `b` y](https://e.com)**');
+        assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'x b y');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'b');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '**[x `Xb` y](https://e.com)**');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testPasteAtWrapperNestedInlineCodePreservesContainers(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    try {
+        for (const [source, needle, offset, expected, linkText, codeText] of [
+            ['**[`ab`](https://e.com)**', 'ab', 0, '**[`Yab`](https://e.com)**', 'Yab', 'Yab'],
+            ['**[`ab`](https://e.com)**', 'ab', 1, '**[`aYb`](https://e.com)**', 'aYb', 'aYb'],
+            ['**[`ab`](https://e.com)**', 'ab', 2, '**[`abY`](https://e.com)**', 'abY', 'abY'],
+            ['**`ab`**', 'ab', 0, '**`Yab`**', null, 'Yab'],
+            ['**`ab`**', 'ab', 1, '**`aYb`**', null, 'aYb'],
+            ['**`ab`**', 'ab', 2, '**`abY`**', null, 'abY'],
+        ]) {
+            editor.setValue(source);
+            placeCaretAtOffset(editor.surface, needle, offset);
+            pasteIntoEditor(editor, 'Y');
+            assertEqual(
+                control.value,
+                expected,
+                `plain-text paste at ${source} offset ${offset}`,
+            );
+            assertEqual(editor.surface.querySelectorAll('strong').length, 1);
+            assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, codeText);
+            if (linkText !== null) {
+                assertEqual(editor.surface.querySelectorAll('a').length, 1);
+                assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+                assertEqual(editor.surface.querySelector('a')?.textContent, linkText);
+            } else {
+                assertEqual(editor.surface.querySelectorAll('a').length, 0);
+            }
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testEscapeSuppressedTypingAtCodeBoundaryInsideLinkPreservesLink(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '[x `ab` y](https://e.com)');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    try {
+        placeCaretAtOffset(editor.surface, 'ab', 0);
+        assertEqual(editor.getState().selection.anchor.offset, 2);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        pressKey(editor.surface, 'Escape');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+        assertTrue(editor.getState().suppressedInline.includes('inline-code'));
+        assertTrue(editor.getState().suppressedInline.includes('link'));
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[x X`ab` y](https://e.com)');
+        assertEqual(editor.surface.querySelectorAll('a').length, 1);
+        assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        assertEqual(editor.surface.querySelector('a')?.textContent, 'x Xab y');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
+    } finally {
+        editor.destroy();
+    }
+}
+
 export function testEnterMovesCaretToNewEmptyParagraph(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     const selectionInfo = () => {

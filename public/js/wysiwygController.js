@@ -1150,7 +1150,11 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
     );
     if (direct !== null) {
         if (direct.node.type === 'link') {
-            if (!suppressed.includes('link')) {
+            const suppressedInterior = suppressed.includes('link')
+                && collapsed
+                && direct.nodeStart < start
+                && start < direct.nodeEnd;
+            if (!suppressed.includes('link') || suppressedInterior) {
                 const inner = insertInlineTextIntoLeaf(
                     direct.node.children ?? [],
                     start - direct.nodeStart,
@@ -1624,12 +1628,83 @@ function replaceInlineLeafWithSegments(doc, path, segments) {
     return {basePath, blockIndex};
 }
 
+function deleteInlineNodesRange(nodes, start, end) {
+    if (!(end > start)) {
+        return nodes ?? [];
+    }
+    const before = [];
+    const middle = [];
+    const after = [];
+    let position = 0;
+    for (const node of nodes ?? []) {
+        const length = inlineVisibleLength([node]);
+        const nodeStart = position;
+        const nodeEnd = position + length;
+        position = nodeEnd;
+        if (nodeEnd <= start) {
+            before.push(node);
+            continue;
+        }
+        if (nodeStart >= end) {
+            after.push(node);
+            continue;
+        }
+        const localStart = Math.max(0, start - nodeStart);
+        const localEnd = Math.min(length, end - nodeStart);
+        if (localStart <= 0 && localEnd >= length) {
+            continue;
+        }
+        if (node.type === 'text') {
+            const text = node.text.slice(0, localStart) + node.text.slice(localEnd);
+            if (text !== '') {
+                middle.push({type: 'text', text});
+            }
+            continue;
+        }
+        if (node.type === 'code') {
+            const content = String(node.text ?? '');
+            const text = content.slice(0, localStart) + content.slice(localEnd);
+            if (text !== '') {
+                middle.push({type: 'code', text});
+            }
+            continue;
+        }
+        if ((isWrapperNode(node) || node.type === 'link') && Array.isArray(node.children)) {
+            const children = deleteInlineNodesRange(node.children, localStart, localEnd);
+            if (children.length > 0) {
+                if (node.type === 'link') {
+                    middle.push({type: 'link', url: node.url, children});
+                } else {
+                    middle.push({
+                        type: node.type,
+                        marker: defaultMarkerForNode(node),
+                        children,
+                    });
+                }
+            }
+            continue;
+        }
+        if (Array.isArray(node.children)) {
+            const children = deleteInlineNodesRange(node.children, localStart, localEnd);
+            if (children.length > 0) {
+                const copy = {...node, children};
+                delete copy.source;
+                middle.push(copy);
+            }
+            continue;
+        }
+        middle.push(node);
+    }
+    return [
+        ...dirtyInlineEnd(before),
+        ...middle,
+        ...dirtyInlineStart(after),
+    ];
+}
+
 function deleteInlineRange(inline, start, end) {
-    const slice = sliceInline(inline, start, end);
-    const before = dirtyInlineEnd(slice.before);
-    const after = dirtyInlineStart(slice.after);
     const nextInline = trimBlockBoundaryBreaks(
-        mergeAdjacentInline([...before, ...after]),
+        mergeAdjacentInline(deleteInlineNodesRange(inline, start, end)),
     );
     return {
         inline: nextInline,
@@ -3870,11 +3945,9 @@ function deleteInlineWordRange(doc, path, start, end) {
     }
     const inline = leaf.node.inline ?? [];
     const originalLength = inlineVisibleLength(inline);
-    const slice = sliceInline(inline, start, end);
-    let merged = mergeAdjacentInline([
-        ...dirtyInlineEnd(slice.before),
-        ...dirtyInlineStart(slice.after),
-    ]);
+    let merged = mergeAdjacentInline(
+        deleteInlineNodesRange(inline, start, end),
+    );
     let pendingBreak = null;
     let stripped;
     if (end === originalLength) {
@@ -8151,20 +8224,8 @@ export function pasteMarkdown(state, markdown) {
             && pastedInline.every((node) => node.type === 'text')
             ? inlineVisibleText(pastedInline)
             : null;
-        const directTarget = pastedPlainText === null
-            ? null
-            : findDirectInlineNode(
-                inline,
-                pos,
-                pos,
-                true,
-                (node) => node.type === 'link' || node.type === 'code',
-                false,
-                insideCodeBoundary,
-            );
         const insertInlineNodes = (targetInline, start, end, nodes) => {
-            if (directTarget !== null && pastedPlainText !== null
-                && start === pos && end === pos) {
+            if (pastedPlainText !== null && start === pos && end === pos) {
                 const inserted = insertInlineTextIntoLeaf(
                     targetInline,
                     start,

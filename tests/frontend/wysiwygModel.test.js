@@ -201,6 +201,15 @@ export function testInlineCodeRangesTrackVisibleBoundariesAndNesting() {
         inlineCodeRanges(parseInline('[a `b`](https://e.com)')),
         [{start: 2, end: 3}],
     );
+    assertDeepEqual(
+        inlineCodeRanges(parseInline('[x `ab` y](https://e.com)')),
+        [{start: 2, end: 4}],
+    );
+    assertDeepEqual(inlineCodeRanges(parseInline('**`ab`**')), [{start: 0, end: 2}]);
+    assertDeepEqual(
+        inlineCodeRanges(parseInline('**[x `ab` y](https://e.com)**')),
+        [{start: 2, end: 4}],
+    );
     assertDeepEqual(inlineCodeRanges(parseInline('plain **bold**')), []);
 }
 

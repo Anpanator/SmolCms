@@ -444,6 +444,132 @@ export function testInlineCodeBoundaryFormattingAndEscapeAffinity() {
         'existing leaf-end formatting activation must be preserved');
 }
 
+export function testInlineCodeDeletionInsideLinksAndWrappersPreservesContainers() {
+    const assertSingleLink = (state, href, linkText, codeText) => {
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelectorAll('a').length, 1);
+        assertEqual(rendered.querySelector('a')?.getAttribute('href'), href);
+        assertEqual(rendered.querySelector('a')?.textContent, linkText);
+        assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, codeText);
+    };
+
+    let state = stateAt('[x `ab` y](https://e.com)', [0], 3);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '[x `b` y](https://e.com)');
+    assertSingleLink(state, 'https://e.com', 'x b y', 'b');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '[x `Xb` y](https://e.com)');
+
+    state = stateAt('[x `ab` y](https://e.com)', [0], 3);
+    state = deleteForward(state);
+    assertEqual(assertRenderRoundTrip(state), '[x `a` y](https://e.com)');
+    assertSingleLink(state, 'https://e.com', 'x a y', 'a');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '[x `aX` y](https://e.com)');
+
+    let linkCode = stateAt('[`test more`](https://e.com)', [0], 5);
+    linkCode = deleteWordBackward(linkCode);
+    assertEqual(assertRenderRoundTrip(linkCode), '[`more`](https://e.com)');
+    assertSingleLink(linkCode, 'https://e.com', 'more', 'more');
+    linkCode = insertText(linkCode, 'X');
+    assertEqual(assertRenderRoundTrip(linkCode), '[`Xmore`](https://e.com)');
+
+    linkCode = stateAt('[`test more`](https://e.com)', [0], 4);
+    linkCode = deleteWordForward(linkCode);
+    assertEqual(assertRenderRoundTrip(linkCode), '[`test`](https://e.com)');
+    assertSingleLink(linkCode, 'https://e.com', 'test', 'test');
+
+    let wrapped = stateAt('**`ab`**', [0], 1);
+    wrapped = deleteBackward(wrapped);
+    assertEqual(assertRenderRoundTrip(wrapped), '**`b`**');
+    let rendered = document.createElement('div');
+    rendered.append(render(wrapped.document));
+    assertEqual(rendered.querySelectorAll('strong').length, 1);
+    assertEqual(rendered.querySelector('strong')?.textContent, 'b');
+    assertEqual(rendered.querySelector('code')?.textContent, 'b');
+
+    wrapped = stateAt('**`ab`**', [0], 1);
+    wrapped = deleteForward(wrapped);
+    assertEqual(assertRenderRoundTrip(wrapped), '**`a`**');
+    rendered = document.createElement('div');
+    rendered.append(render(wrapped.document));
+    assertEqual(rendered.querySelectorAll('strong').length, 1);
+    assertEqual(rendered.querySelector('strong')?.textContent, 'a');
+
+    wrapped = stateAt('**`test more`**', [0], 5);
+    wrapped = deleteWordBackward(wrapped);
+    assertEqual(assertRenderRoundTrip(wrapped), '**`more`**');
+
+    state = stateAt('**[x `ab` y](https://e.com)**', [0], 3);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '**[x `b` y](https://e.com)**');
+    rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelectorAll('strong').length, 1);
+    assertEqual(rendered.querySelectorAll('a').length, 1);
+    assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.com');
+    assertEqual(rendered.querySelector('code')?.textContent, 'b');
+    assertEqual(rendered.querySelector('strong')?.textContent, 'x b y');
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '**[x `Xb` y](https://e.com)**');
+}
+
+export function testInlineCodeWrapperNestedPasteMatchesTyping() {
+    const cases = [
+        ['**`ab`**', 0, 'inside-code', '**`Xab`**', null, 'Xab'],
+        ['**`ab`**', 1, null, '**`aXb`**', null, 'aXb'],
+        ['**`ab`**', 2, 'inside-code', '**`abX`**', null, 'abX'],
+        ['**[`ab`](https://e.com)**', 0, 'inside-code', '**[`Xab`](https://e.com)**', 'Xab', 'Xab'],
+        ['**[`ab`](https://e.com)**', 1, null, '**[`aXb`](https://e.com)**', 'aXb', 'aXb'],
+        ['**[`ab`](https://e.com)**', 2, 'inside-code', '**[`abX`](https://e.com)**', 'abX', 'abX'],
+    ];
+    for (const [source, offset, affinity, expected, linkText, codeText] of cases) {
+        for (const usePaste of [false, true]) {
+            let state = stateWithSelection(stateAt(source, [0], offset), [0], offset, affinity);
+            state = usePaste ? pasteMarkdown(state, 'X') : insertText(state, 'X');
+            assertEqual(
+                assertRenderRoundTrip(state),
+                expected,
+                `${usePaste ? 'paste' : 'typing'} at ${source} offset ${offset}`,
+            );
+            const rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(rendered.querySelectorAll('strong').length, 1);
+            assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, codeText);
+            if (linkText !== null) {
+                assertEqual(rendered.querySelectorAll('a').length, 1);
+                assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.com');
+                assertEqual(rendered.querySelector('a')?.textContent, linkText);
+            } else {
+                assertEqual(rendered.querySelectorAll('a').length, 0);
+            }
+        }
+    }
+}
+
+export function testEscapeSuppressionAtCodeStartInsideLinkPreservesLink() {
+    let state = stateWithSelection(
+        stateAt('[x `ab` y](https://e.com)', [0], 2),
+        [0],
+        2,
+        'inside-code',
+    );
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = applyEscape(state);
+    assertEqual(activeFormatting(state).inline['inline-code'], false);
+    assertTrue(state.suppressedInline.includes('inline-code'));
+    assertTrue(state.suppressedInline.includes('link'));
+    state = insertText(state, 'X');
+    assertEqual(assertRenderRoundTrip(state), '[x X`ab` y](https://e.com)');
+    const rendered = document.createElement('div');
+    rendered.append(render(state.document));
+    assertEqual(rendered.querySelectorAll('a').length, 1);
+    assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.com');
+    assertEqual(rendered.querySelector('a')?.textContent, 'x Xab y');
+    assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');

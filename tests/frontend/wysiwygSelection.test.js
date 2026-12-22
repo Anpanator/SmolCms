@@ -339,6 +339,25 @@ export function testInlineCodeStartAffinityInsideLinkRoundTripsThroughDom() {
     }
 }
 
+export function testInlineCodeBoundaryInsideWrapperLinkRoundTripsThroughDom() {
+    const {documentModel, surface} = renderFixture('**[x `ab` y](https://e.com)**');
+    try {
+        const inside = createAnchor([0], 2, 'inside-code');
+        const point = modelPointToDom(surface, documentModel, inside);
+        assertEqual(point.node.nodeValue, 'ab');
+        assertEqual(point.offset, 0);
+        assertTrue(
+            surface.querySelector('strong a.wysiwyg-link code.wysiwyg-inline-code')
+                ?.contains(point.node),
+        );
+        const roundTrip = domPointToModel(surface, documentModel, point.node, point.offset);
+        assertTrue(anchorsEqual(roundTrip, inside));
+        assertEqual(roundTrip.affinity, 'inside-code');
+    } finally {
+        removeSurface(surface);
+    }
+}
+
 export function testClampAndInvalidPoints() {
     const {documentModel, surface} = renderFixture('abc');
     try {
