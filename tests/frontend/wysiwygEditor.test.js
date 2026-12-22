@@ -4932,6 +4932,156 @@ export function testEscapeSuppressedPerKeyTypingMatchesBulkInsertion(fixture) {
     }
 }
 
+export function testEscapeSuppressedPerKeyTypingWhitespaceBoundaries(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const typePayload = (payload) => {
+        for (const character of payload) {
+            if (character === '\n') {
+                pressKey(editor.surface, 'Enter');
+            } else {
+                insertSurfaceText(editor, character);
+            }
+        }
+    };
+    const assertSnapshot = (label, expected, {
+        text,
+        codeText,
+        linkText = null,
+        strongText = null,
+        emText = null,
+        underlineText = null,
+        strikeText = null,
+        spoilerText = null,
+        listCount = 0,
+    }) => {
+        assertEqual(control.value, expected, `${label} value`);
+        assertTrue(editor.getState().literalInlineRun !== null, `${label} literal run active`);
+        assertEqual(
+            editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+            1,
+            `${label} code count`,
+        );
+        assertEqual(
+            editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent,
+            codeText,
+            `${label} code text`,
+        );
+        assertEqual(editor.surface.textContent, text, `${label} text`);
+        assertEqual(editor.surface.querySelectorAll('a').length, linkText === null ? 0 : 1);
+        assertEqual(editor.surface.querySelector('a a'), null);
+        if (linkText !== null) {
+            assertEqual(editor.surface.querySelector('a')?.textContent, linkText);
+            assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        }
+        assertEqual(editor.surface.querySelectorAll('strong').length, strongText === null ? 0 : 1);
+        if (strongText !== null) {
+            assertEqual(editor.surface.querySelector('strong')?.textContent, strongText);
+        }
+        assertEqual(editor.surface.querySelectorAll('em').length, emText === null ? 0 : 1);
+        if (emText !== null) {
+            assertEqual(editor.surface.querySelector('em')?.textContent, emText);
+        }
+        assertEqual(editor.surface.querySelectorAll('u').length, underlineText === null ? 0 : 1);
+        if (underlineText !== null) {
+            assertEqual(editor.surface.querySelector('u')?.textContent, underlineText);
+        }
+        assertEqual(editor.surface.querySelectorAll('s').length, strikeText === null ? 0 : 1);
+        if (strikeText !== null) {
+            assertEqual(editor.surface.querySelector('s')?.textContent, strikeText);
+        }
+        assertEqual(
+            editor.surface.querySelectorAll('.wysiwyg-spoiler').length,
+            spoilerText === null ? 0 : 1,
+        );
+        if (spoilerText !== null) {
+            assertEqual(
+                editor.surface.querySelector('.wysiwyg-spoiler')?.textContent,
+                spoilerText,
+            );
+        }
+        assertEqual(editor.surface.querySelectorAll('ul, ol').length, listCount);
+    };
+    try {
+        for (const [
+            label,
+            source,
+            selection,
+            payload,
+            expected,
+            spec,
+        ] of [
+            ['heading Space P', '# `abc`', [0, 0], ' P', '# P`abc`',
+                {text: 'Pabc', codeText: 'abc'}],
+            ['heading Enter P', '# `abc`', [0, 0], '\nP', '# P`abc`',
+                {text: 'Pabc', codeText: 'abc'}],
+            ['subtext Space P', '-# `abc`', [0, 0], ' P', '-# P`abc`',
+                {text: 'Pabc', codeText: 'abc'}],
+            ['list Space P', '- `abc`', [0, 0], ' P', '- P`abc`',
+                {text: 'Pabc', codeText: 'abc', listCount: 1}],
+            ['ordered Enter P', '1. `abc`', [0, 0], '\nP', '1. P`abc`',
+                {text: 'Pabc', codeText: 'abc', listCount: 1}],
+            ['nested list Space P', '- parent\n  - `abc`', [0, 0], ' P',
+                '- parent\n  - P`abc`',
+                {text: 'parentPabc', codeText: 'abc', listCount: 2}],
+            ['nested list Enter P', '- parent\n  - `abc`', [0, 0], '\nP',
+                '- parent\n  - P`abc`',
+                {text: 'parentPabc', codeText: 'abc', listCount: 2}],
+            ['heading bold start Space P', '# **`abc`**', [0, 0], ' P',
+                '# **P`abc`**',
+                {text: 'Pabc', codeText: 'abc', strongText: 'Pabc'}],
+            ['heading link bold start Space P', '# [**`abc`**](https://e.com)', [0, 0], ' P',
+                '# [ **P`abc`**](https://e.com)',
+                {text: ' Pabc', codeText: 'abc', linkText: ' Pabc', strongText: 'Pabc'}],
+            ['wrapper strong start Space P', '**`abc`**', [0, 0], ' P',
+                ' **P`abc`**',
+                {text: ' Pabc', codeText: 'abc', strongText: 'Pabc'}],
+            ['wrapper strong end P Space Q', '**`abc`**', [3, 3], 'P Q',
+                '**`abc`P Q**',
+                {text: 'abcP Q', codeText: 'abc', strongText: 'abcP Q'}],
+            ['wrapper strong end P Enter Q', '**`abc`**', [3, 3], 'P\nQ',
+                '**`abc`P Q**',
+                {text: 'abcP Q', codeText: 'abc', strongText: 'abcP Q'}],
+            ['wrapper underline end P Space Q', '__`abc`__', [3, 3], 'P Q',
+                '__`abc`P Q__',
+                {text: 'abcP Q', codeText: 'abc', underlineText: 'abcP Q'}],
+            ['wrapper strike start Space P', '~~`abc`~~', [0, 0], ' P',
+                ' ~~P`abc`~~',
+                {text: ' Pabc', codeText: 'abc', strikeText: 'Pabc'}],
+            ['wrapper spoiler end P Enter Q', '||`abc`||', [3, 3], 'P\nQ',
+                '||`abc`P Q||',
+                {text: 'abcP Q', codeText: 'abc', spoilerText: 'abcP Q'}],
+            ['link strong end P Space Q', '[**`abc`**](https://e.com)', [3, 3], 'P Q',
+                '[**`abc`P Q**](https://e.com)',
+                {text: 'abcP Q', codeText: 'abc', linkText: 'abcP Q', strongText: 'abcP Q'}],
+            ['link label end P Space Q', '[x `abc`](https://e.com)', [3, 3], 'P Q',
+                '[x `abc`P Q](https://e.com)',
+                {text: 'x abcP Q', codeText: 'abc', linkText: 'x abcP Q'}],
+            ['emphasis selection Space P', '*x `abc`*', [2, 3], ' P',
+                '*x `ab` P*',
+                {text: 'x ab P', codeText: 'ab', emText: 'x ab P'}],
+            ['strong selection Enter P', '**x `abc`**', [2, 3], '\nP',
+                '**x `ab` P**',
+                {text: 'x ab P', codeText: 'ab', strongText: 'x ab P'}],
+            ['link selection Space P', '[x `abc` y](https://e.com)', [0, 1], ' P',
+                '[x  P`bc` y](https://e.com)',
+                {text: 'x  Pbc y', codeText: 'bc', linkText: 'x  Pbc y'}],
+        ]) {
+            editor.setValue(source);
+            if (selection[0] === selection[1]) {
+                placeCaretAtOffset(editor.surface, 'abc', selection[0]);
+            } else {
+                selectTextOffsets(editor.surface, 'abc', selection[0], selection[1]);
+            }
+            pressKey(editor.surface, 'Escape');
+            assertEscapeSuppressedInlineCode(editor);
+            typePayload(payload);
+            assertSnapshot(label, expected, spec);
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
 function assertEscapeSuppressedInlineCode(editor) {
     assertTrue(editor.getState().suppressedInline.includes('inline-code'));
 }

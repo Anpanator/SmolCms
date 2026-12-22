@@ -97,7 +97,9 @@ boundary likewise inserts literal text and preserves the enclosing link or
 wrapper for collapsed and selection edits. The literal typing run continues
 across consecutive typed keys, with Enter and Shift+Enter flattened to spaces,
 until the caret or selection changes, Escape is pressed again, or another edit
-or command ends the run.
+or command ends the run. Continuations re-apply the accumulated text at the
+starting selection, so canonical whitespace trimming at heading, list, link,
+and wrapper boundaries keeps existing code and formatted containers intact.
 `renderMarkdown()` builds DOM nodes directly (never
 `innerHTML`), caps quote nesting, and renders saved description and comment
 bodies with the same subset. Whitespace-only markdown renders no nodes.

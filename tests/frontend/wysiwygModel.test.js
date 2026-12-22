@@ -730,6 +730,163 @@ export function testSuppressedPerKeyTypingSourcesKeepContainersLiteral() {
     }
 }
 
+export function testSuppressedWhitespaceBoundarySourcesKeepContainers() {
+    for (const {
+        source,
+        text,
+        codeText = null,
+        codeCount = codeText === null ? 0 : 1,
+        linkText = null,
+        linkCount = linkText === null ? 0 : 1,
+        strongText = null,
+        strongCount = strongText === null ? 0 : 1,
+        emText = null,
+        emCount = emText === null ? 0 : 1,
+        underlineText = null,
+        underlineCount = underlineText === null ? 0 : 1,
+        strikeText = null,
+        strikeCount = strikeText === null ? 0 : 1,
+        spoilerText = null,
+        spoilerCount = spoilerText === null ? 0 : 1,
+        listCount = 0,
+    } of [
+        {
+            source: '# P`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+        },
+        {
+            source: '-# P`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+        },
+        {
+            source: '- P`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            listCount: 1,
+        },
+        {
+            source: '1. P`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            listCount: 1,
+        },
+        {
+            source: '- parent\n  - P`abc`',
+            text: 'parentPabc',
+            codeText: 'abc',
+            listCount: 2,
+        },
+        {
+            source: ' **P`abc`**',
+            text: ' Pabc',
+            codeText: 'abc',
+            strongText: 'Pabc',
+        },
+        {
+            source: '**`abc`P Q**',
+            text: 'abcP Q',
+            codeText: 'abc',
+            strongText: 'abcP Q',
+        },
+        {
+            source: '__`abc`P Q__',
+            text: 'abcP Q',
+            codeText: 'abc',
+            underlineText: 'abcP Q',
+        },
+        {
+            source: ' ~~P`abc`~~',
+            text: ' Pabc',
+            codeText: 'abc',
+            strikeText: 'Pabc',
+        },
+        {
+            source: '||`abc`P Q||',
+            text: 'abcP Q',
+            codeText: 'abc',
+            spoilerText: 'abcP Q',
+        },
+        {
+            source: '[**`abc`P Q**](https://e.com)',
+            text: 'abcP Q',
+            codeText: 'abc',
+            linkText: 'abcP Q',
+            strongText: 'abcP Q',
+        },
+        {
+            source: '[x `abc`P Q](https://e.com)',
+            text: 'x abcP Q',
+            codeText: 'abc',
+            linkText: 'x abcP Q',
+        },
+        {
+            source: '*x `ab` P*',
+            text: 'x ab P',
+            codeText: 'ab',
+            emText: 'x ab P',
+        },
+        {
+            source: '**x `ab` P**',
+            text: 'x ab P',
+            codeText: 'ab',
+            strongText: 'x ab P',
+        },
+        {
+            source: '[x  P`bc` y](https://e.com)',
+            text: 'x  Pbc y',
+            codeText: 'bc',
+            linkText: 'x  Pbc y',
+        },
+        {
+            source: '# **P`abc`**',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'Pabc',
+        },
+    ]) {
+        const parsed = parseDocument(source);
+        assertEqual(serializeDocument(parsed), source);
+        const rendered = document.createElement('div');
+        rendered.append(render(parsed));
+        assertEqual(rendered.textContent, text);
+        assertEqual(rendered.querySelectorAll('a').length, linkCount);
+        assertEqual(rendered.querySelector('a a'), null);
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, codeCount);
+        if (codeText !== null) {
+            assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, codeText);
+        }
+        assertEqual(rendered.querySelectorAll('strong').length, strongCount);
+        if (strongText !== null) {
+            assertEqual(rendered.querySelector('strong')?.textContent, strongText);
+        }
+        assertEqual(rendered.querySelectorAll('em').length, emCount);
+        if (emText !== null) {
+            assertEqual(rendered.querySelector('em')?.textContent, emText);
+        }
+        assertEqual(rendered.querySelectorAll('u').length, underlineCount);
+        if (underlineText !== null) {
+            assertEqual(rendered.querySelector('u')?.textContent, underlineText);
+        }
+        assertEqual(rendered.querySelectorAll('s').length, strikeCount);
+        if (strikeText !== null) {
+            assertEqual(rendered.querySelector('s')?.textContent, strikeText);
+        }
+        assertEqual(rendered.querySelectorAll('.wysiwyg-spoiler').length, spoilerCount);
+        if (spoilerText !== null) {
+            assertEqual(
+                rendered.querySelector('.wysiwyg-spoiler')?.textContent,
+                spoilerText,
+            );
+        }
+        if (linkText !== null) {
+            assertEqual(rendered.querySelector('a')?.textContent, linkText);
+        }
+        assertEqual(rendered.querySelectorAll('ul, ol').length, listCount);
+    }
+}
+
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
     const nodes = parseInline('a\\*b->c **bold**');
     const source = serializeInline(nodes);

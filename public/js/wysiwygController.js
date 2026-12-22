@@ -608,15 +608,22 @@ function maxLengthAllows(previousRaw, nextRaw, maxLength) {
     return nextRaw.length < previousRaw.length;
 }
 
-function cloneLiteralInlineRun(run) {
+function cloneLiteralInlineRun(run, selection = undefined) {
     if (run === null || run === undefined) {
         return null;
     }
     return {
-        path: [...(run.path ?? [])],
-        start: run.start,
-        text: String(run.text ?? ''),
+        baseDocument: cloneDocument(run.baseDocument),
+        baseSelection: run.baseSelection === null || run.baseSelection === undefined
+            ? null
+            : cloneSelection(run.baseSelection),
         suppressedInline: [...(run.suppressedInline ?? [])],
+        text: String(run.text ?? ''),
+        selection: selection === undefined
+            ? (run.selection === null || run.selection === undefined
+                ? null
+                : cloneSelection(run.selection))
+            : cloneSelection(selection),
     };
 }
 
@@ -664,7 +671,10 @@ function commitState(state, nextDocument, nextSelection, extras = {}) {
         redoStack: nextRaw !== previousRaw ? [] : [...(state.redoStack ?? [])],
         suppressedInline: extras.suppressedInline ?? [],
         pendingInline: extras.pendingInline ?? [],
-        literalInlineRun: cloneLiteralInlineRun(extras.literalInlineRun ?? null),
+        literalInlineRun: cloneLiteralInlineRun(
+            extras.literalInlineRun ?? null,
+            normalizedSelection,
+        ),
         pendingBlockEscape: extras.pendingBlockEscape ?? null,
         pendingBreak: extras.pendingBreak ?? null,
     };
@@ -2505,13 +2515,16 @@ function literalInlineRunContinuation(state) {
     if (run === null || run === undefined) {
         return null;
     }
+    if (run.baseDocument === null || run.baseDocument === undefined
+        || run.baseSelection === null || run.baseSelection === undefined
+        || run.selection === null || run.selection === undefined) {
+        return null;
+    }
     if (!anchorsEqual(state.selection.anchor, state.selection.focus)) {
         return null;
     }
-    if (!sameLeafPath(state.selection.anchor.path, run.path)) {
-        return null;
-    }
-    if (state.selection.anchor.offset !== run.start + run.text.length) {
+    if (!anchorsEqual(state.selection.anchor, run.selection.anchor)
+        || !anchorsEqual(state.selection.focus, run.selection.focus)) {
         return null;
     }
     return run;
@@ -2520,49 +2533,6 @@ function literalInlineRunContinuation(state) {
 function literalInlineSuppressionActive(state) {
     return suppressedInlineLiteralInsertion(state)
         || literalInlineRunContinuation(state) !== null;
-}
-
-function replaceInlineLiteralRunText(inline, start, end, text) {
-    if (!Number.isInteger(start) || !Number.isInteger(end)
-        || start < 0 || end <= start || end > inlineVisibleLength(inline)) {
-        return null;
-    }
-    let position = 0;
-    for (let index = 0; index < inline.length; index++) {
-        const node = inline[index];
-        const nodeStart = position;
-        const nodeEnd = nodeStart + inlineVisibleLength([node]);
-        position = nodeEnd;
-        if (nodeEnd <= nodeStart) {
-            continue;
-        }
-        if ((node.type === 'link' || isWrapperNode(node))
-            && Array.isArray(node.children)
-            && nodeStart <= start && end <= nodeEnd) {
-            const inner = replaceInlineLiteralRunText(
-                node.children,
-                start - nodeStart,
-                end - nodeStart,
-                text,
-            );
-            if (inner === null) {
-                continue;
-            }
-            const updated = [...inline];
-            const replacement = {...node, children: inner};
-            delete replacement.source;
-            updated[index] = replacement;
-            return updated;
-        }
-    }
-    const slice = sliceInline(inline, start, end);
-    const before = dirtyInlineEnd(slice.before);
-    const after = dirtyInlineStart(slice.after);
-    return mergeAdjacentInline([
-        ...before,
-        {type: 'text', text},
-        ...after,
-    ]);
 }
 
 export function insertText(state, text, options = {}) {
@@ -2580,32 +2550,27 @@ export function insertText(state, text, options = {}) {
         }
     }
     if (activeLiteralRun !== null) {
-        const nextDoc = cloneDocument(state.document);
-        const leaf = locateLeaf(nextDoc, activeLiteralRun.path);
-        if (leaf === null || leaf.kind !== 'inline') {
-            return state;
-        }
         const combined = activeLiteralRun.text + value;
-        const updated = replaceInlineLiteralRunText(
-            leaf.node.inline ?? [],
-            activeLiteralRun.start,
-            activeLiteralRun.start + activeLiteralRun.text.length,
-            combined,
-        );
-        if (updated === null) {
-            return state;
-        }
-        setLeafInline(nextDoc, activeLiteralRun.path, updated);
-        const nextSelection = selectionAtLeaf(
-            activeLiteralRun.path,
-            activeLiteralRun.start + combined.length,
-        );
-        return commitState(state, nextDoc, nextSelection, {
+        const baseState = {
+            document: cloneDocument(activeLiteralRun.baseDocument),
+            selection: cloneSelection(activeLiteralRun.baseSelection),
+            undoStack: [],
+            redoStack: [],
+            suppressedInline: [...(activeLiteralRun.suppressedInline ?? [])],
+            pendingInline: [],
+            literalInlineRun: null,
+            pendingBlockEscape: null,
+            pendingBreak: null,
+            maxLength: null,
+        };
+        const recomputed = insertText(baseState, combined);
+        return commitState(state, recomputed.document, recomputed.selection, {
             literalInlineRun: {
-                path: [...activeLiteralRun.path],
-                start: activeLiteralRun.start,
-                text: combined,
+                baseDocument: cloneDocument(activeLiteralRun.baseDocument),
+                baseSelection: cloneSelection(activeLiteralRun.baseSelection),
                 suppressedInline: [...(activeLiteralRun.suppressedInline ?? [])],
+                text: combined,
+                selection: cloneSelection(recomputed.selection),
             },
         });
     }
@@ -2696,7 +2661,6 @@ export function insertText(state, text, options = {}) {
         const nextSelection = selectionAtLeaf(ordered.start.path, startOffset + value.length);
         return commitState(state, nextDoc, nextSelection);
     }
-    const literalRunStart = startOffset;
     const result = insertInlineTextIntoLeaf(workingInline, startOffset, endOffset, value, {
         suppressedInline: state.suppressedInline ?? [],
         pendingInline: state.pendingInline ?? [],
@@ -2793,10 +2757,11 @@ export function insertText(state, text, options = {}) {
     );
     return commitState(state, nextDoc, nextSelection, literalSuppression ? {
         literalInlineRun: {
-            path: [...ordered.start.path],
-            start: literalRunStart,
-            text: value,
+            baseDocument: cloneDocument(state.document),
+            baseSelection: cloneSelection(state.selection),
             suppressedInline: [...(state.suppressedInline ?? [])],
+            text: value,
+            selection: cloneSelection(nextSelection),
         },
     } : {});
 }

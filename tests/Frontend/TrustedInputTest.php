@@ -3515,6 +3515,280 @@ JS);
         }
     }
 
+    public function testWysiwygTrustedEscapeSuppressedWhitespaceBoundaryTyping(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__wsTypingMount = (value) => {
+        window.__wsTyping?.editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__wsTyping = {control, editor};
+        return true;
+    };
+    return true;
+})()
+JS);
+            self::assertTrue($page->evaluate(<<<'JS'
+(() => {
+    window.__wsSelect = (start, end) => {
+        const {editor} = window.__wsTyping;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const current = walker.currentNode;
+            const index = current.nodeValue.indexOf('abc');
+            if (index !== -1 && current.parentElement?.closest('code.wysiwyg-inline-code')) {
+                node = current;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Inline code text not found.');
+        }
+        const range = document.createRange();
+        range.setStart(node, base + start);
+        range.setEnd(node, base + end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            affinity: state.anchor.affinity ?? null,
+            span: state.focus.offset - state.anchor.offset,
+        };
+    };
+    return true;
+})()
+JS));
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__wsTyping;
+    const state = editor.getState();
+    const surface = editor.surface;
+    return {
+        value: control.value,
+        text: surface.textContent,
+        codeText: surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeCount: surface.querySelectorAll('code.wysiwyg-inline-code').length,
+        linkText: surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkCount: surface.querySelectorAll('a.wysiwyg-link').length,
+        linkHref: surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
+        nestedLinkCount: surface.querySelectorAll('a.wysiwyg-link a').length,
+        strongText: surface.querySelector('strong')?.textContent ?? null,
+        strongCount: surface.querySelectorAll('strong').length,
+        emText: surface.querySelector('em')?.textContent ?? null,
+        emCount: surface.querySelectorAll('em').length,
+        underlineText: surface.querySelector('u')?.textContent ?? null,
+        underlineCount: surface.querySelectorAll('u').length,
+        strikeText: surface.querySelector('s')?.textContent ?? null,
+        strikeCount: surface.querySelectorAll('s').length,
+        spoilerText: surface.querySelector('.wysiwyg-spoiler')?.textContent ?? null,
+        spoilerCount: surface.querySelectorAll('.wysiwyg-spoiler').length,
+        listCount: surface.querySelectorAll('ul, ol').length,
+        quoteCount: surface.querySelectorAll('blockquote').length,
+        suppressedInline: state.suppressedInline,
+        literalRun: state.literalInlineRun !== null && state.literalInlineRun !== undefined,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $assertState = static function (array $state, array $expected): void {
+                self::assertSame($expected['value'], $state['value']);
+                self::assertSame($expected['text'], $state['text']);
+                self::assertSame($expected['codeText'], $state['codeText']);
+                self::assertSame(1, $state['codeCount']);
+                $linkText = $expected['linkText'] ?? null;
+                self::assertSame($linkText, $state['linkText']);
+                self::assertSame($linkText === null ? 0 : 1, $state['linkCount']);
+                self::assertSame($linkText === null ? null : 'https://e.com', $state['linkHref']);
+                self::assertSame(0, $state['nestedLinkCount']);
+                $strongText = $expected['strongText'] ?? null;
+                self::assertSame($strongText, $state['strongText']);
+                self::assertSame($strongText === null ? 0 : 1, $state['strongCount']);
+                $emText = $expected['emText'] ?? null;
+                self::assertSame($emText, $state['emText']);
+                self::assertSame($emText === null ? 0 : 1, $state['emCount']);
+                $underlineText = $expected['underlineText'] ?? null;
+                self::assertSame($underlineText, $state['underlineText']);
+                self::assertSame($underlineText === null ? 0 : 1, $state['underlineCount']);
+                $strikeText = $expected['strikeText'] ?? null;
+                self::assertSame($strikeText, $state['strikeText']);
+                self::assertSame($strikeText === null ? 0 : 1, $state['strikeCount']);
+                $spoilerText = $expected['spoilerText'] ?? null;
+                self::assertSame($spoilerText, $state['spoilerText']);
+                self::assertSame($spoilerText === null ? 0 : 1, $state['spoilerCount']);
+                self::assertSame($expected['listCount'] ?? 0, $state['listCount']);
+                self::assertSame($expected['quoteCount'] ?? 0, $state['quoteCount']);
+                self::assertSame([], $state['suppressedInline']);
+                self::assertTrue($state['literalRun']);
+            };
+            $runTyped = static function (
+                CdpPage $page,
+                string $source,
+                int $start,
+                int $end,
+                string $payload,
+                array $expected,
+            ) use ($snapshot, $assertState): void {
+                self::assertTrue($page->evaluate('window.__wsTypingMount(' . json_encode($source) . ')'));
+                $selected = $page->evaluate(
+                    'window.__wsSelect(' . json_encode($start) . ', ' . json_encode($end) . ')',
+                );
+                self::assertIsArray($selected);
+                self::assertSame(
+                    $start === 0 || $start === $end ? 'inside-code' : null,
+                    $selected['affinity'],
+                );
+                self::assertSame($end - $start, $selected['span']);
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                self::typeText($page, $payload);
+                self::waitForCondition(
+                    $page,
+                    'window.__wsTyping.control.value === ' . json_encode($expected['value']),
+                    'escape whitespace typing ' . json_encode($payload),
+                );
+                $assertState($snapshot($page), $expected);
+            };
+
+            $runTyped($page, '# `abc`', 0, 0, ' P', [
+                'value' => '# P`abc`',
+                'text' => 'Pabc',
+                'codeText' => 'abc',
+            ]);
+            $runTyped($page, '# `abc`', 0, 0, "\nP", [
+                'value' => '# P`abc`',
+                'text' => 'Pabc',
+                'codeText' => 'abc',
+            ]);
+            $runTyped($page, '-# `abc`', 0, 0, ' P', [
+                'value' => '-# P`abc`',
+                'text' => 'Pabc',
+                'codeText' => 'abc',
+            ]);
+            $runTyped($page, '- `abc`', 0, 0, ' P', [
+                'value' => '- P`abc`',
+                'text' => 'Pabc',
+                'codeText' => 'abc',
+                'listCount' => 1,
+            ]);
+            $runTyped($page, '1. `abc`', 0, 0, "\nP", [
+                'value' => '1. P`abc`',
+                'text' => 'Pabc',
+                'codeText' => 'abc',
+                'listCount' => 1,
+            ]);
+            $runTyped($page, "- parent\n  - `abc`", 0, 0, ' P', [
+                'value' => "- parent\n  - P`abc`",
+                'text' => 'parentPabc',
+                'codeText' => 'abc',
+                'listCount' => 2,
+            ]);
+            $runTyped($page, "- parent\n  - `abc`", 0, 0, "\nP", [
+                'value' => "- parent\n  - P`abc`",
+                'text' => 'parentPabc',
+                'codeText' => 'abc',
+                'listCount' => 2,
+            ]);
+            $runTyped($page, '# **`abc`**', 0, 0, ' P', [
+                'value' => '# **P`abc`**',
+                'text' => 'Pabc',
+                'codeText' => 'abc',
+                'strongText' => 'Pabc',
+            ]);
+            $runTyped($page, '# [**`abc`**](https://e.com)', 0, 0, ' P', [
+                'value' => '# [ **P`abc`**](https://e.com)',
+                'text' => ' Pabc',
+                'codeText' => 'abc',
+                'linkText' => ' Pabc',
+                'strongText' => 'Pabc',
+            ]);
+            $runTyped($page, '**`abc`**', 0, 0, ' P', [
+                'value' => ' **P`abc`**',
+                'text' => ' Pabc',
+                'codeText' => 'abc',
+                'strongText' => 'Pabc',
+            ]);
+            $runTyped($page, '**`abc`**', 3, 3, 'P Q', [
+                'value' => '**`abc`P Q**',
+                'text' => 'abcP Q',
+                'codeText' => 'abc',
+                'strongText' => 'abcP Q',
+            ]);
+            $runTyped($page, '**`abc`**', 3, 3, "P\nQ", [
+                'value' => '**`abc`P Q**',
+                'text' => 'abcP Q',
+                'codeText' => 'abc',
+                'strongText' => 'abcP Q',
+            ]);
+            $runTyped($page, '__`abc`__', 3, 3, 'P Q', [
+                'value' => '__`abc`P Q__',
+                'text' => 'abcP Q',
+                'codeText' => 'abc',
+                'underlineText' => 'abcP Q',
+            ]);
+            $runTyped($page, '~~`abc`~~', 0, 0, ' P', [
+                'value' => ' ~~P`abc`~~',
+                'text' => ' Pabc',
+                'codeText' => 'abc',
+                'strikeText' => 'Pabc',
+            ]);
+            $runTyped($page, '||`abc`||', 3, 3, "P\nQ", [
+                'value' => '||`abc`P Q||',
+                'text' => 'abcP Q',
+                'codeText' => 'abc',
+                'spoilerText' => 'abcP Q',
+            ]);
+            $runTyped($page, '[**`abc`**](https://e.com)', 3, 3, 'P Q', [
+                'value' => '[**`abc`P Q**](https://e.com)',
+                'text' => 'abcP Q',
+                'codeText' => 'abc',
+                'linkText' => 'abcP Q',
+                'strongText' => 'abcP Q',
+            ]);
+            $runTyped($page, '[x `abc`](https://e.com)', 3, 3, 'P Q', [
+                'value' => '[x `abc`P Q](https://e.com)',
+                'text' => 'x abcP Q',
+                'codeText' => 'abc',
+                'linkText' => 'x abcP Q',
+            ]);
+            $runTyped($page, '*x `abc`*', 2, 3, ' P', [
+                'value' => '*x `ab` P*',
+                'text' => 'x ab P',
+                'codeText' => 'ab',
+                'emText' => 'x ab P',
+            ]);
+            $runTyped($page, '**x `abc`**', 2, 3, "\nP", [
+                'value' => '**x `ab` P**',
+                'text' => 'x ab P',
+                'codeText' => 'ab',
+                'strongText' => 'x ab P',
+            ]);
+            $runTyped($page, '[x `abc` y](https://e.com)', 0, 1, ' P', [
+                'value' => '[x  P`bc` y](https://e.com)',
+                'text' => 'x  Pbc y',
+                'codeText' => 'bc',
+                'linkText' => 'x  Pbc y',
+            ]);
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testHotkeysAndModalsUseTrustedKeyboardAndFocus(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);

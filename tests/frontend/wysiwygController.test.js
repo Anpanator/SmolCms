@@ -1660,6 +1660,161 @@ export function testEscapeLiteralTypingRunMatchesBulkInsertionAndClearsOnBoundar
     );
 }
 
+export function testEscapeLiteralTypingRunWhitespaceBoundariesMatchBulkInsertion() {
+    const typePayload = (state, payload) => {
+        let next = state;
+        for (const character of payload) {
+            next = character === '\n'
+                ? pressEnter(next)
+                : insertText(next, character);
+        }
+        return next;
+    };
+    const assertBoundaryState = (label, state, expected, {
+        text,
+        codeText,
+        linkText = null,
+        strongText = null,
+        emText = null,
+        underlineText = null,
+        strikeText = null,
+        spoilerText = null,
+        listCount = 0,
+    }) => {
+        assertEqual(assertRenderRoundTrip(state), expected, `${label} value`);
+        assertEqual(state.suppressedInline.length, 0, `${label} suppression cleared`);
+        assertTrue(state.literalInlineRun !== null, `${label} literal run active`);
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.textContent, text, `${label} text`);
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+        assertEqual(
+            rendered.querySelector('code.wysiwyg-inline-code')?.textContent,
+            codeText,
+            `${label} code text`,
+        );
+        assertEqual(rendered.querySelectorAll('a').length, linkText === null ? 0 : 1);
+        assertEqual(rendered.querySelector('a a'), null, `${label} nested anchors`);
+        if (linkText !== null) {
+            assertEqual(rendered.querySelector('a')?.textContent, linkText, `${label} link text`);
+            assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.com');
+        }
+        assertEqual(rendered.querySelectorAll('strong').length, strongText === null ? 0 : 1);
+        if (strongText !== null) {
+            assertEqual(rendered.querySelector('strong')?.textContent, strongText);
+        }
+        assertEqual(rendered.querySelectorAll('em').length, emText === null ? 0 : 1);
+        if (emText !== null) {
+            assertEqual(rendered.querySelector('em')?.textContent, emText);
+        }
+        assertEqual(rendered.querySelectorAll('u').length, underlineText === null ? 0 : 1);
+        if (underlineText !== null) {
+            assertEqual(rendered.querySelector('u')?.textContent, underlineText);
+        }
+        assertEqual(rendered.querySelectorAll('s').length, strikeText === null ? 0 : 1);
+        if (strikeText !== null) {
+            assertEqual(rendered.querySelector('s')?.textContent, strikeText);
+        }
+        assertEqual(
+            rendered.querySelectorAll('.wysiwyg-spoiler').length,
+            spoilerText === null ? 0 : 1,
+        );
+        if (spoilerText !== null) {
+            assertEqual(rendered.querySelector('.wysiwyg-spoiler')?.textContent, spoilerText);
+        }
+        assertEqual(rendered.querySelectorAll('ul, ol').length, listCount, `${label} lists`);
+    };
+
+    for (const [
+        label,
+        source,
+        path,
+        start,
+        end,
+        payload,
+        expected,
+        spec,
+    ] of [
+        ['heading Space P', '# `abc`', [0], 0, 0, ' P', '# P`abc`',
+            {text: 'Pabc', codeText: 'abc'}],
+        ['heading Enter P', '# `abc`', [0], 0, 0, '\nP', '# P`abc`',
+            {text: 'Pabc', codeText: 'abc'}],
+        ['subtext Space P', '-# `abc`', [0], 0, 0, ' P', '-# P`abc`',
+            {text: 'Pabc', codeText: 'abc'}],
+        ['list Space P', '- `abc`', [0, 'items', 0], 0, 0, ' P', '- P`abc`',
+            {text: 'Pabc', codeText: 'abc', listCount: 1}],
+        ['ordered Enter P', '1. `abc`', [0, 'items', 0], 0, 0, '\nP', '1. P`abc`',
+            {text: 'Pabc', codeText: 'abc', listCount: 1}],
+        ['nested list Space P', '- parent\n  - `abc`',
+            [0, 'items', 0, 'lists', 0, 'items', 0], 0, 0, ' P',
+            '- parent\n  - P`abc`',
+            {text: 'parentPabc', codeText: 'abc', listCount: 2}],
+        ['nested list Enter P', '- parent\n  - `abc`',
+            [0, 'items', 0, 'lists', 0, 'items', 0], 0, 0, '\nP',
+            '- parent\n  - P`abc`',
+            {text: 'parentPabc', codeText: 'abc', listCount: 2}],
+        ['heading bold start Space P', '# **`abc`**', [0], 0, 0, ' P',
+            '# **P`abc`**',
+            {text: 'Pabc', codeText: 'abc', strongText: 'Pabc'}],
+        ['heading link bold start Space P', '# [**`abc`**](https://e.com)', [0], 0, 0, ' P',
+            '# [ **P`abc`**](https://e.com)',
+            {text: ' Pabc', codeText: 'abc', linkText: ' Pabc', strongText: 'Pabc'}],
+        ['wrapper strong start Space P', '**`abc`**', [0], 0, 0, ' P',
+            ' **P`abc`**',
+            {text: ' Pabc', codeText: 'abc', strongText: 'Pabc'}],
+        ['wrapper strong end P Space Q', '**`abc`**', [0], 3, 3, 'P Q',
+            '**`abc`P Q**',
+            {text: 'abcP Q', codeText: 'abc', strongText: 'abcP Q'}],
+        ['wrapper strong end P Enter Q', '**`abc`**', [0], 3, 3, 'P\nQ',
+            '**`abc`P Q**',
+            {text: 'abcP Q', codeText: 'abc', strongText: 'abcP Q'}],
+        ['wrapper underline end P Space Q', '__`abc`__', [0], 3, 3, 'P Q',
+            '__`abc`P Q__',
+            {text: 'abcP Q', codeText: 'abc', underlineText: 'abcP Q'}],
+        ['wrapper strike start Space P', '~~`abc`~~', [0], 0, 0, ' P',
+            ' ~~P`abc`~~',
+            {text: ' Pabc', codeText: 'abc', strikeText: 'Pabc'}],
+        ['wrapper spoiler end P Enter Q', '||`abc`||', [0], 3, 3, 'P\nQ',
+            '||`abc`P Q||',
+            {text: 'abcP Q', codeText: 'abc', spoilerText: 'abcP Q'}],
+        ['link strong end P Space Q', '[**`abc`**](https://e.com)', [0], 3, 3, 'P Q',
+            '[**`abc`P Q**](https://e.com)',
+            {text: 'abcP Q', codeText: 'abc', linkText: 'abcP Q', strongText: 'abcP Q'}],
+        ['link label end P Space Q', '[x `abc`](https://e.com)', [0], 5, 5, 'P Q',
+            '[x `abc`P Q](https://e.com)',
+            {text: 'x abcP Q', codeText: 'abc', linkText: 'x abcP Q'}],
+        ['emphasis selection Space P', '*x `abc`*', [0], 4, 5, ' P',
+            '*x `ab` P*',
+            {text: 'x ab P', codeText: 'ab', emText: 'x ab P'}],
+        ['strong selection Enter P', '**x `abc`**', [0], 4, 5, '\nP',
+            '**x `ab` P**',
+            {text: 'x ab P', codeText: 'ab', strongText: 'x ab P'}],
+        ['link selection Space P', '[x `abc` y](https://e.com)', [0], 2, 3, ' P',
+            '[x  P`bc` y](https://e.com)',
+            {text: 'x  Pbc y', codeText: 'bc', linkText: 'x  Pbc y'}],
+    ]) {
+        let state = stateAt(source, path, start, path, end);
+        state = {...state, selection: createSelection(
+            createAnchor(path, start, 'inside-code'),
+            createAnchor(path, end, start === end ? 'inside-code' : null),
+        )};
+        state = applyEscape(state);
+        const keyed = typePayload(state, payload);
+        const bulk = insertText(state, payload);
+        assertEqual(
+            serializeDocument(keyed.document),
+            serializeDocument(bulk.document),
+            `${label} matches bulk insertion`,
+        );
+        assertEqual(
+            keyed.selection.anchor.offset,
+            bulk.selection.anchor.offset,
+            `${label} caret matches bulk insertion`,
+        );
+        assertBoundaryState(label, keyed, expected, spec);
+    }
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');
