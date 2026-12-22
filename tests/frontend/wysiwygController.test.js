@@ -8431,3 +8431,71 @@ export function testTouchedQuoteCleanupPreservesUnselectedQuoteChildrenReviewPar
         }
     }
 }
+
+export function testCrossListSelectionVariantsUseGeneralizedContainerPath() {
+    const variants = [
+        {
+            label: 'top-level list siblings',
+            source: '- one\n- two',
+            startPath: [0, 'items', 0],
+            endPath: [0, 'items', 1],
+            deleted: '- oo',
+            inserted: '- oXo',
+        },
+        {
+            label: 'nested list siblings inside a root item',
+            source: '- root\n  - one\n  - two\n- end',
+            startPath: [0, 'items', 0, 'lists', 0, 'items', 0],
+            endPath: [0, 'items', 0, 'lists', 0, 'items', 1],
+            deleted: '- root\n  - oo\n- end',
+            inserted: '- root\n  - oXo\n- end',
+        },
+        {
+            label: 'quote-contained list siblings',
+            source: '> - one\n> - two',
+            startPath: [0, 'children', 0, 'items', 0],
+            endPath: [0, 'children', 0, 'items', 1],
+            deleted: '> - oo',
+            inserted: '> - oXo',
+        },
+    ];
+    for (const variant of variants) {
+        for (const [operation, deleteSelection] of [
+            ['deleteBackward', deleteBackward],
+            ['deleteForward', deleteForward],
+        ]) {
+            let state = stateAt(
+                variant.source,
+                variant.startPath,
+                1,
+                variant.endPath,
+                2,
+            );
+            state = deleteSelection(state);
+            assertEqual(
+                serializeDocument(state.document),
+                variant.deleted,
+                `${variant.label} ${operation} deletion`,
+            );
+            assertEqual(
+                state.selection.anchor.path.join(','),
+                variant.startPath.join(','),
+                `${variant.label} ${operation} selection path`,
+            );
+            assertEqual(state.selection.anchor.offset, 1, `${variant.label} ${operation} caret`);
+        }
+        let state = stateAt(variant.source, variant.startPath, 1, variant.endPath, 2);
+        state = insertText(state, 'X');
+        assertEqual(
+            assertRenderRoundTrip(state),
+            variant.inserted,
+            `${variant.label} replacement`,
+        );
+        assertEqual(
+            state.selection.anchor.path.join(','),
+            variant.startPath.join(','),
+            `${variant.label} replacement selection path`,
+        );
+        assertEqual(state.selection.anchor.offset, 2, `${variant.label} replacement caret`);
+    }
+}

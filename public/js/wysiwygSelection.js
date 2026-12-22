@@ -43,58 +43,56 @@ export function selectionIsCollapsed(selection) {
     return anchorsEqual(selection.anchor, selection.focus);
 }
 
-function collectItemLeaves(item, path, out) {
-    out.push({
-        path,
-        kind: 'inline',
-        node: item,
-        length: inlineVisibleLength(item.inline ?? []),
-    });
-    const children = item.children ?? [];
-    for (let index = 0; index < children.length; index++) {
-        collectListLeaves(children[index], [...path, 'lists', index], out);
-    }
-}
-
 function collectListLeaves(list, path, out) {
     const items = list.items ?? [];
     for (let index = 0; index < items.length; index++) {
-        collectItemLeaves(items[index], [...path, 'items', index], out);
+        const item = items[index];
+        const itemPath = [...path, 'items', index];
+        out.push({
+            path: itemPath,
+            kind: 'inline',
+            node: item,
+            length: inlineVisibleLength(item.inline ?? []),
+        });
+        const children = item.children ?? [];
+        for (let childIndex = 0; childIndex < children.length; childIndex++) {
+            collectListLeaves(
+                children[childIndex],
+                [...itemPath, 'lists', childIndex],
+                out,
+            );
+        }
     }
 }
 
 function collectBlockLeaves(block, path, out) {
-    switch (block.type) {
-        case 'paragraph':
-        case 'heading':
-        case 'subtext':
-            out.push({
-                path,
-                kind: 'inline',
-                node: block,
-                length: inlineVisibleLength(block.inline ?? []),
-            });
-            break;
-        case 'codeBlock':
-            out.push({
-                path,
-                kind: 'code',
-                node: block,
-                length: String(block.content ?? '').length,
-            });
-            break;
-        case 'blockquote': {
-            const children = block.contentDoc?.blocks ?? [];
-            for (let index = 0; index < children.length; index++) {
-                collectBlockLeaves(children[index], [...path, 'children', index], out);
-            }
-            break;
+    if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext') {
+        out.push({
+            path,
+            kind: 'inline',
+            node: block,
+            length: inlineVisibleLength(block.inline ?? []),
+        });
+        return;
+    }
+    if (block.type === 'codeBlock') {
+        out.push({
+            path,
+            kind: 'code',
+            node: block,
+            length: String(block.content ?? '').length,
+        });
+        return;
+    }
+    if (block.type === 'blockquote') {
+        const children = block.contentDoc?.blocks ?? [];
+        for (let index = 0; index < children.length; index++) {
+            collectBlockLeaves(children[index], [...path, 'children', index], out);
         }
-        case 'list':
-            collectListLeaves(block, path, out);
-            break;
-        default:
-            break;
+        return;
+    }
+    if (block.type === 'list') {
+        collectListLeaves(block, path, out);
     }
 }
 
@@ -220,7 +218,7 @@ function domNodeVisibleLength(node) {
     return length;
 }
 
-function collectDirectChildLeaves(container, out, isRoot) {
+function collectDirectChildLeaves(container, out) {
     for (const child of container.children ?? []) {
         if (child.tagName === 'P') {
             out.push({domNode: child, kind: 'inline', excludeLists: false});
@@ -228,7 +226,7 @@ function collectDirectChildLeaves(container, out, isRoot) {
             const code = child.querySelector(':scope > code') ?? child;
             out.push({domNode: code, kind: 'code', excludeLists: false});
         } else if (child.tagName === 'BLOCKQUOTE') {
-            collectDirectChildLeaves(child, out, false);
+            collectDirectChildLeaves(child, out);
         } else if (isListElement(child)) {
             collectListDomLeaves(child, out);
         }
@@ -252,7 +250,7 @@ function collectListDomLeaves(listElement, out) {
 
 export function collectDomLeaves(root) {
     const leaves = [];
-    collectDirectChildLeaves(root, leaves, true);
+    collectDirectChildLeaves(root, leaves);
     return leaves;
 }
 
@@ -352,11 +350,8 @@ function domLeafAtOffset(domLeaf, offset, affinity = null) {
         const segment = exact
             ?? (targetOffset >= range.end ? matching[matching.length - 1] : matching[0]);
         if (segment.kind === 'text') {
-            const localOffset = Math.max(
-                segment.start,
-                Math.min(targetOffset, segment.end),
-            ) - segment.start;
-            return {node: segment.node, offset: localOffset};
+            const clamped = Math.max(segment.start, Math.min(targetOffset, segment.end));
+            return {node: segment.node, offset: clamped - segment.start};
         }
         return {node: range.element, offset: 0};
     };
@@ -378,21 +373,21 @@ function domLeafAtOffset(domLeaf, offset, affinity = null) {
     }
 
     const pointForOffset = (targetOffset) => {
-        let start = 0;
         for (const segment of segments) {
-            const end = start + segment.length;
-            if (targetOffset >= start && targetOffset <= end) {
-                if (segment.kind === 'text') {
-                    if (targetOffset <= end) {
-                        return {node: segment.node, offset: targetOffset - start};
-                    }
-                } else if (segment.kind === 'break') {
-                    const parent = segment.node.parentNode;
-                    const index = Array.prototype.indexOf.call(parent.childNodes, segment.node);
-                    return {node: parent, offset: index + (targetOffset > start ? 1 : 0)};
-                }
+            if (targetOffset < segment.start || targetOffset > segment.end) {
+                continue;
             }
-            start = end;
+            if (segment.kind === 'text') {
+                return {node: segment.node, offset: targetOffset - segment.start};
+            }
+            if (segment.kind === 'break') {
+                const parent = segment.node.parentNode;
+                const index = Array.prototype.indexOf.call(parent.childNodes, segment.node);
+                return {
+                    node: parent,
+                    offset: index + (targetOffset > segment.start ? 1 : 0),
+                };
+            }
         }
         if (segments.length === 0) {
             return {node: container, offset: 0};
@@ -486,8 +481,7 @@ function offsetWithinLeaf(container, targetNode, targetOffset, excludeLists) {
     return walk(container, excludeLists);
 }
 
-function pairLeaves(root, doc) {
-    const modelLeaves = collectModelLeaves(doc);
+function pairLeaves(root, doc, modelLeaves = collectModelLeaves(doc)) {
     const domLeaves = collectDomLeaves(root);
     const pairs = [];
     const count = Math.min(modelLeaves.length, domLeaves.length);
@@ -501,18 +495,16 @@ function pairLeaves(root, doc) {
     return {modelLeaves, domLeaves, pairs};
 }
 
-function findPairByPath(root, doc, path) {
-    const key = pathKey(path);
-    const {pairs} = pairLeaves(root, doc);
-    return pairs.find((pair) => pathKey(pair.model.path) === key) ?? null;
-}
-
 export function modelPointToDom(root, doc, anchor) {
     const clamped = normalizeAnchor(doc, anchor);
-    if (collectModelLeaves(doc).length === 0) {
+    const modelLeaves = collectModelLeaves(doc);
+    if (modelLeaves.length === 0) {
         return {node: root, offset: 0};
     }
-    const pair = findPairByPath(root, doc, clamped.path);
+    const key = pathKey(clamped.path);
+    const pair = pairLeaves(root, doc, modelLeaves).pairs.find(
+        (candidate) => pathKey(candidate.model.path) === key,
+    ) ?? null;
     if (pair === null) {
         throw new RangeError('The model anchor does not have a rendered DOM leaf.');
     }
@@ -528,7 +520,7 @@ export function modelPointToDom(root, doc, anchor) {
 }
 
 export function domPointToModel(root, doc, node, offset) {
-    const {pairs} = pairLeaves(root, doc);
+    const {pairs, modelLeaves} = pairLeaves(root, doc);
     if (node !== root && node instanceof Element && root.contains(node)
         && !pairs.some((pair) => pair.dom.domNode === node)) {
         const containedPairs = pairs.filter((pair) => node.contains(pair.dom.domNode));
@@ -567,16 +559,15 @@ export function domPointToModel(root, doc, node, offset) {
         }
     }
     if (best === null && (node === root || root.contains(node))) {
-        const {pairs: allPairs} = pairLeaves(root, doc);
-        if (allPairs.length > 0) {
+        if (pairs.length > 0) {
             if (node === root) {
                 const childCount = root.childNodes.length;
                 if (offset >= childCount) {
-                    const lastPair = allPairs[allPairs.length - 1];
+                    const lastPair = pairs[pairs.length - 1];
                     return createAnchor(lastPair.model.path, lastPair.model.length);
                 }
                 const targetIndex = Math.max(0, offset);
-                for (const pair of allPairs) {
+                for (const pair of pairs) {
                     let current = pair.dom.domNode;
                     while (current !== null && current.parentNode !== root) {
                         current = current.parentNode;
@@ -588,13 +579,13 @@ export function domPointToModel(root, doc, node, offset) {
                         return createAnchor(pair.model.path, 0);
                     }
                 }
-                const lastPair = allPairs[allPairs.length - 1];
+                const lastPair = pairs[pairs.length - 1];
                 return createAnchor(lastPair.model.path, lastPair.model.length);
             }
-            const lastPair = allPairs[allPairs.length - 1];
+            const lastPair = pairs[pairs.length - 1];
             return createAnchor(lastPair.model.path, lastPair.model.length);
         }
-        if (collectModelLeaves(doc).length === 0) {
+        if (modelLeaves.length === 0) {
             return createAnchor(normalizeAnchor(doc, createAnchor([0], 0)).path, 0);
         }
         throw new RangeError('The DOM point is not inside a rendered leaf.');
