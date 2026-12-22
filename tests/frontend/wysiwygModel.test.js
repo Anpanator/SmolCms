@@ -749,6 +749,7 @@ export function testSuppressedWhitespaceBoundarySourcesKeepContainers() {
         spoilerText = null,
         spoilerCount = spoilerText === null ? 0 : 1,
         listCount = 0,
+        quoteCount = 0,
     } of [
         {
             source: '# P`abc`',
@@ -845,6 +846,59 @@ export function testSuppressedWhitespaceBoundarySourcesKeepContainers() {
             codeText: 'abc',
             strongText: 'Pabc',
         },
+        {
+            source: '# P`bc`',
+            text: 'Pbc',
+            codeText: 'bc',
+        },
+        {
+            source: '# `bc`',
+            text: 'bc',
+            codeText: 'bc',
+        },
+        {
+            source: '-# P`bc`',
+            text: 'Pbc',
+            codeText: 'bc',
+        },
+        {
+            source: '- P`bc`',
+            text: 'Pbc',
+            codeText: 'bc',
+            listCount: 1,
+        },
+        {
+            source: '1. P`bc`',
+            text: 'Pbc',
+            codeText: 'bc',
+            listCount: 1,
+        },
+        {
+            source: '- parent\n  - P`bc`',
+            text: 'parentPbc',
+            codeText: 'bc',
+            listCount: 2,
+        },
+        {
+            source: '> - P`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            listCount: 1,
+            quoteCount: 1,
+        },
+        {
+            source: '# **P`bc`**',
+            text: 'Pbc',
+            codeText: 'bc',
+            strongText: 'Pbc',
+        },
+        {
+            source: '# [ **P`abc`**](https://e.com)',
+            text: ' Pabc',
+            codeText: 'abc',
+            linkText: ' Pabc',
+            strongText: 'Pabc',
+        },
     ]) {
         const parsed = parseDocument(source);
         assertEqual(serializeDocument(parsed), source);
@@ -884,6 +938,7 @@ export function testSuppressedWhitespaceBoundarySourcesKeepContainers() {
             assertEqual(rendered.querySelector('a')?.textContent, linkText);
         }
         assertEqual(rendered.querySelectorAll('ul, ol').length, listCount);
+        assertEqual(rendered.querySelectorAll('blockquote').length, quoteCount);
     }
 }
 

@@ -5082,6 +5082,190 @@ export function testEscapeSuppressedPerKeyTypingWhitespaceBoundaries(fixture) {
     }
 }
 
+export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const selectionElement = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const node = range.startContainer;
+        return node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    };
+    const typePayload = (payload) => {
+        for (const character of payload) {
+            if (character === '\n') {
+                pressKey(editor.surface, 'Enter');
+            } else {
+                insertSurfaceText(editor, character);
+            }
+        }
+    };
+    const mountEscaped = (source, start = 0, end = start) => {
+        editor.setValue(source);
+        if (start === end) {
+            placeCaretAtOffset(editor.surface, 'abc', start);
+        } else {
+            selectTextOffsets(editor.surface, 'abc', start, end);
+        }
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        pressKey(editor.surface, 'Escape');
+        assertEscapeSuppressedInlineCode(editor);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+    };
+    const assertOutsideCode = (label, path, offset) => {
+        const selection = editor.getState().selection;
+        assertEqual(selection.anchor.path.join(','), path.join(','), `${label} path`);
+        assertEqual(selection.anchor.offset, offset, `${label} offset`);
+        assertEqual(selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} toolbar`);
+        assertEqual(
+            selectionElement()?.closest('code.wysiwyg-inline-code'),
+            null,
+            `${label} DOM caret outside code`,
+        );
+    };
+    const assertCodeText = (label, codeText) => {
+        assertEqual(
+            editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent,
+            codeText,
+            `${label} code text`,
+        );
+    };
+
+    const blockStarts = [
+        ['heading', '# `abc`', [0]],
+        ['subtext', '-# `abc`', [0]],
+        ['list', '- `abc`', [0, 'items', 0]],
+        ['ordered', '1. `abc`', [0, 'items', 0]],
+        ['nested', '- parent\n  - `abc`', [0, 'items', 0, 'lists', 0, 'items', 0]],
+        ['quote-list', '> - `abc`', [0, 'children', 0, 'items', 0]],
+        ['wrapper heading', '# **`abc`**', [0]],
+    ];
+    try {
+        for (const [label, source, path] of blockStarts) {
+            for (const [kind, payload] of [['Space', ' '], ['Enter', '\n']]) {
+                const textLabel = `${label} Escape ${kind} alone`;
+                mountEscaped(source);
+                typePayload(payload);
+                assertEqual(control.value, source, `${textLabel} value`);
+                assertOutsideCode(textLabel, path, 0);
+                assertCodeText(textLabel, 'abc');
+                pressKey(editor.surface, 'Backspace');
+                assertEqual(control.value, source, `${textLabel} Backspace`);
+                assertOutsideCode(`${textLabel} Backspace`, path, 0);
+                assertCodeText(`${textLabel} Backspace`, 'abc');
+
+                mountEscaped(source);
+                typePayload(payload);
+                pressKey(editor.surface, 'Delete');
+                assertEqual(control.value, source, `${textLabel} Delete`);
+                assertOutsideCode(`${textLabel} Delete`, path, 0);
+                assertCodeText(`${textLabel} Delete`, 'abc');
+            }
+        }
+
+        for (const [
+            label,
+            source,
+            path,
+            payload,
+            expected,
+            afterBackspace,
+        ] of [
+            ['heading Space P', '# `abc`', [0], ' P', '# P`abc`', '# `abc`'],
+            ['heading Enter P', '# `abc`', [0], '\nP', '# P`abc`', '# `abc`'],
+            ['subtext Space P', '-# `abc`', [0], ' P', '-# P`abc`', '-# `abc`'],
+            ['list Enter P', '- `abc`', [0, 'items', 0], '\nP', '- P`abc`', '- `abc`'],
+            ['ordered Space P', '1. `abc`', [0, 'items', 0], ' P', '1. P`abc`', '1. `abc`'],
+            ['nested Enter P', '- parent\n  - `abc`',
+                [0, 'items', 0, 'lists', 0, 'items', 0], '\nP',
+                '- parent\n  - P`abc`', '- parent\n  - `abc`'],
+            ['quote-list Space P', '> - `abc`', [0, 'children', 0, 'items', 0], ' P',
+                '> - P`abc`', '> - `abc`'],
+            ['wrapper heading Space P', '# **`abc`**', [0], ' P',
+                '# **P`abc`**', '# **`abc`**'],
+        ]) {
+            mountEscaped(source);
+            typePayload(payload);
+            assertEqual(control.value, expected, `${label} value`);
+            assertOutsideCode(label, path, 1);
+            assertCodeText(label, 'abc');
+            pressKey(editor.surface, 'Backspace');
+            assertEqual(control.value, afterBackspace, `${label} Backspace`);
+            assertOutsideCode(`${label} Backspace`, path, 0);
+            assertCodeText(`${label} Backspace`, 'abc');
+
+            mountEscaped(source);
+            typePayload(payload);
+            pressKey(editor.surface, 'Delete');
+            assertEqual(control.value, expected, `${label} Delete`);
+            assertOutsideCode(`${label} Delete`, path, 1);
+            assertCodeText(`${label} Delete`, 'abc');
+        }
+
+        for (const [
+            label,
+            source,
+            path,
+            payload,
+            expected,
+            afterBackspace,
+        ] of [
+            ['heading selection Space P', '# `abc`', [0], ' P', '# P`bc`', '# `bc`'],
+            ['subtext selection Enter P', '-# `abc`', [0], '\nP', '-# P`bc`', '-# `bc`'],
+            ['list selection Space P', '- `abc`', [0, 'items', 0], ' P', '- P`bc`', '- `bc`'],
+            ['nested selection Enter P', '- parent\n  - `abc`',
+                [0, 'items', 0, 'lists', 0, 'items', 0], '\nP',
+                '- parent\n  - P`bc`', '- parent\n  - `bc`'],
+            ['quote-list selection Space P', '> - `abc`', [0, 'children', 0, 'items', 0], ' P',
+                '> - P`bc`', '> - `bc`'],
+            ['wrapper heading selection Space P', '# **`abc`**', [0], ' P',
+                '# **P`bc`**', '# **`bc`**'],
+        ]) {
+            mountEscaped(source, 0, 1);
+            typePayload(payload);
+            assertEqual(control.value, expected, `${label} value`);
+            assertOutsideCode(label, path, 1);
+            assertCodeText(label, 'bc');
+            pressKey(editor.surface, 'Backspace');
+            assertEqual(control.value, afterBackspace, `${label} Backspace`);
+            assertOutsideCode(`${label} Backspace`, path, 0);
+            assertCodeText(`${label} Backspace`, 'bc');
+
+            mountEscaped(source, 0, 1);
+            typePayload(payload);
+            pressKey(editor.surface, 'Delete');
+            assertEqual(control.value, expected, `${label} Delete`);
+            assertOutsideCode(`${label} Delete`, path, 1);
+            assertCodeText(`${label} Delete`, 'bc');
+        }
+
+        for (const [label, source, path] of [
+            ['heading selection Space alone', '# `abc`', [0]],
+            ['list selection Space alone', '- `abc`', [0, 'items', 0]],
+        ]) {
+            const expected = source.replace('abc', 'bc');
+            mountEscaped(source, 0, 1);
+            typePayload(' ');
+            assertEqual(control.value, expected, `${label} value`);
+            assertOutsideCode(label, path, 0);
+            assertCodeText(label, 'bc');
+            pressKey(editor.surface, 'Backspace');
+            assertEqual(control.value, expected, `${label} Backspace`);
+            assertOutsideCode(`${label} Backspace`, path, 0);
+            assertCodeText(`${label} Backspace`, 'bc');
+
+            mountEscaped(source, 0, 1);
+            typePayload(' ');
+            pressKey(editor.surface, 'Delete');
+            assertEqual(control.value, expected, `${label} Delete`);
+            assertOutsideCode(`${label} Delete`, path, 0);
+            assertCodeText(`${label} Delete`, 'bc');
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
 function assertEscapeSuppressedInlineCode(editor) {
     assertTrue(editor.getState().suppressedInline.includes('inline-code'));
 }

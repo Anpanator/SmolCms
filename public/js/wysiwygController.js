@@ -2535,6 +2535,35 @@ function literalInlineSuppressionActive(state) {
         || literalInlineRunContinuation(state) !== null;
 }
 
+function remapInlineCaretAfterCanonicalization(beforeInline, caretOffset, afterInline) {
+    const beforeText = inlineVisibleText(beforeInline);
+    const afterText = inlineVisibleText(afterInline);
+    const beforeCaret = Math.max(0, Math.min(caretOffset, beforeText.length));
+    if (beforeText === afterText) {
+        return Math.min(beforeCaret, afterText.length);
+    }
+    let beforeIndex = 0;
+    let mapped = 0;
+    for (let afterIndex = 0; afterIndex < afterText.length; afterIndex++) {
+        const character = afterText[afterIndex];
+        let found = -1;
+        for (let index = beforeIndex; index < beforeText.length; index++) {
+            if (beforeText[index] === character) {
+                found = index;
+                break;
+            }
+        }
+        if (found === -1) {
+            return Math.min(beforeCaret, afterText.length);
+        }
+        if (found < beforeCaret) {
+            mapped++;
+        }
+        beforeIndex = found + 1;
+    }
+    return mapped;
+}
+
 export function insertText(state, text, options = {}) {
     let value = String(text ?? '').replace(/\r\n?/g, '\n');
     if (value === '') {
@@ -2735,6 +2764,17 @@ export function insertText(state, text, options = {}) {
         }
     }
     setLeafInline(nextDoc, ordered.start.path, result.inline);
+    let nextCaretOffset = result.caretOffset;
+    if (literalSuppression) {
+        const finalizedLeaf = locateLeaf(nextDoc, ordered.start.path);
+        if (finalizedLeaf !== null && finalizedLeaf.kind === 'inline') {
+            nextCaretOffset = remapInlineCaretAfterCanonicalization(
+                result.inline,
+                result.caretOffset,
+                finalizedLeaf.node.inline ?? [],
+            );
+        }
+    }
     if (!literalSuppression) {
         const liveSelection = applyLiveTypingBlockConversion(
             nextDoc,
@@ -2747,12 +2787,12 @@ export function insertText(state, text, options = {}) {
             return commitState(state, nextDoc, liveSelection);
         }
     }
-    const affinity = insideCode
+    const affinity = !literalSuppression && insideCode
         ? inlineCodeBoundaryAffinity(result.inline, result.caretOffset)
         : null;
     const nextSelection = selectionAtLeaf(
         ordered.start.path,
-        result.caretOffset,
+        nextCaretOffset,
         affinity,
     );
     return commitState(state, nextDoc, nextSelection, literalSuppression ? {
@@ -3272,6 +3312,12 @@ export function pressEnter(state) {
 }
 
 export function deleteBackward(state) {
+    const activeLiteralRun = literalInlineRunContinuation(state);
+    if (activeLiteralRun !== null
+        && activeLiteralRun.text.trim() === ''
+        && state.selection.anchor.offset === 0) {
+        return state;
+    }
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         return state;
     }
@@ -3927,6 +3973,9 @@ function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
 }
 
 export function deleteForward(state) {
+    if (literalInlineRunContinuation(state) !== null) {
+        return state;
+    }
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         return state;
     }

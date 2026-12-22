@@ -1815,6 +1815,142 @@ export function testEscapeLiteralTypingRunWhitespaceBoundariesMatchBulkInsertion
     }
 }
 
+export function testEscapeLiteralTypingRunRemapsCaretAfterLeadingTrim() {
+    const typePayload = (state, payload) => {
+        let next = state;
+        for (const character of payload) {
+            next = character === '\n'
+                ? pressEnter(next)
+                : insertText(next, character);
+        }
+        return next;
+    };
+    const escapedState = (source, path, start = 0, end = start) => {
+        let state = stateAt(source, path, start, path, end);
+        state = {...state, selection: createSelection(
+            createAnchor(path, start, 'inside-code'),
+            createAnchor(path, end, start === end ? 'inside-code' : null),
+        )};
+        state = applyEscape(state);
+        assertTrue(state.suppressedInline.includes('inline-code'));
+        return state;
+    };
+    const assertCaretOutsideCode = (label, state, path, offset) => {
+        assertEqual(state.selection.anchor.path.join(','), path.join(','), `${label} path`);
+        assertEqual(state.selection.anchor.offset, offset, `${label} offset`);
+        assertEqual(state.selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertEqual(activeFormatting(state).inline['inline-code'], false, `${label} toolbar`);
+    };
+
+    const blockStarts = [
+        ['heading', '# `abc`', [0]],
+        ['subtext', '-# `abc`', [0]],
+        ['list', '- `abc`', [0, 'items', 0]],
+        ['ordered', '1. `abc`', [0, 'items', 0]],
+        ['nested', '- parent\n  - `abc`', [0, 'items', 0, 'lists', 0, 'items', 0]],
+        ['quote-list', '> - `abc`', [0, 'children', 0, 'items', 0]],
+        ['wrapper heading', '# **`abc`**', [0]],
+    ];
+    for (const [label, source, path] of blockStarts) {
+        for (const [kind, payload] of [['Space', ' '], ['Enter', '\n']]) {
+            const textLabel = `${label} Escape ${kind} alone`;
+            let state = typePayload(escapedState(source, path), payload);
+            assertEqual(assertRenderRoundTrip(state), source, `${textLabel} value`);
+            assertCaretOutsideCode(textLabel, state, path, 0);
+            const back = deleteBackward(state);
+            assertEqual(assertRenderRoundTrip(back), source, `${textLabel} Backspace`);
+            assertCaretOutsideCode(`${textLabel} Backspace`, back, path, 0);
+            const forward = deleteForward(state);
+            assertEqual(assertRenderRoundTrip(forward), source, `${textLabel} Delete`);
+            assertCaretOutsideCode(`${textLabel} Delete`, forward, path, 0);
+        }
+    }
+
+    for (const [
+        label,
+        source,
+        path,
+        payload,
+        expected,
+        afterBackspace,
+    ] of [
+        ['heading Space P', '# `abc`', [0], ' P', '# P`abc`', '# `abc`'],
+        ['heading Enter P', '# `abc`', [0], '\nP', '# P`abc`', '# `abc`'],
+        ['subtext Space P', '-# `abc`', [0], ' P', '-# P`abc`', '-# `abc`'],
+        ['list Enter P', '- `abc`', [0, 'items', 0], '\nP', '- P`abc`', '- `abc`'],
+        ['ordered Space P', '1. `abc`', [0, 'items', 0], ' P', '1. P`abc`', '1. `abc`'],
+        ['nested Enter P', '- parent\n  - `abc`',
+            [0, 'items', 0, 'lists', 0, 'items', 0], '\nP',
+            '- parent\n  - P`abc`', '- parent\n  - `abc`'],
+        ['quote-list Space P', '> - `abc`', [0, 'children', 0, 'items', 0], ' P',
+            '> - P`abc`', '> - `abc`'],
+        ['wrapper heading Space P', '# **`abc`**', [0], ' P',
+            '# **P`abc`**', '# **`abc`**'],
+    ]) {
+        const state = typePayload(escapedState(source, path), payload);
+        assertEqual(assertRenderRoundTrip(state), expected, `${label} value`);
+        assertCaretOutsideCode(label, state, path, 1);
+        assertTrue(state.literalInlineRun !== null, `${label} literal run active`);
+        const back = deleteBackward(state);
+        assertEqual(assertRenderRoundTrip(back), afterBackspace, `${label} Backspace`);
+        assertCaretOutsideCode(`${label} Backspace`, back, path, 0);
+        const forward = deleteForward(state);
+        assertEqual(assertRenderRoundTrip(forward), expected, `${label} Delete`);
+        assertCaretOutsideCode(`${label} Delete`, forward, path, 1);
+    }
+
+    for (const [
+        label,
+        source,
+        path,
+        payload,
+        expected,
+        afterBackspace,
+    ] of [
+        ['heading selection Space P', '# `abc`', [0], ' P', '# P`bc`', '# `bc`'],
+        ['subtext selection Enter P', '-# `abc`', [0], '\nP', '-# P`bc`', '-# `bc`'],
+        ['list selection Space P', '- `abc`', [0, 'items', 0], ' P', '- P`bc`', '- `bc`'],
+        ['nested selection Enter P', '- parent\n  - `abc`',
+            [0, 'items', 0, 'lists', 0, 'items', 0], '\nP',
+            '- parent\n  - P`bc`', '- parent\n  - `bc`'],
+        ['quote-list selection Space P', '> - `abc`', [0, 'children', 0, 'items', 0], ' P',
+            '> - P`bc`', '> - `bc`'],
+        ['wrapper heading selection Space P', '# **`abc`**', [0], ' P',
+            '# **P`bc`**', '# **`bc`**'],
+    ]) {
+        const state = typePayload(escapedState(source, path, 0, 1), payload);
+        assertEqual(assertRenderRoundTrip(state), expected, `${label} value`);
+        assertCaretOutsideCode(label, state, path, 1);
+        const back = deleteBackward(state);
+        assertEqual(assertRenderRoundTrip(back), afterBackspace, `${label} Backspace`);
+        assertCaretOutsideCode(`${label} Backspace`, back, path, 0);
+        const forward = deleteForward(state);
+        assertEqual(assertRenderRoundTrip(forward), expected, `${label} Delete`);
+        assertCaretOutsideCode(`${label} Delete`, forward, path, 1);
+    }
+
+    for (const [label, source, path] of [
+        ['heading selection Space alone', '# `abc`', [0]],
+        ['list selection Space alone', '- `abc`', [0, 'items', 0]],
+    ]) {
+        const state = typePayload(escapedState(source, path, 0, 1), ' ');
+        const expected = source.replace('abc', 'bc');
+        assertEqual(assertRenderRoundTrip(state), expected, `${label} value`);
+        assertCaretOutsideCode(label, state, path, 0);
+        assertEqual(
+            assertRenderRoundTrip(deleteBackward(state)),
+            expected,
+            `${label} Backspace`,
+        );
+        assertEqual(
+            assertRenderRoundTrip(deleteForward(state)),
+            expected,
+            `${label} Delete`,
+        );
+        assertCaretOutsideCode(`${label} Delete`, deleteForward(state), path, 0);
+    }
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');

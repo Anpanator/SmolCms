@@ -3516,6 +3516,196 @@ JS);
         }
     }
 
+    public function testTrustedEscapeSuppressedCaretRemappingAtBlockStarts(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            self::assertTrue($page->evaluate(<<<'JS'
+(() => {
+    window.__caretSelect = (start, end) => {
+        const {editor} = window.__canonical;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const current = walker.currentNode;
+            const index = current.nodeValue.indexOf('abc');
+            if (index !== -1 && current.parentElement?.closest('code.wysiwyg-inline-code')) {
+                node = current;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Inline code text not found.');
+        }
+        const range = document.createRange();
+        range.setStart(node, base + start);
+        range.setEnd(node, base + end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            affinity: state.anchor.affinity ?? null,
+            span: state.focus.offset - state.anchor.offset,
+        };
+    };
+    return true;
+})()
+JS));
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__canonical;
+    const state = editor.getState();
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+        value: control.value,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+        pressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        selection: state.selection.anchor,
+        suppressedInline: state.suppressedInline,
+        literalRun: state.literalInlineRun !== null && state.literalInlineRun !== undefined,
+        domInCode: element?.closest('code.wysiwyg-inline-code') !== null
+            && element?.closest('code.wysiwyg-inline-code') !== undefined,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $mountSelect = static function (
+                CdpPage $page,
+                string $source,
+                int $start,
+                int $end,
+            ) use ($snapshot): void {
+                self::mountEditor($page, $source);
+                $selected = $page->evaluate(
+                    'window.__caretSelect(' . json_encode($start) . ', ' . json_encode($end) . ')',
+                );
+                self::assertIsArray($selected);
+                self::assertSame(
+                    $start === 0 || $start === $end ? 'inside-code' : null,
+                    $selected['affinity'],
+                );
+                self::assertSame($end - $start, $selected['span']);
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                $escaped = $snapshot($page);
+                self::assertSame('false', $escaped['pressed']);
+                self::assertContains('inline-code', $escaped['suppressedInline']);
+            };
+            $assertState = static function (
+                array $state,
+                string $value,
+                array $path,
+                int $offset,
+                string $codeText,
+            ): void {
+                self::assertSame($value, $state['value']);
+                self::assertSame($codeText, $state['codeText']);
+                self::assertSame(1, $state['codeCount']);
+                self::assertSame($path, $state['selection']['path']);
+                self::assertSame($offset, $state['selection']['offset']);
+                self::assertNull($state['selection']['affinity'] ?? null);
+                self::assertSame('false', $state['pressed']);
+                self::assertFalse($state['domInCode']);
+            };
+
+            $blocks = [
+                ['heading', '# `abc`', [0]],
+                ['subtext', '-# `abc`', [0]],
+                ['list', '- `abc`', [0, 'items', 0]],
+                ['ordered', '1. `abc`', [0, 'items', 0]],
+                ['nested', "- parent\n  - `abc`", [0, 'items', 0, 'lists', 0, 'items', 0]],
+                ['quote-list', '> - `abc`', [0, 'children', 0, 'items', 0]],
+                ['wrapper heading', '# **`abc`**', [0]],
+            ];
+            foreach ($blocks as [$label, $source, $path]) {
+                foreach ([['Space', ' '], ['Enter', "\n"]] as [$kind, $whitespace]) {
+                    $mountSelect($page, $source, 0, 0);
+                    self::typeText($page, $whitespace);
+                    $alone = $snapshot($page);
+                    $assertState($alone, $source, $path, 0, 'abc');
+                    self::assertTrue($alone['literalRun']);
+                    self::pressKey($page, 'Backspace', 'Backspace', 8);
+                    $assertState($snapshot($page), $source, $path, 0, 'abc');
+
+                    $mountSelect($page, $source, 0, 0);
+                    self::typeText($page, $whitespace);
+                    self::pressKey($page, 'Delete', 'Delete', 46);
+                    $assertState($snapshot($page), $source, $path, 0, 'abc');
+
+                    $expectedP = str_replace('`abc`', 'P`abc`', $source);
+                    $mountSelect($page, $source, 0, 0);
+                    self::typeText($page, $whitespace . 'P');
+                    $typedP = $snapshot($page);
+                    $assertState($typedP, $expectedP, $path, 1, 'abc');
+                    self::assertTrue($typedP['literalRun']);
+                    self::pressKey($page, 'Backspace', 'Backspace', 8);
+                    $assertState($snapshot($page), $source, $path, 0, 'abc');
+
+                    $mountSelect($page, $source, 0, 0);
+                    self::typeText($page, $whitespace . 'P');
+                    self::pressKey($page, 'Delete', 'Delete', 46);
+                    $assertState($snapshot($page), $expectedP, $path, 1, 'abc');
+                }
+            }
+
+            $mountSelect($page, '# `abc`', 0, 0);
+            self::typeText($page, ' P');
+            $assertState($snapshot($page), '# P`abc`', [0], 1, 'abc');
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            $assertState($snapshot($page), '# P`abc`', [0], 0, 'abc');
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            $assertState($snapshot($page), '# P`abc`', [0], 1, 'abc');
+            self::pressKey($page, 'Backspace', 'Backspace', 8);
+            $assertState($snapshot($page), '# `abc`', [0], 0, 'abc');
+
+            foreach ($blocks as [$label, $source, $path]) {
+                foreach ([['Space', ' '], ['Enter', "\n"]] as [$kind, $whitespace]) {
+                    $expectedP = str_replace('`abc`', 'P`bc`', $source);
+                    $expectedCode = str_replace('`abc`', '`bc`', $source);
+
+                    $mountSelect($page, $source, 0, 1);
+                    self::typeText($page, $whitespace . 'P');
+                    $typedP = $snapshot($page);
+                    $assertState($typedP, $expectedP, $path, 1, 'bc');
+                    self::assertTrue($typedP['literalRun']);
+                    self::pressKey($page, 'Backspace', 'Backspace', 8);
+                    $assertState($snapshot($page), $expectedCode, $path, 0, 'bc');
+
+                    $mountSelect($page, $source, 0, 1);
+                    self::typeText($page, $whitespace . 'P');
+                    self::pressKey($page, 'Delete', 'Delete', 46);
+                    $assertState($snapshot($page), $expectedP, $path, 1, 'bc');
+
+                    $mountSelect($page, $source, 0, 1);
+                    self::typeText($page, $whitespace);
+                    $alone = $snapshot($page);
+                    $assertState($alone, $expectedCode, $path, 0, 'bc');
+                    self::assertTrue($alone['literalRun']);
+                    self::pressKey($page, 'Backspace', 'Backspace', 8);
+                    $assertState($snapshot($page), $expectedCode, $path, 0, 'bc');
+
+                    $mountSelect($page, $source, 0, 1);
+                    self::typeText($page, $whitespace);
+                    self::pressKey($page, 'Delete', 'Delete', 46);
+                    $assertState($snapshot($page), $expectedCode, $path, 0, 'bc');
+                }
+            }
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
