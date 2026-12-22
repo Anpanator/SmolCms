@@ -11,6 +11,7 @@ import {
     serializeInline,
     sourceOffsetToVisibleOffset,
     splitInlineAt,
+    stripGapHorizontalWhitespace,
 } from '../../public/js/wysiwygModel.js';
 
 const ROUND_TRIP_INPUTS = [
@@ -809,5 +810,34 @@ export function testEditedLeadingMultiBacktickCodeLinesStayParagraphs() {
         const fromRaw = document.createElement('div');
         fromRaw.append(render(reparsed));
         assertEqual(fromModel.innerHTML, fromRaw.innerHTML, `${source} render equality`);
+    }
+}
+
+
+export function testStripGapHorizontalWhitespacePreservesMixedNewlineCount() {
+    assertEqual(stripGapHorizontalWhitespace('\r\r \n'), '\n\n\n');
+    assertEqual(stripGapHorizontalWhitespace('\r\r\t\n'), '\n\n\n');
+    assertEqual(stripGapHorizontalWhitespace('\r  \r  \n'), '\n\n\n');
+    assertEqual(stripGapHorizontalWhitespace('\r\n  \n'), '\r\n\n');
+    assertEqual(stripGapHorizontalWhitespace('\r\r'), '\r\r');
+
+    for (const gap of ['\r\r \n', '\r\r\t\n']) {
+        const documentModel = {
+            type: 'document',
+            blocks: [
+                {
+                    type: 'paragraph',
+                    inline: [{type: 'text', text: 'a'}],
+                },
+                {
+                    type: 'paragraph',
+                    inline: [{type: 'text', text: 'b'}],
+                    gapBefore: gap,
+                },
+            ],
+            prefix: '',
+            suffix: '',
+        };
+        assertEqual(serializeDocument(documentModel), 'a\n\n\nb');
     }
 }

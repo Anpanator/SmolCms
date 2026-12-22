@@ -2368,15 +2368,19 @@ export function stripGapHorizontalWhitespace(gap) {
             tokens.push('\n');
         }
     }
-    let stripped = '';
-    for (let index = 0; index < tokens.length; index++) {
-        let token = tokens[index];
-        if (token === '\r' && tokens[index + 1] === '\n') {
-            token = '\n';
+    const emitted = [];
+    for (const token of tokens) {
+        if (token === '\n') {
+            for (let index = emitted.length - 1; index >= 0; index--) {
+                if (emitted[index] !== '\r') {
+                    break;
+                }
+                emitted[index] = '\n';
+            }
         }
-        stripped += token;
+        emitted.push(token);
     }
-    return stripped;
+    return emitted.join('');
 }
 
 function serializedBlockGap(previous, block) {
@@ -2421,6 +2425,19 @@ function laterBlocksHaveClosingFence(renderedBlocks, startIndex, minLength) {
     return false;
 }
 
+function appendSerializedWithNewlineBoundary(output, part) {
+    if (!output.endsWith('\r') || !part.startsWith('\n')) {
+        return output + part;
+    }
+    let trailingStart = output.length;
+    while (trailingStart > 0 && output[trailingStart - 1] === '\r') {
+        trailingStart--;
+    }
+    return output.slice(0, trailingStart)
+        + '\n'.repeat(output.length - trailingStart)
+        + part;
+}
+
 export function serializeDocument(doc) {
     if (doc === null || typeof doc !== 'object') {
         return '';
@@ -2450,12 +2467,14 @@ export function serializeDocument(doc) {
     let output = doc.prefix ?? '';
     for (let index = 0; index < blocks.length; index++) {
         if (index > 0) {
-            output += serializedBlockGap(blocks[index - 1], blocks[index]);
+            output = appendSerializedWithNewlineBoundary(
+                output,
+                serializedBlockGap(blocks[index - 1], blocks[index]),
+            );
         }
         output += renderedBlocks[index];
     }
-    output += suffix;
-    return output;
+    return appendSerializedWithNewlineBoundary(output, suffix);
 }
 
 export function serialize(model) {

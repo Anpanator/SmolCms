@@ -2963,25 +2963,33 @@ function followingHrBoundary(doc, path, offset, leaf, length) {
 function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
     const {frame, hrIndex, ancestors} = boundary;
     const hrGap = frame.blocks[hrIndex]?.gapBefore;
+    const previousBlock = hrIndex > 0 ? frame.blocks[hrIndex - 1] : undefined;
     const nextBlock = frame.blocks[hrIndex + 1];
+    const preserveEmptyGap = (previousBlock?.type === 'paragraph'
+            && inlineVisibleLength(previousBlock.inline ?? []) === 0)
+        || (nextBlock?.type === 'paragraph'
+            && inlineVisibleLength(nextBlock.inline ?? []) === 0);
     for (const ancestor of ancestors ?? []) {
         delete ancestor.source;
     }
     frame.blocks.splice(hrIndex, 1);
-    if (direction !== 'backward') {
-        if (nextBlock !== undefined) {
+    if (nextBlock !== undefined) {
+        if (preserveEmptyGap) {
+            nextBlock.gapBefore = '\n\n';
+        } else if (direction !== 'backward') {
             if (hrGap !== undefined) {
                 nextBlock.gapBefore = stripGapHorizontalWhitespace(hrGap);
             } else {
                 delete nextBlock.gapBefore;
             }
+        } else if (hrIndex === 0) {
+            delete nextBlock.gapBefore;
+        } else if (typeof nextBlock.gapBefore === 'string') {
+            nextBlock.gapBefore = stripGapHorizontalWhitespace(nextBlock.gapBefore);
         }
-        return selectionAtLeaf(path, offset);
     }
-    if (hrIndex === 0) {
-        delete frame.block.gapBefore;
-    } else if (typeof frame.block.gapBefore === 'string') {
-        frame.block.gapBefore = stripGapHorizontalWhitespace(frame.block.gapBefore);
+    if (direction !== 'backward') {
+        return selectionAtLeaf(path, offset);
     }
     const nextPath = [...path];
     nextPath[frame.pathIndex] = frame.blockIndex - 1;
@@ -5672,8 +5680,7 @@ export function selectionToMarkdown(doc, selection) {
             }).replace(/^\n+|\n+$/g, '')).join('\n\n');
         }
     }
-    const parts = [];
-    let previousLeaf = null;
+    const entries = [];
     for (const segment of selected) {
         if (segment.startOffset >= segment.endOffset) {
             continue;
@@ -5683,6 +5690,8 @@ export function selectionToMarkdown(doc, selection) {
             continue;
         }
         let part;
+        let listPrefix = null;
+        let fullLeaf = false;
         if (leaf.kind === 'code') {
             part = serializeClipboardCode(
                 String(leaf.node.content ?? '').slice(segment.startOffset, segment.endOffset),
@@ -5690,24 +5699,66 @@ export function selectionToMarkdown(doc, selection) {
         } else {
             const slice = sliceInline(leaf.node.inline ?? [], segment.startOffset, segment.endOffset);
             part = serializeClipboardInline(slice.selected);
-            const fullLeaf = segment.startOffset === 0
+            fullLeaf = segment.startOffset === 0
                 && segment.endOffset === inlineVisibleLength(leaf.node.inline ?? []);
             if (fullLeaf && leaf.item === undefined && leaf.block.type === 'heading') {
                 part = `${'#'.repeat(leaf.block.level ?? (leaf.block.marker?.length ?? 1))} ${part}`;
             } else if (fullLeaf && leaf.item === undefined && leaf.block.type === 'subtext') {
                 part = `-# ${part}`;
-            } else if (fullLeaf && leaf.item !== undefined) {
-                part = `${leaf.item.indent ?? ''}${leaf.item.marker ?? '-'}${leaf.item.markerSpacing ?? ' '}${part}`;
+            } else if (leaf.item !== undefined) {
+                listPrefix = `${leaf.item.indent ?? ''}${leaf.item.marker ?? '-'}${leaf.item.markerSpacing ?? ' '}`;
             }
         }
-        if (parts.length > 0) {
-            const sameContainer = leavesAreSameListItems(previousLeaf, segment.leaf);
-            parts.push(sameContainer ? '\n' : '\n\n');
-        }
-        parts.push(part);
-        previousLeaf = segment.leaf;
+        entries.push({
+            part,
+            segmentLeaf: segment.leaf,
+            leafItem: leaf.item !== undefined,
+            fullLeaf,
+            listPrefix,
+        });
     }
-    return parts.join('');
+    const listGroups = new Map();
+    for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index];
+        if (!entry.leafItem) {
+            continue;
+        }
+        const leafPath = entry.segmentLeaf.path;
+        if (leafPath.length < 2 || leafPath[leafPath.length - 2] !== 'items') {
+            continue;
+        }
+        const key = JSON.stringify(leafPath.slice(0, -2));
+        let group = listGroups.get(key);
+        if (group === undefined) {
+            group = [];
+            listGroups.set(key, group);
+        }
+        group.push(index);
+    }
+    const useListMarkers = entries.map(() => false);
+    for (const group of listGroups.values()) {
+        if (!group.some((index) => entries[index].fullLeaf)) {
+            continue;
+        }
+        for (const index of group) {
+            useListMarkers[index] = true;
+        }
+    }
+    let output = '';
+    for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index];
+        if (index > 0) {
+            const sameContainer = leavesAreSameListItems(
+                entries[index - 1].segmentLeaf,
+                entry.segmentLeaf,
+            );
+            output += sameContainer ? '\n' : '\n\n';
+        }
+        output += useListMarkers[index] && entry.listPrefix !== null
+            ? `${entry.listPrefix}${entry.part}`
+            : entry.part;
+    }
+    return output;
 }
 
 export function copySelection(state) {

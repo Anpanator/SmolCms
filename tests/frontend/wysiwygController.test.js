@@ -44,6 +44,45 @@ function assertRenderRoundTrip(state) {
     return raw;
 }
 
+function selectionToPlainTextForWholeDocument(doc) {
+    const leaves = [];
+    const visitList = (list, path) => {
+        (list.items ?? []).forEach((item, itemIndex) => {
+            const itemPath = [...path, 'items', itemIndex];
+            leaves.push({
+                path: itemPath,
+                length: inlineVisibleText(item.inline ?? []).length,
+            });
+            (item.children ?? []).forEach((child, childIndex) => {
+                visitList(child, [...itemPath, 'lists', childIndex]);
+            });
+        });
+    };
+    const visitBlock = (block, path) => {
+        if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext') {
+            leaves.push({path, length: inlineVisibleText(block.inline ?? []).length});
+        } else if (block.type === 'codeBlock') {
+            leaves.push({path, length: String(block.content ?? '').length});
+        } else if (block.type === 'blockquote') {
+            (block.contentDoc?.blocks ?? []).forEach((child, childIndex) => {
+                visitBlock(child, [...path, 'children', childIndex]);
+            });
+        } else if (block.type === 'list') {
+            visitList(block, path);
+        }
+    };
+    (doc.blocks ?? []).forEach((block, blockIndex) => {
+        visitBlock(block, [blockIndex]);
+    });
+    if (leaves.length === 0) {
+        return '';
+    }
+    return selectionToPlainText(doc, createSelection(
+        createAnchor(leaves[0].path, 0),
+        createAnchor(leaves[leaves.length - 1].path, leaves[leaves.length - 1].length),
+    ));
+}
+
 export function testCreateStateParsesAndRoundTrips() {
     const state = createEditorState('*italic* and **bold**\n\n- one\n- two\n');
     assertEqual(serializeDocument(state.document), '*italic* and **bold**\n\n- one\n- two\n');
@@ -4461,5 +4500,238 @@ export function testMixedCrLfGapWhitespacePreservesNewlineCount() {
         assertEqual(raw, expected, `mixed CR/LF gap ${JSON.stringify(source)}`);
         assertEqual(state.document.blocks.map((block) => block.type).join(','), expectedTypes);
         assertEqual(parseDocument(raw).blocks.length, state.document.blocks.length);
+    }
+}
+
+
+export function testMixedCrLfGapWhitespacePreservesEmptyParagraphs() {
+    for (const [source, expected] of [
+        ['a\r\r \n\nb', 'a\n\n\n\nbX'],
+        ['a\r\r\t\n\nb', 'a\n\n\n\nbX'],
+    ]) {
+        let state = stateAt(source, [2], 1);
+        state = insertText(state, 'X');
+        const raw = assertRenderRoundTrip(state);
+        assertEqual(raw, expected, `mixed CR/LF insert ${JSON.stringify(source)}`);
+        assertEqual(state.document.blocks.length, 3, `state blocks ${JSON.stringify(source)}`);
+        assertEqual(parseDocument(raw).blocks.length, 3, `reparsed blocks ${JSON.stringify(source)}`);
+        assertEqual(
+            state.document.blocks.map((block) => block.type).join(','),
+            'paragraph,paragraph,paragraph',
+            `state block types ${JSON.stringify(source)}`,
+        );
+    }
+
+    let state = stateAt('a\r\r \n\n\r\r \nb', [3], 0);
+    state = deleteBackward(state);
+    const raw = assertRenderRoundTrip(state);
+    assertEqual(raw, 'a\n\n\n\nb', 'mixed CR/LF backward deletion');
+    assertEqual(state.document.blocks.length, 3);
+    assertEqual(parseDocument(raw).blocks.length, 3);
+    assertEqual(raw.includes('\r\n'), false);
+}
+
+
+export function testHorizontalRuleDeletionKeepsAdjacentCleanEmptyParagraphs() {
+    const kinds = [
+        {name: 'paragraph', source: 'a', type: 'paragraph', path: [], offset: 1},
+        {name: 'heading', source: '# h', type: 'heading', path: [], offset: 1},
+        {name: 'subtext', source: '-# s', type: 'subtext', path: [], offset: 1},
+        {name: 'list', source: '- item', type: 'list', path: ['items', 0], offset: 4},
+        {name: 'ordered list', source: '1. item', type: 'list', path: ['items', 0], offset: 4},
+        {name: 'quote', source: '> q', type: 'blockquote', path: ['children', 0], offset: 1},
+        {
+            name: 'nested quote',
+            source: '> > q',
+            type: 'blockquote',
+            path: ['children', 0, 'children', 0],
+            offset: 1,
+        },
+        {name: 'code', source: '```\ncode\n```', type: 'codeBlock', path: [], offset: 4},
+    ];
+    const quoteSource = (inner, depth) => {
+        if (depth === 0) {
+            return inner;
+        }
+        const marker = `${'> '.repeat(depth - 1)}>`;
+        return inner.split('\n').map((line) => (
+            line === '' ? marker : `${marker} ${line}`
+        )).join('\n');
+    };
+    const containerPrefix = (depth, blockIndex) => {
+        const path = [];
+        for (let level = 0; level < depth; level++) {
+            path.push(0, 'children');
+        }
+        path.push(blockIndex);
+        return path;
+    };
+    const containerBlocks = (doc, depth) => {
+        let blocks = doc.blocks;
+        for (let level = 0; level < depth; level++) {
+            blocks = blocks[0].contentDoc.blocks;
+        }
+        return blocks;
+    };
+
+    for (const depth of [0, 1, 2]) {
+        for (const kind of kinds) {
+            const label = `${kind.name} depth ${depth}`;
+            const forwardSource = quoteSource(`${kind.source}\n---\n\n\n\ny`, depth);
+            const forwardPath = [...containerPrefix(depth, 0), ...kind.path];
+            let state = stateAt(forwardSource, forwardPath, kind.offset);
+            state = deleteForward(state);
+            const forwardRaw = assertRenderRoundTrip(state);
+            assertEqual(
+                forwardRaw,
+                quoteSource(`${kind.source}\n\n\n\ny`, depth),
+                `forward HR keeps empty paragraph after rule (${label})`,
+            );
+            const forwardBlocks = containerBlocks(state.document, depth);
+            assertEqual(forwardBlocks.length, 3, `forward block count (${label})`);
+            assertEqual(
+                forwardBlocks.map((block) => block.type).join(','),
+                `${kind.type},paragraph,paragraph`,
+                `forward block types (${label})`,
+            );
+            assertEqual(forwardBlocks[1].inline.length, 0, `forward empty block (${label})`);
+
+            const backwardSource = quoteSource(`a\n\n\n\n---\n${kind.source}`, depth);
+            const backwardPath = [...containerPrefix(depth, 3), ...kind.path];
+            state = stateAt(backwardSource, backwardPath, 0);
+            state = deleteBackward(state);
+            const backwardRaw = assertRenderRoundTrip(state);
+            assertEqual(
+                backwardRaw,
+                quoteSource(`a\n\n\n\n${kind.source}`, depth),
+                `backward HR keeps empty paragraph before rule (${label})`,
+            );
+            const backwardBlocks = containerBlocks(state.document, depth);
+            assertEqual(backwardBlocks.length, 3, `backward block count (${label})`);
+            assertEqual(
+                backwardBlocks.map((block) => block.type).join(','),
+                `paragraph,paragraph,${kind.type}`,
+                `backward block types (${label})`,
+            );
+            assertEqual(backwardBlocks[1].inline.length, 0, `backward empty block (${label})`);
+        }
+    }
+}
+
+
+export function testMixedFullAndPartialListCopyMarkdownIsSelfContained() {
+    for (const [source, anchorPath, anchorOffset, focusPath, focusOffset, expectedPlain, expectedMarkdown, itemTexts] of [
+        [
+            '- one\n- two',
+            [0, 'items', 0],
+            0,
+            [0, 'items', 1],
+            1,
+            'one\nt',
+            '- one\n- t',
+            ['one', 't'],
+        ],
+        [
+            '- one\n- two',
+            [0, 'items', 1],
+            3,
+            [0, 'items', 0],
+            1,
+            'ne\ntwo',
+            '- ne\n- two',
+            ['ne', 'two'],
+        ],
+        [
+            '- one\n- two',
+            [0, 'items', 0],
+            1,
+            [0, 'items', 1],
+            3,
+            'ne\ntwo',
+            '- ne\n- two',
+            ['ne', 'two'],
+        ],
+        [
+            '1. first\n2. second',
+            [0, 'items', 0],
+            0,
+            [0, 'items', 1],
+            2,
+            'first\nse',
+            '1. first\n2. se',
+            ['first', 'se'],
+        ],
+        [
+            '- outer\n  - one\n  - two\n- last',
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+            0,
+            [0, 'items', 0, 'lists', 0, 'items', 1],
+            1,
+            'one\nt',
+            '  - one\n  - t',
+            ['one', 't'],
+        ],
+        [
+            '- outer\n  - one\n  - two\n- last',
+            [0, 'items', 0, 'lists', 0, 'items', 1],
+            3,
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+            1,
+            'ne\ntwo',
+            '  - ne\n  - two',
+            ['ne', 'two'],
+        ],
+        [
+            '- one\n  - nested\n- two',
+            [0, 'items', 0],
+            0,
+            [0, 'items', 1],
+            1,
+            'one\n\nnested\n\nt',
+            '- one\n\n  - nested\n\n- t',
+            null,
+        ],
+    ]) {
+        const state = stateAt(source, anchorPath, anchorOffset, focusPath, focusOffset);
+        const copied = copySelection(state);
+        const label = `${JSON.stringify(source)} ${anchorPath.join(',')}..${focusPath.join(',')}`;
+        assertEqual(copied.plain, expectedPlain, `copy plain ${label}`);
+        assertEqual(copied.markdown, expectedMarkdown, `copy markdown ${label}`);
+        assertFalse(copied.markdown.includes('\u200b'), `copy sentinel ${label}`);
+
+        const pasted = pasteMarkdown(createEditorState(''), copied.markdown);
+        assertRenderRoundTrip(pasted);
+        assertEqual(
+            serializeDocument(pasted.document),
+            copied.markdown,
+            `pasted markdown round-trip ${label}`,
+        );
+        assertEqual(
+            selectionToPlainTextForWholeDocument(pasted.document),
+            copied.plain,
+            `pasted whole plain ${label}`,
+        );
+        if (itemTexts !== null) {
+            assertEqual(pasted.document.blocks.length, 1, `pasted blocks ${label}`);
+            assertEqual(pasted.document.blocks[0].type, 'list', `pasted list ${label}`);
+            assertEqual(pasted.document.blocks[0].items.length, 2, `pasted items ${label}`);
+            assertEqual(
+                pasted.document.blocks[0].items.map((item) => inlineVisibleText(item.inline ?? [])).join('|'),
+                itemTexts.join('|'),
+                `pasted item text ${label}`,
+            );
+        }
+
+        const cut = cutSelection(state);
+        assertEqual(cut.plain, copied.plain, `cut plain ${label}`);
+        assertEqual(cut.markdown, copied.markdown, `cut markdown ${label}`);
+        assertRenderRoundTrip(cut.state);
+        const cutPasted = pasteMarkdown(createEditorState(''), cut.markdown);
+        assertRenderRoundTrip(cutPasted);
+        assertEqual(
+            selectionToPlainTextForWholeDocument(cutPasted.document),
+            copied.plain,
+            `cut pasted whole plain ${label}`,
+        );
     }
 }
