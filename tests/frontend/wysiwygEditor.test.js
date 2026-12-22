@@ -4517,3 +4517,154 @@ export function testMixedContainerSelectionCleanupAndQuoteConversionReviewParity
         editor.destroy();
     }
 }
+
+export function testTouchedQuoteCleanupPreservesUnselectedQuoteChildrenReviewParity(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const variants = [
+        {
+            name: 'hr',
+            quote: '> quote\n>\n> - item\n>\n> ---',
+            preserved: '> ---',
+            unwrapped: 'quote\n\n- item\n\n---',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> ---',
+        },
+        {
+            name: 'empty code block',
+            quote: '> quote\n>\n> - item\n>\n> ```\n> ```',
+            preserved: '> ```\n> ```',
+            unwrapped: 'quote\n\n- item\n\n```\n```',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> ```\n> ```',
+        },
+        {
+            name: 'empty list item',
+            quote: '> quote\n>\n> - item\n>\n> - ',
+            preserved: '> - ',
+            unwrapped: 'quote\n\n- item\n\n- ',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> - ',
+        },
+        {
+            name: 'nested quote',
+            quote: '> quote\n>\n> - item\n>\n> > nested',
+            preserved: '> > nested',
+            unwrapped: 'quote\n\n- item\n\n> nested',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> > nested',
+        },
+        {
+            name: 'empty paragraph',
+            quote: '> quote\n>\n> - item\n>\n> ',
+            preserved: '>',
+            unwrapped: 'quote\n\n- item\n\n',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n>',
+        },
+    ];
+    const quoteLines = (text) => text.split('\n').map((line) => `> ${line}`).join('\n');
+    const expectedFor = (variant, context, command) => {
+        if (command === 'bullet-list') {
+            return context === 'root'
+                ? `- one\n- quote\n- item\n\n${variant.preserved}`
+                : context === 'quote'
+                    ? `> - quote\n> - item\n>\n${variant.preserved}`
+                    : `> > - quote\n> > - item\n> >\n${quoteLines(variant.preserved)}`;
+        }
+        if (command === 'ordered-list') {
+            return context === 'root'
+                ? `1. one\n2. quote\n3. item\n\n${variant.preserved}`
+                : context === 'quote'
+                    ? `> 1. quote\n> 2. item\n>\n${variant.preserved}`
+                    : `> > 1. quote\n> > 2. item\n> >\n${quoteLines(variant.preserved)}`;
+        }
+        if (command === 'code-block') {
+            return context === 'root'
+                ? `\`\`\`\none\nquote\nitem\n\`\`\`\n\n${variant.preserved}`
+                : context === 'quote'
+                    ? `> \`\`\`\n> quote\n> item\n> \`\`\`\n>\n${variant.preserved}`
+                    : `> > \`\`\`\n> > quote\n> > item\n> > \`\`\`\n> >\n${quoteLines(variant.preserved)}`;
+        }
+        return context === 'root'
+            ? `> one\n>\n> quote\n>\n> item\n\n${variant.preserved}`
+            : context === 'quote'
+                ? variant.unwrapped
+                : variant.unwrappedQuote;
+    };
+    const assertPreserved = (variant, label) => {
+        if (variant.name === 'hr') {
+            assertTrue(editor.surface.querySelector('hr') !== null, `${label} must keep HR`);
+        } else if (variant.name === 'empty code block') {
+            assertTrue(
+                [...editor.surface.querySelectorAll('pre')].some((pre) => (
+                    (pre.querySelector('code')?.textContent ?? pre.textContent) === ''
+                )),
+                `${label} must keep empty code block`,
+            );
+        } else if (variant.name === 'empty list item') {
+            assertTrue(
+                [...editor.surface.querySelectorAll('li')].some((item) => item.textContent === ''),
+                `${label} must keep empty list item`,
+            );
+        } else if (variant.name === 'nested quote') {
+            assertTrue(
+                [...editor.surface.querySelectorAll('blockquote')].some((quote) => (
+                    quote.textContent.includes('nested')
+                )),
+                `${label} must keep nested quote`,
+            );
+        } else {
+            assertTrue(
+                [...editor.surface.querySelectorAll('p')].some((paragraph) => (
+                    paragraph.textContent === ''
+                )),
+                `${label} must keep empty paragraph`,
+            );
+        }
+    };
+    try {
+        const contexts = {
+            root: {
+                source: (variant) => `one\n\n${variant.quote}`,
+                startPath: [0],
+                startOffset: 0,
+                endPath: [1, 'children', 1, 'items', 0],
+                endOffset: 4,
+            },
+            quote: {
+                source: (variant) => variant.quote,
+                startPath: [0, 'children', 0],
+                startOffset: 0,
+                endPath: [0, 'children', 1, 'items', 0],
+                endOffset: 4,
+            },
+            nested: {
+                source: (variant) => quoteLines(variant.quote),
+                startPath: [0, 'children', 0, 'children', 0],
+                startOffset: 0,
+                endPath: [0, 'children', 0, 'children', 1, 'items', 0],
+                endOffset: 4,
+            },
+        };
+        for (const variant of variants) {
+            for (const [contextName, context] of Object.entries(contexts)) {
+                for (const command of ['bullet-list', 'ordered-list', 'code-block', 'blockquote']) {
+                    const label = `${variant.name} ${contextName} ${command}`;
+                    editor.setValue(context.source(variant));
+                    setModelSelection(
+                        editor,
+                        context.startPath,
+                        context.startOffset,
+                        context.endPath,
+                        context.endOffset,
+                    );
+                    clickCommand(editor, command);
+                    const expected = expectedFor(variant, contextName, command);
+                    assertEqual(control.value, expected, label);
+                    assertEqual(editor.serialize(), expected, `${label} serialize`);
+                    assertPreserved(variant, label);
+                    const liveHtml = editor.surface.innerHTML;
+                    editor.setValue(expected);
+                    assertEqual(editor.surface.innerHTML, liveHtml, `${label} live DOM matches reparsed DOM`);
+                }
+            }
+        }
+    } finally {
+        editor.destroy();
+    }
+}

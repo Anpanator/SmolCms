@@ -399,8 +399,11 @@ container content are consumed to avoid duplicating extracted text, nested
 child lists of converted items are preserved as standalone list blocks with
 their contents instead of being dropped, emptied list blocks are pruned
 recursively in every container, emptied quote content selected for conversion
-is removed while list-only quote leftovers keep a placeholder paragraph,
-modified lists and ancestors have their sources invalidated, zero-length
+is removed while list-only quote leftovers keep a placeholder paragraph, and
+unselected quote siblings—including horizontal rules, empty code blocks, empty
+list items, nested quotes, and empty paragraphs—are preserved in place while
+touched quotes with no remaining children are pruned, modified lists and
+ancestors have their sources invalidated, zero-length
 leading segments do not inject blank lines into extracted text, and partially
 selected items are split around the selection (keeping prefixes before the new
 block and moving remaining suffixes, later siblings, and nested child lists

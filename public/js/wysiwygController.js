@@ -6156,28 +6156,6 @@ function blockquoteAncestorsForPath(doc, path) {
     return quotes;
 }
 
-function blockHasEditableContent(block) {
-    if (block === null || typeof block !== 'object') {
-        return false;
-    }
-    if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext') {
-        return inlineVisibleLength(block.inline ?? []) > 0;
-    }
-    if (block.type === 'codeBlock') {
-        return String(block.content ?? '') !== '';
-    }
-    if (block.type === 'list') {
-        return (block.items ?? []).some((item) => (
-            inlineVisibleLength(item.inline ?? []) > 0
-            || (item.children ?? []).some((child) => blockHasEditableContent(child))
-        ));
-    }
-    if (block.type === 'blockquote') {
-        return (block.contentDoc?.blocks ?? []).some((child) => blockHasEditableContent(child));
-    }
-    return false;
-}
-
 function compareBlockPaths(first, second) {
     const length = Math.max(first.length, second.length);
     for (let index = 0; index < length; index++) {
@@ -6345,8 +6323,9 @@ function tryExtractSimpleBlockSelection(doc, selection, kind) {
     }
     const finalNodes = [...beforeNodes, generated, ...afterNodes];
     if (kind !== 'ordered-list' && kind !== 'bullet-list' && afterNodes.length === 0) {
-        const following = anchor.blocks.slice(anchorIndex + 1);
-        if (!following.some((block) => blockHasEditableContent(block))) {
+        const following = anchor.blocks.slice(anchorIndex + 1)
+            .filter((block) => !(block?.type === 'list' && (block.items ?? []).length === 0));
+        if (following.length === 0) {
             const trailing = createEmptyParagraph();
             trailing.gapBefore = '\n\n';
             finalNodes.push(trailing);
@@ -6481,7 +6460,6 @@ function extractMixedSelectionStartingInline(doc, selection, kind) {
         const record = records[index];
         applyResidualInlinePartToLeaf(doc, record.leaf, record.before, record.after);
     }
-    pruneEmptyListsThroughout(doc);
     touchedQuotes.sort((firstQuote, secondQuote) => {
         const firstPath = findBlockPathInDocument(doc, firstQuote);
         const secondPath = findBlockPathInDocument(doc, secondQuote);
@@ -6492,10 +6470,15 @@ function extractMixedSelectionStartingInline(doc, selection, kind) {
         if (quotePath === null) {
             continue;
         }
-        const hasContent = (quote.contentDoc?.blocks ?? []).some(
-            (block) => blockHasEditableContent(block),
-        );
-        if (!hasContent) {
+        const children = quote.contentDoc?.blocks ?? [];
+        for (let index = children.length - 1; index >= 0; index--) {
+            const child = children[index];
+            if (child?.type === 'list' && (child.items ?? []).length === 0) {
+                children.splice(index, 1);
+                delete quote.source;
+            }
+        }
+        if (children.length === 0) {
             removeBlockByPath(doc, quotePath);
         }
     }
@@ -6528,8 +6511,9 @@ function extractMixedSelectionStartingInline(doc, selection, kind) {
     pruneEmptyListsThroughout(doc);
     if (kind !== 'ordered-list' && kind !== 'bullet-list' && !hasAfterParagraph) {
         const generatedIndex = blocks.indexOf(generated);
-        const followingBlocks = blocks.slice(generatedIndex + 1);
-        if (!followingBlocks.some((block) => blockHasEditableContent(block))) {
+        const followingBlocks = blocks.slice(generatedIndex + 1)
+            .filter((block) => !(block?.type === 'list' && (block.items ?? []).length === 0));
+        if (followingBlocks.length === 0) {
             const trailing = createEmptyParagraph();
             trailing.gapBefore = '\n\n';
             blocks.splice(generatedIndex + 1, 0, trailing);

@@ -5959,3 +5959,168 @@ export function testMixedParagraphAndListSelectionsInsideQuoteConvertReviewParit
         assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'blockquote');
     }
 }
+
+export function testTouchedQuoteCleanupPreservesUnselectedQuoteChildrenReviewParity() {
+    const variants = [
+        {
+            name: 'hr',
+            quote: '> quote\n>\n> - item\n>\n> ---',
+            preserved: '> ---',
+            unwrapped: 'quote\n\n- item\n\n---',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> ---',
+        },
+        {
+            name: 'empty code block',
+            quote: '> quote\n>\n> - item\n>\n> ```\n> ```',
+            preserved: '> ```\n> ```',
+            unwrapped: 'quote\n\n- item\n\n```\n```',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> ```\n> ```',
+        },
+        {
+            name: 'empty list item',
+            quote: '> quote\n>\n> - item\n>\n> - ',
+            preserved: '> - ',
+            unwrapped: 'quote\n\n- item\n\n- ',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> - ',
+        },
+        {
+            name: 'nested quote',
+            quote: '> quote\n>\n> - item\n>\n> > nested',
+            preserved: '> > nested',
+            unwrapped: 'quote\n\n- item\n\n> nested',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n> > nested',
+        },
+        {
+            name: 'empty paragraph',
+            quote: '> quote\n>\n> - item\n>\n> ',
+            preserved: '>',
+            unwrapped: 'quote\n\n- item\n\n',
+            unwrappedQuote: '> quote\n>\n> - item\n>\n>',
+        },
+    ];
+    const quoteLines = (text) => text.split('\n').map((line) => `> ${line}`).join('\n');
+    for (const variant of variants) {
+        const contexts = [
+            {
+                name: 'root',
+                source: `one\n\n${variant.quote}`,
+                startPath: [0],
+                startOffset: 0,
+                endPath: [1, 'children', 1, 'items', 0],
+                endOffset: 4,
+            },
+            {
+                name: 'quote',
+                source: variant.quote,
+                startPath: [0, 'children', 0],
+                startOffset: 0,
+                endPath: [0, 'children', 1, 'items', 0],
+                endOffset: 4,
+            },
+            {
+                name: 'nested',
+                source: quoteLines(variant.quote),
+                startPath: [0, 'children', 0, 'children', 0],
+                startOffset: 0,
+                endPath: [0, 'children', 0, 'children', 1, 'items', 0],
+                endOffset: 4,
+            },
+        ];
+        for (const context of contexts) {
+            for (const command of ['bullet-list', 'ordered-list', 'code-block', 'blockquote']) {
+                let expected;
+                if (command === 'bullet-list') {
+                    expected = context.name === 'root'
+                        ? `- one\n- quote\n- item\n\n${variant.preserved}`
+                        : context.name === 'quote'
+                            ? `> - quote\n> - item\n>\n${variant.preserved}`
+                            : `> > - quote\n> > - item\n> >\n${quoteLines(variant.preserved)}`;
+                } else if (command === 'ordered-list') {
+                    expected = context.name === 'root'
+                        ? `1. one\n2. quote\n3. item\n\n${variant.preserved}`
+                        : context.name === 'quote'
+                            ? `> 1. quote\n> 2. item\n>\n${variant.preserved}`
+                            : `> > 1. quote\n> > 2. item\n> >\n${quoteLines(variant.preserved)}`;
+                } else if (command === 'code-block') {
+                    expected = context.name === 'root'
+                        ? `\`\`\`\none\nquote\nitem\n\`\`\`\n\n${variant.preserved}`
+                        : context.name === 'quote'
+                            ? `> \`\`\`\n> quote\n> item\n> \`\`\`\n>\n${variant.preserved}`
+                            : `> > \`\`\`\n> > quote\n> > item\n> > \`\`\`\n> >\n${quoteLines(variant.preserved)}`;
+                } else {
+                    expected = context.name === 'root'
+                        ? `> one\n>\n> quote\n>\n> item\n\n${variant.preserved}`
+                        : context.name === 'quote'
+                            ? variant.unwrapped
+                            : variant.unwrappedQuote;
+                }
+                const label = `${variant.name} ${context.name} ${command}`;
+                let state = stateAt(
+                    context.source,
+                    context.startPath,
+                    context.startOffset,
+                    context.endPath,
+                    context.endOffset,
+                );
+                state = applyCommand(state, command);
+                assertEqual(assertRenderRoundTrip(state), expected, label);
+                assertEqual(serializeDocument(parseDocument(expected)), expected, `${label} canonical reparse`);
+                const rendered = document.createElement('div');
+                rendered.append(render(state.document));
+                if (variant.name === 'hr') {
+                    assertTrue(rendered.querySelector('hr') !== null, `${label} must keep HR`);
+                } else if (variant.name === 'empty code block') {
+                    assertTrue(
+                        [...rendered.querySelectorAll('pre')].some((pre) => (
+                            (pre.querySelector('code')?.textContent ?? pre.textContent) === ''
+                        )),
+                        `${label} must keep empty code block`,
+                    );
+                } else if (variant.name === 'empty list item') {
+                    assertTrue(
+                        [...rendered.querySelectorAll('li')].some((item) => item.textContent === ''),
+                        `${label} must keep empty list item`,
+                    );
+                } else if (variant.name === 'nested quote') {
+                    assertTrue(
+                        [...rendered.querySelectorAll('blockquote')].some((quote) => (
+                            quote.textContent.includes('nested')
+                        )),
+                        `${label} must keep nested quote`,
+                    );
+                } else {
+                    assertTrue(
+                        [...rendered.querySelectorAll('p')].some((paragraph) => (
+                            paragraph.textContent === ''
+                        )),
+                        `${label} must keep empty paragraph`,
+                    );
+                }
+            }
+        }
+    }
+
+    for (const [command, expected] of [
+        ['bullet-list', '- one\n- item'],
+        ['ordered-list', '1. one\n2. item'],
+        ['code-block', '```\none\nitem\n```\n\n'],
+        ['blockquote', '> one\n>\n> item\n\n'],
+    ]) {
+        let state = stateAt('one\n\n> - item', [0], 0, [1, 'children', 0, 'items', 0], 4);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `emptied quote ${command}`);
+        assertEqual(
+            state.document.blocks.filter((block) => block.type === 'blockquote').length,
+            command === 'blockquote' ? 1 : 0,
+            `emptied quote ${command} must be pruned`,
+        );
+        for (const block of state.document.blocks.filter((entry) => entry.type === 'blockquote')) {
+            assertEqual(
+                block.contentDoc.blocks.every((child) => child.type !== 'paragraph'
+                    || inlineVisibleText(child.inline ?? []).length > 0),
+                true,
+                `emptied quote ${command} must not leave an empty quote paragraph`,
+            );
+        }
+    }
+}
