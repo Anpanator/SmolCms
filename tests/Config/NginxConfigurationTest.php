@@ -58,8 +58,30 @@ class NginxConfigurationTest extends SimpleTestCase
             self::assertStringContainsString('include nginx-security-headers.conf;', $thumbnailLocation, $name);
             self::assertStringContainsString('try_files $uri =404;', $thumbnailLocation, $name);
 
-            $denyLocation = $this->locationBlock($active, 'location /public/img/thumb/');
+            $denyMarker = 'location ~ "^/public/img/thumb(?:/|$)"';
+            $denyLine = $denyMarker . ' {';
+            $denyLocation = $this->locationBlock($active, $denyMarker);
             self::assertStringContainsString('return 404;', $denyLocation, $name);
+            self::assertStringNotContainsString('deny all;', $denyLocation, $name);
+            self::assertStringNotContainsString('internal;', $denyLocation, $name);
+
+            $safePosition = strpos(
+                $active,
+                'location ~ "^/public/img/thumb/[0-9a-f]{2}/[0-9a-f]{64}[.]avif$" {',
+            );
+            $denyPosition = strpos($active, $denyLine);
+            $phpPosition = strpos($active, 'location ~ \\.php(?:/|$) {');
+            $dotfilePosition = strpos($active, 'location ~ /\\. {');
+            self::assertIsInt($safePosition, $name);
+            self::assertIsInt($denyPosition, $name);
+            self::assertIsInt($phpPosition, $name);
+            self::assertIsInt($dotfilePosition, $name);
+            self::assertTrue(
+                $safePosition < $denyPosition
+                && $denyPosition < $phpPosition
+                && $denyPosition < $dotfilePosition,
+                "$name: the thumbnail 404 regex must follow the safe AVIF regex and precede the PHP and dotfile denials",
+            );
         }
     }
 

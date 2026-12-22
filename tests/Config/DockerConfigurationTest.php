@@ -89,7 +89,7 @@ class DockerConfigurationTest extends SimpleTestCase
             self::assertStringNotContainsString('/internal/img/thumb/', $configuration, $path);
             self::assertStringNotContainsString('location ^~ /public/img/thumb/', $configuration, $path);
             self::assertMatchesRegularExpression(
-                '/location \/public\/img\/thumb\/\s*\{\s*return 404;/',
+                '#location ~ "\^/public/img/thumb\(\?:/\|\$\)" \{\s*return 404;#',
                 $configuration,
                 $path,
             );
