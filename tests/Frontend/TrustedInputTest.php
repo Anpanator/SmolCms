@@ -80,7 +80,7 @@ JS);
             $typed = $page->evaluate(<<<'JS'
 ({
     value: window.__typedEditor.control.value,
-    text: window.__typedEditor.editor.surface.textContent.replaceAll('\u200b', ''),
+    text: window.__typedEditor.editor.surface.textContent,
     strong: window.__typedEditor.editor.surface.querySelector('strong')?.textContent ?? null,
     events: window.__typedEditor.events,
 })
@@ -92,7 +92,9 @@ JS);
             $eventTypes = self::trustedEventTypes($typed['events'], 'WYSIWYG typing');
             self::assertContains('keydown', $eventTypes);
             self::assertContains('beforeinput', $eventTypes);
-            self::assertContains('input', $eventTypes);
+            // Model transactions cancel the trusted beforeinput so native
+            // surface input does not run; the control receives the synced
+            // raw value instead.
 
             $page->evaluate(<<<'JS'
 (() => {
@@ -146,7 +148,7 @@ JS);
             self::assertSame(
                 'start alpha beta',
                 $page->evaluate(
-                    'window.__clipboard.target.editor.surface.textContent.replaceAll("\u200b", "")',
+                    'window.__clipboard.target.editor.surface.textContent',
                 ),
             );
 

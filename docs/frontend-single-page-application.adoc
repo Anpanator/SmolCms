@@ -98,51 +98,81 @@ labels from the generated `auditActionLabels.js`, which mirrors
 
 === WYSIWYG markdown editor
 
-`public/js/wysiwygEditor.js` exports a reusable `attachWysiwygEditor(control)`
-component that replaces an existing `textarea` or `input` visually with one
-contenteditable edit field displaying formatted text without its markdown
-tokens. There is no separate preview. The original control stays in the DOM as
-the hidden source of truth for raw markdown, validation, drafts, auto-save, and
-form submission, and the editor serializes edited DOM content back into raw
-markdown so formatting tokens remain reconstructible. Formatting buttons are
-overlaid above the attached field at its right edge, outside the edit field's
-border box and without taking flow space, shifting labels, or overlapping
-label text. They are click-only controls kept out of the Tab order so
-sequential focus moves between fields and surrounding controls; the editable
-surface remains keyboard-accessible and exposes ARIA labels, pressed state,
-and titles on the toolbar buttons. Inline buttons (including bold) wrap the
-marked text with the matching tokens and update the visible formatting
-immediately; the button for the formatting active at the caret/selection is
-highlighted, and Escape disables that active formatting mode without changing
-existing formatted text
-or moving the caret/selection, so subsequent input stays unformatted. Escape
-in a block format opens a fresh plain paragraph after the block without
-touching existing following text.
+`public/js/wysiwygEditor.js` is the public facade for the canonical
+model-based editor. `attachWysiwygEditor(control)` replaces an existing
+`textarea` or `input` visually with one contenteditable edit field displaying
+formatted text without its markdown tokens, and `renderMarkdown()` renders the
+same safe Discord-style subset for saved comment bodies. The original control
+stays in the DOM as the hidden source of truth for raw markdown, validation,
+drafts, auto-save, revisions, and form submission. The visible field is a
+deterministic DOM projection of a canonical block/inline document model;
+selection and caret positions are explicit model anchors, and all editing,
+toolbar, clipboard, undo/redo, maxlength, and IME operations are model
+transactions (`wysiwygModel.js`, `wysiwygSelection.js`, and
+`wysiwygController.js`). Raw markdown is never reconstructed from DOM shape:
+`parseDocument()` retains the exact source lexemes on untouched blocks and
+inline nodes (list markers/numbers/spacing, escapes, arrow syntax, fence
+lines, blank-line gaps, and leading/trailing newline affixes), while edited
+or newly created nodes use deterministic canonical markdown. Unchanged input
+round-trips byte-for-byte through parse/serialize, and editing one part leaves
+unrelated blocks and inline lexemes intact. There are no U+200B text
+sentinels, `data-md-marker` source attributes, WeakMap metadata keyed by DOM
+text nodes, or DOM snapshot rollbacks.
+
+Formatting buttons are overlaid above the attached field at its right edge,
+outside the edit field's border box and without taking flow space, shifting
+labels, or overlapping label text. They are click-only controls kept out of
+the Tab order so sequential focus moves between fields and surrounding
+controls; the editable surface remains keyboard-accessible and exposes ARIA
+labels, pressed state, and titles on the toolbar buttons. Inline buttons
+(including bold) wrap the marked text with the matching tokens and update the
+visible formatting immediately; the button for the formatting active at the
+caret/selection is highlighted, and Escape disables that active formatting
+mode without changing existing formatted text or moving the caret/selection,
+so subsequent input stays unformatted. Escape in a block format opens a fresh
+plain paragraph after the block without touching existing following text.
 Typing markdown tokens directly formats text live once the closing token is
 entered; block buttons create lists, block quotes, code blocks, headings, and
 horizontal rules. Enter on a plain line beginning with `#`, `##`, or `###`
 converts it to a heading, and Enter on a line beginning with `1.` or a bullet
 marker converts it to an ordered or unordered list with a fresh next item.
-Enter in an empty paragraph adds a blank paragraph, so successive Enter presses
-create multiple newlines that round-trip through raw markdown. The list button
-moves marked text into a new line as the first list item. Inside lists, Enter
-at the end adds an item, Shift+Enter inserts a line break in the same item, and
-Enter on an empty item removes it and returns to normal paragraph editing.
-Backspace at the start of a same-level paragraph after a list merges the
-paragraph into the last item without crossing blockquote boundaries, and
-Backspace in an empty list item deletes the item and moves to the previous
-item (or the next item for an empty first item, leaving list mode when it was
-the only item). Generated block quotes and code blocks are
-followed by an editable newline/paragraph so the caret can leave them with
-arrow keys or a click. Typing substitutes `<-`, `<->`, and `->` with arrow
-symbols and turns `---` into a horizontal rule; substitutions do not run
-inside code.
-Labels, validation state, error associations, and maxlength apply to the
-visible edit surface, and preserved task-panel refreshes restore surface focus
-and caret position. Unmatched tokens stay literal and formatting applies as
-soon as the closing token is present; for example the first triple-backtick
-fence does nothing, while the second turns the surrounded text into a
-monospace code block.
+Enter in an empty paragraph adds a blank paragraph, so successive Enter
+presses create multiple newlines that round-trip through raw markdown. The
+list button moves marked text into a new line as the first list item. Inside
+lists, Enter at the end adds an item, Shift+Enter inserts a line break in the
+same item, and Enter on an empty item removes it and returns to normal
+paragraph editing. Backspace at the start of a same-level paragraph after a
+list merges the paragraph into the last item without crossing blockquote
+boundaries, and Backspace in an empty list item deletes the item and moves to
+the previous item (or the next item for an empty first item, leaving list
+mode when it was the only item). Generated block quotes and code blocks remain
+followed by an editable paragraph when their syntax requires one so the caret
+can leave them. Literal arrow syntax (`<-`, `<->`, `->`) renders arrow glyphs
+while preserving its source lexeme in raw markdown, and a line containing
+`---` converts to a horizontal rule outside code; block markers typed inside
+paragraphs are escaped in source while they are literal text and convert on
+Enter. Escape and maxlength checks are atomic model transactions: rejected
+edits leave the model, DOM, selection, and pending Escape state unchanged.
+
+Copy and cut serialize explicitly to `text/plain` and `text/markdown` with no
+internal sentinels, and live-typed and loaded formatting produce identical
+clipboard output. Paste and drop prefer `text/markdown`, fall back to
+`text/plain`, ignore HTML and file payloads, and normalize CR/CRLF to LF. A
+single trailing newline pasted into an empty field remains a document suffix
+with one paragraph rather than creating an extra blank paragraph, while a
+double newline preserves an actual blank paragraph. Model-level undo/redo
+covers live markdown typing, toolbar commands, block edits, and nested
+selections; native undo is not relied on. IME composition is left to the
+browser while active and commits through the model on `compositionend`
+without losing nodes or selection, in plain, bold, and list contexts.
+
+Labels, validation state (`aria-invalid` and the error's `aria-describedby`
+association), placeholders, and maxlength apply to the visible edit surface.
+Preserved task-panel refreshes capture and restore the canonical model
+selection and focus on the rebuilt surface. Unmatched tokens stay literal and
+formatting applies as soon as the closing token is present; for example the
+first triple-backtick fence does nothing, while the second turns the
+surrounded text into a monospace code block.
 
 `renderMarkdown()` builds DOM nodes directly (never `innerHTML`) for the
 Discord-style subset: bold, italic, underline, strikethrough, spoilers, inline
@@ -160,9 +190,9 @@ same safe markdown renderer.
 === Canonical WYSIWYG model contract
 
 `public/js/wysiwygModel.js`, `public/js/wysiwygSelection.js`, and
-`public/js/wysiwygController.js` define the canonical model-based editor
-contract while the legacy `attachWysiwygEditor` remains the production editor
-until the migration follow-up. `parseDocument()` is the single source of truth
+`public/js/wysiwygController.js` implement the canonical model-based editor
+used by the production `attachWysiwygEditor` facade. `parseDocument()` is the
+single source of truth
 for raw markdown; its block and inline nodes retain their exact source lexemes
 on untouched content, including list markers/numbers/spacing, escapes, literal
 arrow syntax, fence lines, blank-line gaps, and document leading/trailing
@@ -393,11 +423,12 @@ selection ending at a hard break serializes that trailing break as a plain
 newline instead of a dangling hard-break backslash that would reparse as
 literal text, and paste/drop reads the markdown representation from clipboard
 data and ignores HTML and file payloads. The
-prototype keeps native contenteditable roles, labels, described-by error
-associations, validation
-mirroring, placeholder,
-and focus behavior. The legacy editor stays attached in views until SMC-180
-switches callers to this contract.
+editor keeps native contenteditable roles, labels, described-by error
+associations, validation mirroring, placeholder, and focus behavior.
+`public/js/wysiwygEditor.js` re-exports this canonical renderer and attached
+editor through the existing `renderMarkdown`/`attachWysiwygEditor` API; the
+legacy DOM-as-state editor, sentinel text nodes, source WeakMap metadata, and
+DOM snapshot rollback were removed.
 
 The session layer owns authentication failure handling. `api.js` exposes
 `createApiClient()` for an isolated request transport carrying its own CSRF

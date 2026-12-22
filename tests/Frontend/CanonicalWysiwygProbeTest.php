@@ -22,9 +22,8 @@ use function usleep;
 
 /**
  * Chromium CDP trusted-input probe for the canonical WYSIWYG model and
- * controller contract (SMC-179). Production still uses attachWysiwygEditor;
- * this fixture exercises the canonical modules directly with trusted browser
- * events.
+ * controller contract (SMC-179) through the production attachWysiwygEditor
+ * facade (SMC-180) with trusted browser events.
  */
 final class CanonicalWysiwygProbeTest extends SimpleTestCase
 {
@@ -131,6 +130,123 @@ JS);
             self::assertSame('→ arrow', $edited['arrowText']);
             self::assertFalse($edited['hasSentinel']);
             self::assertFalse($edited['hasMarkerAttr']);
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testProductionFacadePreservesRawSourceRoundTripAndEditIdempotence(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $matrix = $page->evaluate(<<<'JS'
+(() => {
+    const {wysiwyg, fixture} = window.__canonicalModules;
+    const inputs = [
+        '',
+        "\n",
+        "a\n",
+        "bold\n",
+        'a\n\n b\n',
+        '*italic* and **bold** and __under__ and a_b_c',
+        '* two',
+        '2. two',
+        '-   spaced',
+        '+ three',
+        '-> arrow',
+        '<-> both',
+        '> quote',
+        "> first\n> second",
+        ">>> multi\nline two\n\nline four",
+        "```js\nconst x = 1;\n```",
+        '---',
+        "above\n\n---\n\nbelow",
+        "# Heading\n\n## Second\n\n### Third\n\n-# Subtle",
+        "- one\n  - nested\n    - deeper\n- two",
+        "1. first\n2. second",
+        '\\*not italic\\* \\`not code\\` \\\\ \\~\\~x\\~\\~',
+        '***bold italic*** __*underline italic*__',
+        '[docs](https://example.com/path) [mail](mailto:test@example.com)',
+        '<img src=x onerror="alert(1)"> **bold**',
+        "a\n\n- one\n  - two\n\n> q\n\n```\nc\n```\n",
+        '> ',
+        '>>>',
+    ];
+    const results = [];
+    for (const input of inputs) {
+        const control = document.createElement('textarea');
+        control.value = input;
+        fixture.append(control);
+        const editor = wysiwyg.attachWysiwygEditor(control);
+        const expected = input === '---' ? "---\n\n" : input;
+        const serialized = editor.serialize();
+        const second = editor.serialize();
+        results.push({
+            input,
+            expected,
+            value: control.value,
+            serialized,
+            second,
+            hasSentinel: editor.surface.innerHTML.includes('\u200b'),
+            hasMarker: editor.surface.innerHTML.includes('data-md-marker'),
+        });
+        editor.destroy();
+        control.remove();
+    }
+    return results;
+})()
+JS);
+            self::assertIsArray($matrix);
+            foreach ($matrix as $entry) {
+                self::assertIsArray($entry);
+                self::assertSame($entry['expected'], $entry['serialized'], 'attached editor must round-trip raw source ' . json_encode($entry['input']));
+                self::assertSame($entry['serialized'], $entry['second']);
+                self::assertSame($entry['input'], $entry['value']);
+                self::assertFalse($entry['hasSentinel']);
+                self::assertFalse($entry['hasMarker']);
+            }
+
+            self::mountEditor($page, '*italic* and **bold** and __under__ and a_b_c');
+            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+            self::clickAt($page, $center['x'], $center['y']);
+            $page->evaluate(<<<'JS'
+(() => {
+    const {selection} = window.__canonicalModules;
+    const {editor} = window.__canonical;
+    const length = editor.surface.textContent.length;
+    editor.setSelection(selection.createAnchor([0], length), selection.createAnchor([0], length));
+    document.dispatchEvent(new Event('selectionchange'));
+    return true;
+})()
+JS);
+            self::typeText($page, 'X');
+            self::assertSame(
+                '*italic* and **bold** and __under__ and a_b_cX',
+                $page->evaluate('window.__canonical.control.value'),
+            );
+            self::assertSame(
+                $page->evaluate('window.__canonical.control.value'),
+                $page->evaluate('window.__canonical.editor.serialize()'),
+            );
+
+            self::mountEditor($page, "* two\n\n2. two\n\n-   spaced\n\n+ three\n\n-> arrow\n");
+            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+            self::clickAt($page, $center['x'], $center['y']);
+            $page->evaluate(<<<'JS'
+(() => {
+    const {selection} = window.__canonicalModules;
+    const {editor} = window.__canonical;
+    editor.setSelection(selection.createAnchor([4], 7), selection.createAnchor([4], 7));
+    document.dispatchEvent(new Event('selectionchange'));
+    return true;
+})()
+JS);
+            self::typeText($page, 'X');
+            self::assertSame(
+                "* two\n\n2. two\n\n-   spaced\n\n+ three\n\n-> arrowX\n",
+                $page->evaluate('window.__canonical.control.value'),
+            );
         } finally {
             $browser->close();
         }
@@ -294,6 +410,43 @@ JS);
             self::assertSame(['one', 'two'], $pasted['items']);
             self::assertFalse(str_contains((string) $pasted['html'], "\u{200b}"));
             self::assertFalse(str_contains((string) $pasted['value'], "\u{200b}"));
+
+            // Live-typed formatting followed by an empty paragraph copies
+            // sentinel-free markdown and pastes back without an extra block.
+            self::mountEditor($page, '');
+            $liveCenter = self::elementCenter($page, 'window.__canonical.editor.surface');
+            self::clickAt($page, $liveCenter['x'], $liveCenter['y']);
+            self::typeText($page, '**bold**');
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::assertSame("**bold**\n\n", $page->evaluate('window.__canonical.control.value'));
+            $liveHtml = $page->evaluate('window.__canonical.editor.surface.innerHTML');
+            self::assertIsString($liveHtml);
+            self::assertFalse(str_contains($liveHtml, "\u{200b}"));
+            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            $liveClipboard = $page->evaluate('navigator.clipboard.readText()');
+            self::assertIsString($liveClipboard);
+            self::assertSame("**bold**\n\n", $liveClipboard);
+            self::assertFalse(str_contains($liveClipboard, "\u{200b}"));
+            self::mountEditor($page, '');
+            self::clickAt($page, $liveCenter['x'], $liveCenter['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.control.value === "**bold**\\n\\n"',
+                'live-formatted blank-paragraph paste to commit',
+            );
+            $livePasted = $page->evaluate(<<<'JS'
+({
+    value: window.__canonical.control.value,
+    paragraphs: window.__canonical.editor.surface.querySelectorAll('p').length,
+    html: window.__canonical.editor.surface.innerHTML,
+})
+JS);
+            self::assertIsArray($livePasted);
+            self::assertSame("**bold**\n\n", $livePasted['value']);
+            self::assertSame(2, $livePasted['paragraphs']);
+            self::assertFalse(str_contains((string) $livePasted['html'], "\u{200b}"));
 
             // Partial literal marker/underscore fragments copy as
             // self-contained markdown and paste back as visible text.
@@ -621,7 +774,7 @@ JS);
         ]);
         $mounted = $page->evaluate(<<<JS
 (() => {
-    const {controller, fixture} = window.__canonicalModules;
+    const {wysiwyg, fixture} = window.__canonicalModules;
     window.__canonical?.editor?.destroy();
     fixture.replaceChildren();
     const control = document.createElement('textarea');
@@ -631,7 +784,7 @@ JS);
         control.setAttribute(name, attributeValue);
     }
     fixture.append(control);
-    const editor = controller.attachCanonicalWysiwygEditor(control);
+    const editor = wysiwyg.attachWysiwygEditor(control);
     window.__canonical = {control, editor};
     return true;
 })()

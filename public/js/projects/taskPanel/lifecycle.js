@@ -3,9 +3,8 @@
  * change notification, and view-state capture/restoration.
  */
 import {createConfirmDialog} from '../../modal.js';
+import {getWysiwygEditorBySurface} from '../../wysiwygEditor.js';
 import {supportsTextSelection} from './normalize.js';
-
-const CONTENT_EDITABLE_SENTINEL = '\u200b';
 
 export function createLifecycleController(ctx) {
     let closed = false;
@@ -143,15 +142,7 @@ export function createLifecycleController(ctx) {
     }
 
     function isIgnorableContentEditableText(node) {
-        if (!(node instanceof Text)) {
-            return false;
-        }
-        const value = node.nodeValue ?? '';
-        if (value === '') {
-            return true;
-        }
-        return value.includes(CONTENT_EDITABLE_SENTINEL)
-            && value.replaceAll(CONTENT_EDITABLE_SENTINEL, '') === '';
+        return node instanceof Text && (node.nodeValue ?? '') === '';
     }
 
     function contentEditableNodePath(surface, node) {
@@ -192,47 +183,9 @@ export function createLifecycleController(ctx) {
 
     function captureContentEditablePoint(surface, node, offset) {
         if (node.nodeType === Node.TEXT_NODE) {
-            if (isIgnorableContentEditableText(node)) {
-                let next = node.nextSibling;
-                while (next !== null && isIgnorableContentEditableText(next)) {
-                    next = next.nextSibling;
-                }
-                if (next instanceof Text) {
-                    return {path: contentEditableNodePath(surface, next), offset: 0};
-                }
-                if (next instanceof Element) {
-                    const nextPath = contentEditableNodePath(surface, next);
-                    if (nextPath !== null) {
-                        return {path: nextPath, offset: 0};
-                    }
-                }
-                let previous = node.previousSibling;
-                while (previous !== null && isIgnorableContentEditableText(previous)) {
-                    previous = previous.previousSibling;
-                }
-                if (previous instanceof Text) {
-                    const visible = (previous.nodeValue ?? '').replaceAll(CONTENT_EDITABLE_SENTINEL, '');
-                    if (visible !== '') {
-                        return {
-                            path: contentEditableNodePath(surface, previous),
-                            offset: visible.length,
-                        };
-                    }
-                }
-                const parent = node.parentNode;
-                if (parent === null) {
-                    return {path: [], offset: 0};
-                }
-                const actualIndex = [...parent.childNodes].indexOf(node);
-                return {
-                    path: contentEditableNodePath(surface, parent),
-                    offset: countNormalizedContentEditableChildren(parent, actualIndex),
-                };
-            }
-            const before = (node.nodeValue ?? '').slice(0, offset);
             return {
                 path: contentEditableNodePath(surface, node),
-                offset: before.replaceAll(CONTENT_EDITABLE_SENTINEL, '').length,
+                offset: Math.max(0, Math.min(offset, (node.nodeValue ?? '').length)),
             };
         }
         if (node.nodeType === Node.ELEMENT_NODE) {
@@ -245,6 +198,13 @@ export function createLifecycleController(ctx) {
     }
 
     function captureContentEditableSelection(surface) {
+        const editor = getWysiwygEditorBySurface(surface);
+        if (editor !== null) {
+            const selection = editor.captureSelection();
+            if (selection !== null) {
+                return {kind: 'wysiwyg', selection};
+            }
+        }
         const selection = window.getSelection();
         if (selection === null || selection.rangeCount === 0) {
             return null;
@@ -264,8 +224,8 @@ export function createLifecycleController(ctx) {
         const endPoint = captureContentEditablePoint(surface, range.endContainer, range.endOffset);
         return {
             kind: 'contenteditable',
-            start: startRange.toString().replaceAll(CONTENT_EDITABLE_SENTINEL, '').length,
-            end: endRange.toString().replaceAll(CONTENT_EDITABLE_SENTINEL, '').length,
+            start: startRange.toString().length,
+            end: endRange.toString().length,
             startPath: startPoint.path,
             startOffset: startPoint.offset,
             endPath: endPoint.path,
@@ -294,22 +254,6 @@ export function createLifecycleController(ctx) {
         return current;
     }
 
-    function actualContentEditableTextOffset(node, visibleOffset) {
-        const value = node.nodeValue ?? '';
-        if (!value.includes(CONTENT_EDITABLE_SENTINEL)) {
-            return Math.max(0, Math.min(value.length, visibleOffset));
-        }
-        let visible = 0;
-        let actual = 0;
-        while (actual < value.length && visible < visibleOffset) {
-            if (value[actual] !== CONTENT_EDITABLE_SENTINEL) {
-                visible++;
-            }
-            actual++;
-        }
-        return actual;
-    }
-
     function actualContentEditableChildOffset(element, normalizedOffset) {
         const children = [...element.childNodes];
         let count = 0;
@@ -325,64 +269,34 @@ export function createLifecycleController(ctx) {
         return children.length;
     }
 
-    function isContentEditableInlineFormat(node) {
-        if (!(node instanceof Element)) {
-            return false;
-        }
-        return node.tagName === 'STRONG' || node.tagName === 'B'
-            || node.tagName === 'EM' || node.tagName === 'I'
-            || node.tagName === 'U' || node.tagName === 'S'
-            || node.tagName === 'DEL' || node.tagName === 'STRIKE'
-            || node.tagName === 'CODE' || node.tagName === 'A'
-            || node.classList.contains('wysiwyg-spoiler')
-            || node.classList.contains('wysiwyg-inline-code');
-    }
-
     function resolveContentEditablePoint(surface, path, offset) {
         const node = resolveContentEditablePath(surface, path);
         if (!(node instanceof Node)) {
             return null;
         }
         if (node.nodeType === Node.TEXT_NODE) {
-            const visibleOffset = Math.max(0, Number(offset) || 0);
-            return {node, offset: actualContentEditableTextOffset(node, visibleOffset)};
+            return {
+                node,
+                offset: Math.max(0, Math.min(Number(offset) || 0, (node.nodeValue ?? '').length)),
+            };
         }
         if (node.nodeType === Node.ELEMENT_NODE) {
-            const normalizedOffset = Math.max(0, Number(offset) || 0);
-            const actualIndex = actualContentEditableChildOffset(node, normalizedOffset);
-            const children = [...node.childNodes];
-            const previousIndex = actualIndex - 1;
-            let resolvedPreviousIndex = previousIndex;
-            while (resolvedPreviousIndex >= 0 && isIgnorableContentEditableText(children[resolvedPreviousIndex])) {
-                resolvedPreviousIndex--;
-            }
-            const previous = resolvedPreviousIndex >= 0 ? children[resolvedPreviousIndex] : null;
-            if (previous !== null && isContentEditableInlineFormat(previous)) {
-                let candidate = previous.nextSibling;
-                while (candidate !== null && isIgnorableContentEditableText(candidate)) {
-                    if (candidate instanceof Text
-                        && (candidate.nodeValue ?? '').includes(CONTENT_EDITABLE_SENTINEL)) {
-                        return {node: candidate, offset: candidate.nodeValue.length};
-                    }
-                    candidate = candidate.nextSibling;
-                }
-                if (candidate instanceof Text) {
-                    return {node: candidate, offset: 0};
-                }
-                const sentinel = document.createTextNode(CONTENT_EDITABLE_SENTINEL);
-                if (candidate !== null && candidate.parentNode === node) {
-                    node.insertBefore(sentinel, candidate);
-                } else {
-                    node.insertBefore(sentinel, previous.nextSibling);
-                }
-                return {node: sentinel, offset: 1};
-            }
-            return {node, offset: actualIndex};
+            return {
+                node,
+                offset: actualContentEditableChildOffset(node, Math.max(0, Number(offset) || 0)),
+            };
         }
         return null;
     }
 
     function restoreContentEditableSelection(surface, selection) {
+        if (selection.kind === 'wysiwyg') {
+            const editor = getWysiwygEditorBySurface(surface);
+            if (editor !== null) {
+                editor.setSelection(selection.selection.anchor, selection.selection.focus);
+                return;
+            }
+        }
         const locateFallback = (offset) => {
             const target = Math.max(0, Number.isFinite(offset) ? offset : 0);
             const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
@@ -390,31 +304,23 @@ export function createLifecycleController(ctx) {
             let lastVisible = null;
             while (walker.nextNode()) {
                 const node = walker.currentNode;
-                const visible = (node.nodeValue ?? '').replaceAll(CONTENT_EDITABLE_SENTINEL, '');
+                const visible = node.nodeValue ?? '';
                 if (visible === '') {
                     continue;
                 }
                 lastVisible = node;
                 if (target < consumed + visible.length) {
-                    return {
-                        node,
-                        offset: actualContentEditableTextOffset(node, target - consumed),
-                    };
+                    return {node, offset: target - consumed};
                 }
                 if (target === consumed + visible.length) {
-                    return {
-                        node,
-                        offset: actualContentEditableTextOffset(node, visible.length),
-                    };
+                    return {node, offset: visible.length};
                 }
                 consumed += visible.length;
             }
             if (lastVisible !== null) {
-                const visible = (lastVisible.nodeValue ?? '')
-                    .replaceAll(CONTENT_EDITABLE_SENTINEL, '');
                 return {
                     node: lastVisible,
-                    offset: actualContentEditableTextOffset(lastVisible, visible.length),
+                    offset: (lastVisible.nodeValue ?? '').length,
                 };
             }
             return {node: surface, offset: 0};

@@ -6359,6 +6359,7 @@ export function pasteMarkdown(state, markdown) {
 
 let surfaceCounter = 0;
 const editorInstances = new WeakMap();
+const surfaceEditorInstances = new WeakMap();
 
 function makeElement(tag, className = '') {
     const element = document.createElement(tag);
@@ -6403,7 +6404,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     const surface = makeElement('div', 'wysiwyg-surface field-input');
-    surface.id = control.id !== '' ? `${control.id}-canonical-wysiwyg` : `canonical-wysiwyg-surface-${++surfaceCounter}`;
+    surface.id = control.id !== '' ? `${control.id}-wysiwyg` : `wysiwyg-surface-${++surfaceCounter}`;
     surface.setAttribute('contenteditable', 'true');
     surface.setAttribute('role', 'textbox');
     surface.setAttribute('aria-multiline', 'true');
@@ -6455,6 +6456,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     let assignedErrorId = false;
 
     const originalParent = control.parentNode;
+    const originalNextSibling = control.nextSibling;
     const originalTabIndex = control.getAttribute('tabindex');
     const originalAriaHidden = control.getAttribute('aria-hidden');
     const labelBindings = associatedLabels.map((labelElement) => ({
@@ -6510,7 +6512,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         wrapper.append(toolbar, control, surface);
     }
 
-    let state = createEditorState(String(control.value ?? ''), {maxLength});
+    let state = null;
     let destroyed = false;
     let internalControlUpdate = false;
     let composing = false;
@@ -6518,10 +6520,26 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     let syncingSelection = false;
     let syncingDom = false;
     let validationObserver = null;
+    let lastSyncedValue = null;
+
+    try {
+        state = createEditorState(String(control.value ?? ''), {maxLength});
+        lastSyncedValue = String(control.value ?? '');
+    } catch (error) {
+        restoreControlAttributes();
+        if (originalParent !== null) {
+            originalParent.insertBefore(control, originalNextSibling);
+        } else if (control.parentNode === wrapper) {
+            wrapper.removeChild(control);
+        }
+        wrapper.remove();
+        throw error;
+    }
 
     function syncControlValue() {
         const raw = serializeDocument(state.document);
         const changed = raw !== String(control.value ?? '');
+        lastSyncedValue = raw;
         if (!changed) {
             return false;
         }
@@ -6608,19 +6626,67 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         syncValidation();
     }
 
+    function applyModelSelection() {
+        syncingSelection = true;
+        try {
+            applySelectionToDom(surface, state.document, state.selection, window.getSelection());
+        } catch {
+            // Empty or detached surfaces fall back to their first leaf.
+        } finally {
+            syncingSelection = false;
+        }
+    }
+
     function applyStateToDom(options = {}) {
         renderSurface();
         if (options.selection !== false) {
-            syncingSelection = true;
-            try {
-                applySelectionToDom(surface, state.document, state.selection, window.getSelection());
-            } catch {
-                // Empty or detached surfaces fall back to their first leaf.
-            } finally {
-                syncingSelection = false;
-            }
+            applyModelSelection();
         }
         syncControlValue();
+    }
+
+    function renderFromControl() {
+        if (destroyed) {
+            return;
+        }
+        const raw = String(control.value ?? '');
+        if (state === null || raw !== serializeDocument(state.document)) {
+            state = createEditorState(raw, {maxLength});
+        }
+        lastSyncedValue = raw;
+        renderSurface();
+        applyModelSelection();
+    }
+
+    function handleControlInput() {
+        if (destroyed) {
+            return;
+        }
+        if (internalControlUpdate) {
+            updateLayout();
+            syncValidation();
+            return;
+        }
+        const raw = String(control.value ?? '');
+        if (raw !== lastSyncedValue) {
+            state = createEditorState(raw, {maxLength});
+            lastSyncedValue = raw;
+            renderSurface();
+            applyModelSelection();
+            return;
+        }
+        updateLayout();
+        syncValidation();
+    }
+
+    function handleSurfaceClick(event) {
+        if (destroyed) {
+            return;
+        }
+        const link = event.target instanceof Element ? event.target.closest('a') : null;
+        if (link !== null && surface.contains(link)) {
+            event.preventDefault();
+        }
     }
 
     function syncSelectionFromDom() {
@@ -7021,17 +7087,46 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleInput(event) {
-        if (destroyed) {
+        if (destroyed || composing || event.isComposing) {
             return;
         }
-        if (event.isComposing || composing) {
+        // Trusted typing goes through beforeinput (which is prevented), while
+        // execCommand, autofill, and synthetic test input can mutate the DOM
+        // and fire input without beforeinput. Reconcile those from the event
+        // data against the model selection instead of trusting DOM state.
+        const inputType = event.inputType;
+        if (syncingDom) {
             return;
         }
-        // Synthetic input events without beforeinput still reconcile to the
-        // model when they carry insertion data.
-        if (event.inputType === 'insertText' && typeof event.data === 'string' && event.data !== '') {
-            // The beforeinput handler normally prevents native input; only
-            // handle synthetic input events that were not prevented.
+        const runInputTransition = (transition) => {
+            if (!runTransition(transition, false)) {
+                // Native input already mutated the surface; restore the
+                // deterministic model projection when the transaction was
+                // rejected (for example by maxlength).
+                applyStateToDom();
+            }
+        };
+        if ((inputType === 'insertText' || inputType === 'insertReplacementText')
+            && typeof event.data === 'string' && event.data !== '') {
+            runInputTransition((current) => insertText(current, event.data));
+            return;
+        }
+        if (inputType === 'insertLineBreak') {
+            runInputTransition((current) => insertLineBreak(current));
+            return;
+        }
+        if (inputType === 'insertParagraph') {
+            runInputTransition((current) => pressEnter(current));
+            return;
+        }
+        if (inputType === 'deleteContentBackward' || inputType === 'deleteWordBackward'
+            || inputType === 'deleteSoftLineBackward' || inputType === 'deleteHardLineBackward') {
+            runInputTransition((current) => deleteBackward(current));
+            return;
+        }
+        if (inputType === 'deleteContentForward' || inputType === 'deleteWordForward'
+            || inputType === 'deleteSoftLineForward' || inputType === 'deleteHardLineForward') {
+            runInputTransition((current) => deleteForward(current));
             return;
         }
     }
@@ -7056,8 +7151,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
 
     const selectionListener = handleSelectionChange;
     document.addEventListener('selectionchange', selectionListener);
+    control.addEventListener('input', handleControlInput);
     surface.addEventListener('beforeinput', handleBeforeInput);
     surface.addEventListener('keydown', handleKeydown);
+    surface.addEventListener('keyup', handleSelectionChange);
+    surface.addEventListener('mouseup', handleSelectionChange);
+    surface.addEventListener('click', handleSurfaceClick);
     surface.addEventListener('copy', handleCopy);
     surface.addEventListener('cut', handleCut);
     surface.addEventListener('paste', handlePaste);
@@ -7077,6 +7176,15 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             attributes: true,
             attributeFilter: ['aria-invalid', 'aria-describedby', 'disabled', 'required'],
         });
+        if (errorElement !== null) {
+            validationObserver.observe(errorElement, {
+                attributes: true,
+                attributeFilter: ['id', 'hidden'],
+                childList: true,
+                characterData: true,
+                subtree: true,
+            });
+        }
     }
 
     renderSurface();
@@ -7088,11 +7196,47 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         control,
         surface,
         toolbar,
+        render: renderFromControl,
+        syncValidation,
+        refresh() {
+            if (destroyed) {
+                return;
+            }
+            renderFromControl();
+        },
+        resize() {
+            if (destroyed) {
+                return;
+            }
+            if (String(control.value ?? '') !== lastSyncedValue) {
+                renderFromControl();
+            } else {
+                updateLayout();
+            }
+        },
         getState() {
             return state;
         },
         getSelection() {
             return cloneSelection(state.selection);
+        },
+        captureSelection() {
+            if (destroyed) {
+                return cloneSelection(state.selection);
+            }
+            const domSelection = window.getSelection();
+            if (domSelection === null || domSelection.rangeCount === 0
+                || domSelection.anchorNode === null || domSelection.focusNode === null
+                || (!surface.contains(domSelection.anchorNode) && domSelection.anchorNode !== surface)
+                || (!surface.contains(domSelection.focusNode) && domSelection.focusNode !== surface)) {
+                return cloneSelection(state.selection);
+            }
+            try {
+                const mapped = domSelectionToModel(surface, state.document, domSelection);
+                return mapped === null ? cloneSelection(state.selection) : cloneSelection(mapped);
+            } catch {
+                return cloneSelection(state.selection);
+            }
         },
         setSelection(anchor, focus = anchor) {
             state = updateSelection(state, anchor, focus);
@@ -7111,8 +7255,9 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             }
             control.value = String(value ?? '');
             state = createEditorState(control.value, {maxLength});
+            lastSyncedValue = control.value;
             renderSurface();
-            applySelectionToDom(surface, state.document, state.selection, window.getSelection());
+            applyModelSelection();
         },
         executeCommand(command) {
             if (destroyed) {
@@ -7121,7 +7266,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             syncSelectionFromDom();
             runTransition((current) => applyCommand(current, command));
         },
-        syncValidation,
         focus() {
             surface.focus({preventScroll: true});
         },
@@ -7132,8 +7276,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             destroyed = true;
             validationObserver?.disconnect();
             document.removeEventListener('selectionchange', selectionListener);
+            control.removeEventListener('input', handleControlInput);
             surface.removeEventListener('beforeinput', handleBeforeInput);
             surface.removeEventListener('keydown', handleKeydown);
+            surface.removeEventListener('keyup', handleSelectionChange);
+            surface.removeEventListener('mouseup', handleSelectionChange);
+            surface.removeEventListener('click', handleSurfaceClick);
             surface.removeEventListener('copy', handleCopy);
             surface.removeEventListener('cut', handleCut);
             surface.removeEventListener('paste', handlePaste);
@@ -7149,6 +7297,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             }
             restoreControlAttributes();
             editorInstances.delete(control);
+            surfaceEditorInstances.delete(surface);
             if (control.parentNode === wrapper) {
                 if (wrapper.parentNode !== null) {
                     wrapper.parentNode.replaceChild(control, wrapper);
@@ -7162,11 +7311,16 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         },
     };
     editorInstances.set(control, editor);
+    surfaceEditorInstances.set(surface, editor);
     return editor;
 }
 
 export function getCanonicalWysiwygEditor(control) {
     return editorInstances.get(control) ?? null;
+}
+
+export function getCanonicalWysiwygEditorBySurface(surface) {
+    return surfaceEditorInstances.get(surface) ?? null;
 }
 
 export const createCanonicalWysiwygEditor = attachCanonicalWysiwygEditor;

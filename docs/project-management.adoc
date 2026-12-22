@@ -354,22 +354,31 @@ and shows who decided and when. Resolve through
 one of `optionId` or `customText`; every comment response carries its
 `decision` object, or `null` for an ordinary comment.
 
-Task descriptions and comment bodies use the shared WYSIWYG markdown editor
-from the frontend shell. The description, comment composer, and comment edit
-fields directly show formatted text without markdown tokens, with formatting
-buttons overlaid above each field aligned to its right edge without shifting
-labels or overlapping label text, while raw markdown stays in the original
-control for saving, drafts, and revision conflicts. The button for active
-formatting is highlighted and Escape disables the active formatting mode
-without altering existing formatted text or moving the caret/selection, so new
-input stays unformatted; block formatting opens a fresh plain paragraph after
-the block. Typing markdown tokens applies formatting live once a closing token
-is entered, pressing Enter after a typed markdown heading or list line creates
-that block, successive Enter presses in empty paragraphs preserve blank lines,
-typing supports arrow substitutions and `---` horizontal rules, lists handle
-Enter/Shift+Enter and Backspace at list-item boundaries as described in the
-frontend guide, and saved comment bodies render the same safe Discord-style
-markdown subset.
+Task descriptions and comment bodies use the shared canonical WYSIWYG
+markdown editor from the frontend shell. The description, comment composer,
+and comment edit fields directly show formatted text without markdown tokens,
+with formatting buttons overlaid above each field aligned to its right edge
+without shifting labels or overlapping label text, while raw markdown stays
+in the original control for saving, drafts, and revision conflicts. The
+visible field is a deterministic render of the canonical document model;
+untouched raw markdown retains its source lexemes (list markers and spacing,
+escapes, literal arrow syntax, fence lines, and newline affixes) so unchanged
+input round-trips exactly and editing one part does not rewrite unrelated
+text. The button for active formatting is highlighted and Escape disables the
+active formatting mode without altering existing formatted text or moving the
+caret/selection, so new input stays unformatted; block formatting opens a
+fresh plain paragraph after the block. Typing markdown tokens applies
+formatting live once a closing token is entered, pressing Enter after a typed
+markdown heading or list line creates that block, successive Enter presses in
+empty paragraphs preserve blank lines, arrows render as symbols while keeping
+their raw source and `---` creates horizontal rules outside code, lists
+handle Enter/Shift+Enter and Backspace at list-item boundaries as described
+in the frontend guide, and saved comment bodies render the same safe
+Discord-style markdown subset. Copy/cut/paste use explicit sentinel-free
+markdown/plain serialization with sanitized plain-text paste/drop,
+model-level undo/redo, atomic maxlength checks, model-based IME composition
+commits, and canonical selection restoration across preserved panel
+refreshes.
 
 === Board and search
 
