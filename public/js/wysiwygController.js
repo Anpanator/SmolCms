@@ -2027,10 +2027,6 @@ function inlineCodeEndsAt(inline, offset) {
     return inlineCodeAtOffset(inline, offset).atEnd;
 }
 
-function inlineCodeStartsAt(inline, offset) {
-    return inlineCodeAtOffset(inline, offset).atStart;
-}
-
 function inlineCodeBoundaryAffinity(inline, offset) {
     const {atStart, atEnd} = inlineCodeAtOffset(inline, offset);
     return atStart || atEnd ? 'inside-code' : null;
