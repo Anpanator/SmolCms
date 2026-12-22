@@ -799,16 +799,6 @@ function normalizeInlineCodeSequence(nodes) {
             };
             continue;
         }
-        if (previous !== undefined && isInlineWrapperNode(previous)
-            && isInlineWrapperNode(node) && previous.type === node.type
-            && Array.isArray(previous.children) && Array.isArray(node.children)) {
-            normalized[normalized.length - 1] = {
-                type: previous.type,
-                marker: previous.marker ?? node.marker,
-                children: [...previous.children, ...node.children],
-            };
-            continue;
-        }
         normalized.push(node);
     }
     return normalized;

@@ -9,6 +9,8 @@ import {
     pressEnter,
     deleteBackward,
     deleteForward,
+    deleteWordBackward,
+    deleteWordForward,
     undo,
     redo,
     pasteMarkdown,
@@ -5322,4 +5324,162 @@ export function testDomRejectedMaxlengthDropPreservesSelectionAndPendingEscape()
             control.remove();
         }
     }
+}
+
+
+export function testPendingBlockEscapeAndPendingBreakReviewParity() {
+    for (const [source, path, offset] of [
+        ['# Title\n\nafter', [0], 7],
+        ['- one\n- two', [0, 'items', 1], 3],
+        ['> quoted\n\nafter', [0, 'children', 0], 6],
+        ['```\ncode\n```\n\nafter', [0], 4],
+    ]) {
+        let state = stateAt(source, path, offset);
+        state = applyEscape(state);
+        assertTrue(state.pendingBlockEscape !== null);
+        assertTrue(deleteBackward(state) === state, `Backspace preserves pending escape for ${source}`);
+        assertTrue(deleteForward(state) === state, `Delete preserves pending escape for ${source}`);
+        const entered = pressEnter(state);
+        assertEqual(serializeDocument(entered.document).includes(source.split('\n')[0]), true);
+        assertEqual(entered.pendingBlockEscape, null);
+        assertEqual(entered.selection.anchor.path.join(','), '1');
+        const shifted = insertLineBreak(state);
+        assertEqual(serializeDocument(shifted.document), serializeDocument(entered.document));
+    }
+
+    let bounded = {...stateAt('# Title\n\naf', [0], 7), maxLength: 17};
+    bounded = applyEscape(bounded);
+    const rejected = insertText(bounded, '1234567890');
+    assertEqual(serializeDocument(rejected.document), '# Title\n\naf');
+    assertTrue(rejected.pendingBlockEscape !== null);
+    assertTrue(deleteBackward(rejected) === rejected);
+
+    let pending = stateAt('hi', [0], 2);
+    pending = insertLineBreak(pending);
+    assertEqual(serializeDocument(pending.document), 'hi');
+    assertEqual(pending.pendingBreak.count, 1);
+    pending = insertLineBreak(pending);
+    assertEqual(pending.pendingBreak.count, 2);
+    assertEqual(serializeDocument(insertText(pending, 'X').document), 'hi\n\nX');
+    const removed = deleteBackward(pending);
+    assertEqual(removed.pendingBreak.count, 1);
+    assertEqual(serializeDocument(removed.document), 'hi');
+    assertEqual(serializeDocument(insertText(deleteBackward(removed), 'X').document), 'hiX');
+
+    let emptyPending = stateAt('', [0], 0);
+    emptyPending = insertLineBreak(emptyPending);
+    emptyPending = insertLineBreak(emptyPending);
+    assertEqual(emptyPending.pendingBreak.count, 2);
+    assertEqual(serializeDocument(insertText(emptyPending, 'X').document), '\n\n\n\nX');
+}
+
+export function testWordDeletionInlineCodeBoundaryAndListMergeReviewParity() {
+    assertEqual(
+        serializeDocument(deleteWordBackward(stateAt('hello world', [0], 5)).document),
+        ' world',
+    );
+    assertEqual(
+        serializeDocument(deleteWordForward(stateAt('hello world', [0], 6)).document),
+        'hello ',
+    );
+    assertEqual(
+        serializeDocument(deleteWordBackward(stateAt('- item\n- two', [0, 'items', 1], 0)).document),
+        '- two',
+    );
+    assertEqual(
+        serializeDocument(deleteWordForward(stateAt('before\n\nafter', [0], 6)).document),
+        'before',
+    );
+    assertEqual(
+        serializeDocument(deleteWordBackward(stateAt('before\n\nafter', [1], 0)).document),
+        'after',
+    );
+    let soft = deleteWordBackward(stateAt('alpha\nbeta', [0], 10));
+    assertEqual(serializeDocument(soft.document), 'alpha');
+    assertEqual(soft.pendingBreak.side, 'trailing');
+    assertEqual(serializeDocument(insertText(soft, 'x').document), 'alpha\nx');
+    let strong = deleteWordBackward(stateAt('**alpha**\n**beta**', [0], 11));
+    assertEqual(serializeDocument(strong.document), '**alpha**');
+    assertEqual(serializeDocument(insertText(strong, 'x').document), '**alpha**\nx');
+    let quoted = deleteWordBackward(stateAt('> alpha\n> beta', [0, 'children', 0], 10));
+    assertEqual(serializeDocument(quoted.document), '> alpha');
+    assertEqual(serializeDocument(insertText(quoted, 'x').document), '> alpha\n> x');
+    let listed = deleteWordBackward(stateAt('- alpha\n  beta', [0, 'items', 0], 10));
+    assertEqual(serializeDocument(listed.document), '- alpha');
+    assertEqual(serializeDocument(insertText(listed, 'x').document), '- alpha\n  x');
+
+    let merged = stateAt('- item\n\nafter', [1], 0);
+    merged = deleteBackward(merged);
+    assertEqual(serializeDocument(merged.document), '- itemafter');
+    assertEqual(merged.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(merged.selection.anchor.offset, 4);
+    assertEqual(serializeDocument(insertText(merged, 'X').document), '- itemXafter');
+
+    assertEqual(
+        serializeDocument(applyCommand(stateAt('`ab`', [0], 1, [0], 2), 'bold').document),
+        '`ab`',
+    );
+    assertEqual(
+        serializeDocument(applyCommand(stateAt('`ab`', [0], 0, [0], 2), 'italic').document),
+        '`ab`',
+    );
+    assertEqual(
+        serializeDocument(applyCommand(stateAt('a `b` cd', [0], 1, [0], 4), 'bold').document),
+        'a `b` cd',
+    );
+    assertEqual(
+        serializeDocument(applyCommand(stateAt('a `b` cd', [0], 1, [0], 4), 'inline-code').document),
+        'a `b` cd',
+    );
+
+    assertEqual(
+        serializeDocument(insertText(stateAt('hello **world** tail', [0], 11), 'X').document),
+        'hello **world**X tail',
+    );
+    assertEqual(
+        serializeDocument(insertText(stateAt('hello `world` tail', [0], 11), 'X').document),
+        'hello `world`X tail',
+    );
+    assertEqual(
+        serializeDocument(insertText(stateAt('**bold**', [0], 4), 'X').document),
+        '**bold**X',
+    );
+    assertEqual(
+        serializeDocument(insertText(stateAt('`code`', [0], 4), ' text').document),
+        '`code` text',
+    );
+    assertEqual(activeFormatting(stateAt('**bold**', [0], 4)).inline.bold, true);
+    assertEqual(activeFormatting(stateAt('hello **world** tail', [0], 11)).inline.bold, false);
+}
+
+export function testNestedListSelectionDeletionReviewParity() {
+    let state = stateAt(
+        '- one\n  - a\n  - b\n- two',
+        [0, 'items', 0, 'lists', 0, 'items', 0],
+        0,
+        [0, 'items', 0, 'lists', 0, 'items', 1],
+        1,
+    );
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- one\n- two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 3);
+    assertEqual(serializeDocument(insertText(state, 'X').document), '- oneX\n- two');
+
+    state = stateAt(
+        '- one\n  - a\n  - b\n- two',
+        [0, 'items', 0],
+        0,
+        [0, 'items', 0, 'lists', 0, 'items', 1],
+        1,
+    );
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0');
+    assertEqual(state.selection.anchor.offset, 0);
+
+    state = stateAt('- one\n- two', [0, 'items', 0], 0, [0, 'items', 1], 3);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '- ');
+    assertEqual(serializeDocument(insertText(state, 'X').document), '- X');
 }

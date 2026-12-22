@@ -28,6 +28,7 @@ import {
     applySelectionToDom,
     anchorsEqual,
     cloneAnchor,
+    collectDomLeaves,
     compareAnchors,
     createAnchor,
     createSelection,
@@ -834,12 +835,16 @@ function inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed) {
         return false;
     }
     return collapsed
-        ? nodeStart < start && start <= nodeEnd
+        ? nodeStart < start && start < nodeEnd
         : start >= nodeStart && end <= nodeEnd && end > start;
 }
 
-function activeWrappersAtSelection(nodes, start, end, collapsed) {
+function activeWrappersAtSelection(nodes, start, end, collapsed, options = {}) {
     const wrappers = [];
+    const totalLength = inlineVisibleLength(nodes);
+    const includeLeafEndBoundary = options.includeLeafEndBoundary === true
+        && collapsed
+        && start === totalLength;
     const walk = (list, base) => {
         let position = base;
         for (const node of list ?? []) {
@@ -850,7 +855,15 @@ function activeWrappersAtSelection(nodes, start, end, collapsed) {
             if (length <= 0) {
                 continue;
             }
-            const covers = inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed);
+            const coversAtBoundary = (includeLeafEndBoundary
+                    && nodeEnd === totalLength
+                    && nodeStart < nodeEnd)
+                || (options.includeNodeEndBoundary === true
+                    && collapsed
+                    && nodeStart < start
+                    && start === nodeEnd);
+            const covers = inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)
+                || coversAtBoundary;
             if (node.type === 'code') {
                 if (covers) {
                     wrappers.push({type: 'code', marker: '`'});
@@ -932,7 +945,14 @@ function wrapInlineNodesWithStack(nodes, wrappers) {
     return wrapped;
 }
 
-function findDirectInlineNode(nodes, start, end, collapsed, predicate) {
+function findDirectInlineNode(
+    nodes,
+    start,
+    end,
+    collapsed,
+    predicate,
+    includeTrailingBoundary = false,
+) {
     let position = 0;
     for (let index = 0; index < (nodes ?? []).length; index++) {
         const node = nodes[index];
@@ -940,7 +960,10 @@ function findDirectInlineNode(nodes, start, end, collapsed, predicate) {
         const nodeStart = position;
         const nodeEnd = nodeStart + length;
         position = nodeEnd;
-        if (!inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)) {
+        const covers = inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)
+            || (collapsed && (node.type === 'link' || includeTrailingBoundary)
+                && nodeStart < start && start === nodeEnd);
+        if (!covers) {
             continue;
         }
         if (predicate(node)) {
@@ -950,14 +973,44 @@ function findDirectInlineNode(nodes, start, end, collapsed, predicate) {
     return null;
 }
 
-function containsSpecialInlineTarget(nodes, start, end, collapsed) {
+function inlineNodeRangeCovers(
+    nodeStart,
+    nodeEnd,
+    start,
+    end,
+    collapsed,
+    includeTrailingBoundary,
+) {
+    if (inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)) {
+        return true;
+    }
+    return includeTrailingBoundary === true
+        && collapsed
+        && nodeStart < start
+        && start === nodeEnd;
+}
+
+function containsSpecialInlineTarget(
+    nodes,
+    start,
+    end,
+    collapsed,
+    includeTrailingBoundary = false,
+) {
     let position = 0;
     for (const node of nodes ?? []) {
         const length = inlineVisibleLength([node]);
         const nodeStart = position;
         const nodeEnd = nodeStart + length;
         position = nodeEnd;
-        if (!inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)) {
+        if (!inlineNodeRangeCovers(
+            nodeStart,
+            nodeEnd,
+            start,
+            end,
+            collapsed,
+            includeTrailingBoundary,
+        )) {
             continue;
         }
         if (node.type === 'link' || node.type === 'code') {
@@ -969,6 +1022,7 @@ function containsSpecialInlineTarget(nodes, start, end, collapsed) {
                 start - nodeStart,
                 end - nodeStart,
                 collapsed,
+                includeTrailingBoundary,
             )) {
             return true;
         }
@@ -980,12 +1034,14 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
     const collapsed = start === end;
     const suppressed = options.suppressedInline ?? [];
     const pending = options.pendingInline ?? [];
+    const includeTrailingBoundary = options.includeTrailingBoundary === true;
     const direct = findDirectInlineNode(
         inline,
         start,
         end,
         collapsed,
         (node) => node.type === 'link' || node.type === 'code',
+        includeTrailingBoundary,
     );
     if (direct !== null) {
         if (direct.node.type === 'link') {
@@ -1051,7 +1107,14 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
         const nodeStart = position;
         const nodeEnd = nodeStart + length;
         position = nodeEnd;
-        if (!inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)) {
+        if (!inlineNodeRangeCovers(
+            nodeStart,
+            nodeEnd,
+            start,
+            end,
+            collapsed,
+            includeTrailingBoundary,
+        )) {
             continue;
         }
         if (isWrapperNode(node)
@@ -1060,6 +1123,7 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
                 start - nodeStart,
                 end - nodeStart,
                 collapsed,
+                includeTrailingBoundary,
             )) {
             wrapperTarget = {index, node, nodeStart};
             break;
@@ -1083,7 +1147,9 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
             caretOffset: wrapperTarget.nodeStart + inner.caretOffset,
         };
     }
-    const active = activeWrappersAtSelection(inline, start, end, collapsed)
+    const active = activeWrappersAtSelection(inline, start, end, collapsed, {
+        includeNodeEndBoundary: includeTrailingBoundary,
+    })
         .filter((wrapper) => wrapper.type !== 'code'
             && !suppressed.includes(INLINE_TYPE_COMMANDS[wrapper.type]));
     const pendingWrappers = pending
@@ -1516,6 +1582,66 @@ function trimInlineSelection(inline, start, end) {
     return {start: trimmedStart, end: trimmedEnd};
 }
 
+function inlineCodeRelationAtRange(inline, start, end) {
+    let intersects = false;
+    let exactWholeCode = false;
+    const walk = (list, base) => {
+        let position = base;
+        for (const node of list ?? []) {
+            if (node === null || node === undefined) {
+                continue;
+            }
+            const length = inlineVisibleLength([node]);
+            const nodeStart = position;
+            const nodeEnd = nodeStart + length;
+            position = nodeEnd;
+            if (length <= 0) {
+                continue;
+            }
+            if (node.type === 'code') {
+                if (start < nodeEnd && end > nodeStart) {
+                    intersects = true;
+                    if (start === nodeStart && end === nodeEnd) {
+                        exactWholeCode = true;
+                    }
+                }
+                continue;
+            }
+            if ((isWrapperNode(node) || node.type === 'link')
+                && Array.isArray(node.children)) {
+                walk(node.children, nodeStart);
+            }
+        }
+    };
+    walk(inline, 0);
+    return {intersects, exactWholeCode};
+}
+
+function inlineNodesAreCodeOnly(nodes) {
+    let sawCode = false;
+    for (const node of nodes ?? []) {
+        if (node === null || node === undefined || node.type === 'break') {
+            continue;
+        }
+        if (node.type === 'code') {
+            sawCode = true;
+            continue;
+        }
+        if ((isWrapperNode(node) || node.type === 'link') && Array.isArray(node.children)) {
+            if (node.children.length === 0) {
+                return false;
+            }
+            if (!inlineNodesAreCodeOnly(node.children)) {
+                return false;
+            }
+            sawCode = true;
+            continue;
+        }
+        return false;
+    }
+    return sawCode;
+}
+
 function applyInlineCommandToInline(inline, start, end, command) {
     const trimmed = trimInlineSelection(inline, start, end);
     if (trimmed.start >= trimmed.end) {
@@ -1524,6 +1650,17 @@ function applyInlineCommandToInline(inline, start, end, command) {
     const slice = sliceInline(inline, trimmed.start, trimmed.end);
     if (slice.selected.length === 0) {
         return {inline, changed: false, selectionStart: start, selectionEnd: end};
+    }
+    const codeRelation = inlineCodeRelationAtRange(inline, trimmed.start, trimmed.end);
+    if (codeRelation.intersects) {
+        const trimmedSelection = trimmed.start !== start || trimmed.end !== end;
+        if (command === 'inline-code') {
+            if (!codeRelation.exactWholeCode || trimmedSelection) {
+                return {inline, changed: false, selectionStart: start, selectionEnd: end};
+            }
+        } else if (inlineNodesAreCodeOnly(slice.selected)) {
+            return {inline, changed: false, selectionStart: start, selectionEnd: end};
+        }
     }
     const active = inlineNodesCoveredByCommand(slice.selected, command);
     const segments = [];
@@ -1873,7 +2010,7 @@ function applyLiveTypingBlockConversion(doc, path, caretOffset, value) {
 /* Core typing/enter/delete transitions                                */
 /* ------------------------------------------------------------------ */
 
-export function insertText(state, text) {
+export function insertText(state, text, options = {}) {
     const value = String(text ?? '').replace(/\r\n?/g, '\n');
     if (value === '') {
         return state;
@@ -1904,25 +2041,69 @@ export function insertText(state, text) {
     } else if (!anchorsEqual(ordered.start, ordered.end)) {
         ordered = {start: ordered.start, end: ordered.end};
     }
-    const pendingBreak = state.pendingBreak ?? null;
-    let pendingLeadingBreak = false;
+    let pendingBreak = state.pendingBreak ?? null;
+    const pendingBreakMatches = pendingBreak !== null
+        && anchorsEqual(ordered.start, ordered.end)
+        && leaf.kind === 'inline'
+        && sameLeafPath(ordered.start.path, pendingBreak.path);
+    if (pendingBreakMatches
+        && ordered.start.offset === 0
+        && inlineVisibleLength(leaf.node.inline ?? []) === 0
+        && leaf.item === undefined
+        && leaf.block.type === 'paragraph') {
+        const count = Math.max(1, pendingBreak.count ?? 1);
+        const blockIndex = leaf.blockIndex;
+        const originalGap = leaf.block.gapBefore;
+        const empties = [];
+        for (let index = 0; index < count; index++) {
+            const empty = createEmptyParagraph();
+            if (index === 0) {
+                if (originalGap !== undefined) {
+                    empty.gapBefore = originalGap;
+                }
+            } else {
+                empty.gapBefore = '\n\n';
+            }
+            empties.push(empty);
+        }
+        leaf.block.gapBefore = '\n\n';
+        leaf.blocks.splice(blockIndex, 0, ...empties);
+        const shiftedPath = [...ordered.start.path.slice(0, -1), blockIndex + count];
+        selection = selectionAtLeaf(shiftedPath, 0);
+        ordered = orderedSelection(nextDoc, selection);
+        leaf = locateLeaf(nextDoc, shiftedPath);
+        if (leaf === null) {
+            return state;
+        }
+        pendingBreak = null;
+    }
+    let pendingLeadingBreakCount = 0;
     if (pendingBreak !== null
         && anchorsEqual(ordered.start, ordered.end)
         && leaf.kind === 'inline'
         && sameLeafPath(ordered.start.path, pendingBreak.path)) {
+        const count = Math.max(1, pendingBreak.count ?? 1);
         if (pendingBreak.side === 'trailing'
             && ordered.start.offset === inlineVisibleLength(leaf.node.inline ?? [])) {
             const inline = leaf.node.inline ?? [];
             const offset = ordered.start.offset;
-            const withBreak = replaceInlineRangeWithNodes(inline, offset, offset, [
-                {type: 'break', kind: 'soft', source: '\n'},
-            ], {protectBefore: false}).inline;
+            const breaks = Array.from({length: count}, () => ({
+                type: 'break',
+                kind: 'soft',
+                source: '\n',
+            }));
+            const withBreak = replaceInlineRangeWithNodes(inline, offset, offset, breaks, {
+                protectBefore: false,
+            }).inline;
             leaf.node.inline = withBreak;
-            selection = selectionAtLeaf(ordered.start.path, offset + 1);
+            selection = selectionAtLeaf(ordered.start.path, offset + count);
             ordered = orderedSelection(nextDoc, selection);
             leaf = locateLeaf(nextDoc, ordered.start.path);
+            if (leaf === null) {
+                return state;
+            }
         } else if (pendingBreak.side === 'leading' && ordered.start.offset === 0) {
-            pendingLeadingBreak = true;
+            pendingLeadingBreakCount = count;
         }
     }
     const startOffset = ordered.start.offset;
@@ -1939,11 +2120,30 @@ export function insertText(state, text) {
         suppressedInline: state.suppressedInline ?? [],
         pendingInline: state.pendingInline ?? [],
         protectNeighbors: isCleanBlock(leaf.block),
+        includeTrailingBoundary: options.includeTrailingBoundary === true,
     });
-    if (pendingLeadingBreak) {
-        result.inline = replaceInlineRangeWithNodes(result.inline, result.caretOffset, result.caretOffset, [
-            {type: 'break', kind: 'soft', source: '\n'},
-        ]).inline;
+    if (pendingLeadingBreakCount > 0) {
+        const breaks = Array.from({length: pendingLeadingBreakCount}, () => ({
+            type: 'break',
+            kind: 'soft',
+            source: '\n',
+        }));
+        result.inline = replaceInlineRangeWithNodes(
+            result.inline,
+            result.caretOffset,
+            result.caretOffset,
+            breaks,
+        ).inline;
+    } else {
+        const liveToken = convertTypedMarkdownTokenAtCaret(
+            result.inline,
+            result.caretOffset,
+            value,
+        );
+        if (liveToken !== null) {
+            result.inline = liveToken.inline;
+            result.caretOffset = liveToken.caretOffset;
+        }
     }
     if (leaf.item === undefined
         && (leaf.block.type === 'heading' || leaf.block.type === 'subtext')) {
@@ -2270,6 +2470,19 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
 }
 
 export function insertLineBreak(state) {
+    if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
+        const nextDoc = cloneDocument(state.document);
+        const selection = materializeBlockEscape(
+            nextDoc,
+            cloneSelection(state.selection),
+        );
+        return commitState(state, nextDoc, selection, {
+            suppressedInline: [],
+            pendingInline: [],
+            pendingBlockEscape: null,
+            pendingBreak: null,
+        });
+    }
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
     if (!selectionIsCollapsed(selection)) {
@@ -2303,13 +2516,20 @@ export function insertLineBreak(state) {
     const offset = selection.anchor.offset;
     const length = inlineVisibleLength(inline);
     if (offset === 0 || offset === length) {
-        if (length === 0) {
-            return commitState(state, nextDoc, selection);
-        }
+        const side = length === 0
+            ? 'trailing'
+            : (offset === 0 ? 'leading' : 'trailing');
+        const existing = state.pendingBreak ?? null;
+        const count = existing !== null
+            && sameLeafPath(existing.path, selection.anchor.path)
+            && existing.side === side
+            ? Math.max(1, existing.count ?? 1) + 1
+            : 1;
         return commitState(state, nextDoc, selection, {
             pendingBreak: {
                 path: [...selection.anchor.path],
-                side: offset === 0 ? 'leading' : 'trailing',
+                side,
+                count,
             },
         });
     }
@@ -2337,6 +2557,19 @@ export function insertLineBreak(state) {
 }
 
 export function pressEnter(state) {
+    if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
+        const nextDoc = cloneDocument(state.document);
+        const selection = materializeBlockEscape(
+            nextDoc,
+            cloneSelection(state.selection),
+        );
+        return commitState(state, nextDoc, selection, {
+            suppressedInline: [],
+            pendingInline: [],
+            pendingBlockEscape: null,
+            pendingBreak: null,
+        });
+    }
     const conversion = detectParagraphMarkdownConversion(state);
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
@@ -2441,6 +2674,9 @@ export function pressEnter(state) {
 }
 
 export function deleteBackward(state) {
+    if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
+        return state;
+    }
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
     if (!selectionIsCollapsed(selection)) {
@@ -2456,6 +2692,23 @@ export function deleteBackward(state) {
     const leaf = locateLeaf(nextDoc, path);
     if (leaf === null) {
         return state;
+    }
+    const pending = state.pendingBreak ?? null;
+    if (pending !== null && sameLeafPath(pending.path, path)) {
+        const length = leaf.kind === 'code'
+            ? String(leaf.node.content ?? '').length
+            : inlineVisibleLength(leaf.node.inline ?? []);
+        const atBoundary = length === 0
+            || (pending.side === 'trailing' && offset === length)
+            || (pending.side === 'leading' && offset === 0);
+        if (atBoundary) {
+            const count = Math.max(1, pending.count ?? 1) - 1;
+            return {
+                ...state,
+                document: nextDoc,
+                pendingBreak: count > 0 ? {...pending, count} : null,
+            };
+        }
     }
     if (offset > 0) {
         if (leaf.kind === 'code') {
@@ -2534,6 +2787,7 @@ export function deleteBackward(state) {
                         inlineVisibleLength(lastItem.item.inline ?? []),
                     ));
                 }
+                const previousEnd = inlineVisibleLength(lastItem.item.inline ?? []);
                 lastItem.item.inline = mergeInlineAcrossBoundary(
                     lastItem.item.inline ?? [],
                     leaf.node.inline ?? [],
@@ -2543,7 +2797,7 @@ export function deleteBackward(state) {
                 leaf.blocks.splice(leaf.blockIndex, 1);
                 return commitState(state, nextDoc, selectionAtLeaf(
                     targetPath,
-                    inlineVisibleLength(lastItem.item.inline),
+                    previousEnd,
                 ));
             }
         }
@@ -3050,6 +3304,9 @@ function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
 }
 
 export function deleteForward(state) {
+    if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
+        return state;
+    }
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
     if (!selectionIsCollapsed(selection)) {
@@ -3069,6 +3326,20 @@ export function deleteForward(state) {
     const length = leaf.kind === 'code'
         ? String(leaf.node.content ?? '').length
         : inlineVisibleLength(leaf.node.inline ?? []);
+    const pending = state.pendingBreak ?? null;
+    if (pending !== null && sameLeafPath(pending.path, path)) {
+        const atBoundary = length === 0
+            || (pending.side === 'trailing' && offset === length)
+            || (pending.side === 'leading' && offset === 0);
+        if (atBoundary) {
+            const count = Math.max(1, pending.count ?? 1) - 1;
+            return {
+                ...state,
+                document: nextDoc,
+                pendingBreak: count > 0 ? {...pending, count} : null,
+            };
+        }
+    }
     if (offset < length) {
         if (leaf.kind === 'code') {
             const content = String(leaf.node.content ?? '');
@@ -3154,6 +3425,298 @@ export function deleteForward(state) {
         }
     }
     return state;
+}
+
+function leafWordText(leaf) {
+    if (leaf === null || leaf === undefined) {
+        return '';
+    }
+    if (leaf.kind === 'code') {
+        return String(leaf.node.content ?? '');
+    }
+    return inlineVisibleText(leaf.node.inline ?? []);
+}
+
+function wordDeleteForwardTarget(text, start) {
+    const match = /^\s*\S+/u.exec(text.slice(start));
+    if (match === null) {
+        return null;
+    }
+    return start + match[0].length;
+}
+
+function wordDeleteBackwardTarget(text, end) {
+    const match = /\S+\s*$/u.exec(text.slice(0, end));
+    if (match === null) {
+        return null;
+    }
+    return end - match[0].length;
+}
+
+function stripTrailingBoundaryBreaks(nodes) {
+    const list = [...(nodes ?? [])];
+    let count = 0;
+    while (list.length > 0) {
+        const last = list[list.length - 1];
+        if (last?.type === 'break') {
+            list.pop();
+            count++;
+            continue;
+        }
+        if ((isWrapperNode(last) || last?.type === 'link') && Array.isArray(last.children)) {
+            const inner = stripTrailingBoundaryBreaks(last.children);
+            if (inner.count > 0) {
+                count += inner.count;
+                if (inner.nodes.length === 0) {
+                    list.pop();
+                    continue;
+                }
+                const replacement = last.type === 'link'
+                    ? {type: 'link', url: last.url, children: inner.nodes}
+                    : {type: last.type, children: inner.nodes};
+                if (last.marker !== undefined) {
+                    replacement.marker = last.marker;
+                }
+                list[list.length - 1] = replacement;
+                continue;
+            }
+        }
+        break;
+    }
+    return {nodes: list, count};
+}
+
+function stripLeadingBoundaryBreaks(nodes) {
+    const list = [...(nodes ?? [])];
+    let count = 0;
+    while (list.length > 0) {
+        const first = list[0];
+        if (first?.type === 'break') {
+            list.shift();
+            count++;
+            continue;
+        }
+        if ((isWrapperNode(first) || first?.type === 'link') && Array.isArray(first.children)) {
+            const inner = stripLeadingBoundaryBreaks(first.children);
+            if (inner.count > 0) {
+                count += inner.count;
+                if (inner.nodes.length === 0) {
+                    list.shift();
+                    continue;
+                }
+                const replacement = first.type === 'link'
+                    ? {type: 'link', url: first.url, children: inner.nodes}
+                    : {type: first.type, children: inner.nodes};
+                if (first.marker !== undefined) {
+                    replacement.marker = first.marker;
+                }
+                list[0] = replacement;
+                continue;
+            }
+        }
+        break;
+    }
+    return {nodes: list, count};
+}
+
+function deleteInlineWordRange(doc, path, start, end) {
+    const leaf = locateLeaf(doc, path);
+    if (leaf === null) {
+        return null;
+    }
+    if (leaf.kind === 'code') {
+        const content = String(leaf.node.content ?? '');
+        setCodeContent(doc, path, content.slice(0, start) + content.slice(end));
+        return {selection: selectionAtLeaf(path, start), pendingBreak: null};
+    }
+    const inline = leaf.node.inline ?? [];
+    const originalLength = inlineVisibleLength(inline);
+    const slice = sliceInline(inline, start, end);
+    let merged = mergeAdjacentInline([
+        ...dirtyInlineEnd(slice.before),
+        ...dirtyInlineStart(slice.after),
+    ]);
+    let pendingBreak = null;
+    let stripped;
+    if (end === originalLength) {
+        stripped = stripTrailingBoundaryBreaks(merged);
+        merged = stripped.nodes;
+        if (stripped.count > 0) {
+            pendingBreak = {
+                path: [...path],
+                side: 'trailing',
+                count: stripped.count,
+            };
+        }
+    }
+    if (start === 0 && pendingBreak === null) {
+        stripped = stripLeadingBoundaryBreaks(merged);
+        merged = stripped.nodes;
+        if (stripped.count > 0) {
+            pendingBreak = {
+                path: [...path],
+                side: 'leading',
+                count: stripped.count,
+            };
+        }
+    }
+    setLeafInline(doc, path, merged);
+    return {
+        selection: selectionAtLeaf(path, Math.min(start, inlineVisibleLength(merged))),
+        pendingBreak,
+    };
+}
+
+function deleteWord(state, direction) {
+    if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
+        return state;
+    }
+    const nextDoc = cloneDocument(state.document);
+    let selection = normalizeSelection(nextDoc, state.selection);
+    if (!selectionIsCollapsed(selection)) {
+        const deleted = deleteSelectionDocument(nextDoc, selection);
+        if (deleted === null) {
+            return state;
+        }
+        return commitState(state, nextDoc, deleted.selection);
+    }
+    const ordered = orderedSelection(nextDoc, selection);
+    const path = ordered.start.path;
+    const offset = ordered.start.offset;
+    const leaf = locateLeaf(nextDoc, path);
+    if (leaf === null) {
+        return state;
+    }
+    const leaves = collectLeavesForSelection(nextDoc);
+    const currentIndex = leaves.findIndex((entry) => sameLeafPath(entry.path, path));
+    const text = leafWordText(leaf);
+    if (direction === 'backward') {
+        if (offset > 0) {
+            const target = wordDeleteBackwardTarget(text, offset);
+            if (target !== null && target < offset) {
+                const result = deleteInlineWordRange(nextDoc, path, target, offset);
+                if (result !== null) {
+                    return commitState(state, nextDoc, result.selection, {
+                        pendingBreak: result.pendingBreak,
+                    });
+                }
+            }
+        }
+        for (let index = currentIndex - 1; index >= 0; index--) {
+            const previousEntry = leaves[index];
+            const previousLeaf = locateLeaf(nextDoc, previousEntry.path);
+            if (previousLeaf === null) {
+                continue;
+            }
+            const previousText = leafWordText(previousLeaf);
+            if (previousText === '') {
+                continue;
+            }
+            const target = wordDeleteBackwardTarget(previousText, previousText.length);
+            if (target === null) {
+                continue;
+            }
+            const deleted = deleteSelectionDocument(
+                nextDoc,
+                createSelection(
+                    createAnchor(previousEntry.path, target),
+                    createAnchor(path, offset),
+                ),
+            );
+            if (deleted === null) {
+                return state;
+            }
+            return commitState(state, nextDoc, deleted.selection);
+        }
+        return state;
+    }
+    if (offset < text.length) {
+        const target = wordDeleteForwardTarget(text, offset);
+        if (target !== null && target > offset) {
+            const result = deleteInlineWordRange(nextDoc, path, offset, target);
+            if (result !== null) {
+                return commitState(state, nextDoc, result.selection, {
+                    pendingBreak: result.pendingBreak,
+                });
+            }
+        }
+    }
+    for (let index = currentIndex + 1; index < leaves.length; index++) {
+        const nextEntry = leaves[index];
+        const nextLeaf = locateLeaf(nextDoc, nextEntry.path);
+        if (nextLeaf === null) {
+            continue;
+        }
+        const nextText = leafWordText(nextLeaf);
+        if (nextText === '') {
+            continue;
+        }
+        const target = wordDeleteForwardTarget(nextText, 0);
+        if (target === null) {
+            continue;
+        }
+        const deleted = deleteSelectionDocument(
+            nextDoc,
+            createSelection(
+                createAnchor(path, offset),
+                createAnchor(nextEntry.path, target),
+            ),
+        );
+        if (deleted === null) {
+            return state;
+        }
+        return commitState(state, nextDoc, deleted.selection);
+    }
+    return state;
+}
+
+export function deleteWordBackward(state) {
+    return deleteWord(state, 'backward');
+}
+
+export function deleteWordForward(state) {
+    return deleteWord(state, 'forward');
+}
+
+function convertTypedMarkdownTokenAtCaret(inline, caretOffset, insertedValue) {
+    if (!/[`*_~|]$/.test(insertedValue)) {
+        return null;
+    }
+    const text = inlineVisibleText(inline);
+    let start = Math.max(0, Math.min(caretOffset, text.length));
+    while (start > 0 && !/\s/.test(text[start - 1] ?? '')) {
+        start--;
+    }
+    const candidate = text.slice(start, caretOffset);
+    if (candidate.length < 2) {
+        return null;
+    }
+    const parsed = parseInlineSource(candidate);
+    if (parsed.length === 0) {
+        return null;
+    }
+    const parsedVisible = inlineVisibleText(parsed);
+    if (parsedVisible === candidate || parsedVisible === '') {
+        return null;
+    }
+    if (parsed.every((node) => node.type === 'text' || node.type === 'break')) {
+        return null;
+    }
+    const slice = sliceInline(inline, start, caretOffset);
+    if (!slice.selected.every((node) => node.type === 'text')) {
+        return null;
+    }
+    if (!slice.selected.some((node) => typeof node.source === 'string'
+        && node.source.includes('\\'))) {
+        return null;
+    }
+    if (!isWrapperNode(slice.after[0])) {
+        return null;
+    }
+    return {
+        inline: [...slice.before, ...parsed, ...slice.after],
+        caretOffset: start + parsedVisible.length,
+    };
 }
 
 function deleteSelectionDocument(doc, selection) {
@@ -3728,6 +4291,58 @@ function deleteCrossInBlocksRecursive(
     };
 }
 
+function selectionAfterEmptiedListStart(doc, startPath, startLeaf) {
+    const startItem = startLeaf.item;
+    if (startItem === undefined || inlineVisibleLength(startItem.inline ?? []) !== 0) {
+        return null;
+    }
+    const hasChildren = (startItem.children ?? []).some((child) => (
+        (child.items ?? []).length > 0
+    ));
+    if (hasChildren) {
+        return null;
+    }
+    const list = startLeaf.list;
+    if (list === undefined) {
+        return null;
+    }
+    const index = list.items.indexOf(startItem);
+    if (index === -1) {
+        return null;
+    }
+    if (startPath.includes('lists')) {
+        list.items.splice(index, 1);
+        delete list.source;
+        if (list.items.length > 0) {
+            const nextIndex = Math.min(index, list.items.length - 1);
+            return selectionAtLeaf([...startPath.slice(0, -1), nextIndex], 0);
+        }
+        const parentItemPath = startPath.slice(0, -4);
+        const parentLeaf = locateLeaf(doc, parentItemPath);
+        if (parentLeaf === null || parentLeaf.item === undefined) {
+            return null;
+        }
+        parentLeaf.item.children = (parentLeaf.item.children ?? []).filter((child) => (
+            child !== list && (child.items ?? []).length > 0
+        ));
+        delete parentLeaf.list.source;
+        return selectionAtLeaf(
+            parentItemPath,
+            inlineVisibleLength(parentLeaf.item.inline ?? []),
+        );
+    }
+    const emptyItem = {...startItem, inline: [], children: []};
+    delete emptyItem.source;
+    list.items.splice(index, 1);
+    delete list.source;
+    if (list.items.length > 0) {
+        const nextIndex = Math.min(index, list.items.length - 1);
+        return selectionAtLeaf([...startPath.slice(0, -1), nextIndex], 0);
+    }
+    list.items.push(emptyItem);
+    return selectionAtLeaf([...startPath.slice(0, -1), 0], 0);
+}
+
 function deleteCrossLeavesSameTopBlock(doc, ordered, startLeaf, endLeaf) {
     const startPath = ordered.start.path;
     const endPath = ordered.end.path;
@@ -3764,6 +4379,10 @@ function deleteCrossLeavesSameTopBlock(doc, ordered, startLeaf, endLeaf) {
                 endContainer.relativePath.slice(1),
             );
             delete rootList.source;
+            const prunedSelection = selectionAfterEmptiedListStart(doc, startPath, startLeaf);
+            if (prunedSelection !== null) {
+                return {selection: prunedSelection};
+            }
             return {
                 selection: selectionAtLeaf(
                     startPath,
@@ -3989,6 +4608,7 @@ function selectionHasInlineFormat(doc, selection, command) {
             ordered.start.offset,
             ordered.end.offset,
             true,
+            {includeLeafEndBoundary: true},
         );
         return wrappers.some((wrapper) => commandTypeFor(wrapper.type) === command);
     }
@@ -4054,6 +4674,54 @@ export function applyCommand(state, command) {
 function applyInlineCommandAcrossLeaves(state, command) {
     const nextDoc = cloneDocument(state.document);
     const {selected} = selectionLeavesInRange(nextDoc, state.selection);
+    const cleared = () => ({
+        ...state,
+        suppressedInline: [],
+        pendingInline: [],
+        pendingBlockEscape: null,
+        pendingBreak: null,
+    });
+    let blockedByCode = false;
+    for (const segment of selected) {
+        if (segment.startOffset >= segment.endOffset) {
+            continue;
+        }
+        const leaf = locateLeaf(nextDoc, segment.leaf.path);
+        if (leaf === null) {
+            continue;
+        }
+        if (leaf.kind === 'code') {
+            if (command !== 'inline-code') {
+                blockedByCode = true;
+                break;
+            }
+            continue;
+        }
+        const inline = leaf.node.inline ?? [];
+        const trimmed = trimInlineSelection(inline, segment.startOffset, segment.endOffset);
+        if (trimmed.start < trimmed.end) {
+            const relation = inlineCodeRelationAtRange(inline, trimmed.start, trimmed.end);
+            if (relation.intersects) {
+                const trimmedSelection = trimmed.start !== segment.startOffset
+                    || trimmed.end !== segment.endOffset;
+                if (command === 'inline-code') {
+                    if (!relation.exactWholeCode || trimmedSelection) {
+                        blockedByCode = true;
+                        break;
+                    }
+                } else {
+                    const slice = sliceInline(inline, trimmed.start, trimmed.end);
+                    if (inlineNodesAreCodeOnly(slice.selected)) {
+                        blockedByCode = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (blockedByCode) {
+        return cleared();
+    }
     let changed = false;
     for (const segment of selected) {
         if (segment.startOffset >= segment.endOffset) {
@@ -4076,13 +4744,7 @@ function applyInlineCommandAcrossLeaves(state, command) {
         changed = true;
     }
     if (!changed) {
-        return {
-            ...state,
-            suppressedInline: [],
-            pendingInline: [],
-            pendingBlockEscape: null,
-            pendingBreak: null,
-        };
+        return cleared();
     }
     return commitState(state, nextDoc, state.selection, {
         suppressedInline: [],
@@ -6166,26 +6828,37 @@ export function pasteMarkdown(state, markdown) {
             return replaceInlineRangeWithNodes(targetInline, start, end, nodes);
         };
         const pendingBreak = state.pendingBreak ?? null;
-        let pendingLeadingBreak = false;
+        let pendingLeadingBreakCount = 0;
         if (pendingBreak !== null
             && anchorsEqual(ordered.start, ordered.end)
             && sameLeafPath(ordered.start.path, pendingBreak.path)) {
+            const count = Math.max(1, pendingBreak.count ?? 1);
+            const breaks = Array.from({length: count}, () => ({
+                type: 'break',
+                kind: 'soft',
+                source: '\n',
+            }));
             if (pendingBreak.side === 'trailing' && pos === inlineVisibleLength(inline)) {
-                inline = replaceInlineRangeWithNodes(inline, pos, pos, [
-                    {type: 'break', kind: 'soft', source: '\n'},
-                ], {protectBefore: false}).inline;
-                pos += 1;
+                inline = replaceInlineRangeWithNodes(inline, pos, pos, breaks, {
+                    protectBefore: false,
+                }).inline;
+                pos += count;
             } else if (pendingBreak.side === 'leading' && pos === 0) {
-                pendingLeadingBreak = true;
+                pendingLeadingBreakCount = count;
             }
         }
         let result = insertInlineNodes(inline, pos, pos, pastedInline);
-        if (pendingLeadingBreak) {
+        if (pendingLeadingBreakCount > 0) {
+            const breaks = Array.from({length: pendingLeadingBreakCount}, () => ({
+                type: 'break',
+                kind: 'soft',
+                source: '\n',
+            }));
             result.inline = replaceInlineRangeWithNodes(
                 result.inline,
                 result.caretOffset,
                 result.caretOffset,
-                [{type: 'break', kind: 'soft', source: '\n'}],
+                breaks,
             ).inline;
         }
         if (pastedDoc.suffix === '\n') {
@@ -6612,12 +7285,49 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         }
     }
 
+    function renderPendingBreakArtifacts() {
+        const pending = state.pendingBreak;
+        if (pending === null || pending === undefined) {
+            return;
+        }
+        const modelLeaves = collectLeavesForSelection(state.document);
+        const leafIndex = modelLeaves.findIndex((leaf) => sameLeafPath(leaf.path, pending.path));
+        if (leafIndex === -1) {
+            return;
+        }
+        const domLeaves = collectDomLeaves(surface);
+        const domLeaf = domLeaves[leafIndex];
+        if (domLeaf === undefined || domLeaf.kind !== 'inline') {
+            return;
+        }
+        const container = domLeaf.domNode;
+        const count = Math.max(1, pending.count ?? 1);
+        const breaks = [];
+        for (let index = 0; index < count; index++) {
+            const br = makeElement('br');
+            br.setAttribute('data-wysiwyg-pending-break', '');
+            br.setAttribute('data-wysiwyg-break', 'soft');
+            breaks.push(br);
+        }
+        if (pending.side === 'leading') {
+            const first = container.firstChild;
+            for (const br of breaks) {
+                container.insertBefore(br, first);
+            }
+            return;
+        }
+        const guard = makeElement('br');
+        guard.setAttribute('data-wysiwyg-placeholder', '');
+        container.append(...breaks, guard);
+    }
+
     function renderSurface() {
         syncingDom = true;
         try {
             const fragment = renderDocumentFragment(state.document);
             surface.replaceChildren();
             surface.append(fragment);
+            renderPendingBreakArtifacts();
         } finally {
             syncingDom = false;
         }
@@ -6787,13 +7497,23 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             runTransition((current) => pressEnter(current));
             return;
         }
-        if (inputType === 'deleteContentBackward' || inputType === 'deleteWordBackward'
+        if (inputType === 'deleteWordBackward') {
+            event.preventDefault();
+            runTransition((current) => deleteWordBackward(current));
+            return;
+        }
+        if (inputType === 'deleteWordForward') {
+            event.preventDefault();
+            runTransition((current) => deleteWordForward(current));
+            return;
+        }
+        if (inputType === 'deleteContentBackward'
             || inputType === 'deleteSoftLineBackward' || inputType === 'deleteHardLineBackward') {
             event.preventDefault();
             runTransition((current) => deleteBackward(current));
             return;
         }
-        if (inputType === 'deleteContentForward' || inputType === 'deleteWordForward'
+        if (inputType === 'deleteContentForward'
             || inputType === 'deleteSoftLineForward' || inputType === 'deleteHardLineForward') {
             event.preventDefault();
             runTransition((current) => deleteForward(current));
@@ -6853,6 +7573,16 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
 
     function handleKeydown(event) {
         if (destroyed || composing || event.isComposing) {
+            return;
+        }
+        const hasDeleteModifier = event.ctrlKey || event.metaKey || event.altKey;
+        if (hasDeleteModifier && (event.key === 'Backspace' || event.key === 'Delete')) {
+            event.preventDefault();
+            runTransition((current) => (
+                event.key === 'Delete'
+                    ? deleteWordForward(current)
+                    : deleteWordBackward(current)
+            ));
             return;
         }
         const modifier = event.ctrlKey || event.metaKey;
@@ -7074,7 +7804,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         compositionSelection = null;
         state = {...state, selection: normalizeSelection(state.document, savedSelection)};
         if (data !== '') {
-            const next = insertText(state, data);
+            const next = insertText(state, data, {includeTrailingBoundary: true});
             if (next !== state) {
                 state = next;
                 applyStateToDom();
@@ -7119,12 +7849,20 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             runInputTransition((current) => pressEnter(current));
             return;
         }
-        if (inputType === 'deleteContentBackward' || inputType === 'deleteWordBackward'
+        if (inputType === 'deleteWordBackward') {
+            runInputTransition((current) => deleteWordBackward(current));
+            return;
+        }
+        if (inputType === 'deleteWordForward') {
+            runInputTransition((current) => deleteWordForward(current));
+            return;
+        }
+        if (inputType === 'deleteContentBackward'
             || inputType === 'deleteSoftLineBackward' || inputType === 'deleteHardLineBackward') {
             runInputTransition((current) => deleteBackward(current));
             return;
         }
-        if (inputType === 'deleteContentForward' || inputType === 'deleteWordForward'
+        if (inputType === 'deleteContentForward'
             || inputType === 'deleteSoftLineForward' || inputType === 'deleteHardLineForward') {
             runInputTransition((current) => deleteForward(current));
             return;

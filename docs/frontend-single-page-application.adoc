@@ -132,8 +132,16 @@ mode without changing existing formatted text or moving the caret/selection,
 so subsequent input stays unformatted. Escape in a block format opens a fresh
 plain paragraph after the block without touching existing following text.
 Typing markdown tokens directly formats text live once the closing token is
-entered; block buttons create lists, block quotes, code blocks, headings, and
-horizontal rules. Enter on a plain line beginning with `#`, `##`, or `###`
+entered, while typing at the right boundary of a formatted span or inline code
+stays plain outside it. Inline formatting commands ignore selections that
+consist solely of inline code (including whitespace surrounding that code).
+Block Escape keeps pending plain-paragraph state across Backspace/Delete and
+rejected maxlength edits; Enter or Shift+Enter then materializes the fresh
+plain paragraph. Modified Backspace/Delete (`Ctrl`/`Meta`/`Alt`) delete words
+across soft breaks and block boundaries without merging blocks, and deleting a
+nested list item selection prunes emptied nested items and returns the caret to
+the parent text boundary. Block buttons create lists, block quotes, code blocks,
+headings, and horizontal rules. Enter on a plain line beginning with `#`, `##`, or `###`
 converts it to a heading, and Enter on a line beginning with `1.` or a bullet
 marker converts it to an ordered or unordered list with a fresh next item.
 Enter in an empty paragraph adds a blank paragraph, so successive Enter
@@ -185,7 +193,7 @@ their top-left corner via CSS, and nesting is capped at eight levels so
 hostile within-limit input cannot exhaust the call stack or create unbounded
 DOM depth. The task panel attaches the editor to the description, comment
 composer, and comment edit fields, and renders saved comment bodies with the
-same safe markdown renderer.
+same safe markdown renderer. Whitespace-only markdown renders no nodes.
 
 === Canonical WYSIWYG model contract
 
@@ -311,7 +319,11 @@ blocks that end up following a multiline `>>>` quote into its content document
 so a multiline quote is always the last block in its container. Shift+Enter at a
 paragraph or list-item boundary records a pending line break until surrounding
 text or a paste makes it internal, so no
-orphaned leading/trailing break nodes are stored in the document; inserting,
+orphaned leading/trailing break nodes are stored in the document. Repeated
+boundary Shift+Enter presses accumulate pending breaks, the attached editor
+renders them as explicit non-model pending line breaks plus one placeholder
+line, and Backspace/Delete consumes pending breaks before touching text.
+Inserting,
 pasting, or deleting text into a pair of consecutive soft/hard breaks splits
 the paragraph along the resulting blank line instead of leaving consecutive
 break nodes in one block, and boundary breaks are trimmed consistently. Typing

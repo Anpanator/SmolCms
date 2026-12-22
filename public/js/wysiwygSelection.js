@@ -155,7 +155,8 @@ function isListElement(node) {
 
 function isPlaceholderBreak(node) {
     return node instanceof Element && node.tagName === 'BR'
-        && node.hasAttribute('data-wysiwyg-placeholder');
+        && (node.hasAttribute('data-wysiwyg-placeholder')
+            || node.hasAttribute('data-wysiwyg-pending-break'));
 }
 
 function domNodeVisibleLength(node) {

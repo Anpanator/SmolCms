@@ -22,7 +22,11 @@ import {
  * @returns {DocumentFragment}
  */
 export function renderMarkdown(source) {
-    return render(parseDocument(String(source ?? '').replace(/\r\n?/g, '\n')));
+    const text = String(source ?? '').replace(/\r\n?/g, '\n');
+    if (text.trim() === '') {
+        return document.createDocumentFragment();
+    }
+    return render(parseDocument(text));
 }
 
 /**

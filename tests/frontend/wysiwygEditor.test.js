@@ -2618,3 +2618,1077 @@ export async function testPreservedTaskPanelRefreshRestoresCanonicalSelection(fi
         restore();
     }
 }
+
+
+export function testShiftEnterBoundaryLineBreaksRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertPendingBreak = (label, {side = 'trailing', count = 1, path = [0]} = {}) => {
+        const pending = editor.getState().pendingBreak;
+        assertTrue(pending !== null, `${label} must record a pending break`);
+        assertEqual(pending.side, side, `${label} pending break side`);
+        assertEqual(pending.count, count, `${label} pending break count`);
+        assertEqual(pending.path.join(','), path.join(','), `${label} pending break path`);
+        assertEqual(control.value, editor.serialize(), `${label} raw and serialized stay synchronized`);
+        assertTrue(editor.surface.querySelectorAll('br[data-wysiwyg-pending-break]').length === count,
+            `${label} must render the pending line break`);
+        assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null,
+            `${label} must render the trailing line placeholder`);
+    };
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    const beforeEndHeight = editor.surface.getBoundingClientRect().height;
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a',
+        'canonical pending Shift+Enter keeps raw unchanged until text is inserted');
+    assertPendingBreak('Shift+Enter at the end of a paragraph');
+    assertTrue(editor.surface.getBoundingClientRect().height > beforeEndHeight + 10,
+        'the pending Shift+Enter line must render with real line height');
+    typeCharacters(editor, 'b');
+    assertEqual(control.value, 'a\nb');
+    assertEqual(editor.serialize(), 'a\nb');
+    assertHeightParity('typing on the line after Shift+Enter');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'b');
+    const beforeSecondShiftHeight = editor.surface.getBoundingClientRect().height;
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a\nb');
+    assertPendingBreak('repeated Shift+Enter at the end of a paragraph');
+    assertTrue(editor.surface.getBoundingClientRect().height > beforeSecondShiftHeight + 10,
+        'the pending line after a soft break must render');
+    typeCharacters(editor, 'c');
+    assertEqual(control.value, 'a\nb\nc');
+    assertHeightParity('typing after repeated Shift+Enter at the end of a paragraph');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertPendingBreak('Shift+Enter in an empty paragraph');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '\n\nX',
+        'a leading Shift+Enter in an empty paragraph creates a blank line before X');
+    assertTrue(editor.surface.querySelector('p')?.querySelector('br') !== null,
+        'a leading Shift+Enter line break must render a break element');
+    assertHeightParity('Shift+Enter at the start of a paragraph');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertPendingBreak('repeated leading Shift+Enter', {count: 2});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '\n\n\n\nX',
+        'repeated leading Shift+Enter preserves both blank lines');
+    assertHeightParity('repeated leading Shift+Enter');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertPendingBreak('Shift+Enter at the end of a quote paragraph', {
+        path: [0, 'children', 0],
+    });
+    assertTrue(editor.surface.querySelector('blockquote p br[data-wysiwyg-pending-break]') !== null,
+        'the quote paragraph must render the pending break');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '> quote\n> X');
+    assertHeightParity('typing after Shift+Enter at the end of a quote paragraph');
+
+    for (const [raw, needle, expected, path] of [
+        ['- one', 'one', '- one\n  X', [0, 'items', 0]],
+        ['- parent\n  - child', 'child', '- parent\n  - child\n    X', [0, 'items', 0, 'lists', 0, 'items', 0]],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertPendingBreak(`Shift+Enter at the end of ${JSON.stringify(raw)}`, {path});
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expected);
+        assertHeightParity(`typing after Shift+Enter at the end of ${JSON.stringify(raw)}`);
+    }
+}
+
+export function testRepeatedShiftEnterKeepsSinglePlaceholderAndMatchingHeight(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'b');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a\nb');
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1,
+        'a pending Shift+Enter must leave a single trailing placeholder break');
+    assertEqual(editor.getState().pendingBreak?.count, 1);
+    const afterSecondShiftEnterHeight = editor.surface.getBoundingClientRect().height;
+    typeCharacters(editor, 'c');
+    assertEqual(control.value, 'a\nb\nc');
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 0,
+        'materialized soft breaks render as real break elements');
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-break="soft"]').length, 2);
+    const threeLineHeight = editor.surface.getBoundingClientRect().height;
+    assertTrue(Math.abs(threeLineHeight - afterSecondShiftEnterHeight) <= 1,
+        'typing on the line after Shift+Enter must fill the existing line');
+    editor.setValue(control.value);
+    assertTrue(Math.abs(threeLineHeight - editor.surface.getBoundingClientRect().height) <= 1,
+        'live Shift+Enter height must match the rendered raw value');
+    const reloadedHeight = editor.surface.getBoundingClientRect().height;
+    editor.setValue('a\nb\nc');
+    placeCaretInText(editor.surface, 'c', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a\nb\nc');
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1,
+        'each pending Shift+Enter must keep a single placeholder break');
+    assertTrue(editor.surface.getBoundingClientRect().height > reloadedHeight + 10,
+        'each Shift+Enter must add only one visual line');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'L1');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(editor.surface.querySelectorAll('blockquote p br[data-wysiwyg-placeholder]').length, 1,
+        'a pending Shift+Enter inside a blockquote must keep one placeholder break');
+    typeCharacters(editor, 'L2');
+    assertEqual(control.value, '> quote\n> L1\n> L2');
+    assertEqual(editor.surface.querySelector('blockquote p')?.textContent, 'quoteL1L2');
+
+    editor.setValue('- one');
+    placeCaretInText(editor.surface, 'one', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'L1');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(editor.surface.querySelectorAll('ul > li br[data-wysiwyg-placeholder]').length, 1,
+        'a pending Shift+Enter inside a list item must keep one placeholder break');
+    typeCharacters(editor, 'L2');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'oneL1L2');
+    assertTrue(control.value.includes('- one\n  L1\n  L2'));
+}
+
+export function testBackspaceAfterShiftEnterRemovesLineBreak(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const cases = [
+        ['hi', 'hi', 'hi', 'hiX'],
+        ['> quote', 'quote', '> quote', '> quoteX'],
+        ['- one', 'one', '- one', '- oneX'],
+        ['- parent\n  - child', 'child', '- parent\n  - child', '- parent\n  - childX'],
+    ];
+    for (const [raw, needle, expectedAfterBackspace, expectedAfterTyping] of cases) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'end');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null);
+        assertTrue(editor.getState().pendingBreak !== null);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, expectedAfterBackspace,
+            `Backspace after Shift+Enter in ${JSON.stringify(raw)} must remove the line break, not text`);
+        assertEqual(editor.getState().pendingBreak, null,
+            'Backspace must consume the pending line break');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            'Backspace after Shift+Enter must leave a visible caret on the previous line');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expectedAfterTyping,
+            'typing after Backspace must continue on the previous line');
+    }
+
+    editor.setValue('hi');
+    placeCaretInText(editor.surface, 'hi', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Backspace');
+    editor.surface.focus();
+    document.execCommand('delete');
+    assertEqual(control.value, 'h',
+        'a second Backspace after removing the line break must delete the previous character normally');
+
+    editor.setValue('hi');
+    placeCaretInText(editor.surface, 'hi', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(editor.getState().pendingBreak?.count, 2);
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, 'hi');
+    assertEqual(editor.getState().pendingBreak?.count, 1,
+        'Backspace after repeated Shift+Enter must remove only the last line break');
+    assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null);
+    let repeatedRange = window.getSelection().getRangeAt(0);
+    assertTrue(repeatedRange.collapsed && repeatedRange.getClientRects().length > 0,
+        'caret must remain visible on the second line after removing one line break');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, 'hi');
+    assertEqual(editor.getState().pendingBreak, null,
+        'a second Backspace must remove the remaining line break without deleting text');
+    repeatedRange = window.getSelection().getRangeAt(0);
+    assertTrue(repeatedRange.collapsed && repeatedRange.getClientRects().length > 0,
+        'caret must return to the previous line after removing the final line break');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hiX',
+        'typing after removing repeated line breaks must continue on the previous line');
+}
+
+export function testConsecutiveAndBoundaryShiftEnterBreaksRoundTrip(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, 'a');
+    assertEqual(editor.getState().pendingBreak?.count, 2);
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-pending-break]').length, 2);
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-placeholder]').length, 1);
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'a\n\nX',
+        'two consecutive Shift+Enter breaks before text preserve both newlines');
+    assertHeightParity('two consecutive breaks before text');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'a\n\n\n\nx');
+    assertHeightParity('leading Shift+Enter break in a new paragraph');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, 'a\n\nx');
+    assertHeightParity('trailing Shift+Enter break before a new paragraph');
+
+    editor.setValue('> quote');
+    placeCaretInText(editor.surface, 'quote', 'end');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter');
+    typeCharacters(editor, 'x');
+    assertEqual(control.value, '> quote\n>\n> x');
+    assertHeightParity('trailing Shift+Enter break in a quote paragraph');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '');
+    assertEqual(editor.getState().pendingBreak?.count, 2);
+    assertEqual(editor.surface.querySelectorAll('br[data-wysiwyg-pending-break]').length, 2);
+    const twoEmptyHeight = editor.surface.getBoundingClientRect().height;
+    editor.setValue('');
+    assertTrue(twoEmptyHeight > editor.surface.getBoundingClientRect().height + 10,
+        'two pending breaks in an empty paragraph must expand the rendered height');
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    assertEqual(control.value, '');
+    assertEqual(editor.getState().pendingBreak?.count, 1);
+    assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null);
+    const oneEmptyHeight = editor.surface.getBoundingClientRect().height;
+    editor.setValue('');
+    assertTrue(oneEmptyHeight > editor.surface.getBoundingClientRect().height + 10,
+        'one pending break in an empty paragraph must expand the rendered height');
+}
+
+export function testBackspaceDeleteAfterBlockEscapePreservesPendingPlainParagraph(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertNoBlockActive = (editor, label) => {
+        for (const command of ['heading', 'bullet-list', 'blockquote', 'code-block']) {
+            const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+            assertEqual(button.getAttribute('aria-pressed'), 'false',
+                `${label} must keep ${command} inactive`);
+        }
+    };
+
+    for (const [label, raw, needle, key, expected] of [
+        ['heading-backspace', '# Title\n\nafter', 'Title', 'Backspace', '# Title\n\nX\n\nafter'],
+        ['heading-delete', '# Title\n\nafter', 'Title', 'Delete', '# Title\n\nX\n\nafter'],
+        ['list-backspace', '- one\n- two', 'two', 'Backspace', '- one\n- two\n\nX'],
+        ['list-delete', '- one\n- two', 'two', 'Delete', '- one\n- two\n\nX'],
+        ['quote-backspace', '> quoted\n\nafter', 'quoted', 'Backspace', '> quoted\n\nX\n\nafter'],
+        ['code-backspace', '```\ncode\n```\n\nafter', 'code', 'Backspace', '```\ncode\n```\n\nX\n\nafter'],
+    ]) {
+        const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            pressKey(editor.surface, key);
+            assertEqual(control.value, raw, `${label} must leave the raw value unchanged`);
+            assertEqual(editor.serialize(), raw, `${label} must keep serialization synchronized`);
+            assertTrue(editor.getState().pendingBlockEscape !== null);
+            assertNoBlockActive(editor, `${label} no-op`);
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, expected,
+                `${label} must keep the pending plain paragraph for subsequent typing`);
+            assertEqual(editor.serialize(), expected);
+            assertNoBlockActive(editor, `${label} typing`);
+            assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+            assertHeightParity(control, editor, label);
+        } finally {
+            editor.destroy();
+        }
+    }
+}
+
+export function testEnterAfterBlockEscapeContinuesPlainParagraph(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertNoBlockActive = (editor, label) => {
+        for (const command of ['heading', 'bullet-list', 'blockquote', 'code-block']) {
+            const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+            assertEqual(button.getAttribute('aria-pressed'), 'false',
+                `${label} must keep ${command} inactive`);
+        }
+    };
+
+    for (const [label, raw, needle, shift, expected, expectedListItems] of [
+        ['list-enter', '- one\n- two', 'two', false, '- one\n- two\n\n', 2],
+        ['list-shift-enter', '- one\n- two', 'two', true, '- one\n- two\n\n', 2],
+        ['list-trailing-enter', '- one\n- two\n\n', 'two', false, '- one\n- two\n\n', 2],
+        ['quote-enter', '> quoted', 'quoted', false, '> quoted\n\n', 0],
+        ['quote-shift-enter', '> quoted', 'quoted', true, '> quoted\n\n', 0],
+        ['quote-after-enter', '> quoted\n\nafter', 'quoted', false, '> quoted\n\n\n\nafter', 0],
+        ['code-enter', '```\ncode\n```', 'code', false, '```\ncode\n```\n\n', 0],
+        ['code-shift-enter', '```\ncode\n```', 'code', true, '```\ncode\n```\n\n', 0],
+        ['code-after-enter', '```\ncode\n```\n\nafter', 'code', false, '```\ncode\n```\n\n\n\nafter', 0],
+        ['heading-after-enter', '# Title\n\nafter', 'Title', false, '# Title\n\n\n\nafter', 0],
+    ]) {
+        const {control, editor} = createAttachedEditor(fixture, 'textarea', raw);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            pressKey(editor.surface, 'Enter', shift ? {shiftKey: true} : {});
+            assertEqual(control.value, expected,
+                `${label} must continue in a fresh plain paragraph after the block`);
+            assertEqual(editor.serialize(), expected);
+            assertNoBlockActive(editor, label);
+            const range = window.getSelection().getRangeAt(0);
+            assertTrue(range.collapsed && editor.surface.contains(range.startContainer),
+                `${label} must leave the caret in the plain paragraph`);
+            const modelSelection = editor.getState().selection;
+            assertEqual(modelSelection.anchor.path.join(','), '1',
+                `${label} caret path`);
+            assertEqual(modelSelection.anchor.offset, 0,
+                `${label} caret offset`);
+            assertEqual(editor.surface.querySelectorAll('li').length, expectedListItems);
+            assertEqual(editor.surface.querySelectorAll('blockquote p').length,
+                raw.startsWith('> ') ? 1 : 0);
+            if (raw.startsWith('```')) {
+                assertEqual(editor.surface.querySelector('pre code')?.textContent, 'code',
+                    `${label} must not insert a newline into the code block`);
+            }
+            assertHeightParity(control, editor, label);
+        } finally {
+            editor.destroy();
+        }
+    }
+
+    const maxControl = document.createElement('textarea');
+    maxControl.setAttribute('maxlength', '8');
+    maxControl.value = '# Title';
+    fixture.append(maxControl);
+    const maxEditor = attachWysiwygEditor(maxControl);
+    try {
+        placeCaretInText(maxEditor.surface, 'Title', 'end');
+        pressKey(maxEditor.surface, 'Escape');
+        pressKey(maxEditor.surface, 'Enter');
+        assertEqual(maxControl.value, '# Title',
+            'a maxlength-rejected Enter after block Escape must keep the raw value');
+        assertEqual(maxEditor.serialize(), '# Title');
+        assertEqual(maxEditor.surface.children.length, 1);
+        assertNoBlockActive(maxEditor, 'maxlength-rejected Enter');
+        assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+        pressKey(maxEditor.surface, 'Backspace');
+        assertEqual(maxControl.value, '# Title',
+            'a rejected Enter must restore the pending Escape state');
+        assertHeightParity(maxControl, maxEditor, 'maxlength-rejected Enter after block Escape');
+    } finally {
+        maxEditor.destroy();
+    }
+}
+
+export function testRejectedMaxlengthTypingAfterBlockEscapeKeepsPendingState(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const dispatchInsert = (editor, data) => {
+        const event = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertText',
+            data,
+        });
+        editor.surface.dispatchEvent(event);
+        return event;
+    };
+    const pressed = (editor, command) => editor.element
+        .querySelector(`[data-wysiwyg-command="${command}"]`)
+        .getAttribute('aria-pressed');
+
+    const headingControl = document.createElement('textarea');
+    headingControl.setAttribute('maxlength', '13');
+    headingControl.value = '# Title\n\naf';
+    fixture.append(headingControl);
+    const headingEditor = attachWysiwygEditor(headingControl);
+    try {
+        placeCaretInText(headingEditor.surface, 'Title', 'end');
+        pressKey(headingEditor.surface, 'Escape');
+        assertEqual(pressed(headingEditor, 'heading'), 'false');
+        const xEvent = dispatchInsert(headingEditor, 'X');
+        assertTrue(xEvent.defaultPrevented,
+            'maxlength-rejected typing after block Escape must be intercepted');
+        assertEqual(headingControl.value, '# Title\n\naf');
+        assertEqual(headingEditor.serialize(), '# Title\n\naf');
+        assertEqual(pressed(headingEditor, 'heading'), 'false',
+            'a rejected typed character must keep the block-format Escape suppressed');
+        assertTrue(headingEditor.getState().pendingBlockEscape !== null);
+        assertTrue(window.getSelection().getRangeAt(0).getClientRects().length > 0);
+        dispatchInsert(headingEditor, 'Y');
+        assertEqual(headingControl.value, '# Title\n\naf',
+            'a second rejected typed character must still target the pending plain paragraph');
+        assertEqual(headingEditor.serialize(), '# Title\n\naf');
+        assertEqual(pressed(headingEditor, 'heading'), 'false');
+        assertEqual(headingEditor.surface.querySelectorAll('p').length, 2);
+        assertHeightParity(headingControl, headingEditor,
+            'rejected typed characters after heading Escape');
+    } finally {
+        headingEditor.destroy();
+    }
+
+    const listControl = document.createElement('textarea');
+    listControl.setAttribute('maxlength', '4');
+    listControl.value = '- ';
+    fixture.append(listControl);
+    const listEditor = attachWysiwygEditor(listControl);
+    try {
+        placeCaretInBlock(listEditor.surface.querySelector('li'));
+        pressKey(listEditor.surface, 'Escape');
+        assertEqual(pressed(listEditor, 'bullet-list'), 'false');
+        assertTrue(dispatchInsert(listEditor, 'X').defaultPrevented);
+        assertEqual(listControl.value, '- ');
+        assertEqual(listEditor.serialize(), '- ');
+        assertEqual(pressed(listEditor, 'bullet-list'), 'false');
+        assertTrue(dispatchInsert(listEditor, 'Y').defaultPrevented);
+        assertEqual(listControl.value, '- ',
+            'rejected typing after empty-list Escape must stay out of the list item');
+        assertEqual(listEditor.serialize(), '- ');
+        assertEqual(listEditor.surface.querySelectorAll('p').length, 0);
+        assertHeightParity(listControl, listEditor,
+            'rejected typed characters after empty-list Escape');
+    } finally {
+        listEditor.destroy();
+    }
+
+    const pasteControl = document.createElement('textarea');
+    pasteControl.setAttribute('maxlength', '13');
+    pasteControl.value = '# Title\n\naf';
+    fixture.append(pasteControl);
+    const pasteEditor = attachWysiwygEditor(pasteControl);
+    try {
+        placeCaretInText(pasteEditor.surface, 'Title', 'end');
+        pressKey(pasteEditor.surface, 'Escape');
+        pasteIntoEditor(pasteEditor, '12345678901234567890');
+        assertEqual(pasteControl.value, '# Title\n\naf');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false');
+        assertTrue(dispatchInsert(pasteEditor, 'X').defaultPrevented);
+        assertEqual(pasteControl.value, '# Title\n\naf');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false',
+            'rejected typing after a rejected paste must keep Heading suppressed');
+        pressKey(pasteEditor.surface, 'Backspace');
+        assertEqual(pasteControl.value, '# Title\n\naf',
+            'Backspace after rejected typing must not delete the heading character');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false');
+        assertTrue(dispatchInsert(pasteEditor, 'Y').defaultPrevented);
+        assertEqual(pasteControl.value, '# Title\n\naf',
+            'typing after rejected typing and Backspace must still target the plain paragraph');
+        assertEqual(pasteEditor.serialize(), '# Title\n\naf');
+        assertEqual(pressed(pasteEditor, 'heading'), 'false');
+        assertHeightParity(pasteControl, pasteEditor,
+            'rejected paste then rejected typing after heading Escape');
+    } finally {
+        pasteEditor.destroy();
+    }
+}
+
+export function testRejectedMaxlengthPasteAfterBlockEscapePreservesState(fixture) {
+    const assertHeightParity = (control, editor, label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    for (const [label, maxLength, raw, needle, editNeedle, expectedEdited] of [
+        ['heading', 13, '# Title\n\naf', 'Title', 'af', '# Title\n\nafZ'],
+        ['heading-exact-budget', 14, '# Title\n\nafter', 'Title', null, null],
+        ['list', 11, '- one\n\naf', 'one', 'af', '- one\n\nafZ'],
+        ['quote', 17, '> quoted\n\nafter', 'quoted', 'after', '> quoted\n\nafterZ'],
+        ['code', 18, '```\ncode\n```\n\naf', 'code', 'af', '```\ncode\n```\n\nafZ'],
+    ]) {
+        const control = document.createElement('textarea');
+        control.setAttribute('maxlength', String(maxLength));
+        control.value = raw;
+        fixture.append(control);
+        const editor = attachWysiwygEditor(control);
+        try {
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            const initialChildren = editor.surface.children.length;
+            const initialHeight = editor.surface.getBoundingClientRect().height;
+            pasteIntoEditor(editor, '12345678901234567890');
+            assertEqual(control.value, raw,
+                `${label} rejected paste after block Escape must keep the raw value`);
+            assertEqual(editor.serialize(), raw,
+                `${label} rejected paste after block Escape must keep serialization`);
+            assertEqual(editor.surface.children.length, initialChildren,
+                `${label} rejected paste after block Escape must not add a phantom paragraph`);
+            assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - initialHeight) <= 1,
+                `${label} rejected paste after block Escape must keep the live height`);
+            assertTrue(editor.getState().pendingBlockEscape !== null,
+                `${label} rejected paste must preserve pending block Escape`);
+            const range = window.getSelection().getRangeAt(0);
+            assertTrue(range.getClientRects().length > 0,
+                `${label} rejected paste after block Escape must keep a visible caret`);
+            if (editNeedle !== null) {
+                placeCaretInText(editor.surface, editNeedle, 'end');
+                typeCharacters(editor, 'Z');
+                assertEqual(control.value, expectedEdited,
+                    `${label} editing after a rejected paste must not be blocked by a phantom paragraph`);
+                assertHeightParity(control, editor, `${label} editing after a rejected paste`);
+            }
+
+            editor.setValue(raw);
+            placeCaretInText(editor.surface, needle, 'end');
+            pressKey(editor.surface, 'Escape');
+            pasteIntoEditor(editor, '12345678901234567890');
+            pressKey(editor.surface, 'Backspace');
+            assertEqual(control.value, raw,
+                `${label} Backspace after a rejected paste must leave the pending Escape state intact`);
+            assertEqual(editor.serialize(), raw);
+            assertHeightParity(control, editor, `${label} Backspace after a rejected paste`);
+        } finally {
+            editor.destroy();
+        }
+    }
+
+    const partialControl = document.createElement('textarea');
+    partialControl.setAttribute('maxlength', '15');
+    partialControl.value = '# Title\n\naf';
+    fixture.append(partialControl);
+    const partialEditor = attachWysiwygEditor(partialControl);
+    try {
+        placeCaretInText(partialEditor.surface, 'Title', 'end');
+        pressKey(partialEditor.surface, 'Escape');
+        pasteIntoEditor(partialEditor, '12345678901234567890');
+        assertEqual(partialControl.value, '# Title\n\naf',
+            'an over-limit paste after block Escape must reject atomically');
+        assertTrue(partialEditor.getState().pendingBlockEscape !== null,
+            'an atomic over-limit paste must keep pending block Escape');
+        typeCharacters(partialEditor, '12');
+        assertEqual(partialControl.value, '# Title\n\n12\n\naf',
+            'typing within the remaining maxlength budget continues in the pending plain paragraph');
+        assertEqual(partialEditor.serialize(), '# Title\n\n12\n\naf');
+        assertHeightParity(partialControl, partialEditor, 'typing after atomic paste after block Escape');
+    } finally {
+        partialEditor.destroy();
+    }
+
+    const reuseControl = document.createElement('textarea');
+    reuseControl.setAttribute('maxlength', '9');
+    reuseControl.value = '# Title\n\n';
+    fixture.append(reuseControl);
+    const reuseEditor = attachWysiwygEditor(reuseControl);
+    try {
+        placeCaretInText(reuseEditor.surface, 'Title', 'end');
+        pressKey(reuseEditor.surface, 'Escape');
+        const initialChildren = reuseEditor.surface.children.length;
+        pasteIntoEditor(reuseEditor, '12345678901234567890');
+        assertEqual(reuseControl.value, '# Title\n\n',
+            'rejected paste after block Escape with a trailing blank must keep the raw value');
+        assertEqual(reuseEditor.serialize(), '# Title\n\n');
+        assertEqual(reuseEditor.surface.children.length, initialChildren,
+            'rejected paste after block Escape with a trailing blank must not add a paragraph');
+        pressKey(reuseEditor.surface, 'Backspace');
+        assertEqual(reuseControl.value, '# Title\n\n',
+            'Backspace after rejected trailing-blank paste must leave the pending Escape state intact');
+        assertHeightParity(reuseControl, reuseEditor, 'rejected trailing-blank paste after block Escape');
+    } finally {
+        reuseEditor.destroy();
+    }
+}
+
+export function testModifiedDeleteAndBackspacePerformWordDeletion(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'before\n\nafter');
+    placeCaretInText(editor.surface, 'before');
+    pressKey(editor.surface, 'Delete', {ctrlKey: true});
+    assertEqual(control.value, 'before',
+        'Ctrl+Delete at a paragraph end must delete the next word instead of merging blocks');
+
+    editor.setValue('before\n\nafter');
+    placeCaretInText(editor.surface, 'after', 'start');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    assertEqual(control.value, 'after',
+        'Ctrl+Backspace at a paragraph start must delete the previous word instead of merging blocks');
+
+    editor.setValue('- item\n- two');
+    placeCaretInText(editor.surface, 'two', 'start');
+    pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+    assertEqual(control.value, '- two',
+        'Ctrl+Backspace at a list item start must delete the previous word');
+    assertEqual(editor.surface.querySelector('li')?.textContent, 'two');
+
+    for (const modifier of [{metaKey: true}, {altKey: true}]) {
+        editor.setValue('hello world');
+        placeCaretInText(editor.surface, 'world', 'start');
+        pressKey(editor.surface, 'Backspace', modifier);
+        assertEqual(control.value, 'world',
+            'modified Backspace must delete the word before the caret');
+    }
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'hello', 'end');
+    pressKey(editor.surface, 'Delete', {altKey: true});
+    assertEqual(control.value, 'hello',
+        'modified Delete must delete the word after the caret');
+}
+
+export function testCtrlBackspaceDeleteAcrossSoftBreaksKeepsVisibleCaret(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+
+    const cases = [
+        ['alpha\nbeta', 'alpha', 'alpha\nx'],
+        ['> alpha\n> beta', '> alpha', '> alpha\n> x'],
+        ['**alpha**\n**beta**', '**alpha**', '**alpha**\nx'],
+        ['- alpha\n  beta', '- alpha', '- alpha\n  x'],
+    ];
+    for (const [raw, expectedAfter, expectedAfterX] of cases) {
+        for (const [key, position] of [['Backspace', 'end'], ['Delete', 'start']]) {
+            editor.setValue(raw);
+            placeCaretInText(editor.surface, 'beta', position);
+            const beforeHeight = editor.surface.getBoundingClientRect().height;
+            pressKey(editor.surface, key, {ctrlKey: true});
+            assertEqual(control.value, expectedAfter,
+                `Ctrl+${key} across a soft break must delete only the adjacent word`);
+            assertEqual(editor.surface.querySelectorAll('br:not([data-wysiwyg-placeholder])').length, 1,
+                'word deletion across a soft break must keep a single break');
+            assertTrue(editor.surface.querySelector('br[data-wysiwyg-placeholder]') !== null,
+                'word deletion across a soft break must preserve the line placeholder');
+            assertTrue(Math.abs(editor.surface.getBoundingClientRect().height - beforeHeight) <= 1,
+                'word deletion across a soft break must keep the two-line height');
+            const range = window.getSelection().getRangeAt(0);
+            assertTrue(range.collapsed && range.getClientRects().length > 0,
+                `Ctrl+${key} across a soft break must leave a visible caret`);
+            typeCharacters(editor, 'x');
+            assertEqual(control.value, expectedAfterX);
+            assertHeightParity(`Ctrl+${key} across a soft break in ${JSON.stringify(raw)}`);
+        }
+    }
+}
+
+export function testBackspaceAfterListAndInEmptyListItems(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertHeightParity = (label) => {
+        const liveHeight = editor.surface.getBoundingClientRect().height;
+        editor.setValue(control.value);
+        assertTrue(Math.abs(liveHeight - editor.surface.getBoundingClientRect().height) <= 1,
+            `${label} must match the rendered raw height`);
+    };
+    const assertVisibleCaret = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${label} must leave a visible caret`);
+    };
+    const emptyItemsText = () => [...editor.surface.querySelectorAll('li')]
+        .map((li) => li.textContent).join('|');
+
+    editor.setValue('- item\n\nafter');
+    placeCaretInText(editor.surface, 'after', 'start');
+    let event = pressKey(editor.surface, 'Backspace');
+    assertTrue(event.defaultPrevented,
+        'Backspace at the start of a paragraph after a list must be handled');
+    assertEqual(control.value, '- itemafter',
+        'Backspace at the start of a paragraph after a list must merge it into the last item');
+    assertEqual(editor.serialize(), '- itemafter');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0);
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'itemafter');
+    assertVisibleCaret('merging a paragraph after a list');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- itemXafter',
+        'the caret must land at the merged paragraph start inside the list item');
+    assertHeightParity('merging a paragraph after a list');
+
+    editor.setValue('1. one\n\n');
+    placeCaretInBlock([...editor.surface.querySelectorAll('p')].at(-1));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '1. one',
+        'Backspace in an empty paragraph after an ordered list must move into the list');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0);
+    assertEqual(editor.surface.querySelector('ol > li')?.textContent, 'one');
+    assertVisibleCaret('backspace into an ordered list');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '1. oneX');
+
+    for (const [raw, expected, caretText] of [
+        ['- one\n- ', '- one', 'one'],
+        ['1. one\n2. ', '1. one', 'one'],
+    ]) {
+        editor.setValue(raw);
+        const emptyItem = [...editor.surface.querySelectorAll('li')].at(-1);
+        placeCaretInBlock(emptyItem);
+        event = pressKey(editor.surface, 'Backspace');
+        assertTrue(event.defaultPrevented,
+            `Backspace in an empty list item of ${JSON.stringify(raw)} must be handled`);
+        assertEqual(control.value, expected,
+            `Backspace in an empty list item of ${JSON.stringify(raw)} must delete the item`);
+        assertEqual(editor.serialize(), expected);
+        assertEqual(editor.surface.querySelectorAll('li').length, 1);
+        assertEqual(editor.surface.querySelector('li')?.textContent, caretText);
+        assertVisibleCaret(`deleting an empty list item of ${JSON.stringify(raw)}`);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, `${expected}X`,
+            'Backspace in an empty trailing list item must move the caret to the previous item end');
+        assertHeightParity(`deleting an empty list item of ${JSON.stringify(raw)}`);
+    }
+
+    editor.setValue('- one\n- \n- two');
+    placeCaretInBlock([...editor.surface.querySelectorAll('li')][1]);
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- one\n- two');
+    assertEqual(emptyItemsText(), 'one|two');
+    assertTrue(window.getSelection().anchorNode?.parentElement?.textContent.startsWith('one'),
+        'deleting a middle empty list item must move the caret to the previous item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- oneX\n- two');
+
+    editor.setValue('- \n- one');
+    placeCaretInBlock(editor.surface.querySelector('li'));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- one',
+        'deleting an empty first list item must keep the remaining list');
+    assertEqual(editor.surface.querySelectorAll('li').length, 1);
+    assertVisibleCaret('deleting an empty first list item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- Xone',
+        'deleting an empty first list item must place the caret at the next item start');
+
+    editor.setValue('- ');
+    placeCaretInBlock(editor.surface.querySelector('li'));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '',
+        'deleting the only empty list item must leave list mode');
+    assertEqual(editor.surface.querySelector('ul, ol'), null);
+    assertTrue(editor.surface.querySelector('p') !== null);
+    const onlyEmptyRange = window.getSelection().getRangeAt(0);
+    assertTrue(onlyEmptyRange.collapsed
+        && editor.surface.contains(onlyEmptyRange.startContainer),
+        'deleting the only empty list item must leave the caret in the empty paragraph');
+    assertEqual(editor.getState().selection.anchor.path.join(','), '0');
+    assertEqual(editor.getState().selection.anchor.offset, 0);
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'X');
+    assertHeightParity('deleting the only empty list item');
+
+    editor.setValue('- parent\n  - ');
+    placeCaretInBlock(editor.surface.querySelector('ul > li ul > li'));
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- parent',
+        'deleting the only empty nested list item must leave the nested list');
+    assertEqual(editor.surface.querySelector('ul > li ul'), null);
+    assertVisibleCaret('deleting an empty nested list item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- parentX');
+    assertHeightParity('deleting an empty nested list item');
+}
+
+export function testInlineFormattingInsideInlineCodeIsIgnored(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '`ab`');
+    selectTextOffsets(editor.surface, 'ab', 1, 2);
+    clickCommand(editor, 'bold');
+    assertEqual(control.value, '`ab`');
+    assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
+    assertEqual(editor.surface.querySelector('strong'), null);
+    editor.setValue(control.value);
+    assertEqual(editor.surface.querySelector('strong'), null);
+
+    editor.setValue('`ab`');
+    const ab = findTextNode(editor.surface, 'ab');
+    const wholeRange = document.createRange();
+    wholeRange.setStart(ab.node, ab.index);
+    wholeRange.setEnd(ab.node, ab.index + 2);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(wholeRange);
+    document.dispatchEvent(new Event('selectionchange'));
+    clickCommand(editor, 'italic');
+    assertEqual(control.value, '`ab`',
+        'formatting the whole inline code span must be ignored');
+    assertEqual(editor.surface.querySelector('em'), null);
+}
+
+export function testToolbarFormattingWhitespaceAroundInlineCodeIsIgnored(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'a `b` cd');
+    const commands = ['bold', 'italic', 'underline', 'strikethrough', 'spoiler', 'inline-code'];
+    for (const command of commands) {
+        editor.setValue('a `b` cd');
+        const paragraph = editor.surface.querySelector('p');
+        const startNode = paragraph.firstChild;
+        const endNode = paragraph.lastChild;
+        const range = document.createRange();
+        range.setStart(startNode, 1);
+        range.setEnd(endNode, 1);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        clickCommand(editor, command);
+        assertEqual(control.value, 'a `b` cd',
+            `${command} over boundary whitespace around inline code must not change raw markdown`);
+        const code = editor.surface.querySelector('code.wysiwyg-inline-code');
+        assertEqual(code?.textContent, 'b');
+        assertEqual(code?.querySelector('strong, em, u, s, .wysiwyg-spoiler'), null,
+            `${command} must not create formatting inside inline code`);
+        const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+        assertEqual(button?.getAttribute('aria-pressed'), 'false',
+            `${command} must not remain active after ignoring an inline-code selection`);
+    }
+}
+
+export function testTypingAtStartAfterInlineFormatStaysPlain(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    for (const [raw, needle, expected, selector] of [
+        ['hello **world** tail', ' tail', 'hello **world**X tail', 'strong'],
+        ['**bold**text', 'text', '**bold**Xtext', 'strong'],
+        ['hello *world* tail', ' tail', 'hello *world*X tail', 'em'],
+        ['hello __world__ tail', ' tail', 'hello __world__X tail', 'u'],
+        ['hello ~~world~~ tail', ' tail', 'hello ~~world~~X tail', 's'],
+        ['hello ||world|| tail', ' tail', 'hello ||world||X tail', '.wysiwyg-spoiler'],
+        ['hello `world` tail', ' tail', 'hello `world`X tail', 'code.wysiwyg-inline-code'],
+    ]) {
+        editor.setValue(raw);
+        placeCaretInText(editor.surface, needle, 'start');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, expected);
+        assertEqual(editor.surface.querySelector(selector)?.textContent,
+            raw.includes('bold') ? 'bold' : 'world');
+    }
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big**');
+    pressKey(editor.surface, 'ArrowRight');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hello **big**Xworld',
+        'typing after ArrowRight at a live markdown boundary must stay plain');
+}
+
+export function testLiveFormattingClosingTokenCaretAndEscapeBoundary(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const cases = [
+        ['**bold**', 'strong', 'bold', 'bold'],
+        ['*italic*', 'em', 'italic', 'italic'],
+        ['_italic_', 'em', 'italic', 'italic'],
+        ['__under__', 'u', 'under', 'underline'],
+        ['~~strike~~', 's', 'strike', 'strikethrough'],
+        ['||spoiler||', '.wysiwyg-spoiler', 'spoiler', 'spoiler'],
+        ['`code`', 'code.wysiwyg-inline-code', 'code', 'inline-code'],
+    ];
+    for (const [markdown, selector, visible, command] of cases) {
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, markdown);
+        assertEqual(control.value, markdown);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, visible);
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `typing ${markdown} must leave the caret in a visible trailing text node`);
+        const button = editor.element.querySelector(`[data-wysiwyg-command="${command}"]`);
+        assertEqual(button.getAttribute('aria-pressed'), 'true',
+            `typing ${markdown} must keep the matching active formatting button highlighted`);
+        typeCharacters(editor, ' text');
+        assertEqual(control.value, `${markdown} text`,
+            `plain text after ${markdown} must stay outside the formatting`);
+        assertEqual(editor.surface.querySelector(selector)?.textContent, visible);
+        assertEqual(editor.surface.textContent, `${visible} text`);
+    }
+
+    editor.setValue('');
+    placeCaretInBlock(editor.surface.querySelector('p'));
+    typeCharacters(editor, '**bold**');
+    const boldButton = editor.element.querySelector('[data-wysiwyg-command="bold"]');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'true');
+    const beforeRange = window.getSelection().getRangeAt(0);
+    const beforeContainer = beforeRange.startContainer;
+    const beforeOffset = beforeRange.startOffset;
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, '**bold**');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    const afterRange = window.getSelection().getRangeAt(0);
+    assertEqual(afterRange.startContainer, beforeContainer,
+        'Escape immediately after a closing token must keep the caret position');
+    assertEqual(afterRange.startOffset, beforeOffset);
+    typeCharacters(editor, ' text');
+    assertEqual(control.value, '**bold** text');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+    assertEqual(editor.surface.textContent, 'bold text');
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big**');
+    const boundaryRange = window.getSelection().getRangeAt(0);
+    assertTrue(boundaryRange.collapsed && boundaryRange.getClientRects().length > 0,
+        'closing live markdown before existing text must leave a visible caret');
+    assertEqual(control.value, 'hello **big**world');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+    typeCharacters(editor, 'tail');
+    assertEqual(control.value, 'hello **big**tailworld',
+        'typing after closing live markdown before existing text must stay outside the format');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+    assertEqual(editor.surface.textContent, 'hello bigtailworld');
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big** ');
+    assertEqual(control.value, 'hello **big** world');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+
+    editor.setValue('hello world');
+    placeCaretInText(editor.surface, 'world', 'start');
+    typeCharacters(editor, '**big**');
+    pressKey(editor.surface, 'Escape');
+    typeCharacters(editor, ' tail');
+    assertEqual(control.value, 'hello **big** tailworld',
+        'Escape then typing before existing text must stay plain and outside the format');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+
+    for (const [initial, expected, remainingSelector] of [
+        ['hello **world**', 'hello **big**tail**world**', 'strong'],
+        ['hello *world*', 'hello **big**tail*world*', 'em'],
+    ]) {
+        editor.setValue(initial);
+        placeCaretInText(editor.surface, 'world', 'start');
+        typeCharacters(editor, '**big**');
+        const existingBoundary = window.getSelection().getRangeAt(0);
+        assertTrue(existingBoundary.collapsed && existingBoundary.getClientRects().length > 0,
+            `closing live markdown before existing ${remainingSelector} must leave a visible caret`);
+        assertTrue([...editor.surface.querySelectorAll(remainingSelector)]
+            .some((element) => element.textContent === 'world'));
+        typeCharacters(editor, 'tail');
+        assertEqual(control.value, expected,
+            `typing after closing live markdown before existing ${remainingSelector} must stay outside it`);
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'big');
+        assertTrue([...editor.surface.querySelectorAll(remainingSelector)]
+            .some((element) => element.textContent === 'world'));
+    }
+}
+
+export function testNestedListSelectionDeletionKeepsVisibleCaretBoundary(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    for (const key of ['Delete', 'Backspace']) {
+        editor.setValue('- one\n  - a\n  - b\n- two');
+        selectAcross(editor.surface, 'a', 'b');
+        pressKey(editor.surface, key);
+        assertEqual(control.value, '- one\n- two');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${key} over nested items must leave a visible caret`);
+        assertEqual(range.startContainer.nodeValue, 'one');
+        assertEqual(range.startOffset, 3);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '- oneX\n- two',
+            `${key} over nested items must continue after unselected parent text`);
+    }
+
+    editor.setValue('- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'a', 'b');
+    pasteIntoEditor(editor, 'X');
+    assertEqual(control.value, '- oneX\n- two',
+        'pasting over nested list items must preserve the parent text boundary');
+
+    editor.setValue('- one\n  - a\n  - b\n- two');
+    selectAcross(editor.surface, 'one', 'b');
+    pressKey(editor.surface, 'Delete');
+    assertEqual(control.value, '- two');
+    const afterRange = window.getSelection().getRangeAt(0);
+    assertTrue(afterRange.collapsed && afterRange.getClientRects().length > 0);
+    assertEqual(afterRange.startContainer.nodeValue, 'two');
+    assertEqual(afterRange.startOffset, 0);
+
+    editor.setValue('- one\n- two');
+    selectAcross(editor.surface, 'one', 'two');
+    pressKey(editor.surface, 'Delete');
+    assertEqual(control.value, '- ');
+    const emptyRange = window.getSelection().getRangeAt(0);
+    assertTrue(emptyRange.collapsed && editor.surface.contains(emptyRange.startContainer),
+        'deleting full list items must leave the caret in the empty list item');
+    assertEqual(editor.getState().selection.anchor.path.join(','), '0,items,0');
+    assertEqual(editor.getState().selection.anchor.offset, 0);
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- X');
+}
+
+export function testMarkdownHandlesEdgeCases() {
+    const empty = renderContainer('   \n\n');
+    assertEqual(empty.childNodes.length, 0);
+
+    const crlf = renderContainer('**bold**\r\n\r\n> quote');
+    assertEqual(crlf.querySelector('strong')?.textContent, 'bold');
+    assertEqual(crlf.querySelector('blockquote')?.textContent, 'quote');
+
+    const unmatched = renderContainer('**bold *italic __under ~~strike ||spoiler `code');
+    assertEqual(unmatched.querySelectorAll('strong, em, u, s, span, code').length, 0,
+        'unclosed formatting markers stay literal');
+    assertTrue(unmatched.textContent.includes('**bold'));
+    assertTrue(unmatched.textContent.includes('`code'));
+
+    const intraword = renderContainer('snake_case_name');
+    assertEqual(intraword.querySelector('em'), null, 'underscores inside words must stay literal');
+    assertEqual(intraword.textContent, 'snake_case_name');
+
+    const spaced = renderContainer('x * not italic * y');
+    assertEqual(spaced.querySelector('em'), null);
+    assertEqual(spaced.textContent, 'x * not italic * y');
+
+    const nested = renderContainer('**bold *and italic* text**');
+    assertEqual(nested.querySelector('strong > em')?.textContent, 'and italic');
+    assertEqual(nested.textContent, 'bold and italic text');
+
+    const adjacent = renderContainer('**one**~~two~~||three||');
+    assertEqual(adjacent.querySelector('strong')?.textContent, 'one');
+    assertEqual(adjacent.querySelector('s')?.textContent, 'two');
+    assertEqual(adjacent.querySelector('.wysiwyg-spoiler')?.textContent, 'three');
+}
