@@ -110,59 +110,42 @@ export function findModelLeaf(doc, path) {
     return collectModelLeaves(doc).find((leaf) => pathKey(leaf.path) === key) ?? null;
 }
 
-export function normalizeAnchor(doc, anchor) {
-    const leaves = collectModelLeaves(doc);
-    if (leaves.length === 0) {
-        return {path: [...(anchor?.path ?? [0])], offset: 0};
-    }
+export function normalizeAnchor(doc, anchor, leaves = collectModelLeaves(doc)) {
+    if (leaves.length === 0) return {path: [...(anchor?.path ?? [0])], offset: 0};
     const key = pathKey(anchor?.path);
     const leaf = leaves.find((candidate) => pathKey(candidate.path) === key);
-    if (leaf === undefined) {
-        return createAnchor(leaves[0].path, 0);
-    }
+    if (leaf === undefined) return createAnchor(leaves[0].path, 0);
     const offset = Math.max(0, Math.min(Number(anchor.offset) || 0, leaf.length));
     let affinity = anchor?.affinity === 'inside-code' ? 'inside-code' : null;
     if (affinity !== null && leaf.kind === 'inline') {
         const {atStart, atEnd} = inlineCodeAtOffset(leaf.node.inline ?? [], offset);
-        if (!atStart && !atEnd) {
-            affinity = null;
-        }
+        if (!atStart && !atEnd) affinity = null;
     } else if (affinity !== null) {
         affinity = null;
     }
     return createAnchor(leaf.path, offset, affinity);
 }
 
-export function compareAnchors(doc, first, second) {
-    const leaves = collectModelLeaves(doc);
+export function compareAnchors(doc, first, second, leaves = collectModelLeaves(doc)) {
     const firstKey = pathKey(first.path);
     const secondKey = pathKey(second.path);
     const firstIndex = leaves.findIndex((leaf) => pathKey(leaf.path) === firstKey);
     const secondIndex = leaves.findIndex((leaf) => pathKey(leaf.path) === secondKey);
     if (firstIndex === -1 || secondIndex === -1) {
-        if (firstKey === secondKey) {
-            return Math.sign(first.offset - second.offset);
-        }
-        return firstKey < secondKey ? -1 : 1;
+        return firstKey === secondKey
+            ? Math.sign(first.offset - second.offset)
+            : (firstKey < secondKey ? -1 : 1);
     }
-    if (firstIndex !== secondIndex) {
-        return firstIndex < secondIndex ? -1 : 1;
-    }
+    if (firstIndex !== secondIndex) return firstIndex < secondIndex ? -1 : 1;
     return Math.sign(first.offset - second.offset);
 }
 
-export function orderedSelection(doc, selection) {
-    const comparison = compareAnchors(doc, selection.anchor, selection.focus);
-    if (comparison <= 0) {
-        return {
-            start: cloneAnchor(selection.anchor),
-            end: cloneAnchor(selection.focus),
-        };
-    }
-    return {
-        start: cloneAnchor(selection.focus),
-        end: cloneAnchor(selection.anchor),
-    };
+export function orderedSelection(doc, selection, leaves = collectModelLeaves(doc)) {
+    const comparison = compareAnchors(doc, selection.anchor, selection.focus, leaves);
+    const [start, end] = comparison <= 0
+        ? [selection.anchor, selection.focus]
+        : [selection.focus, selection.anchor];
+    return {start: cloneAnchor(start), end: cloneAnchor(end)};
 }
 
 function isListElement(node) {
@@ -280,35 +263,23 @@ function inlineCodeElementContaining(domLeaf, node) {
     return null;
 }
 
-function domLeafAtOffset(domLeaf, offset, affinity = null) {
-    const excludeLists = domLeaf.excludeLists;
-    const container = domLeaf.domNode;
-    const segments = [];
+function childIndex(node) {
+    return Array.prototype.indexOf.call(node.parentNode.childNodes, node);
+}
 
+function domLeafAtOffset(domLeaf, offset, affinity = null) {
+    const {excludeLists, domNode: container} = domLeaf;
+    const segments = [];
     const collectSegments = (parent, codeElement) => {
         for (const child of parent.childNodes) {
-            if (excludeLists && parent === container && isListElement(child)) {
-                continue;
-            }
+            if (excludeLists && parent === container && isListElement(child)) continue;
             if (child.nodeType === Node.TEXT_NODE) {
-                segments.push({
-                    kind: 'text',
-                    node: child,
-                    length: child.nodeValue.length,
-                    codeElement,
-                });
+                segments.push({kind: 'text', node: child, length: child.nodeValue.length, codeElement});
             } else if (child.nodeType === Node.ELEMENT_NODE) {
-                if (isCaretAnchorNode(child)) {
-                    continue;
-                }
+                if (isCaretAnchorNode(child)) continue;
                 if (child.tagName === 'BR') {
                     if (!isPlaceholderBreak(child)) {
-                        segments.push({
-                            kind: 'break',
-                            node: child,
-                            length: 1,
-                            codeElement,
-                        });
+                        segments.push({kind: 'break', node: child, length: 1, codeElement});
                     }
                 } else if (domLeaf.kind !== 'code' && child.tagName === 'CODE') {
                     collectSegments(child, child);
@@ -319,90 +290,66 @@ function domLeafAtOffset(domLeaf, offset, affinity = null) {
         }
     };
     collectSegments(container, null);
-
     let cursor = 0;
     const codeRanges = new Map();
     for (const segment of segments) {
         segment.start = cursor;
         segment.end = cursor + segment.length;
         cursor = segment.end;
-        if (segment.codeElement !== null) {
-            const existing = codeRanges.get(segment.codeElement);
-            if (existing === undefined) {
-                codeRanges.set(segment.codeElement, {
-                    start: segment.start,
-                    end: segment.end,
-                    element: segment.codeElement,
-                });
-            } else {
-                existing.end = segment.end;
-            }
+        if (segment.codeElement === null) continue;
+        const existing = codeRanges.get(segment.codeElement);
+        if (existing === undefined) {
+            codeRanges.set(segment.codeElement, {
+                start: segment.start, end: segment.end, element: segment.codeElement,
+            });
+        } else {
+            existing.end = segment.end;
         }
     }
     const ranges = [...codeRanges.values()];
-
     const pointInsideCodeRange = (range, targetOffset) => {
         const matching = segments.filter((segment) => segment.codeElement === range.element);
-        if (matching.length === 0) {
-            return {node: range.element, offset: 0};
-        }
+        if (matching.length === 0) return {node: range.element, offset: 0};
         const exact = matching.find((segment) => (
             targetOffset >= segment.start && targetOffset <= segment.end
         ));
         const segment = exact
-            ?? (targetOffset >= range.end ? matching[matching.length - 1] : matching[0]);
+            ?? (targetOffset >= range.end ? matching.at(-1) : matching[0]);
         if (segment.kind === 'text') {
             const clamped = Math.max(segment.start, Math.min(targetOffset, segment.end));
             return {node: segment.node, offset: clamped - segment.start};
         }
         return {node: range.element, offset: 0};
     };
-
     if (affinity === 'inside-code') {
         const range = ranges.find((candidate) => candidate.end === offset)
             ?? ranges.find((candidate) => candidate.start === offset);
-        if (range !== undefined) {
-            return pointInsideCodeRange(range, offset);
-        }
+        if (range !== undefined) return pointInsideCodeRange(range, offset);
     }
-
     const anchor = directCaretAnchor(container);
     if (anchor !== null) {
         const total = segments.reduce((sum, segment) => sum + segment.length, 0);
-        if (offset >= total) {
-            return caretAnchorTextPoint(anchor);
-        }
+        if (offset >= total) return caretAnchorTextPoint(anchor);
     }
-
     const pointForOffset = (targetOffset) => {
         for (const segment of segments) {
-            if (targetOffset < segment.start || targetOffset > segment.end) {
-                continue;
-            }
+            if (targetOffset < segment.start || targetOffset > segment.end) continue;
             if (segment.kind === 'text') {
                 return {node: segment.node, offset: targetOffset - segment.start};
             }
             if (segment.kind === 'break') {
                 const parent = segment.node.parentNode;
-                const index = Array.prototype.indexOf.call(parent.childNodes, segment.node);
-                return {
-                    node: parent,
-                    offset: index + (targetOffset > segment.start ? 1 : 0),
-                };
+                const index = childIndex(segment.node);
+                return {node: parent, offset: index + (targetOffset > segment.start ? 1 : 0)};
             }
         }
-        if (segments.length === 0) {
-            return {node: container, offset: 0};
-        }
-        const last = segments[segments.length - 1];
+        if (segments.length === 0) return {node: container, offset: 0};
+        const last = segments.at(-1);
         if (last.kind === 'text') {
             return {node: last.node, offset: last.node.nodeValue.length};
         }
-        const parent = last.node.parentNode;
-        const index = Array.prototype.indexOf.call(parent.childNodes, last.node);
-        return {node: parent, offset: index + 1};
+        return {node: last.node.parentNode, offset: childIndex(last.node) + 1};
     };
-
     const point = pointForOffset(offset);
     const pointCodeElement = inlineCodeElementContaining(domLeaf, point.node);
     if (pointCodeElement !== null) {
@@ -414,10 +361,9 @@ function domLeafAtOffset(domLeaf, offset, affinity = null) {
         ));
         const range = endingRange ?? startingRange;
         if (range !== undefined) {
-            const parent = range.element.parentNode;
-            const index = Array.prototype.indexOf.call(parent.childNodes, range.element);
+            const index = childIndex(range.element);
             return {
-                node: parent,
+                node: range.element.parentNode,
                 offset: endingRange !== undefined ? index + 1 : index,
             };
         }
@@ -432,32 +378,18 @@ function offsetWithinLeaf(container, targetNode, targetOffset, excludeLists) {
         const limit = Math.min(childOffset, children.length);
         for (let index = 0; index < limit; index++) {
             const child = children[index];
-            if (isLeafRoot && isListElement(child)) {
-                continue;
-            }
-            sum += domNodeVisibleLength(child);
+            if (!(isLeafRoot && isListElement(child))) sum += domNodeVisibleLength(child);
         }
         return sum;
     };
-
     const walk = (parent, isLeafRoot) => {
-        if (targetNode === parent) {
-            return offsetInParent(parent, targetOffset, isLeafRoot);
-        }
-        if (targetNode.nodeType === Node.TEXT_NODE) {
-            if (parent === targetNode) {
-                return targetOffset;
-            }
-        }
+        if (targetNode === parent) return offsetInParent(parent, targetOffset, isLeafRoot);
+        if (targetNode.nodeType === Node.TEXT_NODE && parent === targetNode) return targetOffset;
         let prefix = 0;
         for (const child of parent.childNodes) {
-            if (isLeafRoot && isListElement(child)) {
-                continue;
-            }
+            if (isLeafRoot && isListElement(child)) continue;
             if (isCaretAnchorNode(child)) {
-                if (child === targetNode || child.contains(targetNode)) {
-                    return prefix;
-                }
+                if (child === targetNode || child.contains(targetNode)) return prefix;
                 continue;
             }
             if (child === targetNode) {
@@ -465,48 +397,39 @@ function offsetWithinLeaf(container, targetNode, targetOffset, excludeLists) {
                     return prefix + Math.max(0, Math.min(targetOffset, child.nodeValue.length));
                 }
                 if (child.nodeType === Node.ELEMENT_NODE && child.tagName === 'BR') {
-                    if (isPlaceholderBreak(child)) {
-                        return prefix;
-                    }
+                    if (isPlaceholderBreak(child)) return prefix;
                     return prefix + (targetOffset > 0 ? 1 : 0);
                 }
                 return prefix + offsetInParent(child, targetOffset, false);
             }
-            if (child.contains(targetNode)) {
-                return prefix + walk(child, false);
-            }
+            if (child.contains(targetNode)) return prefix + walk(child, false);
             prefix += domNodeVisibleLength(child);
         }
         return prefix;
     };
-
     return walk(container, excludeLists);
 }
 
-function pairLeaves(root, doc, modelLeaves = collectModelLeaves(doc)) {
+function createLeafPairContext(root, doc) {
+    const modelLeaves = collectModelLeaves(doc);
     const domLeaves = collectDomLeaves(root);
     const pairs = [];
     const count = Math.min(modelLeaves.length, domLeaves.length);
     for (let index = 0; index < count; index++) {
-        pairs.push({
-            index,
-            model: modelLeaves[index],
-            dom: domLeaves[index],
-        });
+        pairs.push({index, model: modelLeaves[index], dom: domLeaves[index]});
     }
-    return {modelLeaves, domLeaves, pairs};
+    return {
+        modelLeaves,
+        domLeaves,
+        pairs,
+        pairByKey: new Map(pairs.map((pair) => [pathKey(pair.model.path), pair])),
+    };
 }
 
-export function modelPointToDom(root, doc, anchor) {
-    const clamped = normalizeAnchor(doc, anchor);
-    const modelLeaves = collectModelLeaves(doc);
-    if (modelLeaves.length === 0) {
-        return {node: root, offset: 0};
-    }
-    const key = pathKey(clamped.path);
-    const pair = pairLeaves(root, doc, modelLeaves).pairs.find(
-        (candidate) => pathKey(candidate.model.path) === key,
-    ) ?? null;
+function modelPointToDomWithContext(root, doc, anchor, context) {
+    const clamped = normalizeAnchor(doc, anchor, context.modelLeaves);
+    if (context.modelLeaves.length === 0) return {node: root, offset: 0};
+    const pair = context.pairByKey.get(pathKey(clamped.path)) ?? null;
     if (pair === null) {
         throw new RangeError('The model anchor does not have a rendered DOM leaf.');
     }
@@ -515,23 +438,24 @@ export function modelPointToDom(root, doc, anchor) {
         if (clamped.offset === 0 && (codeElement.textContent ?? '') === '') {
             return {node: codeElement, offset: 0};
         }
-        const point = domLeafAtOffset({...pair.dom, excludeLists: false}, clamped.offset);
-        return point;
+        return domLeafAtOffset({...pair.dom, excludeLists: false}, clamped.offset);
     }
     return domLeafAtOffset(pair.dom, clamped.offset, clamped.affinity ?? null);
 }
 
-export function domPointToModel(root, doc, node, offset) {
-    const {pairs, modelLeaves} = pairLeaves(root, doc);
+export function modelPointToDom(root, doc, anchor) {
+    return modelPointToDomWithContext(root, doc, anchor, createLeafPairContext(root, doc));
+}
+
+function domPointToModelWithContext(root, doc, node, offset, context) {
+    const {pairs, modelLeaves} = context;
     if (node !== root && node instanceof Element && root.contains(node)
         && !pairs.some((pair) => pair.dom.domNode === node)) {
         const containedPairs = pairs.filter((pair) => node.contains(pair.dom.domNode));
         if (containedPairs.length > 0) {
             const firstPair = containedPairs[0];
-            if (offset <= 0) {
-                return createAnchor(firstPair.model.path, 0);
-            }
-            const lastPair = containedPairs[containedPairs.length - 1];
+            if (offset <= 0) return createAnchor(firstPair.model.path, 0);
+            const lastPair = containedPairs.at(-1);
             const children = node.childNodes;
             if (offset >= children.length) {
                 return createAnchor(lastPair.model.path, lastPair.model.length);
@@ -544,9 +468,7 @@ export function domPointToModel(root, doc, node, offset) {
                 const childIndex = current === null
                     ? -1
                     : Array.prototype.indexOf.call(children, current);
-                if (childIndex >= offset) {
-                    return createAnchor(pair.model.path, 0);
-                }
+                if (childIndex >= offset) return createAnchor(pair.model.path, 0);
             }
             return createAnchor(lastPair.model.path, lastPair.model.length);
         }
@@ -554,18 +476,16 @@ export function domPointToModel(root, doc, node, offset) {
     let best = null;
     for (const pair of pairs) {
         const container = pair.dom.domNode;
-        if (container === node || container.contains(node)) {
-            if (best === null || domDepth(container) > domDepth(best.dom.domNode)) {
-                best = pair;
-            }
+        if ((container === node || container.contains(node))
+            && (best === null || domDepth(container) > domDepth(best.dom.domNode))) {
+            best = pair;
         }
     }
     if (best === null && (node === root || root.contains(node))) {
         if (pairs.length > 0) {
+            const lastPair = pairs.at(-1);
             if (node === root) {
-                const childCount = root.childNodes.length;
-                if (offset >= childCount) {
-                    const lastPair = pairs[pairs.length - 1];
+                if (offset >= root.childNodes.length) {
                     return createAnchor(lastPair.model.path, lastPair.model.length);
                 }
                 const targetIndex = Math.max(0, offset);
@@ -577,14 +497,9 @@ export function domPointToModel(root, doc, node, offset) {
                     const blockIndex = current === null
                         ? -1
                         : Array.prototype.indexOf.call(root.childNodes, current);
-                    if (blockIndex >= targetIndex) {
-                        return createAnchor(pair.model.path, 0);
-                    }
+                    if (blockIndex >= targetIndex) return createAnchor(pair.model.path, 0);
                 }
-                const lastPair = pairs[pairs.length - 1];
-                return createAnchor(lastPair.model.path, lastPair.model.length);
             }
-            const lastPair = pairs[pairs.length - 1];
             return createAnchor(lastPair.model.path, lastPair.model.length);
         }
         if (modelLeaves.length === 0) {
@@ -595,31 +510,29 @@ export function domPointToModel(root, doc, node, offset) {
     if (best === null) {
         throw new RangeError('The DOM point is not inside the editor surface.');
     }
-    const rawOffset = offsetWithinLeaf(
-        best.dom.domNode,
-        node,
-        offset,
-        best.dom.excludeLists,
-    );
+    const rawOffset = offsetWithinLeaf(best.dom.domNode, node, offset, best.dom.excludeLists);
     const clamped = Math.max(0, Math.min(rawOffset, best.model.length));
     let affinity = null;
     const codeElement = inlineCodeElementContaining(best.dom, node);
     if (codeElement !== null && best.model.kind === 'inline') {
         const {atStart, atEnd} = inlineCodeAtOffset(best.model.node.inline ?? [], clamped);
-        if (atStart || atEnd) {
-            affinity = 'inside-code';
-        }
+        if (atStart || atEnd) affinity = 'inside-code';
     }
     return createAnchor(best.model.path, clamped, affinity);
+}
+
+export function domPointToModel(root, doc, node, offset) {
+    return domPointToModelWithContext(root, doc, node, offset, createLeafPairContext(root, doc));
 }
 
 export const anchorToDom = modelPointToDom;
 export const domToAnchor = domPointToModel;
 
 export function selectionToDomRange(root, doc, selection) {
-    const {start, end} = orderedSelection(doc, selection);
-    const startPoint = modelPointToDom(root, doc, start);
-    const endPoint = modelPointToDom(root, doc, end);
+    const context = createLeafPairContext(root, doc);
+    const {start, end} = orderedSelection(doc, selection, context.modelLeaves);
+    const startPoint = modelPointToDomWithContext(root, doc, start, context);
+    const endPoint = modelPointToDomWithContext(root, doc, end, context);
     const range = document.createRange();
     range.setStart(startPoint.node, startPoint.offset);
     range.setEnd(endPoint.node, endPoint.offset);
@@ -627,9 +540,12 @@ export function selectionToDomRange(root, doc, selection) {
 }
 
 export function domRangeToModel(root, doc, range) {
-    const start = domPointToModel(root, doc, range.startContainer, range.startOffset);
-    const end = domPointToModel(root, doc, range.endContainer, range.endOffset);
-    return {anchor: start, focus: end};
+    const context = createLeafPairContext(root, doc);
+    const point = (node, offset) => domPointToModelWithContext(root, doc, node, offset, context);
+    return {
+        anchor: point(range.startContainer, range.startOffset),
+        focus: point(range.endContainer, range.endOffset),
+    };
 }
 
 export function domSelectionToModel(root, doc, domSelection = window.getSelection()) {
@@ -637,20 +553,20 @@ export function domSelectionToModel(root, doc, domSelection = window.getSelectio
         || domSelection.anchorNode === null || domSelection.focusNode === null) {
         return null;
     }
+    const context = createLeafPairContext(root, doc);
+    const point = (node, offset) => domPointToModelWithContext(root, doc, node, offset, context);
     return {
-        anchor: domPointToModel(root, doc, domSelection.anchorNode, domSelection.anchorOffset),
-        focus: domPointToModel(root, doc, domSelection.focusNode, domSelection.focusOffset),
+        anchor: point(domSelection.anchorNode, domSelection.anchorOffset),
+        focus: point(domSelection.focusNode, domSelection.focusOffset),
     };
 }
 
 export function applySelectionToDom(root, doc, selection, domSelection = window.getSelection()) {
-    const anchorPoint = modelPointToDom(root, doc, selection.anchor);
-    const focusPoint = modelPointToDom(root, doc, selection.focus);
+    const context = createLeafPairContext(root, doc);
+    const anchorPoint = modelPointToDomWithContext(root, doc, selection.anchor, context);
+    const focusPoint = modelPointToDomWithContext(root, doc, selection.focus, context);
     domSelection.setBaseAndExtent(
-        anchorPoint.node,
-        anchorPoint.offset,
-        focusPoint.node,
-        focusPoint.offset,
+        anchorPoint.node, anchorPoint.offset, focusPoint.node, focusPoint.offset,
     );
 }
 

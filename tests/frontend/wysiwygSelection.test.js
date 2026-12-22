@@ -487,3 +487,82 @@ export function testLeafLessDocumentSelectionMappingStaysSafe() {
         removeSurface(surface);
     }
 }
+
+export function testPrecollectedLeavesAndBatchSelectionMappingStayEquivalent() {
+    const source = '`code` **bold**\n\nplain';
+    const documentModel = parseDocument(source);
+    const leaves = collectModelLeaves(documentModel);
+    const anchors = [
+        createAnchor([0], 0),
+        createAnchor([0], 2),
+        createAnchor([0], 2, 'inside-code'),
+        createAnchor([0], 4, 'inside-code'),
+        createAnchor([0], 5),
+        createAnchor([1], 3),
+    ];
+    for (const anchor of anchors) {
+        assertTrue(
+            anchorsEqual(
+                normalizeAnchor(documentModel, anchor, leaves),
+                normalizeAnchor(documentModel, anchor),
+            ),
+            `normalizeAnchor parity for ${JSON.stringify(anchor)}`,
+        );
+    }
+    assertTrue(
+        anchorsEqual(
+            normalizeAnchor(documentModel, createAnchor([0], 1, 'inside-code'), leaves),
+            createAnchor([0], 1),
+        ),
+    );
+    const codeDocument = parseDocument('```\nabc\n```');
+    assertTrue(
+        anchorsEqual(
+            normalizeAnchor(codeDocument, createAnchor([0], 1, 'inside-code')),
+            createAnchor([0], 1),
+        ),
+    );
+    for (const [first, second] of [
+        [anchors[0], anchors[3]],
+        [anchors[3], anchors[0]],
+        [anchors[1], anchors[5]],
+        [anchors[4], anchors[4]],
+    ]) {
+        assertEqual(
+            compareAnchors(documentModel, first, second, leaves),
+            compareAnchors(documentModel, first, second),
+        );
+        const selection = createSelection(first, second);
+        const withLeaves = orderedSelection(documentModel, selection, leaves);
+        const withoutLeaves = orderedSelection(documentModel, selection);
+        assertTrue(anchorsEqual(withLeaves.start, withoutLeaves.start));
+        assertTrue(anchorsEqual(withLeaves.end, withoutLeaves.end));
+    }
+
+    const {surface} = renderFixture(source);
+    try {
+        for (const [first, second] of [
+            [anchors[0], anchors[3]],
+            [anchors[3], anchors[0]],
+            [anchors[1], anchors[5]],
+            [anchors[5], anchors[1]],
+        ]) {
+            const selection = createSelection(first, second);
+            const ordered = orderedSelection(documentModel, selection);
+            const range = selectionToDomRange(surface, documentModel, selection);
+            const startPoint = modelPointToDom(surface, documentModel, ordered.start);
+            const endPoint = modelPointToDom(surface, documentModel, ordered.end);
+            assertEqual(range.startContainer, startPoint.node);
+            assertEqual(range.startOffset, startPoint.offset);
+            assertEqual(range.endContainer, endPoint.node);
+            assertEqual(range.endOffset, endPoint.offset);
+
+            applySelectionToDom(surface, documentModel, selection, window.getSelection());
+            const mapped = domSelectionToModel(surface, documentModel, window.getSelection());
+            assertTrue(anchorsEqual(mapped.anchor, normalizeAnchor(documentModel, first)));
+            assertTrue(anchorsEqual(mapped.focus, normalizeAnchor(documentModel, second)));
+        }
+    } finally {
+        removeSurface(surface);
+    }
+}

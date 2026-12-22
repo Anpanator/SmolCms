@@ -48,6 +48,7 @@ import {
     domSelectionToModel,
     normalizeAnchor,
     orderedSelection,
+    pathKey,
     selectionIsCollapsed,
     collectModelLeaves,
 } from './wysiwygSelection.js';
@@ -786,31 +787,50 @@ function parseInsertedInline(candidate, original, start, end, text) {
     return parseInlineSource(serializeInline(dirtyInlineNodes(candidate)));
 }
 
-function inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed) {
-    if (nodeEnd <= nodeStart) {
-        return false;
-    }
-    return collapsed
-        ? nodeStart < start && start < nodeEnd
-        : start >= nodeStart && end <= nodeEnd && end > start;
-}
-
-function inlineRangeStrictlyInside(nodeStart, nodeEnd, start, end, collapsed) {
-    if (collapsed) {
-        return nodeStart < start && start < nodeEnd;
-    }
-    return start >= nodeStart && end <= nodeEnd && end > start
-        && (start > nodeStart || end < nodeEnd);
+function createInlineRangeContext(start, end, options = {}) {
+    const collapsed = start === end;
+    const includeTrailingBoundary = options.includeTrailingBoundary === true;
+    const includeCodeBoundary = options.includeCodeBoundary === true;
+    const context = {
+        start, end, collapsed, includeTrailingBoundary, includeCodeBoundary,
+        atTrailingBoundary(nodeStart, nodeEnd) {
+            return collapsed && nodeStart < start && start === nodeEnd;
+        },
+        coversNode(nodeStart, nodeEnd, {strict = false} = {}) {
+            if (nodeEnd <= nodeStart) return false;
+            if (collapsed) return nodeStart < start && start < nodeEnd;
+            const covers = start >= nodeStart && end <= nodeEnd && end > start;
+            return strict ? covers && (start > nodeStart || end < nodeEnd) : covers;
+        },
+        coversNodeWithBoundary(nodeStart, nodeEnd) {
+            return context.coversNode(nodeStart, nodeEnd)
+                || (includeTrailingBoundary && context.atTrailingBoundary(nodeStart, nodeEnd));
+        },
+        coversSpecialNode(node, nodeStart, nodeEnd) {
+            if (context.coversNodeWithBoundary(nodeStart, nodeEnd)) return true;
+            if (!includeCodeBoundary || !collapsed || nodeStart === nodeEnd) return false;
+            if (node.type === 'code'
+                || (Array.isArray(node.children)
+                    && (isInlineWrapperNode(node) || node.type === 'link'))) {
+                return context.atTrailingBoundary(nodeStart, nodeEnd)
+                    || (nodeStart === start && start < nodeEnd);
+            }
+            return false;
+        },
+        relative(offset) {
+            return createInlineRangeContext(start - offset, end - offset, {
+                includeTrailingBoundary, includeCodeBoundary,
+            });
+        },
+    };
+    return context;
 }
 
 function parseSerializedInsertion(combined, contentNode) {
     const {text, targetEnd} = serializeInlineWithTargetEnd(combined, contentNode);
     const sourceOffsetEnd = targetEnd ?? nodeEndSourceOffset(combined, contentNode);
     const parsed = parseInlineSource(text);
-    return {
-        parsed,
-        caretOffset: sourceOffsetToVisibleOffset(parsed, sourceOffsetEnd),
-    };
+    return {parsed, caretOffset: sourceOffsetToVisibleOffset(parsed, sourceOffsetEnd)};
 }
 
 function inlineNodeEntries(nodes, base = 0) {
@@ -819,67 +839,42 @@ function inlineNodeEntries(nodes, base = 0) {
     for (let index = 0; index < (nodes ?? []).length; index++) {
         const node = nodes[index];
         const length = inlineNodeVisibleLength(node);
-        entries.push({
-            index,
-            node,
-            nodeStart: position,
-            nodeEnd: position + length,
-            length,
-        });
+        entries.push({index, node, nodeStart: position, nodeEnd: position + length, length});
         position += length;
     }
     return entries;
 }
 
-function activeWrappersAtSelection(nodes, start, end, collapsed, options = {}) {
+function activeWrappersAtSelection(nodes, range, options = {}) {
     const wrappers = [];
+    const {start, end, collapsed} = range;
     const totalLength = inlineVisibleLength(nodes);
     const includeLeafEndBoundary = options.includeLeafEndBoundary === true
-        && collapsed
-        && start === totalLength;
+        && collapsed && start === totalLength;
     const insideCodeAffinity = options.insideCodeAffinity === true && collapsed;
     const walk = (list, base) => {
         for (const {node, nodeStart, nodeEnd, length} of inlineNodeEntries(list, base)) {
-            if (length <= 0) {
-                continue;
-            }
+            if (length <= 0) continue;
             const atBoundary = (includeLeafEndBoundary
-                    && nodeEnd === totalLength
-                    && nodeStart < nodeEnd)
-                || (options.includeNodeEndBoundary === true
-                    && collapsed
-                    && nodeStart < start
-                    && start === nodeEnd);
-            const coversAtBoundary = atBoundary
-                && (node.type !== 'code' || insideCodeAffinity);
-            const codeBoundaryCovers = insideCodeAffinity
-                && node.type === 'code'
-                && nodeStart < nodeEnd
-                && (nodeStart === start || nodeEnd === start);
-            const covers = inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)
-                || coversAtBoundary
-                || codeBoundaryCovers;
+                    && nodeEnd === totalLength && nodeStart < nodeEnd)
+                || (range.includeTrailingBoundary
+                    && range.atTrailingBoundary(nodeStart, nodeEnd));
+            const coversAtBoundary = atBoundary && (node.type !== 'code' || insideCodeAffinity);
+            const codeBoundaryCovers = insideCodeAffinity && node.type === 'code'
+                && nodeStart < nodeEnd && (nodeStart === start || nodeEnd === start);
+            const covers = range.coversNode(nodeStart, nodeEnd)
+                || coversAtBoundary || codeBoundaryCovers;
             if (node.type === 'code') {
-                if (covers) {
-                    wrappers.push({type: 'code', marker: '`'});
-                }
+                if (covers) wrappers.push({type: 'code', marker: '`'});
                 continue;
             }
             if (node.type === 'link') {
-                if (start <= nodeEnd && end >= nodeStart) {
-                    walk(node.children ?? [], nodeStart);
-                }
+                if (start <= nodeEnd && end >= nodeStart) walk(node.children ?? [], nodeStart);
                 continue;
             }
-            if (!isInlineWrapperNode(node)) {
-                continue;
-            }
-            if (covers) {
-                wrappers.push({type: node.type, marker: defaultMarkerForNode(node)});
-            }
-            if (start <= nodeEnd && end >= nodeStart) {
-                walk(node.children, nodeStart);
-            }
+            if (!isInlineWrapperNode(node)) continue;
+            if (covers) wrappers.push({type: node.type, marker: defaultMarkerForNode(node)});
+            if (start <= nodeEnd && end >= nodeStart) walk(node.children, nodeStart);
         }
     };
     walk(nodes, 0);
@@ -887,9 +882,7 @@ function activeWrappersAtSelection(nodes, start, end, collapsed, options = {}) {
 }
 
 function nodeSourceLength(node) {
-    if (isCleanInline(node)) {
-        return node.source.length;
-    }
+    if (isCleanInline(node)) return node.source.length;
     if (isInlineWrapperNode(node)) {
         const marker = defaultMarkerForNode(node);
         return marker.length * 2
@@ -903,9 +896,7 @@ function nodeEndSourceOffset(nodes, target) {
     let found = null;
     const visit = (list) => {
         for (const node of list ?? []) {
-            if (found !== null) {
-                return;
-            }
+            if (found !== null) return;
             if (node === target) {
                 found = cursor + nodeSourceLength(node);
                 return;
@@ -914,9 +905,7 @@ function nodeEndSourceOffset(nodes, target) {
                 const markerLength = defaultMarkerForNode(node).length;
                 cursor += markerLength;
                 visit(node.children);
-                if (found !== null) {
-                    return;
-                }
+                if (found !== null) return;
                 cursor += markerLength;
             } else {
                 cursor += nodeSourceLength(node);
@@ -931,154 +920,44 @@ function wrapInlineNodesWithStack(nodes, wrappers) {
     let wrapped = nodes;
     for (let index = wrappers.length - 1; index >= 0; index--) {
         const wrapper = wrappers[index];
-        wrapped = [{
-            type: wrapper.type,
-            marker: wrapper.marker,
-            children: wrapped,
-        }];
+        wrapped = [{type: wrapper.type, marker: wrapper.marker, children: wrapped}];
     }
     return wrapped;
 }
 
-function findDirectInlineNode(
-    nodes,
-    start,
-    end,
-    collapsed,
-    predicate,
-    includeTrailingBoundary = false,
-    includeCodeBoundary = false,
-) {
+function findDirectInlineNode(nodes, range, predicate) {
+    const {start, collapsed} = range;
     const entries = inlineNodeEntries(nodes);
-    if (includeCodeBoundary && collapsed) {
+    if (range.includeCodeBoundary && collapsed) {
         for (const entry of entries) {
             const {node, nodeStart, nodeEnd} = entry;
             const boundary = nodeStart < nodeEnd
                 && ((node.type === 'code'
                         && ((nodeStart < start && start === nodeEnd)
                             || (nodeStart === start && start < nodeEnd)))
-                    || (node.type === 'link'
-                        && nodeStart === start && start < nodeEnd));
-            if (boundary && predicate(node)) {
-                return entry;
-            }
+                    || (node.type === 'link' && nodeStart === start && start < nodeEnd));
+            if (boundary && predicate(node)) return entry;
         }
     }
     for (const entry of entries) {
         const {node, nodeStart, nodeEnd} = entry;
-        const covers = inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)
-            || (collapsed && (node.type === 'link' || includeTrailingBoundary)
-                && nodeStart < start && start === nodeEnd);
-        if (covers && predicate(node)) {
-            return entry;
-        }
+        const covers = range.coversNode(nodeStart, nodeEnd)
+            || ((node.type === 'link' || range.includeTrailingBoundary)
+                && range.atTrailingBoundary(nodeStart, nodeEnd));
+        if (covers && predicate(node)) return entry;
     }
     return null;
 }
 
-function inlineNodeRangeCovers(
-    nodeStart,
-    nodeEnd,
-    start,
-    end,
-    collapsed,
-    includeTrailingBoundary,
-) {
-    if (inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)) {
-        return true;
-    }
-    return includeTrailingBoundary === true
-        && collapsed
-        && nodeStart < start
-        && start === nodeEnd;
-}
-
-function specialNodeRangeCovers(
-    node,
-    nodeStart,
-    nodeEnd,
-    start,
-    end,
-    collapsed,
-    includeTrailingBoundary,
-    includeCodeBoundary,
-) {
-    if (inlineNodeRangeCovers(
-        nodeStart,
-        nodeEnd,
-        start,
-        end,
-        collapsed,
-        includeTrailingBoundary,
-    )) {
-        return true;
-    }
-    if (!includeCodeBoundary || !collapsed || nodeStart === nodeEnd) {
-        return false;
-    }
-    if (node.type === 'code'
-        || (Array.isArray(node.children) && (isInlineWrapperNode(node) || node.type === 'link'))) {
-        return (nodeStart < start && start === nodeEnd)
-            || (nodeStart === start && start < nodeEnd);
-    }
-    return false;
-}
-
-function containsSpecialInlineTarget(
-    nodes,
-    start,
-    end,
-    collapsed,
-    includeTrailingBoundary = false,
-    includeCodeBoundary = false,
-) {
-    return containsSpecialInlineTargetInternal(
-        nodes,
-        start,
-        end,
-        collapsed,
-        includeTrailingBoundary,
-        includeCodeBoundary,
-        true,
-    );
-}
-
-function containsSpecialInlineTargetInternal(
-    nodes,
-    start,
-    end,
-    collapsed,
-    includeTrailingBoundary,
-    includeCodeBoundary,
-    allowLinkDirect,
-) {
+function containsSpecialInlineTarget(nodes, range, allowLinkDirect = true) {
     for (const {node, nodeStart, nodeEnd} of inlineNodeEntries(nodes)) {
-        if (!specialNodeRangeCovers(
-            node,
-            nodeStart,
-            nodeEnd,
-            start,
-            end,
-            collapsed,
-            includeTrailingBoundary,
-            includeCodeBoundary,
-        )) {
-            continue;
-        }
-        if (node.type === 'code') {
-            return true;
-        }
-        if (node.type === 'link' && allowLinkDirect && !includeCodeBoundary) {
-            return true;
-        }
+        if (!range.coversSpecialNode(node, nodeStart, nodeEnd)) continue;
+        if (node.type === 'code') return true;
+        if (node.type === 'link' && allowLinkDirect && !range.includeCodeBoundary) return true;
         if (Array.isArray(node.children)
-            && containsSpecialInlineTargetInternal(
+            && containsSpecialInlineTarget(
                 node.children,
-                start - nodeStart,
-                end - nodeStart,
-                collapsed,
-                includeTrailingBoundary,
-                includeCodeBoundary,
+                range.relative(nodeStart),
                 allowLinkDirect && node.type !== 'link',
             )) {
             return true;
@@ -1087,71 +966,69 @@ function containsSpecialInlineTargetInternal(
     return false;
 }
 
+function insertInlineTextIntoContainer(inline, entry, start, end, text, options, replace) {
+    const inner = insertInlineTextIntoLeaf(
+        entry.node.children ?? [], start - entry.nodeStart, end - entry.nodeStart, text, options,
+    );
+    return {
+        updated: replace(inline, entry, inner.inline),
+        caretOffset: entry.nodeStart + inner.caretOffset,
+        insideCode: inner.insideCode === true,
+    };
+}
+
+function parseWrappedInlineInsertion(
+    inline, start, end, contentNode, wrappers, protectedNeighbors, dirtyAll = false,
+) {
+    const slice = sliceInline(dirtyAll ? dirtyInlineNodes(inline) : inline, start, end);
+    const before = protectedNeighbors && !dirtyAll ? dirtyInlineEnd(slice.before) : slice.before;
+    const after = protectedNeighbors && !dirtyAll ? dirtyInlineStart(slice.after) : slice.after;
+    const combined = mergeAdjacentInline([
+        ...before, ...wrapInlineNodesWithStack([contentNode], wrappers), ...after,
+    ]);
+    return parseSerializedInsertion(combined, contentNode);
+}
+
 function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
-    const collapsed = start === end;
+    const range = createInlineRangeContext(start, end, {
+        includeTrailingBoundary: options.includeTrailingBoundary === true,
+        includeCodeBoundary: options.includeCodeBoundary === true,
+    });
     const suppressed = options.suppressedInline ?? [];
     const pending = options.pendingInline ?? [];
-    const includeTrailingBoundary = options.includeTrailingBoundary === true;
-    const includeCodeBoundary = options.includeCodeBoundary === true;
     const literalText = options.literalText === true;
     const direct = findDirectInlineNode(
-        inline,
-        start,
-        end,
-        collapsed,
-        (node) => node.type === 'link' || node.type === 'code',
-        includeTrailingBoundary,
-        includeCodeBoundary,
+        inline, range, (node) => node.type === 'link' || node.type === 'code',
     );
     if (direct !== null) {
         if (direct.node.type === 'link') {
             const suppressedInterior = suppressed.includes('link')
-                && (collapsed
-                    ? (direct.nodeStart < start && start < direct.nodeEnd)
-                        || (includeCodeBoundary && containsSpecialInlineTarget(
-                            direct.node.children ?? [],
-                            start - direct.nodeStart,
-                            end - direct.nodeStart,
-                            true,
-                            includeTrailingBoundary,
-                            includeCodeBoundary,
+                && (range.collapsed
+                    ? range.coversNode(direct.nodeStart, direct.nodeEnd)
+                        || (range.includeCodeBoundary && containsSpecialInlineTarget(
+                            direct.node.children ?? [], range.relative(direct.nodeStart),
                         ))
-                    : start >= direct.nodeStart && end <= direct.nodeEnd
-                        && end > start
-                        && (start > direct.nodeStart || end < direct.nodeEnd));
+                    : range.coversNode(direct.nodeStart, direct.nodeEnd, {strict: true}));
             if (!suppressed.includes('link') || suppressedInterior) {
-                const inner = insertInlineTextIntoLeaf(
-                    direct.node.children ?? [],
-                    start - direct.nodeStart,
-                    end - direct.nodeStart,
-                    text,
-                    options,
-                );
-                const updated = dirtyInlineNodePair(
-                    inline,
-                    direct.index,
-                    {
-                        type: 'link',
-                        url: direct.node.url,
-                        children: inner.inline,
-                    },
+                const inserted = insertInlineTextIntoContainer(
+                    inline, direct, start, end, text, options,
+                    (list, target, children) => dirtyInlineNodePair(
+                        list, target.index, {type: 'link', url: target.node.url, children},
+                    ),
                 );
                 return {
-                    inline: parseInsertedInline(updated, inline, start, end, text),
-                    caretOffset: direct.nodeStart + inner.caretOffset,
-                    insideCode: inner.insideCode === true,
+                    inline: parseInsertedInline(inserted.updated, inline, start, end, text),
+                    caretOffset: inserted.caretOffset,
+                    insideCode: inserted.insideCode,
                 };
             }
         } else if (!suppressed.includes('inline-code')) {
             const relativeStart = start - direct.nodeStart;
             const relativeEnd = end - direct.nodeStart;
             const nextText = direct.node.text.slice(0, relativeStart)
-                + text
-                + direct.node.text.slice(relativeEnd);
+                + text + direct.node.text.slice(relativeEnd);
             const updated = dirtyInlineNodePair(
-                inline,
-                direct.index,
-                {type: 'code', text: nextText},
+                inline, direct.index, {type: 'code', text: nextText},
             );
             return {
                 inline: parseInsertedInline(updated, inline, start, end, text),
@@ -1162,105 +1039,62 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
     }
     let wrapperTarget = null;
     for (const {index, node, nodeStart, nodeEnd} of inlineNodeEntries(inline)) {
-        if (!isInlineWrapperNode(node) || !containsSpecialInlineTarget(
-            node.children ?? [],
-            start - nodeStart,
-            end - nodeStart,
-            collapsed,
-            includeTrailingBoundary,
-            includeCodeBoundary,
-        )) {
-            continue;
-        }
-        const covers = inlineNodeRangeCovers(
-            nodeStart,
-            nodeEnd,
-            start,
-            end,
-            collapsed,
-            includeTrailingBoundary,
-        );
-        const boundaryTarget = includeCodeBoundary
-            && collapsed
-            && (start === nodeStart || start === nodeEnd);
-        if (!covers && !boundaryTarget) {
-            continue;
-        }
+        if (!isInlineWrapperNode(node)) continue;
+        const covers = range.coversNodeWithBoundary(nodeStart, nodeEnd);
+        const boundaryTarget = range.includeCodeBoundary && range.collapsed
+            && (range.start === nodeStart || range.start === nodeEnd);
+        if (!covers && !boundaryTarget) continue;
+        if (!containsSpecialInlineTarget(node.children ?? [], range.relative(nodeStart))) continue;
         wrapperTarget = {index, node, nodeStart};
         break;
     }
     if (wrapperTarget !== null) {
-        const inner = insertInlineTextIntoLeaf(
-            wrapperTarget.node.children ?? [],
-            start - wrapperTarget.nodeStart,
-            end - wrapperTarget.nodeStart,
-            text,
-            options,
+        const inserted = insertInlineTextIntoContainer(
+            inline, wrapperTarget, start, end, text, options,
+            (list, target, children) => {
+                const updated = [...list];
+                const replacement = {...target.node, children};
+                delete replacement.source;
+                updated[target.index] = replacement;
+                return updated;
+            },
         );
-        const updated = [...inline];
-        const replacement = {...wrapperTarget.node, children: inner.inline};
-        delete replacement.source;
-        updated[wrapperTarget.index] = replacement;
-        const parsed = parseInlineSource(serializeInline(updated));
         return {
-            inline: parsed,
-            caretOffset: wrapperTarget.nodeStart + inner.caretOffset,
-            insideCode: inner.insideCode === true,
+            inline: parseInlineSource(serializeInline(inserted.updated)),
+            caretOffset: inserted.caretOffset,
+            insideCode: inserted.insideCode,
         };
     }
-    const active = activeWrappersAtSelection(inline, start, end, collapsed, {
-        includeNodeEndBoundary: includeTrailingBoundary,
-    })
+    const active = activeWrappersAtSelection(inline, range)
         .filter((wrapper) => wrapper.type !== 'code'
             && !suppressed.includes(INLINE_TYPE_COMMANDS[wrapper.type]));
     const pendingWrappers = pending
-        .filter((command) => command !== 'inline-code')
+        .filter((command) => command !== 'inline-code'
+            && INLINE_COMMAND_TYPES[command] !== undefined)
         .map((command) => ({
             type: INLINE_COMMAND_TYPES[command],
             marker: INLINE_FORMAT_MARKERS[command],
-        }))
-        .filter((pendingWrapper) => pendingWrapper.type !== undefined);
-    const rawNode = literalText
-        ? {type: 'text', text}
-        : {type: 'text', text, source: text};
-    const contentNode = pending.includes('inline-code')
-        ? {type: 'code', text}
-        : rawNode;
+        }));
+    const rawNode = literalText ? {type: 'text', text} : {type: 'text', text, source: text};
+    const contentNode = pending.includes('inline-code') ? {type: 'code', text} : rawNode;
     const wrappers = [...active, ...pendingWrappers];
-    const inserted = wrapInlineNodesWithStack([contentNode], wrappers);
     const protectedNeighbors = options.protectNeighbors === true;
-    const slice = sliceInline(inline, start, end);
-    const before = protectedNeighbors ? dirtyInlineEnd(slice.before) : slice.before;
-    const after = protectedNeighbors ? dirtyInlineStart(slice.after) : slice.after;
-    const combined = mergeAdjacentInline([...before, ...inserted, ...after]);
-    const parsedResult = parseSerializedInsertion(combined, contentNode);
+    const parsedResult = parseWrappedInlineInsertion(
+        inline, start, end, contentNode, wrappers, protectedNeighbors,
+    );
     if (!protectedNeighbors || insertionPreservedVisibleText(
-        inlineVisibleText(parsedResult.parsed),
-        inlineVisibleText(inline),
-        start,
-        end,
-        text,
+        inlineVisibleText(parsedResult.parsed), inlineVisibleText(inline),
+        start, end, text,
     )) {
-        return {
-            inline: parsedResult.parsed,
-            caretOffset: parsedResult.caretOffset,
-        };
+        return {inline: parsedResult.parsed, caretOffset: parsedResult.caretOffset};
     }
     const safeContentNode = pending.includes('inline-code')
         ? {type: 'code', text}
         : {type: 'text', text};
-    const safeInserted = wrapInlineNodesWithStack([safeContentNode], wrappers);
-    const safeSlice = sliceInline(dirtyInlineNodes(inline), start, end);
-    const safeCombined = mergeAdjacentInline([
-        ...safeSlice.before,
-        ...safeInserted,
-        ...safeSlice.after,
-    ]);
-    const safeResult = parseSerializedInsertion(safeCombined, safeContentNode);
-    return {
-        inline: safeResult.parsed,
-        caretOffset: safeResult.caretOffset,
-    };
+    const safeResult = parseWrappedInlineInsertion(
+        inline, start, end, safeContentNode, wrappers, protectedNeighbors, true,
+    );
+    return {inline: safeResult.parsed, caretOffset: safeResult.caretOffset};
 }
 
 function insertInlineTextResult(state, leaf, targetInline, start, end, text, options = {}) {
@@ -1319,12 +1153,12 @@ function replaceInlineRangeWithNodes(inline, start, end, newNodes, options = {})
 }
 
 function insertInlineNodesPreservingContainers(nodes, start, end, newNodes) {
-    const collapsed = start === end;
+    const range = createInlineRangeContext(start, end);
     for (const {index, node, nodeStart, nodeEnd, length} of inlineNodeEntries(nodes)) {
         if (length <= 0 || (node.type !== 'link' && !isInlineWrapperNode(node))) {
             continue;
         }
-        if (!inlineRangeStrictlyInside(nodeStart, nodeEnd, start, end, collapsed)) {
+        if (!range.coversNode(nodeStart, nodeEnd, {strict: true})) {
             continue;
         }
         const inner = insertInlineNodesPreservingContainers(
@@ -1908,6 +1742,24 @@ function inlineNodesAreCodeOnly(nodes) {
     return sawCode;
 }
 
+function inlineCommandConflict(inline, start, end, command, trimmed, slice = null) {
+    if (trimmed.start >= trimmed.end) {
+        return false;
+    }
+    const relation = inlineCodeRelationAtRange(inline, trimmed.start, trimmed.end);
+    if (!relation.intersects) {
+        return false;
+    }
+    const trimmedSelection = trimmed.start !== start || trimmed.end !== end;
+    if (command === 'inline-code') {
+        return !relation.exactWholeCode || trimmedSelection;
+    }
+    const selected = slice === null
+        ? sliceInline(inline, trimmed.start, trimmed.end).selected
+        : slice.selected;
+    return inlineNodesAreCodeOnly(selected);
+}
+
 function applyInlineCommandToInline(inline, start, end, command) {
     const trimmed = trimInlineSelection(inline, start, end);
     if (trimmed.start >= trimmed.end) {
@@ -1917,16 +1769,8 @@ function applyInlineCommandToInline(inline, start, end, command) {
     if (slice.selected.length === 0) {
         return {inline, changed: false};
     }
-    const codeRelation = inlineCodeRelationAtRange(inline, trimmed.start, trimmed.end);
-    if (codeRelation.intersects) {
-        const trimmedSelection = trimmed.start !== start || trimmed.end !== end;
-        if (command === 'inline-code') {
-            if (!codeRelation.exactWholeCode || trimmedSelection) {
-                return {inline, changed: false};
-            }
-        } else if (inlineNodesAreCodeOnly(slice.selected)) {
-            return {inline, changed: false};
-        }
+    if (inlineCommandConflict(inline, start, end, command, trimmed, slice)) {
+        return {inline, changed: false};
     }
     const active = inlineNodesCoveredByCommand(slice.selected, command);
     const segments = [];
@@ -2101,12 +1945,18 @@ function normalizeMultilineQuoteBlocks(blocks) {
 }
 
 function selectionLeavesInRange(doc, selection) {
-    const ordered = orderedSelection(doc, selection);
     const leaves = collectModelLeaves(doc);
-    const startKey = JSON.stringify(ordered.start.path);
-    const endKey = JSON.stringify(ordered.end.path);
-    const startIndex = leaves.findIndex((leaf) => JSON.stringify(leaf.path) === startKey);
-    const endIndex = leaves.findIndex((leaf) => JSON.stringify(leaf.path) === endKey);
+    const ordered = orderedSelection(doc, selection, leaves);
+    const startKey = pathKey(ordered.start.path);
+    const endKey = pathKey(ordered.end.path);
+    let startIndex = -1;
+    let endIndex = -1;
+    for (let index = 0; index < leaves.length; index++) {
+        const key = pathKey(leaves[index].path);
+        if (key === startKey) startIndex = index;
+        if (key === endKey) endIndex = index;
+        if (startIndex !== -1 && endIndex !== -1) break;
+    }
     if (startIndex === -1 || endIndex === -1) {
         return {ordered, leaves, startIndex: -1, endIndex: -1, selected: []};
     }
@@ -2318,9 +2168,7 @@ function applyLiveTypingBlockConversion(doc, path, caretOffset, value, insideCod
         if (text.slice(caretOffset - 3, caretOffset) === '---') {
             const wrappers = activeWrappersAtSelection(
                 inline,
-                caretOffset,
-                caretOffset,
-                true,
+                createInlineRangeContext(caretOffset, caretOffset),
                 {insideCodeAffinity},
             );
             if (wrappers.some((wrapper) => wrapper.type === 'code')) {
@@ -3262,17 +3110,18 @@ function consumePendingBreakDeletion(state, nextDoc, path, offset, length) {
     };
 }
 
-export function deleteBackward(state) {
+function prepareDeletionState(state, forwardCodeCheck = false) {
     const activeLiteralRun = literalInlineRunContinuation(state);
     if (activeLiteralRun !== null) {
-        if (activeLiteralRun.visible === false) {
-            return clearTransientState(state);
+        if (activeLiteralRun.visible === false
+            || (forwardCodeCheck && literalRunDeleteForwardTargetsCode(state))) {
+            return {result: clearTransientState(state)};
         }
         state = clearTransientState(state);
     }
     const prepared = prepareCollapsedDeletion(state);
     if (prepared.result !== undefined) {
-        return prepared.result;
+        return {result: prepared.result};
     }
     const {nextDoc, path, offset, leaf, insideInlineCode} = prepared;
     const consumed = consumePendingBreakDeletion(
@@ -3283,31 +3132,67 @@ export function deleteBackward(state) {
         leafContentLength(leaf),
     );
     if (consumed !== null) {
-        return consumed;
+        return {result: consumed};
     }
-    if (offset > 0) {
-        if (leaf.kind === 'code') {
-            const content = String(leaf.node.content ?? '');
-            const nextContent = content.slice(0, offset - 1) + content.slice(offset);
-            setCodeContent(nextDoc, path, nextContent);
-            return commitState(state, nextDoc, selectionAtLeaf(path, offset - 1));
-        }
-        const result = deleteInlineRange(leaf.node.inline ?? [], offset - 1, offset);
-        setLeafInline(nextDoc, path, result.inline);
-        return commitState(
-            state,
-            nextDoc,
-            inlineSelectionAtLeaf(nextDoc, path, offset - 1, insideInlineCode),
-        );
+    return {state, nextDoc, path, offset, leaf, insideInlineCode};
+}
+
+function deleteSingleUnit(state, prepared, direction) {
+    const {nextDoc, path, offset, leaf, insideInlineCode} = prepared;
+    const backward = direction === 'backward';
+    const length = leafContentLength(leaf);
+    if (backward ? offset <= 0 : offset >= length) {
+        return null;
     }
-    const precedingHr = precedingHrBoundary(nextDoc, path, offset, leaf);
-    if (precedingHr !== null) {
-        return commitPreservingInlineCode(
-            state,
-            nextDoc,
-            removeAdjacentHrBoundary(nextDoc, precedingHr, path, offset, 'backward'),
-            insideInlineCode,
-        );
+    if (leaf.kind === 'code') {
+        const content = String(leaf.node.content ?? '');
+        const nextContent = backward
+            ? content.slice(0, offset - 1) + content.slice(offset)
+            : content.slice(0, offset) + content.slice(offset + 1);
+        setCodeContent(nextDoc, path, nextContent);
+        return commitState(state, nextDoc, selectionAtLeaf(path, backward ? offset - 1 : offset));
+    }
+    const start = backward ? offset - 1 : offset;
+    const result = deleteInlineRange(leaf.node.inline ?? [], start, start + 1);
+    setLeafInline(nextDoc, path, result.inline);
+    return commitState(
+        state,
+        nextDoc,
+        inlineSelectionAtLeaf(nextDoc, path, backward ? offset - 1 : offset, insideInlineCode),
+    );
+}
+
+function deleteAdjacentHr(state, prepared, direction) {
+    const {nextDoc, path, offset, leaf, insideInlineCode} = prepared;
+    const backward = direction === 'backward';
+    const boundary = backward
+        ? precedingHrBoundary(nextDoc, path, offset, leaf)
+        : followingHrBoundary(nextDoc, path, offset, leaf, leafContentLength(leaf));
+    if (boundary === null) {
+        return null;
+    }
+    return commitPreservingInlineCode(
+        state,
+        nextDoc,
+        removeAdjacentHrBoundary(nextDoc, boundary, path, offset, direction),
+        insideInlineCode,
+    );
+}
+
+export function deleteBackward(state) {
+    const prepared = prepareDeletionState(state);
+    if (prepared.result !== undefined) {
+        return prepared.result;
+    }
+    state = prepared.state;
+    const {nextDoc, path, offset, leaf, insideInlineCode} = prepared;
+    const single = deleteSingleUnit(state, prepared, 'backward');
+    if (single !== null) {
+        return single;
+    }
+    const hr = deleteAdjacentHr(state, prepared, 'backward');
+    if (hr !== null) {
+        return hr;
     }
     if (leaf.item !== undefined) {
         const resolved = deleteBackwardInListItem(nextDoc, leaf, path);
@@ -3814,46 +3699,19 @@ function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
 }
 
 export function deleteForward(state) {
-    const activeLiteralRun = literalInlineRunContinuation(state);
-    if (activeLiteralRun !== null) {
-        if (activeLiteralRun.visible === false
-            || literalRunDeleteForwardTargetsCode(state)) {
-            return clearTransientState(state);
-        }
-        state = clearTransientState(state);
-    }
-    const prepared = prepareCollapsedDeletion(state);
+    const prepared = prepareDeletionState(state, true);
     if (prepared.result !== undefined) {
         return prepared.result;
     }
+    state = prepared.state;
     const {nextDoc, path, offset, leaf, insideInlineCode} = prepared;
-    const length = leafContentLength(leaf);
-    const consumed = consumePendingBreakDeletion(state, nextDoc, path, offset, length);
-    if (consumed !== null) {
-        return consumed;
+    const single = deleteSingleUnit(state, prepared, 'forward');
+    if (single !== null) {
+        return single;
     }
-    if (offset < length) {
-        if (leaf.kind === 'code') {
-            const content = String(leaf.node.content ?? '');
-            setCodeContent(nextDoc, path, content.slice(0, offset) + content.slice(offset + 1));
-            return commitState(state, nextDoc, selectionAtLeaf(path, offset));
-        }
-        const result = deleteInlineRange(leaf.node.inline ?? [], offset, offset + 1);
-        setLeafInline(nextDoc, path, result.inline);
-        return commitState(
-            state,
-            nextDoc,
-            inlineSelectionAtLeaf(nextDoc, path, offset, insideInlineCode),
-        );
-    }
-    const followingHr = followingHrBoundary(nextDoc, path, offset, leaf, length);
-    if (followingHr !== null) {
-        return commitPreservingInlineCode(
-            state,
-            nextDoc,
-            removeAdjacentHrBoundary(nextDoc, followingHr, path, offset, 'forward'),
-            insideInlineCode,
-        );
+    const hr = deleteAdjacentHr(state, prepared, 'forward');
+    if (hr !== null) {
+        return hr;
     }
     if (leaf.item !== undefined) {
         if (leaf.itemIndex < leaf.list.items.length - 1) {
@@ -4081,28 +3939,12 @@ function removeEmptiedBlockPreservingCurrent(doc, blockPath, currentPath) {
 }
 
 function deleteWord(state, direction) {
-    const activeLiteralRun = literalInlineRunContinuation(state);
-    if (activeLiteralRun !== null) {
-        if (activeLiteralRun.visible === false) {
-            return clearTransientState(state);
-        }
-        state = clearTransientState(state);
-    }
-    const prepared = prepareCollapsedDeletion(state);
+    const prepared = prepareDeletionState(state);
     if (prepared.result !== undefined) {
         return prepared.result;
     }
+    state = prepared.state;
     const {nextDoc, path, offset, leaf, insideInlineCode} = prepared;
-    const consumed = consumePendingBreakDeletion(
-        state,
-        nextDoc,
-        path,
-        offset,
-        leafWordText(leaf).length,
-    );
-    if (consumed !== null) {
-        return consumed;
-    }
     const backward = direction === 'backward';
     const leaves = collectModelLeaves(nextDoc);
     const currentIndex = leaves.findIndex((entry) => sameLeafPath(entry.path, path));
@@ -4950,9 +4792,7 @@ function selectionHasInlineFormat(doc, selection, command) {
         }
         const wrappers = activeWrappersAtSelection(
             leaf.node.inline ?? [],
-            ordered.start.offset,
-            ordered.end.offset,
-            true,
+            createInlineRangeContext(ordered.start.offset, ordered.end.offset),
             {
                 includeLeafEndBoundary: true,
                 insideCodeAffinity: ordered.start.affinity === 'inside-code',
@@ -5025,24 +4865,16 @@ function applyInlineCommandAcrossLeaves(state, command) {
         }
         const inline = leaf.node.inline ?? [];
         const trimmed = trimInlineSelection(inline, segment.startOffset, segment.endOffset);
-        if (trimmed.start < trimmed.end) {
-            const relation = inlineCodeRelationAtRange(inline, trimmed.start, trimmed.end);
-            if (relation.intersects) {
-                const trimmedSelection = trimmed.start !== segment.startOffset
-                    || trimmed.end !== segment.endOffset;
-                if (command === 'inline-code') {
-                    if (!relation.exactWholeCode || trimmedSelection) {
-                        blockedByCode = true;
-                        break;
-                    }
-                } else {
-                    const slice = sliceInline(inline, trimmed.start, trimmed.end);
-                    if (inlineNodesAreCodeOnly(slice.selected)) {
-                        blockedByCode = true;
-                        break;
-                    }
-                }
-            }
+        if (trimmed.start < trimmed.end
+            && inlineCommandConflict(
+                inline,
+                segment.startOffset,
+                segment.endOffset,
+                command,
+                trimmed,
+            )) {
+            blockedByCode = true;
+            break;
         }
     }
     if (blockedByCode) {
@@ -5711,27 +5543,21 @@ function pruneEmptyChildLists(list) {
     let changed = false;
     for (const item of list.items ?? []) {
         const previousChildren = item.children ?? [];
-        const remaining = [];
-        for (const child of previousChildren) {
+        const remaining = previousChildren.filter((child) => {
             const childChanged = pruneEmptyChildLists(child);
-            if (childChanged || (child.items ?? []).length === 0) {
+            const empty = (child.items ?? []).length === 0;
+            if (childChanged || empty) {
                 changed = true;
                 delete child.source;
             }
-            if ((child.items ?? []).length > 0) {
-                remaining.push(child);
-            } else {
-                changed = true;
-            }
-        }
+            return !empty;
+        });
         if (remaining.length !== previousChildren.length) {
             item.children = remaining;
             changed = true;
         }
     }
-    if (changed) {
-        delete list.source;
-    }
+    if (changed) delete list.source;
     return changed;
 }
 
@@ -5759,10 +5585,6 @@ function pruneEmptyListBlocks(blocks) {
         }
     }
     return changed;
-}
-
-function pruneEmptyListsThroughout(documentModel) {
-    pruneEmptyListBlocks(documentModel.blocks ?? []);
 }
 
 function removeBlockByPath(doc, path) {
@@ -6115,6 +5937,16 @@ function collectInlineSelectionRecords(doc, selection) {
     return records;
 }
 
+function appendTrailingParagraphAfterGenerated(blocks, generated) {
+    const index = blocks.indexOf(generated);
+    if (index === -1) return;
+    const following = blocks.slice(index + 1)
+        .filter((block) => !(block?.type === 'list' && (block.items ?? []).length === 0));
+    if (following.length === 0) {
+        blocks.splice(index + 1, 0, makeParagraph([], '\n\n'));
+    }
+}
+
 function tryExtractSimpleBlockSelection(doc, selection, kind) {
     const records = collectInlineSelectionRecords(doc, selection);
     if (records === null) {
@@ -6194,16 +6026,11 @@ function tryExtractSimpleBlockSelection(doc, selection, kind) {
         return null;
     }
     const finalNodes = [...beforeNodes, generated, ...afterNodes];
-    if (!isListKind(kind) && afterNodes.length === 0) {
-        const following = anchor.blocks.slice(anchorIndex + 1)
-            .filter((block) => !(block?.type === 'list' && (block.items ?? []).length === 0));
-        if (following.length === 0) {
-            const trailing = makeParagraph([], '\n\n');
-            finalNodes.push(trailing);
-        }
-    }
     anchor.blocks.splice(anchorIndex, 1, ...finalNodes);
-    pruneEmptyListsThroughout(doc);
+    pruneEmptyListBlocks(doc.blocks ?? []);
+    if (!isListKind(kind) && afterNodes.length === 0) {
+        appendTrailingParagraphAfterGenerated(anchor.blocks, generated);
+    }
     return {
         selection: selectionResultForGeneratedBlock(doc, generated, kind),
     };
@@ -6366,15 +6193,9 @@ function extractMixedSelectionStartingInline(doc, selection, kind) {
         hasAfterParagraph = true;
     }
     blocks.splice(firstIndex, 1, ...finalNodes);
-    pruneEmptyListsThroughout(doc);
+    pruneEmptyListBlocks(doc.blocks ?? []);
     if (!isListKind(kind) && !hasAfterParagraph) {
-        const generatedIndex = blocks.indexOf(generated);
-        const followingBlocks = blocks.slice(generatedIndex + 1)
-            .filter((block) => !(block?.type === 'list' && (block.items ?? []).length === 0));
-        if (followingBlocks.length === 0) {
-            const trailing = makeParagraph([], '\n\n');
-            blocks.splice(generatedIndex + 1, 0, trailing);
-        }
+        appendTrailingParagraphAfterGenerated(blocks, generated);
     }
     return {
         selection: selectionResultForGeneratedBlock(doc, generated, kind),
@@ -6459,11 +6280,9 @@ function replaceRootListWithSelection(
         replacement.push(makeListBlock(rootList.ordered, afterItems, '\n\n'));
     }
     container.blocks.splice(topIndex, 1, ...replacement);
-    pruneEmptyListsThroughout(doc);
-    const newBlockIndex = container.blocks.indexOf(newBlock);
-    if (!isListKind(kind)
-        && !hasAfter && newBlockIndex === container.blocks.length - 1) {
-        ensureTrailingParagraphAfter(doc, newBlockIndex, container.blocks);
+    pruneEmptyListBlocks(doc.blocks ?? []);
+    if (!isListKind(kind) && !hasAfter) {
+        appendTrailingParagraphAfterGenerated(container.blocks, newBlock);
     }
     return {
         selection: selectionResultForGeneratedBlock(doc, newBlock, kind),
@@ -6493,6 +6312,175 @@ function removeNonListSegment(doc, leaf, segment) {
     }
     deleteSourcesAlongPath(doc, leaf.path);
     removeInlineRangeFromNode(leaf.node, segment.startOffset, segment.endOffset);
+}
+
+function recordRemovedListItem(plan, container, leaf, splitItemIndex) {
+    plan.itemsToRemove.push({list: leaf.list, item: leaf.item});
+    const chain = listItemChainForPath(container, leaf.path);
+    if (Array.isArray(chain) && chain.length > 1 && chain[0].itemIndex === splitItemIndex) {
+        plan.removedNestedChain = {chain};
+    }
+}
+
+function partialSegmentInfo(segmentLeaf, segment, chain) {
+    const slice = sliceInline(
+        segmentLeaf.item.inline ?? [],
+        segment.startOffset,
+        segment.endOffset,
+    );
+    const info = {segmentLeaf, segment, sliceBefore: slice.before, sliceAfter: slice.after};
+    if (chain !== undefined) info.chain = chain;
+    return info;
+}
+
+function collectListSelectionPlan(doc, container, rootList, leaf, selection, collapsed, splitItemIndex) {
+    const plan = {
+        itemsToRemove: [],
+        removedNestedChain: null,
+        partialRootSegments: new Map(),
+        partialNestedSegments: [],
+    };
+    if (collapsed) {
+        recordRemovedListItem(plan, container, leaf, splitItemIndex);
+        deleteSourcesAlongPath(doc, leaf.path);
+        return plan;
+    }
+    const nonListSegments = [];
+    for (const segment of activeSelectedSegments(doc, selection)) {
+        const segmentLeaf = locateLeaf(doc, segment.leaf.path);
+        if (segmentLeaf === null) continue;
+        if (segmentLeaf.item === undefined) {
+            nonListSegments.push({segmentLeaf, segment});
+            continue;
+        }
+        deleteSourcesAlongPath(doc, segment.leaf.path);
+        if (segment.startOffset === 0
+            && segment.endOffset === inlineVisibleLength(segmentLeaf.item.inline ?? [])) {
+            recordRemovedListItem(plan, container, segmentLeaf, splitItemIndex);
+        } else if (rootList.items.includes(segmentLeaf.item)) {
+            plan.partialRootSegments.set(
+                segmentLeaf.item,
+                partialSegmentInfo(segmentLeaf, segment),
+            );
+        } else {
+            plan.partialNestedSegments.push(partialSegmentInfo(
+                segmentLeaf,
+                segment,
+                listItemChainForPath(container, segmentLeaf.path),
+            ));
+        }
+    }
+    for (let index = nonListSegments.length - 1; index >= 0; index--) {
+        const {segmentLeaf, segment} = nonListSegments[index];
+        removeNonListSegment(doc, segmentLeaf, segment);
+    }
+    return plan;
+}
+
+function finalizeStructuralNestedSegment(segment) {
+    const chain = segment.chain;
+    const deepest = chain[chain.length - 1];
+    const {item, list} = deepest;
+    const {beforeItem, afterItem} = partialItemEdges(
+        item,
+        segment.segment.startOffset,
+        segment.segment.endOffset,
+        segment.sliceBefore,
+        segment.sliceAfter,
+    );
+    let afterChildBlocks = [];
+    const itemIndex = list.items.indexOf(item);
+    if (itemIndex !== -1) {
+        const beforeItems = list.items.slice(0, itemIndex);
+        if (beforeItem !== null) beforeItems.push(beforeItem);
+        const afterDeepestItems = [];
+        if (afterItem !== null) {
+            afterDeepestItems.push(afterItem);
+        } else {
+            const remainingChildren = nonEmptyChildLists(item);
+            if (remainingChildren.length > 0) {
+                afterDeepestItems.push(extractedListItemPiece(item, [], remainingChildren));
+            }
+        }
+        afterDeepestItems.push(...list.items.slice(itemIndex + 1));
+        list.items = beforeItems;
+        if (afterDeepestItems.length > 0) {
+            afterChildBlocks = [extractedListBlock(list, afterDeepestItems)];
+        }
+    }
+    return buildNestedChainResidual(chain, afterChildBlocks, true);
+}
+
+function collectRemovedNestedTail(removedNestedChain, promotedLists) {
+    const chain = removedNestedChain.chain;
+    const tailBlocks = [];
+    for (let level = chain.length - 1; level >= 0; level--) {
+        const entry = chain[level];
+        if (level === chain.length - 1) {
+            const tailItems = detachItemsAfter(
+                entry.list,
+                entry.itemsSnapshot,
+                entry.itemIndex,
+                entry.item,
+            );
+            if (tailItems.length > 0) {
+                tailBlocks.push(extractedListBlock(entry.list, tailItems));
+            }
+        }
+        if (level === 0) continue;
+        const parentEntry = chain[level - 1];
+        const parentItem = parentEntry.item;
+        const childLists = parentItem.children ?? [];
+        const childListIndex = parentEntry.childListIndex;
+        if (typeof childListIndex === 'number' && childListIndex >= 0
+            && childLists.length > childListIndex + 1) {
+            for (const childList of nonEmptyListSlice(childLists, childListIndex + 1)) {
+                delete childList.source;
+                tailBlocks.push(childList);
+            }
+            parentItem.children = childLists.slice(0, childListIndex + 1);
+        }
+        if (level > 1) {
+            const laterSiblings = detachItemsAfter(
+                parentEntry.list,
+                parentEntry.itemsSnapshot,
+                parentEntry.itemIndex,
+            );
+            if (laterSiblings.length > 0) {
+                tailBlocks.push(extractedListBlock(parentEntry.list, laterSiblings));
+            }
+        }
+    }
+    promotedLists.push(...tailBlocks);
+}
+
+function buildRootSelectionItems(
+    rootList,
+    originalIndex,
+    splitItemIndex,
+    partialRootSegments,
+    structuralAfterRootItem,
+) {
+    const beforeItems = [];
+    const afterItems = [];
+    if (structuralAfterRootItem !== null) afterItems.push(structuralAfterRootItem);
+    for (const item of rootList.items) {
+        const index = originalIndex.get(item);
+        if (index === undefined) {
+            beforeItems.push(item);
+        } else if (partialRootSegments.has(item)) {
+            const partial = partialRootSegments.get(item);
+            if (partial.beforeItem !== null && index <= splitItemIndex) {
+                beforeItems.push(partial.beforeItem);
+            }
+            if (partial.afterItem !== null) afterItems.push(partial.afterItem);
+        } else if (index <= splitItemIndex) {
+            beforeItems.push(item);
+        } else {
+            afterItems.push(item);
+        }
+    }
+    return {beforeItems, afterItems};
 }
 
 function extractListSelectionToBlock(doc, selection, leaf, kind) {
@@ -6591,72 +6579,14 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         }
     }
 
-    const itemsToRemove = [];
-    let removedNestedChain = null;
-    const partialRootSegments = new Map();
-    const partialNestedSegments = [];
-    const nonListSegments = [];
-    if (collapsed) {
-        const chain = listItemChainForPath(container, leaf.path);
-        itemsToRemove.push({list: leaf.list, item: leaf.item});
-        if (Array.isArray(chain) && chain.length > 1
-            && chain[0].itemIndex === splitItemIndex) {
-            removedNestedChain = {chain};
-        }
-        deleteSourcesAlongPath(doc, leaf.path);
-    } else {
-        for (const segment of activeSelectedSegments(doc, selection)) {
-            const segmentLeaf = locateLeaf(doc, segment.leaf.path);
-            if (segmentLeaf === null) {
-                continue;
-            }
-            if (segmentLeaf.item === undefined) {
-                nonListSegments.push({segmentLeaf, segment});
-                continue;
-            }
-            deleteSourcesAlongPath(doc, segment.leaf.path);
-            if (segment.startOffset === 0
-                && segment.endOffset === inlineVisibleLength(segmentLeaf.item.inline ?? [])) {
-                const chain = listItemChainForPath(container, segmentLeaf.path);
-                itemsToRemove.push({list: segmentLeaf.list, item: segmentLeaf.item});
-                if (Array.isArray(chain) && chain.length > 1
-                    && chain[0].itemIndex === splitItemIndex) {
-                    removedNestedChain = {chain};
-                }
-            } else if (rootList.items.includes(segmentLeaf.item)) {
-                const slice = sliceInline(
-                    segmentLeaf.item.inline ?? [],
-                    segment.startOffset,
-                    segment.endOffset,
-                );
-                partialRootSegments.set(segmentLeaf.item, {
-                    segmentLeaf,
-                    segment,
-                    sliceBefore: slice.before,
-                    sliceAfter: slice.after,
-                });
-            } else {
-                const slice = sliceInline(
-                    segmentLeaf.item.inline ?? [],
-                    segment.startOffset,
-                    segment.endOffset,
-                );
-                partialNestedSegments.push({
-                    segmentLeaf,
-                    segment,
-                    sliceBefore: slice.before,
-                    sliceAfter: slice.after,
-                    chain: listItemChainForPath(container, segmentLeaf.path),
-                });
-            }
-        }
-    }
-    for (let index = nonListSegments.length - 1; index >= 0; index--) {
-        const {segmentLeaf, segment} = nonListSegments[index];
-        removeNonListSegment(doc, segmentLeaf, segment);
-    }
+    const {
+        itemsToRemove,
+        removedNestedChain,
+        partialRootSegments,
+        partialNestedSegments,
+    } = collectListSelectionPlan(doc, container, rootList, leaf, selection, collapsed, splitItemIndex);
     const nestedCandidate = partialRootSegments.size === 0
-        ? (partialNestedSegments[partialNestedSegments.length - 1] ?? null)
+        ? (partialNestedSegments.at(-1) ?? null)
         : null;
     const structuralNestedSegment = nestedCandidate !== null
         && Array.isArray(nestedCandidate.chain)
@@ -6665,9 +6595,7 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
         ? nestedCandidate
         : null;
     for (const partial of partialNestedSegments) {
-        if (partial === structuralNestedSegment) {
-            continue;
-        }
+        if (partial === structuralNestedSegment) continue;
         removeInlineRangeFromNode(
             partial.segmentLeaf.item,
             partial.segment.startOffset,
@@ -6688,127 +6616,33 @@ function extractListSelectionToBlock(doc, selection, leaf, kind) {
     }
     for (const {list, item} of itemsToRemove) {
         const index = list.items.indexOf(item);
-        if (index !== -1) {
-            list.items.splice(index, 1);
-        }
+        if (index !== -1) list.items.splice(index, 1);
     }
     const promotedLists = [];
     for (const {item} of itemsToRemove) {
         detachChildLists(item, promotedLists, true);
     }
-    let structuralAfterRootItem = null;
-    if (structuralNestedSegment !== null) {
-        const chain = structuralNestedSegment.chain;
-        const deepest = chain[chain.length - 1];
-        const item = deepest.item;
-        const list = deepest.list;
-        const {beforeItem, afterItem} = partialItemEdges(
-            item,
-            structuralNestedSegment.segment.startOffset,
-            structuralNestedSegment.segment.endOffset,
-            structuralNestedSegment.sliceBefore,
-            structuralNestedSegment.sliceAfter,
-        );
-        let afterChildBlocks = [];
-        const itemIndex = list.items.indexOf(item);
-        if (itemIndex !== -1) {
-            const beforeItems = list.items.slice(0, itemIndex);
-            if (beforeItem !== null) {
-                beforeItems.push(beforeItem);
-            }
-            const afterDeepestItems = [];
-            if (afterItem !== null) {
-                afterDeepestItems.push(afterItem);
-            } else {
-                const remainingChildren = nonEmptyChildLists(item);
-                if (remainingChildren.length > 0) {
-                    afterDeepestItems.push(extractedListItemPiece(item, [], remainingChildren));
-                }
-            }
-            afterDeepestItems.push(...list.items.slice(itemIndex + 1));
-            list.items = beforeItems;
-            if (afterDeepestItems.length > 0) {
-                afterChildBlocks = [extractedListBlock(list, afterDeepestItems)];
-            }
-        }
-        structuralAfterRootItem = buildNestedChainResidual(chain, afterChildBlocks, true);
-    }
+    const structuralAfterRootItem = structuralNestedSegment === null
+        ? null
+        : finalizeStructuralNestedSegment(structuralNestedSegment);
     if (structuralNestedSegment === null
         && partialRootSegments.size === 0
         && removedNestedChain !== null) {
-        const chain = removedNestedChain.chain;
-        const tailBlocks = [];
-        for (let level = chain.length - 1; level >= 0; level--) {
-            const entry = chain[level];
-            if (level === chain.length - 1) {
-                const tailItems = detachItemsAfter(
-                    entry.list,
-                    entry.itemsSnapshot,
-                    entry.itemIndex,
-                    entry.item,
-                );
-                if (tailItems.length > 0) {
-                    tailBlocks.push(extractedListBlock(entry.list, tailItems));
-                }
-            }
-            if (level > 0) {
-                const parentEntry = chain[level - 1];
-                const parentItem = parentEntry.item;
-                const childLists = parentItem.children ?? [];
-                const childListIndex = parentEntry.childListIndex;
-                if (typeof childListIndex === 'number' && childListIndex >= 0
-                    && childLists.length > childListIndex + 1) {
-                    for (const childList of nonEmptyListSlice(childLists, childListIndex + 1)) {
-                        delete childList.source;
-                        tailBlocks.push(childList);
-                    }
-                    parentItem.children = childLists.slice(0, childListIndex + 1);
-                }
-                if (level > 1) {
-                    const laterSiblings = detachItemsAfter(
-                        parentEntry.list,
-                        parentEntry.itemsSnapshot,
-                        parentEntry.itemIndex,
-                    );
-                    if (laterSiblings.length > 0) {
-                        tailBlocks.push(extractedListBlock(parentEntry.list, laterSiblings));
-                    }
-                }
-            }
-        }
-        promotedLists.push(...tailBlocks);
+        collectRemovedNestedTail(removedNestedChain, promotedLists);
     }
     for (const partial of partialRootSegments.values()) {
         if (partial.afterItem === null) {
             detachChildLists(partial.segmentLeaf.item, promotedLists);
         }
     }
-
     const newBlock = createGeneratedSelectionBlock(kind, selectedParts);
-
-    const beforeItems = [];
-    const afterItems = [];
-    if (structuralAfterRootItem !== null) {
-        afterItems.push(structuralAfterRootItem);
-    }
-    for (const item of rootList.items) {
-        const index = originalIndex.get(item);
-        if (index === undefined) {
-            beforeItems.push(item);
-        } else if (partialRootSegments.has(item)) {
-            const partial = partialRootSegments.get(item);
-            if (partial.beforeItem !== null && index <= splitItemIndex) {
-                beforeItems.push(partial.beforeItem);
-            }
-            if (partial.afterItem !== null) {
-                afterItems.push(partial.afterItem);
-            }
-        } else if (index <= splitItemIndex) {
-            beforeItems.push(item);
-        } else {
-            afterItems.push(item);
-        }
-    }
+    const {beforeItems, afterItems} = buildRootSelectionItems(
+        rootList,
+        originalIndex,
+        splitItemIndex,
+        partialRootSegments,
+        structuralAfterRootItem,
+    );
     return replaceRootListWithSelection(
         doc,
         container,
@@ -7139,7 +6973,7 @@ export function selectionToMarkdown(doc, selection) {
         if (leafPath.length < 2 || leafPath[leafPath.length - 2] !== 'items') {
             continue;
         }
-        const key = JSON.stringify(leafPath.slice(0, -2));
+        const key = pathKey(leafPath.slice(0, -2));
         let group = listGroups.get(key);
         if (group === undefined) {
             group = [];
@@ -7321,12 +7155,12 @@ function flattenedInlinePasteText(pastedDoc, sourceText) {
 }
 
 function inlinePasteTargetContext(nodes, start, end) {
-    const collapsed = start === end;
+    const range = createInlineRangeContext(start, end);
     for (const {node, nodeStart, nodeEnd, length} of inlineNodeEntries(nodes)) {
         if (length <= 0 || (node.type !== 'link' && !isInlineWrapperNode(node))) {
             continue;
         }
-        if (inlineRangeStrictlyInside(nodeStart, nodeEnd, start, end, collapsed)) {
+        if (range.coversNode(nodeStart, nodeEnd, {strict: true})) {
             const inner = inlinePasteTargetContext(
                 node.children ?? [],
                 start - nodeStart,
@@ -7433,96 +7267,228 @@ function prependHardBreaksToFirstInlineTarget(blocks, count) {
     return false;
 }
 
+function pendingBreakAtSelection(state, ordered) {
+    const pending = state.pendingBreak ?? null;
+    return pending !== null && anchorsEqual(ordered.start, ordered.end)
+        && sameLeafPath(ordered.start.path, pending.path) ? pending : null;
+}
+
+function pasteIntoEmptyDocument(state, text) {
+    const pastedDoc = parseDocument(text);
+    const pendingBreak = state.pendingBreak ?? null;
+    if (pendingBreak !== null) {
+        prependHardBreaksToFirstInlineTarget(pastedDoc.blocks, Math.max(1, pendingBreak.count ?? 1));
+    }
+    // Preserve exact trailing newline policy when pasting into an empty field.
+    const last = collectModelLeaves(pastedDoc).at(-1);
+    const nextSelection = last !== undefined
+        ? selectionAtLeaf(last.path, last.length)
+        : selectionAtLeaf([0], 0);
+    return commitState(state, pastedDoc, nextSelection);
+}
+
+function pasteIntoInlineCodeSelection(state, nextDoc, selection, pastedDoc, text, target) {
+    const flattened = flattenedInlinePasteText(pastedDoc, text);
+    if (flattened === '') return commitState(state, nextDoc, selection);
+    const leaf = target.leaf;
+    const originalLeafLength = inlineVisibleLength(leaf.node.inline ?? []);
+    const result = insertFlatInlineText(state, nextDoc, leaf, target.start, target.end, flattened, {
+        includeCodeBoundary: target.start === target.end,
+        literalText: true,
+    });
+    if (pastedDoc.suffix === '\n'
+        && target.end === originalLeafLength
+        && isLastModelLeaf(nextDoc, target.path)) {
+        applyPastedTrailingNewline(nextDoc);
+    }
+    return commitState(state, nextDoc, result.selection);
+}
+
+function pasteIntoSingleInlineLeaf(
+    state, nextDoc, ordered, selection, leaf, pastedDoc, pastedInline,
+    pasteContext, inlineCodeTarget, inlineCodePastedPlainText, initialPastedPlainText,
+) {
+    let inline = leaf.node.inline ?? [];
+    let pos = ordered.start.offset;
+    const insideCodeBoundary = selectionIsCollapsed(selection)
+        && selection.anchor.affinity === 'inside-code';
+    const pastedPlainText = inlineCodePastedPlainText ?? initialPastedPlainText;
+    const insertInlineNodes = (targetInline, start, end, nodes) => {
+        if (pastedPlainText !== null && start === pos && end === pos) {
+            return insertInlineTextResult(state, leaf, targetInline, start, end, pastedPlainText, {
+                includeCodeBoundary: insideCodeBoundary,
+                literalText: inlineCodePastedPlainText !== null
+                    || suppressedInlineLiteralInsertion(state),
+            });
+        }
+        return insertInlineNodesPreservingContainers(targetInline, start, end, nodes);
+    };
+    const pendingBreak = pendingBreakAtSelection(state, ordered);
+    if (pendingBreak !== null) {
+        const applied = applyPendingBreakToInline(inline, pos, pendingBreak);
+        if (applied.unchanged !== true) {
+            inline = applied.inline;
+            pos = applied.offset;
+        }
+    }
+    let result = insertInlineNodes(inline, pos, pos, pastedInline);
+    const preserveInlineContainer = inlineCodeTarget || pasteContext.insideContainer;
+    const blankInlineCodePaste = inlineCodeTarget && inlineCodePastedPlainText === '';
+    if (pastedDoc.suffix === '\n') {
+        const atDocumentEnd = isLastModelLeaf(nextDoc, ordered.start.path)
+            && pos === inlineVisibleLength(inline);
+        if (atDocumentEnd) {
+            if (!preserveInlineContainer || !blankInlineCodePaste) {
+                applyPastedTrailingNewline(nextDoc);
+            }
+        } else if (!preserveInlineContainer) {
+            result = replaceInlineRangeWithNodes(
+                result.inline, result.caretOffset, result.caretOffset,
+                [{type: 'break', kind: 'soft', source: '\n'}],
+            );
+        }
+    }
+    const finalized = finalizeInlineInsertion(
+        nextDoc, leaf, ordered.start.path, result.inline, result.caretOffset,
+        {insideCode: result.insideCode === true},
+    );
+    return commitState(state, nextDoc, finalized.selection);
+}
+
+function pasteIntoInlineBlocks(state, nextDoc, ordered, leaf, pastedDoc, pastedBlocks) {
+    const container = resolveWritableBlockContainer(nextDoc, ordered.start.path);
+    if (container === null) return state;
+    const startBlock = container.blocks[container.relativePath[0]];
+    if (startBlock === undefined) return state;
+    const pendingBreak = pendingBreakAtSelection(state, ordered);
+    let materializePendingCount = 0;
+    let trailingPendingCount = 0;
+    if (pendingBreak !== null) {
+        const inlineLength = inlineVisibleLength(leaf.node.inline ?? []);
+        const leadingBoundary = pendingBreak.side === 'leading' && ordered.start.offset === 0;
+        const emptyBoundary = inlineLength === 0 && ordered.start.offset === 0;
+        if (leadingBoundary || emptyBoundary) {
+            materializePendingCount = Math.max(1, pendingBreak.count ?? 1);
+        } else if (pendingBreak.side === 'trailing'
+            && ordered.start.offset === inlineLength && inlineLength > 0) {
+            trailingPendingCount = Math.max(1, pendingBreak.count ?? 1);
+        }
+    }
+    const originalGap = startBlock.gapBefore;
+    const prefixBlocks = takeBlocksSide(
+        container.blocks, container.relativePath, ordered.start.offset, 'before',
+    );
+    const suffixBlocks = takeBlocksSide(
+        container.blocks, container.relativePath, ordered.start.offset, 'after',
+    );
+    const atDocumentEnd = isInsertionAtDocumentEnd(nextDoc, container, suffixBlocks);
+    deleteSourcesAlongPath(nextDoc, ordered.start.path);
+    const insertedBlocks = cloneDocument(pastedBlocks);
+    if (materializePendingCount > 0) {
+        prependHardBreaksToFirstInlineTarget(insertedBlocks, materializePendingCount);
+    }
+    let trailingGapOverride = null;
+    if (trailingPendingCount > 0 && insertedBlocks.length > 0) {
+        const firstInserted = insertedBlocks[0];
+        const prefixTail = prefixBlocks.at(-1) ?? null;
+        if (trailingPendingCount === 1
+            && suffixBlocks.length === 0
+            && firstInserted.type === 'paragraph'
+            && inlineVisibleLength(firstInserted.inline ?? []) > 0
+            && prefixTail?.type === 'paragraph') {
+            prefixTail.inline = [
+                ...(prefixTail.inline ?? []),
+                {type: 'break', kind: 'soft', source: '\n'},
+                ...(firstInserted.inline ?? []),
+            ];
+            delete prefixTail.source;
+            insertedBlocks.shift();
+        } else if (trailingPendingCount >= 2) {
+            trailingGapOverride = '\n'.repeat(trailingPendingCount);
+        } else {
+            prependHardBreaksToFirstInlineTarget(insertedBlocks, 1);
+        }
+    }
+    const insertedStart = prefixBlocks.length;
+    insertedBlocks.forEach((block, index) => {
+        block.gapBefore = index === 0
+            ? (trailingGapOverride ?? (prefixBlocks.length > 0 ? '\n\n' : (originalGap ?? '\n\n')))
+            : '\n\n';
+    });
+    if (suffixBlocks.length > 0) suffixBlocks[0].gapBefore = '\n\n';
+    container.blocks.splice(0, container.blocks.length, ...prefixBlocks, ...insertedBlocks, ...suffixBlocks);
+    if (pastedDoc.suffix === '\n' && atDocumentEnd) applyPastedTrailingNewline(nextDoc);
+    const insertedEnd = insertedStart + insertedBlocks.length - 1;
+    const newLeaves = collectModelLeaves(nextDoc);
+    const insertedLeaves = newLeaves.filter((entry) => (
+        isLeafInsidePrefix(entry, container.prefix)
+        && entry.path[container.prefix.length] >= insertedStart
+        && entry.path[container.prefix.length] <= insertedEnd
+    ));
+    const lastInserted = insertedLeaves.at(-1);
+    let caretPath = [0];
+    let caretLength = 0;
+    if (lastInserted !== undefined) {
+        caretPath = lastInserted.path;
+        caretLength = lastInserted.length;
+    } else {
+        const nextLeaf = newLeaves.find((entry) => (
+            isLeafInsidePrefix(entry, container.prefix)
+            && entry.path[container.prefix.length] > insertedEnd
+        ));
+        if (nextLeaf !== undefined) {
+            caretPath = nextLeaf.path;
+        } else if (newLeaves.length > 0) {
+            caretPath = newLeaves[Math.min(insertedStart, newLeaves.length - 1)].path;
+        }
+    }
+    return commitState(state, nextDoc, selectionAtLeaf(caretPath, caretLength));
+}
+
 export function pasteMarkdown(state, markdown) {
     const text = String(markdown ?? '').replace(/\r\n?/g, '\n');
-    if (text === '') {
-        return state;
-    }
+    if (text === '') return state;
     const nextDoc = cloneDocument(state.document);
     let selection = normalizeSelection(nextDoc, state.selection);
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         selection = materializeBlockEscape(nextDoc, selection);
     }
-    if (serializeDocument(nextDoc) === '') {
-        const pastedDoc = parseDocument(text);
-        const pendingBreak = state.pendingBreak ?? null;
-        if (pendingBreak !== null) {
-            prependHardBreaksToFirstInlineTarget(
-                pastedDoc.blocks,
-                Math.max(1, pendingBreak.count ?? 1),
-            );
-        }
-        // Preserve exact trailing newline policy when pasting into an empty field.
-        const leaves = collectModelLeaves(pastedDoc);
-        const nextSelection = leaves.length > 0
-            ? selectionAtLeaf(leaves[leaves.length - 1].path, leaves[leaves.length - 1].length)
-            : selectionAtLeaf([0], 0);
-        return commitState(state, pastedDoc, nextSelection);
-    }
+    if (serializeDocument(nextDoc) === '') return pasteIntoEmptyDocument(state, text);
     const pastedDoc = parseDocument(text);
     const pastedLeaves = collectModelLeaves(pastedDoc);
     const inlineCodeTargetInfo = inlineCodePasteTarget(nextDoc, selection);
     if (inlineCodeTargetInfo !== null && !selectionIsCollapsed(selection)) {
-        const flattened = flattenedInlinePasteText(pastedDoc, text);
-        if (flattened === '') {
-            return commitState(state, nextDoc, selection);
-        }
-        const leaf = inlineCodeTargetInfo.leaf;
-        const originalLeafLength = inlineVisibleLength(leaf.node.inline ?? []);
-        const result = insertFlatInlineText(
-            state,
-            nextDoc,
-            leaf,
-            inlineCodeTargetInfo.start,
-            inlineCodeTargetInfo.end,
-            flattened,
-            {
-                includeCodeBoundary: inlineCodeTargetInfo.start === inlineCodeTargetInfo.end,
-                literalText: true,
-            },
+        return pasteIntoInlineCodeSelection(
+            state, nextDoc, selection, pastedDoc, text, inlineCodeTargetInfo,
         );
-        if (pastedDoc.suffix === '\n'
-            && inlineCodeTargetInfo.end === originalLeafLength
-            && isLastModelLeaf(nextDoc, inlineCodeTargetInfo.path)) {
-            applyPastedTrailingNewline(nextDoc);
-        }
-        return commitState(state, nextDoc, result.selection);
     }
     let ordered = orderedSelection(nextDoc, selection);
     if (!anchorsEqual(ordered.start, ordered.end)) {
         const deleted = deleteSelectionPreservingInlineCode(
-            nextDoc,
-            createSelection(ordered.start, ordered.end),
+            nextDoc, createSelection(ordered.start, ordered.end),
         );
-        if (deleted === null) {
-            return state;
-        }
+        if (deleted === null) return state;
         selection = deleted.selection;
         ordered = orderedSelection(nextDoc, selection);
     }
     const leaf = locateLeaf(nextDoc, ordered.start.path);
-    if (leaf === null) {
-        return state;
-    }
+    if (leaf === null) return state;
     if (leaf.kind === 'code') {
         const content = String(leaf.node.content ?? '');
-        const plain = pastedLeaves.length > 0
-            ? parsedDocumentPlainText(pastedDoc)
-            : text;
+        const plain = pastedLeaves.length > 0 ? parsedDocumentPlainText(pastedDoc) : text;
         const startOffset = ordered.start.offset;
-        const nextContent = content.slice(0, startOffset) + plain + content.slice(startOffset);
-        setCodeContent(nextDoc, ordered.start.path, nextContent);
-        return commitState(state, nextDoc, selectionAtLeaf(ordered.start.path, startOffset + plain.length));
+        setCodeContent(nextDoc, ordered.start.path, content.slice(0, startOffset) + plain + content.slice(startOffset));
+        return commitState(
+            state, nextDoc, selectionAtLeaf(ordered.start.path, startOffset + plain.length),
+        );
     }
     const pastedBlocks = pastedDoc.blocks;
     let simpleInlinePaste = pastedBlocks.length === 1
         && pastedBlocks[0].type === 'paragraph'
-        && (pastedDoc.prefix === '')
-        && (pastedLeaves.length <= 1)
+        && pastedDoc.prefix === ''
+        && pastedLeaves.length <= 1
         && (pastedDoc.suffix === '' || pastedDoc.suffix === '\n');
-    const pastedInline = pastedBlocks[0]?.type === 'paragraph'
-        ? (pastedBlocks[0].inline ?? [])
-        : [];
+    const pastedInline = pastedBlocks[0]?.type === 'paragraph' ? (pastedBlocks[0].inline ?? []) : [];
     const initialPastedPlainText = pastedInline.length > 0
         && pastedInline.every((node) => node.type === 'text')
         ? inlineVisibleText(pastedInline)
@@ -7537,11 +7503,7 @@ export function pasteMarkdown(state, markdown) {
         simpleInlinePaste = true;
     }
     const pasteContext = isInlineLeaf(leaf)
-        ? inlinePasteTargetContext(
-            leaf.node.inline ?? [],
-            ordered.start.offset,
-            ordered.start.offset,
-        )
+        ? inlinePasteTargetContext(leaf.node.inline ?? [], ordered.start.offset, ordered.start.offset)
         : {insideContainer: false, insideLink: false};
     if (!inlineCodeTarget
         && simpleInlinePaste
@@ -7551,209 +7513,22 @@ export function pasteMarkdown(state, markdown) {
         simpleInlinePaste = false;
     }
     if (simpleInlinePaste && isInlineLeaf(leaf)) {
-        let inline = leaf.node.inline ?? [];
-        let pos = ordered.start.offset;
-        const insideCodeBoundary = selectionIsCollapsed(selection)
-            && selection.anchor.affinity === 'inside-code';
-        const pastedPlainText = inlineCodePastedPlainText ?? initialPastedPlainText;
-        const insertInlineNodes = (targetInline, start, end, nodes) => {
-            if (pastedPlainText !== null && start === pos && end === pos) {
-                return insertInlineTextResult(
-                    state,
-                    leaf,
-                    targetInline,
-                    start,
-                    end,
-                    pastedPlainText,
-                    {
-                        includeCodeBoundary: insideCodeBoundary,
-                        literalText: inlineCodePastedPlainText !== null
-                            || suppressedInlineLiteralInsertion(state),
-                    },
-                );
-            }
-            return insertInlineNodesPreservingContainers(
-                targetInline,
-                start,
-                end,
-                nodes,
-            );
-        };
-        const pendingBreak = state.pendingBreak ?? null;
-        if (pendingBreak !== null
-            && anchorsEqual(ordered.start, ordered.end)
-            && sameLeafPath(ordered.start.path, pendingBreak.path)) {
-            const applied = applyPendingBreakToInline(inline, pos, pendingBreak);
-            if (applied.unchanged !== true) {
-                inline = applied.inline;
-                pos = applied.offset;
-            }
-        }
-        let result = insertInlineNodes(inline, pos, pos, pastedInline);
-        const preserveInlineContainer = inlineCodeTarget || pasteContext.insideContainer;
-        const blankInlineCodePaste = inlineCodeTarget && inlineCodePastedPlainText === '';
-        if (pastedDoc.suffix === '\n') {
-            const atDocumentEnd = isLastModelLeaf(nextDoc, ordered.start.path)
-                && pos === inlineVisibleLength(inline);
-            if (preserveInlineContainer) {
-                if (atDocumentEnd && !blankInlineCodePaste) {
-                    applyPastedTrailingNewline(nextDoc);
-                }
-            } else if (atDocumentEnd) {
-                applyPastedTrailingNewline(nextDoc);
-            } else {
-                result = replaceInlineRangeWithNodes(result.inline, result.caretOffset, result.caretOffset, [
-                    {type: 'break', kind: 'soft', source: '\n'},
-                ]);
-            }
-        }
-        const finalized = finalizeInlineInsertion(
-            nextDoc,
-            leaf,
-            ordered.start.path,
-            result.inline,
-            result.caretOffset,
-            {insideCode: result.insideCode === true},
+        return pasteIntoSingleInlineLeaf(
+            state, nextDoc, ordered, selection, leaf, pastedDoc, pastedInline,
+            pasteContext, inlineCodeTarget, inlineCodePastedPlainText, initialPastedPlainText,
         );
-        return commitState(state, nextDoc, finalized.selection);
     }
-    if (isInlineLeaf(leaf)) {
-        const containerTarget = pasteContext.insideContainer;
-        if (containerTarget) {
-            const flattened = flattenedInlinePasteText(pastedDoc, text);
-            if (flattened === '') {
-                return commitState(state, nextDoc, selection);
-            }
-            const result = insertFlatInlineText(
-                state,
-                nextDoc,
-                leaf,
-                ordered.start.offset,
-                ordered.start.offset,
-                flattened,
-                {literalText: true},
-            );
-            return commitState(state, nextDoc, result.selection);
-        }
-        const container = resolveWritableBlockContainer(nextDoc, ordered.start.path);
-        if (container === null) {
-            return state;
-        }
-        const startBlock = container.blocks[container.relativePath[0]];
-        if (startBlock === undefined) {
-            return state;
-        }
-        const pendingBreak = state.pendingBreak ?? null;
-        let materializePendingCount = 0;
-        let trailingPendingCount = 0;
-        if (pendingBreak !== null
-            && anchorsEqual(ordered.start, ordered.end)
-            && sameLeafPath(ordered.start.path, pendingBreak.path)) {
-            const inlineLength = inlineVisibleLength(leaf.node.inline ?? []);
-            const leadingBoundary = pendingBreak.side === 'leading'
-                && ordered.start.offset === 0;
-            const emptyBoundary = inlineLength === 0
-                && ordered.start.offset === 0;
-            if (leadingBoundary || emptyBoundary) {
-                materializePendingCount = Math.max(1, pendingBreak.count ?? 1);
-            } else if (pendingBreak.side === 'trailing'
-                && ordered.start.offset === inlineLength
-                && inlineLength > 0) {
-                trailingPendingCount = Math.max(1, pendingBreak.count ?? 1);
-            }
-        }
-        const originalGap = startBlock.gapBefore;
-        const prefixBlocks = takeBlocksSide(
-            container.blocks,
-            container.relativePath,
-            ordered.start.offset,
-            'before',
+    if (!isInlineLeaf(leaf)) return state;
+    if (pasteContext.insideContainer) {
+        const flattened = flattenedInlinePasteText(pastedDoc, text);
+        if (flattened === '') return commitState(state, nextDoc, selection);
+        const result = insertFlatInlineText(
+            state, nextDoc, leaf, ordered.start.offset, ordered.start.offset, flattened,
+            {literalText: true},
         );
-        const suffixBlocks = takeBlocksSide(
-            container.blocks,
-            container.relativePath,
-            ordered.start.offset,
-            'after',
-        );
-        const atDocumentEnd = isInsertionAtDocumentEnd(nextDoc, container, suffixBlocks);
-        deleteSourcesAlongPath(nextDoc, ordered.start.path);
-        const insertedBlocks = cloneDocument(pastedBlocks);
-        if (materializePendingCount > 0) {
-            prependHardBreaksToFirstInlineTarget(
-                insertedBlocks,
-                materializePendingCount,
-            );
-        }
-        let trailingGapOverride = null;
-        if (trailingPendingCount > 0 && insertedBlocks.length > 0) {
-            const firstInserted = insertedBlocks[0];
-            const prefixTail = prefixBlocks[prefixBlocks.length - 1] ?? null;
-            if (trailingPendingCount === 1
-                && suffixBlocks.length === 0
-                && firstInserted.type === 'paragraph'
-                && inlineVisibleLength(firstInserted.inline ?? []) > 0
-                && prefixTail !== null
-                && prefixTail.type === 'paragraph') {
-                prefixTail.inline = [
-                    ...(prefixTail.inline ?? []),
-                    {type: 'break', kind: 'soft', source: '\n'},
-                    ...(firstInserted.inline ?? []),
-                ];
-                delete prefixTail.source;
-                insertedBlocks.shift();
-            } else if (trailingPendingCount >= 2) {
-                trailingGapOverride = '\n'.repeat(trailingPendingCount);
-            } else {
-                prependHardBreaksToFirstInlineTarget(insertedBlocks, 1);
-            }
-        }
-        const insertedStart = prefixBlocks.length;
-        insertedBlocks.forEach((block, index) => {
-            block.gapBefore = index === 0
-                ? (trailingGapOverride
-                    ?? (prefixBlocks.length > 0 ? '\n\n' : (originalGap ?? '\n\n')))
-                : '\n\n';
-        });
-        if (suffixBlocks.length > 0) {
-            suffixBlocks[0].gapBefore = '\n\n';
-        }
-        container.blocks.splice(
-            0,
-            container.blocks.length,
-            ...prefixBlocks,
-            ...insertedBlocks,
-            ...suffixBlocks,
-        );
-        if (pastedDoc.suffix === '\n' && atDocumentEnd) {
-            applyPastedTrailingNewline(nextDoc);
-        }
-        const insertedEnd = insertedStart + insertedBlocks.length - 1;
-        const newLeaves = collectModelLeaves(nextDoc);
-        const insertedLeaves = newLeaves.filter((entry) => (
-            isLeafInsidePrefix(entry, container.prefix)
-            && entry.path[container.prefix.length] >= insertedStart
-            && entry.path[container.prefix.length] <= insertedEnd
-        ));
-        let caretPath = [0];
-        let caretLength = 0;
-        if (insertedLeaves.length > 0) {
-            const lastLeaf = insertedLeaves[insertedLeaves.length - 1];
-            caretPath = lastLeaf.path;
-            caretLength = lastLeaf.length;
-        } else {
-            const nextLeaf = newLeaves.find((entry) => (
-                isLeafInsidePrefix(entry, container.prefix)
-                && entry.path[container.prefix.length] > insertedEnd
-            ));
-            if (nextLeaf !== undefined) {
-                caretPath = nextLeaf.path;
-            } else if (newLeaves.length > 0) {
-                caretPath = newLeaves[Math.min(insertedStart, newLeaves.length - 1)].path;
-            }
-        }
-        return commitState(state, nextDoc, selectionAtLeaf(caretPath, caretLength));
+        return commitState(state, nextDoc, result.selection);
     }
-    return state;
+    return pasteIntoInlineBlocks(state, nextDoc, ordered, leaf, pastedDoc, pastedBlocks);
 }
 
 
@@ -7906,6 +7681,14 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         eventBindings.push({target, type, handler});
     }
 
+    function bindActiveEvent(target, type, handler) {
+        bindEvent(target, type, (event) => {
+            if (!destroyed) {
+                handler(event);
+            }
+        });
+    }
+
     function unbindEvents() {
         for (const {target, type, handler} of eventBindings) {
             target.removeEventListener(type, handler);
@@ -7933,7 +7716,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
     for (const {labelElement} of labelBindings) {
         labelElement.setAttribute('for', surface.id);
-        bindEvent(labelElement, 'click', handleLabelClick);
+        bindActiveEvent(labelElement, 'click', handleLabelClick);
     }
     control.classList.add('wysiwyg-source');
     control.setAttribute('tabindex', '-1');
@@ -7973,9 +7756,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         const raw = serializeDocument(state.document);
         const changed = raw !== String(control.value ?? '');
         lastSyncedValue = raw;
-        if (!changed) {
-            return false;
-        }
+        if (!changed) return false;
         internalControlUpdate = true;
         try {
             control.value = raw;
@@ -7987,9 +7768,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function updateToolbar() {
-        if (destroyed) {
-            return;
-        }
+        if (destroyed) return;
         const formatting = activeFormatting(state);
         for (const [name, button] of toolbarButtons) {
             const active = INLINE_COMMANDS.has(name)
@@ -8001,9 +7780,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function updateLayout() {
-        if (destroyed) {
-            return;
-        }
+        if (destroyed) return;
         const raw = serializeDocument(state.document);
         setOrRemoveAttribute(
             surface,
@@ -8016,18 +7793,14 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function syncValidation() {
-        if (destroyed) {
-            return;
-        }
+        if (destroyed) return;
         setOrRemoveAttribute(
             surface,
             'aria-invalid',
             control.getAttribute('aria-invalid') === 'true' ? 'true' : null,
         );
         const describedBy = new Set(
-            (control.getAttribute('aria-describedby') ?? '')
-                .split(/\s+/)
-                .filter(Boolean),
+            (control.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean),
         );
         if (errorElement !== null) {
             if (errorElement.id === '') {
@@ -8045,19 +7818,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
 
     function renderPendingBreakArtifacts() {
         const pending = state.pendingBreak;
-        if (pending === null || pending === undefined) {
-            return;
-        }
+        if (pending === null || pending === undefined) return;
         const modelLeaves = collectModelLeaves(state.document);
         const leafIndex = modelLeaves.findIndex((leaf) => sameLeafPath(leaf.path, pending.path));
-        if (leafIndex === -1) {
-            return;
-        }
-        const domLeaves = collectDomLeaves(surface);
-        const domLeaf = domLeaves[leafIndex];
-        if (domLeaf === undefined || domLeaf.kind !== 'inline') {
-            return;
-        }
+        if (leafIndex === -1) return;
+        const domLeaf = collectDomLeaves(surface)[leafIndex];
+        if (domLeaf === undefined || domLeaf.kind !== 'inline') return;
         const container = domLeaf.domNode;
         const count = Math.max(1, pending.count ?? 1);
         const pendingBreaks = Array.from({length: count}, () => setElementAttributes(
@@ -8066,9 +7832,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         ));
         if (pending.side === 'leading') {
             const first = container.firstChild;
-            for (const br of pendingBreaks) {
-                container.insertBefore(br, first);
-            }
+            for (const br of pendingBreaks) container.insertBefore(br, first);
             return;
         }
         if ((modelLeaves[leafIndex].length ?? 0) === 0) {
@@ -8083,19 +7847,13 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             'aria-hidden': 'true',
         });
         anchor.append(document.createTextNode(' '));
-        const guard = setElementAttributes(
-            makeElement('br'),
-            {'data-wysiwyg-placeholder': ''},
-        );
+        const guard = setElementAttributes(makeElement('br'), {'data-wysiwyg-placeholder': ''});
         const nestedList = [...container.children].find((child) => (
             child.tagName === 'UL' || child.tagName === 'OL'
         )) ?? null;
         for (const node of [...pendingBreaks, anchor, guard]) {
-            if (nestedList === null) {
-                container.append(node);
-            } else {
-                container.insertBefore(node, nestedList);
-            }
+            if (nestedList === null) container.append(node);
+            else container.insertBefore(node, nestedList);
         }
     }
 
@@ -8139,9 +7897,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function renderFromControl() {
-        if (destroyed) {
-            return;
-        }
+        if (destroyed) return;
         const raw = String(control.value ?? '');
         if (state === null || raw !== serializeDocument(state.document)) {
             state = createEditorState(raw, {maxLength});
@@ -8152,9 +7908,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleControlInput() {
-        if (destroyed) {
-            return;
-        }
         if (!internalControlUpdate) {
             const raw = String(control.value ?? '');
             if (raw !== lastSyncedValue) {
@@ -8167,9 +7920,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleSurfaceClick(event) {
-        if (destroyed) {
-            return;
-        }
         const link = event.target instanceof Element ? event.target.closest('a') : null;
         if (link !== null && surface.contains(link)) {
             event.preventDefault();
@@ -8192,37 +7942,23 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function syncSelectionFromDom() {
-        if (composing || syncingSelection || destroyed) {
-            return;
-        }
+        if (composing || syncingSelection || destroyed) return;
         const domSelection = window.getSelection();
-        if (!domSelectionInside(domSelection)) {
-            return;
-        }
+        if (!domSelectionInside(domSelection)) return;
         const mapped = mappedDomSelection(domSelection);
-        if (mapped === null) {
-            return;
-        }
+        if (mapped === null) return;
         const previous = state;
         const next = updateSelection(previous, mapped.anchor, mapped.focus);
         if (next !== previous) {
-            const pendingChanged = !pendingBreakEqual(
-                previous.pendingBreak,
-                next.pendingBreak,
-            );
+            const pendingChanged = !pendingBreakEqual(previous.pendingBreak, next.pendingBreak);
             state = next;
-            if (pendingChanged) {
-                applyStateToDom();
-            } else {
-                updateToolbar();
-            }
+            if (pendingChanged) applyStateToDom();
+            else updateToolbar();
         }
     }
 
     function runTransition(transition, syncFromDom = true) {
-        if (syncFromDom) {
-            syncSelectionFromDom();
-        }
+        if (syncFromDom) syncSelectionFromDom();
         const previous = state;
         const next = transition(previous);
         if (next === previous) {
@@ -8230,37 +7966,25 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             return false;
         }
         const documentChanged = next.document !== previous.document;
-        const pendingChanged = !pendingBreakEqual(
-            previous.pendingBreak,
-            next.pendingBreak,
-        );
+        const pendingChanged = !pendingBreakEqual(previous.pendingBreak, next.pendingBreak);
         state = next;
-        if (documentChanged || pendingChanged) {
-            applyStateToDom();
-        } else {
-            updateToolbar();
-        }
+        if (documentChanged || pendingChanged) applyStateToDom();
+        else updateToolbar();
         return true;
     }
 
     function setModelSelection(anchor, focus = anchor) {
         const previous = state;
         state = updateSelection(previous, anchor, focus);
-        if (!pendingBreakEqual(previous.pendingBreak, state.pendingBreak)) {
-            renderSurface();
-        }
+        if (!pendingBreakEqual(previous.pendingBreak, state.pendingBreak)) renderSurface();
         applySelectionToDom(surface, state.document, state.selection, window.getSelection());
         updateToolbar();
     }
 
     function handleSelectionChange() {
-        if (destroyed || composing || syncingSelection || syncingDom) {
-            return;
-        }
+        if (composing || syncingSelection || syncingDom) return;
         const domSelection = window.getSelection();
-        if (!domSelectionInside(domSelection)) {
-            return;
-        }
+        if (!domSelectionInside(domSelection)) return;
         const previous = state;
         syncSelectionFromDom();
         if (state !== previous) {
@@ -8269,27 +7993,19 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     const inputTransitions = new Map([
-        ['insertLineBreak', insertLineBreak],
-        ['insertParagraph', pressEnter],
-        ['deleteWordBackward', deleteWordBackward],
-        ['deleteWordForward', deleteWordForward],
-        ['deleteContentBackward', deleteBackward],
-        ['deleteSoftLineBackward', deleteBackward],
-        ['deleteHardLineBackward', deleteBackward],
-        ['deleteContentForward', deleteForward],
-        ['deleteSoftLineForward', deleteForward],
-        ['deleteHardLineForward', deleteForward],
-        ['historyUndo', undo],
-        ['historyRedo', redo],
+        ['insertLineBreak', insertLineBreak], ['insertParagraph', pressEnter],
+        ['deleteWordBackward', deleteWordBackward], ['deleteWordForward', deleteWordForward],
+        ['deleteContentBackward', deleteBackward], ['deleteSoftLineBackward', deleteBackward],
+        ['deleteHardLineBackward', deleteBackward], ['deleteContentForward', deleteForward],
+        ['deleteSoftLineForward', deleteForward], ['deleteHardLineForward', deleteForward],
+        ['historyUndo', undo], ['historyRedo', redo],
     ]);
     const formatInputCommands = new Map([
-        ['formatBold', 'bold'],
-        ['formatItalic', 'italic'],
-        ['formatUnderline', 'underline'],
+        ['formatBold', 'bold'], ['formatItalic', 'italic'], ['formatUnderline', 'underline'],
     ]);
 
     function handleBeforeInput(event) {
-        if (destroyed || composing || event.isComposing) {
+        if (composing || event.isComposing) {
             return;
         }
         const inputType = event.inputType;
@@ -8336,12 +8052,8 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function exitInlineCodeBoundaryOnArrow(event) {
-        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
-            return false;
-        }
-        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
-            return false;
-        }
+        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
+        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return false;
         syncSelectionFromDom();
         const selection = state.selection;
         if (!selectionIsCollapsed(selection)
@@ -8350,17 +8062,11 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         }
         const anchor = selection.anchor;
         const leaf = locateLeaf(state.document, anchor.path);
-        if (!isInlineLeaf(leaf)) {
-            return false;
-        }
+        if (!isInlineLeaf(leaf)) return false;
         const inline = leaf.node.inline ?? [];
-        const atCodeEnd = event.key === 'ArrowRight'
-            && inlineCodeEndsAt(inline, anchor.offset);
-        const atCodeStart = event.key === 'ArrowLeft'
-            && inlineCodeStartsAt(inline, anchor.offset);
-        if (!atCodeEnd && !atCodeStart) {
-            return false;
-        }
+        const {atStart, atEnd} = inlineCodeAtOffset(inline, anchor.offset);
+        const atBoundary = event.key === 'ArrowRight' ? atEnd : atStart;
+        if (!atBoundary) return false;
         event.preventDefault();
         const outside = createAnchor(anchor.path, anchor.offset);
         state = updateSelection(state, outside, outside);
@@ -8370,20 +8076,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleKeydown(event) {
-        if (destroyed || composing || event.isComposing) {
-            return;
-        }
-        if (exitInlineCodeBoundaryOnArrow(event)) {
-            return;
-        }
+        if (composing || event.isComposing) return;
+        if (exitInlineCodeBoundaryOnArrow(event)) return;
         const hasDeleteModifier = event.ctrlKey || event.metaKey || event.altKey;
         if (hasDeleteModifier && (event.key === 'Backspace' || event.key === 'Delete')) {
             event.preventDefault();
-            runTransition((current) => (
-                event.key === 'Delete'
-                    ? deleteWordForward(current)
-                    : deleteWordBackward(current)
-            ));
+            runTransition(event.key === 'Delete' ? deleteWordForward : deleteWordBackward);
             return;
         }
         const modifier = event.ctrlKey || event.metaKey;
@@ -8405,9 +8103,8 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
                 const leaves = collectModelLeaves(state.document);
                 if (leaves.length > 0) {
                     const first = createAnchor(leaves[0].path, 0);
-                    const lastPath = leaves[leaves.length - 1];
-                    const last = createAnchor(lastPath.path, lastPath.length);
-                    setModelSelection(first, last);
+                    const lastPath = leaves.at(-1);
+                    setModelSelection(first, createAnchor(lastPath.path, lastPath.length));
                 }
                 return;
             }
@@ -8452,17 +8149,11 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleCopy(event) {
-        if (destroyed) {
-            return;
-        }
         syncSelectionFromDom();
         writeClipboard(event, copySelection(state), false);
     }
 
     function handleCut(event) {
-        if (destroyed) {
-            return;
-        }
         syncSelectionFromDom();
         const clipboard = copySelection(state);
         if (!writeClipboard(event, clipboard, true)) {
@@ -8476,9 +8167,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handlePaste(event) {
-        if (destroyed) {
-            return;
-        }
         event.preventDefault();
         syncSelectionFromDom();
         const markdown = transferMarkdown(event.clipboardData);
@@ -8488,9 +8176,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleDragOver(event) {
-        if (destroyed) {
-            return;
-        }
         event.preventDefault();
         const types = event.dataTransfer?.types ?? [];
         if ((types.includes('text/plain') || types.includes('text/markdown'))
@@ -8500,22 +8185,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleDrop(event) {
-        if (destroyed) {
-            return;
-        }
         event.preventDefault();
         const data = event.dataTransfer;
-        if (data === null || data === undefined) {
-            return;
-        }
-        const types = data.types ?? [];
-        if (types.includes('Files')) {
-            return;
-        }
+        if (data === null || data === undefined) return;
+        if ((data.types ?? []).includes('Files')) return;
         const markdown = transferMarkdown(data);
-        if (markdown === '') {
-            return;
-        }
+        if (markdown === '') return;
         const range = typeof document.caretRangeFromPoint === 'function'
             ? document.caretRangeFromPoint(event.clientX, event.clientY)
             : null;
@@ -8524,10 +8199,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         if (range !== null && surface.contains(range.startContainer)) {
             try {
                 const anchor = domPointToModel(
-                    surface,
-                    state.document,
-                    range.startContainer,
-                    range.startOffset,
+                    surface, state.document, range.startContainer, range.startOffset,
                 );
                 targetState = updateSelection(state, anchor, anchor);
             } catch {
@@ -8549,18 +8221,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleCompositionStart() {
-        if (destroyed) {
-            return;
-        }
         syncSelectionFromDom();
         composing = true;
         compositionSelection = cloneSelection(state.selection);
     }
 
     function handleCompositionEnd(event) {
-        if (destroyed) {
-            return;
-        }
         composing = false;
         const data = typeof event.data === 'string' ? event.data : '';
         const savedSelection = compositionSelection ?? cloneSelection(state.selection);
@@ -8573,7 +8239,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleInput(event) {
-        if (destroyed || composing || event.isComposing) {
+        if (composing || event.isComposing) {
             return;
         }
         // Trusted typing goes through beforeinput (which is prevented), while
@@ -8611,9 +8277,6 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     function handleToolbarClick(event) {
-        if (destroyed) {
-            return;
-        }
         const button = event.currentTarget;
         const command = button.getAttribute('data-wysiwyg-command');
         if (command === null) {
@@ -8625,8 +8288,8 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     }
 
     const selectionListener = handleSelectionChange;
-    bindEvent(document, 'selectionchange', selectionListener);
-    bindEvent(control, 'input', handleControlInput);
+    bindActiveEvent(document, 'selectionchange', selectionListener);
+    bindActiveEvent(control, 'input', handleControlInput);
     for (const [type, handler] of Object.entries({
         beforeinput: handleBeforeInput,
         keydown: handleKeydown,
@@ -8642,11 +8305,11 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         compositionend: handleCompositionEnd,
         input: handleInput,
     })) {
-        bindEvent(surface, type, handler);
+        bindActiveEvent(surface, type, handler);
     }
     for (const button of toolbarButtons.values()) {
         bindEvent(button, 'mousedown', handleToolbarMouseDown);
-        bindEvent(button, 'click', handleToolbarClick);
+        bindActiveEvent(button, 'click', handleToolbarClick);
     }
     if (typeof MutationObserver === 'function') {
         validationObserver = new MutationObserver(() => syncValidation());
@@ -8677,20 +8340,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         render: renderFromControl,
         syncValidation,
         refresh() {
-            if (destroyed) {
-                return;
-            }
-            renderFromControl();
+            if (!destroyed) renderFromControl();
         },
         resize() {
-            if (destroyed) {
-                return;
-            }
-            if (String(control.value ?? '') !== lastSyncedValue) {
-                renderFromControl();
-            } else {
-                updateLayout();
-            }
+            if (destroyed) return;
+            if (String(control.value ?? '') !== lastSyncedValue) renderFromControl();
+            else updateLayout();
         },
         getState() {
             return state;
@@ -8715,16 +8370,12 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             return serializeDocument(state.document);
         },
         setValue(value) {
-            if (destroyed) {
-                return;
-            }
+            if (destroyed) return;
             control.value = String(value ?? '');
             loadControlValue(control.value);
         },
         executeCommand(command) {
-            if (destroyed) {
-                return;
-            }
+            if (destroyed) return;
             syncSelectionFromDom();
             runTransition((current) => applyCommand(current, command));
         },
@@ -8732,9 +8383,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             surface.focus({preventScroll: true});
         },
         destroy() {
-            if (destroyed) {
-                return;
-            }
+            if (destroyed) return;
             destroyed = true;
             validationObserver?.disconnect();
             restoreControlAttributes();

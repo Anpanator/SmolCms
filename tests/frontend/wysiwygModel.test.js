@@ -1,10 +1,23 @@
 import {assertDeepEqual, assertEqual, assertFalse, assertTrue} from './assert.js';
 import {
+    INLINE_COMMAND_TYPES,
+    INLINE_COMMANDS,
+    INLINE_FORMAT_MARKERS,
+    INLINE_TYPE_COMMANDS,
+    backtickFenceLength,
     cloneDocument,
+    defaultMarkerForNode,
+    flattenSameTypeWrappers,
+    inlineCodeAtOffset,
     inlineCodeRanges,
+    inlineNodeVisibleLength,
+    inlineVisibleLength,
     inlineVisibleText,
+    isInlineBlock,
+    isInlineWrapperNode,
     parseDocument,
     parseInline,
+    rebuildInlineNode,
     render,
     serialize,
     serializeCodeSpan,
@@ -1811,5 +1824,103 @@ export function testStripGapHorizontalWhitespacePreservesMixedNewlineCount() {
             suffix: '',
         };
         assertEqual(serializeDocument(documentModel), 'a\n\n\nb');
+    }
+}
+
+export function testSharedInlineMetadataTablesStayConsistent() {
+    const commands = [...INLINE_COMMANDS].sort();
+    assertDeepEqual(commands, [
+        'bold', 'inline-code', 'italic', 'spoiler', 'strikethrough', 'underline',
+    ]);
+    for (const command of commands) {
+        const type = INLINE_COMMAND_TYPES[command];
+        assertEqual(INLINE_TYPE_COMMANDS[type], command, `${command} reverse command`);
+        assertTrue(INLINE_FORMAT_MARKERS[command].length > 0, `${command} marker`);
+        assertEqual(defaultMarkerForNode({type}), INLINE_FORMAT_MARKERS[command]);
+    }
+    assertEqual(defaultMarkerForNode({type: 'strong', marker: '__'}), '__');
+    for (const [block, expected] of [
+        [{type: 'paragraph'}, true],
+        [{type: 'heading'}, true],
+        [{type: 'subtext'}, true],
+        [{type: 'codeBlock'}, false],
+        [{type: 'list'}, false],
+        [null, false],
+        [undefined, false],
+    ]) {
+        assertEqual(isInlineBlock(block), expected, `isInlineBlock ${JSON.stringify(block)}`);
+    }
+    for (const [type, expected] of [
+        ['strong', true], ['emphasis', true], ['underline', true],
+        ['strike', true], ['spoiler', true], ['link', false],
+        ['code', false], ['text', false],
+    ]) {
+        assertEqual(isInlineWrapperNode({type}), expected, `isInlineWrapperNode ${type}`);
+    }
+    assertEqual(isInlineWrapperNode(null), false);
+    assertDeepEqual(
+        rebuildInlineNode({type: 'link', url: 'https://example.com'}, [{type: 'text', text: 'x'}]),
+        {type: 'link', url: 'https://example.com', children: [{type: 'text', text: 'x'}]},
+    );
+    assertDeepEqual(
+        rebuildInlineNode({type: 'strong'}, [], true),
+        {type: 'strong', children: [], marker: '**'},
+    );
+    assertDeepEqual(
+        rebuildInlineNode({type: 'strong', marker: '__'}, [], false),
+        {type: 'strong', children: [], marker: '__'},
+    );
+    const nested = [
+        {type: 'strong', children: [{type: 'strong', children: [{type: 'text', text: 'a'}]}]},
+        {type: 'text', text: 'b'},
+    ];
+    assertDeepEqual(
+        flattenSameTypeWrappers(nested, 'strong'),
+        [{type: 'text', text: 'a'}, {type: 'text', text: 'b'}],
+    );
+}
+
+export function testBacktickFenceAndInlineVisibleLengthHelpersMatchMatrix() {
+    for (const [text, minimum, expected] of [
+        ['', undefined, 3],
+        ['abc', undefined, 3],
+        ['a`b', undefined, 3],
+        ['``', undefined, 3],
+        ['```', undefined, 4],
+        ['````', undefined, 5],
+        ['``', 5, 5],
+        ['`````', 2, 6],
+    ]) {
+        const actual = minimum === undefined
+            ? backtickFenceLength(text)
+            : backtickFenceLength(text, minimum);
+        assertEqual(actual, expected, `backtickFenceLength ${JSON.stringify(text)}/${minimum}`);
+    }
+    const nodes = [
+        {type: 'text', text: 'a'},
+        {
+            type: 'strong',
+            children: [
+                {type: 'code', text: 'bc'},
+                {type: 'break', kind: 'soft'},
+                {type: 'text', text: 'de'},
+            ],
+        },
+        {type: 'code', text: 'f'},
+    ];
+    assertEqual(inlineVisibleText(nodes), 'abc\ndef');
+    assertEqual(inlineVisibleLength(nodes), 7);
+    assertEqual(inlineNodeVisibleLength(nodes[1]), 5);
+    assertDeepEqual(inlineCodeRanges(nodes), [{start: 1, end: 3}, {start: 6, end: 7}]);
+    for (const [offset, expected] of [
+        [0, {atStart: false, atEnd: false, inside: false}],
+        [1, {atStart: true, atEnd: false, inside: false}],
+        [2, {atStart: false, atEnd: false, inside: true}],
+        [3, {atStart: false, atEnd: true, inside: false}],
+        [4, {atStart: false, atEnd: false, inside: false}],
+        [6, {atStart: true, atEnd: false, inside: false}],
+        [7, {atStart: false, atEnd: true, inside: false}],
+    ]) {
+        assertDeepEqual(inlineCodeAtOffset(nodes, offset), expected, `inlineCodeAtOffset ${offset}`);
     }
 }

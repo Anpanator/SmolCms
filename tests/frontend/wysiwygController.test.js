@@ -8628,3 +8628,56 @@ export function testSyntheticInputIgnoresHistoryUndoAndRedoParity() {
         control.remove();
     }
 }
+
+export function testInlineCommandConflictMatrixAcrossCodeAndText() {
+    const source = 'a `code` b';
+    for (const [start, end, command, expected] of [
+        [2, 6, 'bold', source],
+        [3, 5, 'inline-code', source],
+        [2, 6, 'inline-code', 'a code b'],
+        [7, 8, 'bold', 'a `code` **b**'],
+    ]) {
+        const state = stateAt(source, [0], start, [0], end);
+        const next = applyCommand(state, command);
+        assertEqual(
+            serializeDocument(next.document),
+            expected,
+            `applyCommand ${command} [${start},${end}]`,
+        );
+    }
+}
+
+export function testCollapsedDeletionDirectionMatrixForPlainAndCodeLeaves() {
+    for (const [source, offset, action, expected] of [
+        ['abcd', 2, deleteBackward, 'acd'],
+        ['abcd', 2, deleteForward, 'abd'],
+        ['`abcd`', 2, deleteBackward, '`acd`'],
+        ['`abcd`', 2, deleteForward, '`abd`'],
+    ]) {
+        const state = stateAt(source, [0], offset);
+        const next = action(state);
+        assertEqual(
+            serializeDocument(next.document),
+            expected,
+            `${action.name} ${source}@${offset}`,
+        );
+    }
+}
+
+export function testPasteBranchMatrixCoversEmptyInlineAndContainerTargets() {
+    for (const [source, start, end, markdown, expected] of [
+        ['', 0, 0, '# Title', '# Title'],
+        ['ac', 1, 1, 'b', 'abc'],
+        ['**ac**', 1, 1, 'X', '**aXc**'],
+        ['`abcd`', 1, 1, 'X', '`aXbcd`'],
+        ['`abcd`', 1, 3, 'XY', '`aXYd`'],
+    ]) {
+        const state = stateAt(source, [0], start, [0], end);
+        const next = pasteMarkdown(state, markdown);
+        assertEqual(
+            serializeDocument(next.document),
+            expected,
+            `paste ${JSON.stringify(markdown)} into ${JSON.stringify(source)}`,
+        );
+    }
+}

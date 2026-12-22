@@ -26,75 +26,48 @@ const MAX_LINK_DEPTH = 4;
 const PLACEHOLDER_ATTRIBUTE = 'data-wysiwyg-placeholder';
 
 const INLINE_FORMATS = Object.freeze({
-    bold: Object.freeze({
-        type: 'strong',
-        marker: '**',
-        element: Object.freeze({tag: 'strong'}),
-        danger: Object.freeze(['*']),
-    }),
-    italic: Object.freeze({
-        type: 'emphasis',
-        marker: '*',
-        element: Object.freeze({tag: 'em'}),
-        leading: Object.freeze(['*', '_']),
-        danger: Object.freeze(['*', '_']),
-    }),
-    underline: Object.freeze({
-        type: 'underline',
-        marker: '__',
-        element: Object.freeze({tag: 'u'}),
-        danger: Object.freeze(['_']),
-    }),
-    strikethrough: Object.freeze({
-        type: 'strike',
-        marker: '~~',
-        element: Object.freeze({tag: 's'}),
-        danger: Object.freeze(['~']),
-    }),
-    spoiler: Object.freeze({
-        type: 'spoiler',
-        marker: '||',
-        element: Object.freeze({tag: 'span', className: 'wysiwyg-spoiler', tabindex: '0'}),
-        danger: Object.freeze(['|']),
-    }),
-    'inline-code': Object.freeze({type: 'code', marker: '`'}),
+    bold: {type: 'strong', marker: '**', element: {tag: 'strong'}, danger: ['*']},
+    italic: {
+        type: 'emphasis', marker: '*', element: {tag: 'em'},
+        leading: ['*', '_'], danger: ['*', '_'],
+    },
+    underline: {type: 'underline', marker: '__', element: {tag: 'u'}, danger: ['_']},
+    strikethrough: {type: 'strike', marker: '~~', element: {tag: 's'}, danger: ['~']},
+    spoiler: {
+        type: 'spoiler', marker: '||', danger: ['|'],
+        element: {tag: 'span', className: 'wysiwyg-spoiler', tabindex: '0'},
+    },
+    'inline-code': {type: 'code', marker: '`'},
 });
 const INLINE_FORMAT_ENTRIES = Object.entries(INLINE_FORMATS);
-const WRAPPER_FORMAT_ENTRIES = INLINE_FORMAT_ENTRIES.filter(
-    ([, format]) => format.element !== undefined,
+const WRAPPER_FORMAT_ENTRIES = INLINE_FORMAT_ENTRIES.filter(([, format]) => format.element);
+const mapFormats = (entries, keyOf, valueOf) => Object.freeze(Object.fromEntries(
+    entries.map(([command, format]) => [keyOf(command, format), valueOf(command, format)]),
+));
+export const INLINE_FORMAT_MARKERS = mapFormats(
+    INLINE_FORMAT_ENTRIES, (command) => command, (_command, format) => format.marker,
 );
-
-export const INLINE_FORMAT_MARKERS = Object.freeze(Object.fromEntries(
-    INLINE_FORMAT_ENTRIES.map(([command, format]) => [command, format.marker]),
-));
-
-export const INLINE_COMMAND_TYPES = Object.freeze(Object.fromEntries(
-    INLINE_FORMAT_ENTRIES.map(([command, format]) => [command, format.type]),
-));
-
-export const INLINE_TYPE_COMMANDS = Object.freeze(Object.fromEntries(
-    INLINE_FORMAT_ENTRIES.map(([command, format]) => [format.type, command]),
-));
-
+export const INLINE_COMMAND_TYPES = mapFormats(
+    INLINE_FORMAT_ENTRIES, (command) => command, (_command, format) => format.type,
+);
+export const INLINE_TYPE_COMMANDS = mapFormats(
+    INLINE_FORMAT_ENTRIES, (_command, format) => format.type, (command) => command,
+);
 export const INLINE_COMMANDS = new Set(Object.keys(INLINE_FORMATS));
-
-const WRAPPER_ELEMENTS = Object.freeze(Object.fromEntries(
-    WRAPPER_FORMAT_ENTRIES.map(([, format]) => [format.type, format.element]),
-));
-
+const WRAPPER_ELEMENTS = mapFormats(
+    WRAPPER_FORMAT_ENTRIES, (_command, format) => format.type, (_command, format) => format.element,
+);
 const LEADING_MARKER_CHARACTERS = Object.freeze(Object.fromEntries([
     ...WRAPPER_FORMAT_ENTRIES.map(([, format]) => [
-        format.type,
-        new Set(format.leading ?? [format.marker[0]]),
+        format.type, new Set(format.leading ?? [format.marker[0]]),
     ]),
     ['code', new Set(['`'])],
     ['link', new Set(['['])],
 ]));
-
-const WRAPPER_DANGER_CHARACTERS = Object.freeze(Object.fromEntries(
-    WRAPPER_FORMAT_ENTRIES.map(([, format]) => [format.type, format.danger ?? []]),
-));
-
+const WRAPPER_DANGER_CHARACTERS = mapFormats(
+    WRAPPER_FORMAT_ENTRIES, (_command, format) => format.type,
+    (_command, format) => format.danger ?? [],
+);
 const FIRST_SERIALIZED_CHARACTERS = Object.freeze(Object.fromEntries([
     ...INLINE_FORMAT_ENTRIES.map(([, format]) => [format.type, format.marker[0]]),
     ['link', '['],
@@ -102,9 +75,7 @@ const FIRST_SERIALIZED_CHARACTERS = Object.freeze(Object.fromEntries([
 
 export function makeElement(tag, className = '') {
     const element = document.createElement(tag);
-    if (className !== '') {
-        element.className = className;
-    }
+    if (className !== '') element.className = className;
     return element;
 }
 
@@ -122,10 +93,9 @@ function isAlphaNumeric(character) {
 }
 
 function isSafeLinkUrl(url) {
-    if (typeof url !== 'string' || url === '' || /[\u0000-\u001f\u007f-\u009f]/.test(url)) {
-        return false;
-    }
-    return /^(?:https?:\/\/|mailto:)/i.test(url);
+    return typeof url === 'string' && url !== ''
+        && !/[\u0000-\u001f\u007f-\u009f]/.test(url)
+        && /^(?:https?:\/\/|mailto:)/i.test(url);
 }
 
 /* ------------------------------------------------------------------ */
@@ -581,9 +551,7 @@ export function inlineCodeRanges(nodes) {
             const end = start + length;
             cursor = end;
             if (node?.type === 'code') {
-                if (length > 0) {
-                    ranges.push({start, end});
-                }
+                if (length > 0) ranges.push({start, end});
             } else if (Array.isArray(node?.children)) {
                 walk(node.children, start);
             }
@@ -606,15 +574,9 @@ export function inlineCodeAtOffset(nodes, offset) {
             cursor = end;
             if (node?.type === 'code') {
                 if (length > 0) {
-                    if (start === offset) {
-                        atStart = true;
-                    }
-                    if (end === offset) {
-                        atEnd = true;
-                    }
-                    if (start < offset && offset < end) {
-                        inside = true;
-                    }
+                    if (start === offset) atStart = true;
+                    if (end === offset) atEnd = true;
+                    if (start < offset && offset < end) inside = true;
                 }
             } else if (Array.isArray(node?.children)) {
                 walk(node.children, start);
@@ -667,17 +629,11 @@ export function backtickFenceLength(text, minimum = 3) {
 
 export function serializeCodeSpan(content) {
     const clean = String(content ?? '');
-    if (clean === '') {
-        return '';
-    }
+    if (clean === '') return '';
     const runs = new Set();
-    for (const match of clean.matchAll(/`+/g)) {
-        runs.add(match[0].length);
-    }
+    for (const match of clean.matchAll(/`+/g)) runs.add(match[0].length);
     let fenceLength = 1;
-    while (runs.has(fenceLength)) {
-        fenceLength++;
-    }
+    while (runs.has(fenceLength)) fenceLength++;
     const fence = '`'.repeat(fenceLength);
     const needsPadding = fenceLength >= 3 || (clean.trim() !== '' && (
         clean.startsWith(' ') || clean.endsWith(' ')
@@ -1236,7 +1192,6 @@ function sourceLengthInline(node) {
 export function sourceOffsetToVisibleOffset(nodes, sourceOffset) {
     let sourceCursor = 0;
     let visibleCursor = 0;
-
     const walkWithSourcePrefix = (children, sourceAdvance, fallbackVisible) => {
         const savedCursor = sourceCursor;
         const savedVisible = visibleCursor;
@@ -1246,7 +1201,6 @@ export function sourceOffsetToVisibleOffset(nodes, sourceOffset) {
         visibleCursor = savedVisible;
         return inner ?? fallbackVisible;
     };
-
     const walk = (list) => {
         for (const node of list) {
             const nodeSourceLength = sourceLengthInline(node);
@@ -1255,22 +1209,14 @@ export function sourceOffsetToVisibleOffset(nodes, sourceOffset) {
                 const localSource = Math.max(0, sourceOffset - sourceCursor);
                 if (node.type === 'text') {
                     const sourceText = isCleanInline(node) ? node.source : escapeInlineText(node.text);
-                    if (localSource <= 0) {
-                        return visibleCursor;
-                    }
-                    if (localSource >= sourceText.length) {
-                        return visibleCursor + node.text.length;
-                    }
-                    return sourceText === node.text
-                        ? visibleCursor + localSource
-                        : visibleCursor;
+                    if (localSource <= 0) return visibleCursor;
+                    if (localSource >= sourceText.length) return visibleCursor + node.text.length;
+                    return sourceText === node.text ? visibleCursor + localSource : visibleCursor;
                 }
                 if (node.type === 'code') {
                     if (node.markerLength !== undefined && isCleanInline(node)) {
                         const markerLength = node.markerLength;
-                        if (localSource <= markerLength) {
-                            return visibleCursor;
-                        }
+                        if (localSource <= markerLength) return visibleCursor;
                         if (localSource >= nodeSourceLength - markerLength) {
                             return visibleCursor + node.text.length;
                         }
@@ -1278,51 +1224,37 @@ export function sourceOffsetToVisibleOffset(nodes, sourceOffset) {
                     }
                     return visibleCursor + Math.min(node.text.length, localSource);
                 }
-                if (node.type === 'break') {
-                    return visibleCursor + (localSource > 0 ? 1 : 0);
-                }
+                if (node.type === 'break') return visibleCursor + (localSource > 0 ? 1 : 0);
                 if (node.type === 'link') {
                     if (isCleanInline(node)) {
                         const labelEnd = node.source.lastIndexOf('](');
                         const openLength = 1;
-                        if (localSource <= openLength) {
-                            return visibleCursor;
-                        }
+                        if (localSource <= openLength) return visibleCursor;
                         if (labelEnd === -1 || localSource >= labelEnd) {
                             return visibleCursor + nodeVisibleLength;
                         }
                         return walkWithSourcePrefix(
-                            node.children ?? [],
-                            openLength,
-                            visibleCursor + nodeVisibleLength,
+                            node.children ?? [], openLength, visibleCursor + nodeVisibleLength,
                         );
                     }
                     const inner = walk(node.children ?? []);
-                    if (inner !== null) {
-                        return inner;
-                    }
+                    if (inner !== null) return inner;
                     return localSource > 0 ? visibleCursor + nodeVisibleLength : visibleCursor;
                 }
                 if (Array.isArray(node.children)) {
                     if (isCleanInline(node)) {
                         const marker = node.marker ?? defaultMarkerForNode({type: node.type});
                         const openLength = marker.length;
-                        if (localSource <= openLength) {
-                            return visibleCursor;
-                        }
+                        if (localSource <= openLength) return visibleCursor;
                         if (localSource >= nodeSourceLength - openLength) {
                             return visibleCursor + nodeVisibleLength;
                         }
                         return walkWithSourcePrefix(
-                            node.children,
-                            openLength,
-                            visibleCursor + nodeVisibleLength,
+                            node.children, openLength, visibleCursor + nodeVisibleLength,
                         );
                     }
                     const inner = walk(node.children);
-                    if (inner !== null) {
-                        return inner;
-                    }
+                    if (inner !== null) return inner;
                     return visibleCursor + nodeVisibleLength;
                 }
                 return visibleCursor + nodeVisibleLength;
@@ -1332,7 +1264,6 @@ export function sourceOffsetToVisibleOffset(nodes, sourceOffset) {
         }
         return null;
     };
-
     const result = walk(nodes);
     return result === null ? inlineVisibleLength(nodes) : result;
 }
@@ -1345,7 +1276,6 @@ export function splitInlineAt(nodes, offset) {
     const before = [];
     const after = [];
     let remaining = Math.max(0, offset);
-
     const splitNode = (node) => {
         if (remaining <= 0) {
             after.push(node);
@@ -1378,35 +1308,22 @@ export function splitInlineAt(nodes, offset) {
         if (Array.isArray(node.children)) {
             const inner = splitInlineAt(node.children, remaining);
             remaining = 0;
-            if (inner.before.length > 0) {
-                before.push(rebuildInlineNode(node, inner.before));
-            }
-            if (inner.after.length > 0) {
-                after.push(rebuildInlineNode(node, inner.after));
-            }
+            if (inner.before.length > 0) before.push(rebuildInlineNode(node, inner.before));
+            if (inner.after.length > 0) after.push(rebuildInlineNode(node, inner.after));
             return;
         }
         before.push(node);
         remaining -= nodeLength;
     };
-
-    for (const node of nodes ?? []) {
-        splitNode(node);
-    }
-
+    for (const node of nodes ?? []) splitNode(node);
     return {before, after};
 }
 
 export function rebuildInlineNode(node, children, forceMarker = false) {
-    if (node.type === 'link') {
-        return {type: 'link', url: node.url, children};
-    }
+    if (node.type === 'link') return {type: 'link', url: node.url, children};
     const copy = {type: node.type, children};
-    if (forceMarker) {
-        copy.marker = defaultMarkerForNode(node);
-    } else if (node.marker !== undefined) {
-        copy.marker = node.marker;
-    }
+    if (forceMarker) copy.marker = defaultMarkerForNode(node);
+    else if (node.marker !== undefined) copy.marker = node.marker;
     return copy;
 }
 
