@@ -1343,6 +1343,54 @@ function replaceInlineRangeWithNodes(inline, start, end, newNodes, options = {})
     };
 }
 
+function insertInlineNodesPreservingContainers(nodes, start, end, newNodes) {
+    const collapsed = start === end;
+    let position = 0;
+    for (let index = 0; index < (nodes ?? []).length; index++) {
+        const node = nodes[index];
+        const length = inlineVisibleLength([node]);
+        const nodeStart = position;
+        const nodeEnd = nodeStart + length;
+        position = nodeEnd;
+        if (length <= 0 || (node.type !== 'link' && !isWrapperNode(node))) {
+            continue;
+        }
+        const contains = collapsed
+            ? nodeStart < start && start < nodeEnd
+            : start >= nodeStart && end <= nodeEnd && end > start
+                && (start > nodeStart || end < nodeEnd);
+        if (!contains) {
+            continue;
+        }
+        const inner = insertInlineNodesPreservingContainers(
+            node.children ?? [],
+            start - nodeStart,
+            end - nodeStart,
+            newNodes,
+        );
+        const replacement = node.type === 'link'
+            ? {type: 'link', url: node.url, children: inner.inline}
+            : {
+                type: node.type,
+                marker: defaultMarkerForNode(node),
+                children: inner.inline,
+            };
+        const updated = dirtyInlineNodePair(nodes, index, replacement);
+        const parsed = parseInlineSource(serializeInline(updated));
+        return {
+            inline: parsed,
+            caretOffset: nodeStart + inner.caretOffset,
+            insideCode: inner.insideCode === true,
+        };
+    }
+    const replaced = replaceInlineRangeWithNodes(nodes, start, end, newNodes);
+    return {
+        inline: replaced.inline,
+        caretOffset: replaced.caretOffset,
+        insideCode: false,
+    };
+}
+
 function trimInlineBoundaryBreaks(nodes, preserveLeadingHard) {
     let start = 0;
     let end = nodes.length;
@@ -2225,6 +2273,47 @@ function inlineCodeContextAtAnchor(inline, anchor) {
         && ranges.some((range) => (
             range.start === anchor.offset || range.end === anchor.offset
         ));
+}
+
+function inlineCodePasteTarget(doc, selection) {
+    if (!selectionIsCollapsed(selection)) {
+        const ordered = orderedSelection(doc, selection);
+        if (!sameLeafPath(ordered.start.path, ordered.end.path)) {
+            return null;
+        }
+        const leaf = locateLeaf(doc, ordered.start.path);
+        if (leaf === null || leaf.kind !== 'inline') {
+            return null;
+        }
+        if (ordered.start.offset === ordered.end.offset
+            && !inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor)
+            && !inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.focus)) {
+            return null;
+        }
+        const ranges = inlineCodeRanges(leaf.node.inline ?? []);
+        if (!ranges.some((range) => (
+            ordered.start.offset >= range.start && ordered.end.offset <= range.end
+        ))) {
+            return null;
+        }
+        return {
+            path: leaf.path,
+            leaf,
+            start: ordered.start.offset,
+            end: ordered.end.offset,
+        };
+    }
+    const leaf = locateLeaf(doc, selection.anchor.path);
+    if (leaf === null || leaf.kind !== 'inline'
+        || !inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor)) {
+        return null;
+    }
+    return {
+        path: leaf.path,
+        leaf,
+        start: selection.anchor.offset,
+        end: selection.anchor.offset,
+    };
 }
 
 function selectionWithInlineCodeAffinity(doc, selection, preserve) {
@@ -8116,16 +8205,40 @@ function parsedDocumentPlainText(documentModel) {
     return output;
 }
 
-function flattenedInlineCodePasteText(pastedDoc, sourceText) {
-    const plain = parsedDocumentPlainText(pastedDoc)
-        .replace(/[ \t]*\n+[ \t]*/g, ' ');
+function flattenedInlinePasteText(pastedDoc, sourceText) {
+    const blockTexts = (pastedDoc.blocks ?? [])
+        .map(parsedBlockPlainText)
+        .filter((text) => text !== '');
+    const plain = blockTexts.join('\n').replace(/[ \t]*\n+[ \t]*/g, ' ');
     if (plain.trim() !== '') {
         return plain;
     }
-    return String(sourceText ?? '')
-        .replace(/\r\n?/g, '\n')
-        .replace(/[ \t]*\n+[ \t]*/g, ' ')
-        .trim();
+    const source = String(sourceText ?? '').replace(/\r\n?/g, '\n');
+    if (source.trim() === '') {
+        return '';
+    }
+    return source.replace(/[ \t]*\n+[ \t]*/g, ' ');
+}
+
+function inlinePasteTargetInsideContainer(nodes, start, end) {
+    const collapsed = start === end;
+    let position = 0;
+    for (const node of nodes ?? []) {
+        const length = inlineVisibleLength([node]);
+        const nodeStart = position;
+        const nodeEnd = nodeStart + length;
+        position = nodeEnd;
+        if (length <= 0 || (node.type !== 'link' && !isWrapperNode(node))) {
+            continue;
+        }
+        if (collapsed
+            ? nodeStart < start && start < nodeEnd
+            : start >= nodeStart && end <= nodeEnd && end > start
+                && (start > nodeStart || end < nodeEnd)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function applyPastedTrailingNewline(nextDoc) {
@@ -8241,6 +8354,56 @@ export function pasteMarkdown(state, markdown) {
             pendingBlockEscape: null,
         });
     }
+    const pastedDoc = parseDocument(text);
+    const pastedLeaves = collectLeavesForSelection(pastedDoc);
+    const inlineCodeTargetInfo = inlineCodePasteTarget(nextDoc, selection);
+    if (inlineCodeTargetInfo !== null && !selectionIsCollapsed(selection)) {
+        const flattened = flattenedInlinePasteText(pastedDoc, text);
+        if (flattened === '') {
+            return commitState(state, nextDoc, selection, {
+                suppressedInline: [],
+                pendingInline: [],
+                pendingBlockEscape: null,
+            });
+        }
+        const leaf = inlineCodeTargetInfo.leaf;
+        const originalLeafLength = inlineVisibleLength(leaf.node.inline ?? []);
+        const inserted = insertInlineTextIntoLeaf(
+            leaf.node.inline ?? [],
+            inlineCodeTargetInfo.start,
+            inlineCodeTargetInfo.end,
+            flattened,
+            {
+                suppressedInline: state.suppressedInline ?? [],
+                pendingInline: state.pendingInline ?? [],
+                protectNeighbors: isCleanBlock(leaf.block),
+                includeCodeBoundary: inlineCodeTargetInfo.start === inlineCodeTargetInfo.end,
+            },
+        );
+        setLeafInline(nextDoc, inlineCodeTargetInfo.path, inserted.inline);
+        if (pastedDoc.suffix === '\n') {
+            const leaves = collectLeavesForSelection(nextDoc);
+            const currentIndex = leaves.findIndex((entry) => (
+                sameLeafPath(entry.path, inlineCodeTargetInfo.path)
+            ));
+            if (currentIndex === leaves.length - 1
+                && inlineCodeTargetInfo.end === originalLeafLength) {
+                applyPastedTrailingNewline(nextDoc);
+            }
+        }
+        const affinity = inserted.insideCode === true
+            ? inlineCodeBoundaryAffinity(inserted.inline, inserted.caretOffset)
+            : null;
+        return commitState(state, nextDoc, selectionAtLeaf(
+            inlineCodeTargetInfo.path,
+            inserted.caretOffset,
+            affinity,
+        ), {
+            suppressedInline: [],
+            pendingInline: [],
+            pendingBlockEscape: null,
+        });
+    }
     let ordered = orderedSelection(nextDoc, selection);
     if (!anchorsEqual(ordered.start, ordered.end)) {
         const deleted = deleteSelectionPreservingInlineCode(
@@ -8257,8 +8420,6 @@ export function pasteMarkdown(state, markdown) {
     if (leaf === null) {
         return state;
     }
-    const pastedDoc = parseDocument(text);
-    const pastedLeaves = collectLeavesForSelection(pastedDoc);
     if (leaf.kind === 'code') {
         const content = String(leaf.node.content ?? '');
         const plain = pastedLeaves.length > 0
@@ -8282,16 +8443,14 @@ export function pasteMarkdown(state, markdown) {
         && pastedInline.every((node) => node.type === 'text')
         ? inlineVisibleText(pastedInline)
         : null;
-    const inlineCodeTarget = leaf.kind === 'inline'
-        && selectionIsCollapsed(selection)
-        && inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor);
+    const inlineCodeTarget = inlineCodeTargetInfo !== null
+        || (leaf.kind === 'inline'
+            && selectionIsCollapsed(selection)
+            && inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor));
     let inlineCodePastedPlainText = null;
-    if (inlineCodeTarget && (!simpleInlinePaste || initialPastedPlainText === null)) {
-        const flattened = flattenedInlineCodePasteText(pastedDoc, text);
-        if (flattened !== '') {
-            inlineCodePastedPlainText = flattened;
-            simpleInlinePaste = true;
-        }
+    if (inlineCodeTarget) {
+        inlineCodePastedPlainText = flattenedInlinePasteText(pastedDoc, text);
+        simpleInlinePaste = true;
     }
     if (simpleInlinePaste && leaf.kind === 'inline') {
         let inline = leaf.node.inline ?? [];
@@ -8319,11 +8478,16 @@ export function pasteMarkdown(state, markdown) {
                     insideCode: inserted.insideCode === true,
                 };
             }
-            const replaced = replaceInlineRangeWithNodes(targetInline, start, end, nodes);
+            const replaced = insertInlineNodesPreservingContainers(
+                targetInline,
+                start,
+                end,
+                nodes,
+            );
             return {
                 inline: replaced.inline,
                 caretOffset: replaced.caretOffset,
-                insideCode: false,
+                insideCode: replaced.insideCode === true,
             };
         };
         const pendingBreak = state.pendingBreak ?? null;
@@ -8366,12 +8530,19 @@ export function pasteMarkdown(state, markdown) {
             }
         }
         let result = insertInlineNodes(inline, pos, pos, pastedInline);
+        const preserveInlineContainer = inlineCodeTarget
+            || inlinePasteTargetInsideContainer(inline, ordered.start.offset, ordered.start.offset);
+        const blankInlineCodePaste = inlineCodeTarget && inlineCodePastedPlainText === '';
         if (pastedDoc.suffix === '\n') {
             const allLeaves = collectLeavesForSelection(nextDoc);
             const currentIndex = allLeaves.findIndex((entry) => sameLeafPath(entry.path, ordered.start.path));
             const atDocumentEnd = currentIndex === allLeaves.length - 1
                 && pos === inlineVisibleLength(inline);
-            if (atDocumentEnd) {
+            if (preserveInlineContainer) {
+                if (atDocumentEnd && !blankInlineCodePaste) {
+                    applyPastedTrailingNewline(nextDoc);
+                }
+            } else if (atDocumentEnd) {
                 applyPastedTrailingNewline(nextDoc);
             } else {
                 result = replaceInlineRangeWithNodes(result.inline, result.caretOffset, result.caretOffset, [
@@ -8449,6 +8620,46 @@ export function pasteMarkdown(state, markdown) {
         });
     }
     if (leaf.kind === 'inline') {
+        const containerTarget = inlinePasteTargetInsideContainer(
+            leaf.node.inline ?? [],
+            ordered.start.offset,
+            ordered.start.offset,
+        );
+        if (containerTarget) {
+            const flattened = flattenedInlinePasteText(pastedDoc, text);
+            if (flattened === '') {
+                return commitState(state, nextDoc, selection, {
+                    suppressedInline: [],
+                    pendingInline: [],
+                    pendingBlockEscape: null,
+                });
+            }
+            const inserted = insertInlineTextIntoLeaf(
+                leaf.node.inline ?? [],
+                ordered.start.offset,
+                ordered.start.offset,
+                flattened,
+                {
+                    suppressedInline: state.suppressedInline ?? [],
+                    pendingInline: state.pendingInline ?? [],
+                    protectNeighbors: isCleanBlock(leaf.block),
+                    includeCodeBoundary: false,
+                },
+            );
+            setLeafInline(nextDoc, ordered.start.path, inserted.inline);
+            const affinity = inserted.insideCode === true
+                ? inlineCodeBoundaryAffinity(inserted.inline, inserted.caretOffset)
+                : null;
+            return commitState(state, nextDoc, selectionAtLeaf(
+                ordered.start.path,
+                inserted.caretOffset,
+                affinity,
+            ), {
+                suppressedInline: [],
+                pendingInline: [],
+                pendingBlockEscape: null,
+            });
+        }
         const container = resolveWritableBlockContainer(nextDoc, ordered.start.path);
         if (container === null) {
             return state;

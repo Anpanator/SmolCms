@@ -86,7 +86,12 @@ keyboard block/list behavior, Escape handling, clipboard copy/cut/paste, model
 undo/redo, IME composition, and maxlength checks operate on model transactions.
 Untouched markdown keeps its source text on round-trip; edited content is
 serialized canonically. Pasting formatted or multi-line markdown into inline
-code inserts flattened plain text within the existing code span.
+code inserts flattened plain text within the existing code span; trailing
+newlines and blank payloads keep the code, link, and wrapper containers intact,
+and replacing a whole code selection stays inside its container. Pasting at an
+inline-code boundary with outside-code affinity preserves the surrounding link
+or wrapper, inserts outside code, and flattens multi-block payloads to inline
+text.
 `renderMarkdown()` builds DOM nodes directly (never
 `innerHTML`), caps quote nesting, and renders saved description and comment
 bodies with the same subset. Whitespace-only markdown renders no nodes.

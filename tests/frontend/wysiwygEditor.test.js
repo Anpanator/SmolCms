@@ -4026,6 +4026,251 @@ export function testNonPlainPasteInsideInlineCodePreservesContainers(fixture) {
     }
 }
 
+export function testNonPlainPasteAtInlineCodeBoundariesPreservesContainers(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const selectionElement = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const node = range.startContainer;
+        return node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    };
+    const assertCaretInCode = (label, text) => {
+        assertTrue(window.getSelection().getRangeAt(0).collapsed, `${label} caret collapsed`);
+        assertEqual(
+            selectionElement()?.closest('code.wysiwyg-inline-code')?.textContent,
+            text,
+            `${label} caret must stay inside inline code`,
+        );
+    };
+    const assertCaretOutsideCode = (label) => {
+        assertTrue(window.getSelection().getRangeAt(0).collapsed, `${label} caret collapsed`);
+        assertEqual(
+            selectionElement()?.closest('code.wysiwyg-inline-code'),
+            null,
+            `${label} caret must be outside inline code`,
+        );
+    };
+    const assertContainers = (label, {
+        codeText,
+        linkText = null,
+        strongText = null,
+        strongCount = strongText === null ? 0 : 1,
+    }) => {
+        assertEqual(editor.surface.querySelectorAll('code.wysiwyg-inline-code').length, 1, `${label} code`);
+        assertEqual(
+            editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent,
+            codeText,
+            `${label} code text`,
+        );
+        if (linkText !== null) {
+            assertEqual(editor.surface.querySelectorAll('a').length, 1, `${label} link`);
+            assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+            assertEqual(editor.surface.querySelector('a')?.textContent, linkText, `${label} link text`);
+        } else {
+            assertEqual(editor.surface.querySelectorAll('a').length, 0, `${label} no link`);
+        }
+        assertEqual(editor.surface.querySelectorAll('strong').length, strongCount, `${label} strong`);
+        if (strongText !== null) {
+            assertEqual(
+                editor.surface.querySelector('strong')?.textContent,
+                strongText,
+                `${label} strong text`,
+            );
+        }
+    };
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const caretAt = (offset) => (surface) => placeCaretAtOffset(surface, 'abc', offset);
+    const selectCode = (start, end) => (surface) => selectTextOffsets(surface, 'abc', start, end);
+    try {
+        for (const [
+            label,
+            source,
+            setup,
+            payload,
+            expected,
+            codeText,
+            linkText,
+            strongText,
+            typed,
+        ] of [
+            ['top code start **Z** trailing newline', '`abc`', caretAt(0), '**Z**\n',
+                '`Zabc`', 'Zabc', null, null, '`ZXabc`'],
+            ['link code start **Z** trailing newline', link, caretAt(0), '**Z**\n',
+                '[x `Zabc` y](https://e.com)', 'Zabc', 'x Zabc y', null,
+                '[x `ZXabc` y](https://e.com)'],
+            ['link code start plain Z trailing newline', link, caretAt(0), 'Z\n',
+                '[x `Zabc` y](https://e.com)', 'Zabc', 'x Zabc y', null,
+                '[x `ZXabc` y](https://e.com)'],
+            ['link code mid PnQ trailing newline', link, caretAt(1), 'P\n\nQ\n',
+                '[x `aP Qbc` y](https://e.com)', 'aP Qbc', 'x aP Qbc y', null,
+                '[x `aP QXbc` y](https://e.com)'],
+            ['nested link code start **Z** trailing newline', nestedLink, caretAt(0), '**Z**\n',
+                '**[x `Zabc` y](https://e.com)**', 'Zabc', 'x Zabc y', 'x Zabc y',
+                '**[x `ZXabc` y](https://e.com)**'],
+            ['strong code start **Z** trailing newline', '**`abc`**', caretAt(0), '**Z**\n',
+                '**`Zabc`**', 'Zabc', null, 'Zabc', '**`ZXabc`**'],
+        ]) {
+            editor.setValue(source);
+            setup(editor.surface);
+            pasteIntoEditor(editor, payload);
+            assertEqual(control.value, expected, `${label} paste`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true', `${label} toolbar`);
+            assertCaretInCode(label, codeText);
+            assertContainers(label, {codeText, linkText, strongText});
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, typed, `${label} typing`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+            assertEqual(editor.surface.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+        }
+
+        for (const payload of ['\n', '\n\n', '   ']) {
+            for (const [offset, typed] of [
+                [0, '[x `Xabc` y](https://e.com)'],
+                [3, '[x `abcX` y](https://e.com)'],
+            ]) {
+                editor.setValue(link);
+                caretAt(offset)(editor.surface);
+                pasteIntoEditor(editor, payload);
+                assertEqual(
+                    control.value,
+                    link,
+                    `blank paste ${JSON.stringify(payload)} at offset ${offset}`,
+                );
+                assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+                assertCaretInCode('blank paste', 'abc');
+                assertContainers('blank paste', {codeText: 'abc', linkText: 'x abc y'});
+                typeCharacters(editor, 'X');
+                assertEqual(control.value, typed);
+                assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+            }
+        }
+
+        for (const [
+            label,
+            source,
+            setup,
+            payload,
+            expected,
+            codeText,
+            linkText,
+            strongText,
+            typed,
+        ] of [
+            ['link whole **Z**', link, selectCode(0, 3), '**Z**',
+                '[x `Z` y](https://e.com)', 'Z', 'x Z y', null, '[x `ZX` y](https://e.com)'],
+            ['link whole **Z** trailing newline', link, selectCode(0, 3), '**Z**\n',
+                '[x `Z` y](https://e.com)', 'Z', 'x Z y', null, '[x `ZX` y](https://e.com)'],
+            ['link whole PnQ', link, selectCode(0, 3), 'P\n\nQ',
+                '[x `P Q` y](https://e.com)', 'P Q', 'x P Q y', null,
+                '[x `P QX` y](https://e.com)'],
+            ['nested link whole **Z**', nestedLink, selectCode(0, 3), '**Z**',
+                '**[x `Z` y](https://e.com)**', 'Z', 'x Z y', 'x Z y',
+                '**[x `ZX` y](https://e.com)**'],
+            ['nested link whole PnQ', nestedLink, selectCode(0, 3), 'P\n\nQ',
+                '**[x `P Q` y](https://e.com)**', 'P Q', 'x P Q y', 'x P Q y',
+                '**[x `P QX` y](https://e.com)**'],
+            ['strong whole PnQ', '**`abc`**', selectCode(0, 3), 'P\n\nQ',
+                '**`P Q`**', 'P Q', null, 'P Q', '**`P QX`**'],
+            ['top whole a*b*', '`abc`', selectCode(0, 3), 'a*b*',
+                '`ab`', 'ab', null, null, '`abX`'],
+        ]) {
+            editor.setValue(source);
+            setup(editor.surface);
+            pasteIntoEditor(editor, payload);
+            assertEqual(control.value, expected, `${label} paste`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true', `${label} toolbar`);
+            assertCaretInCode(label, codeText);
+            assertContainers(label, {codeText, linkText, strongText});
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, typed, `${label} typing`);
+        }
+
+        for (const [
+            label,
+            source,
+            setup,
+            payload,
+            expected,
+            codeText,
+            linkText,
+            strongText,
+            typed,
+            strongCount,
+        ] of [
+            ['link end outside **Z**', link,
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 3);
+                    pressKey(surface, 'ArrowRight');
+                },
+                '**Z**', '[x `abc`**Z** y](https://e.com)', 'abc', 'x abcZ y', 'Z',
+                '[x `abc`**Z**X y](https://e.com)'],
+            ['link end outside **Z** trailing newline', link,
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 3);
+                    pressKey(surface, 'ArrowRight');
+                },
+                '**Z**\n', '[x `abc`**Z** y](https://e.com)', 'abc', 'x abcZ y', 'Z',
+                '[x `abc`**Z**X y](https://e.com)'],
+            ['link end outside PnQ', link,
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 3);
+                    pressKey(surface, 'ArrowRight');
+                },
+                'P\n\nQ', '[x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', null,
+                '[x `abc`P QX y](https://e.com)'],
+            ['link start outside **Z**', link,
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 0);
+                    pressKey(surface, 'ArrowLeft');
+                },
+                '**Z**', '[x **Z**`abc` y](https://e.com)', 'abc', 'x Zabc y', 'Z',
+                '[x **Z**X`abc` y](https://e.com)'],
+            ['link start outside PnQ', link,
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 0);
+                    pressKey(surface, 'ArrowLeft');
+                },
+                'P\n\nQ', '[x P Q`abc` y](https://e.com)', 'abc', 'x P Qabc y', null,
+                '[x P QX`abc` y](https://e.com)'],
+            ['nested link end outside **Z**', nestedLink,
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 3);
+                    pressKey(surface, 'ArrowRight');
+                },
+                '**Z**', '**[x `abc`**Z** y](https://e.com)**', 'abc', 'x abcZ y',
+                'x abcZ y', '**[x `abc`**Z**X y](https://e.com)**', 2],
+            ['nested link end outside PnQ', nestedLink,
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 3);
+                    pressKey(surface, 'ArrowRight');
+                },
+                'P\n\nQ', '**[x `abc`P Q y](https://e.com)**', 'abc', 'x abcP Q y',
+                'x abcP Q y', '**[x `abc`P QX y](https://e.com)**'],
+            ['strong end outside **Z**', '**`abc`**',
+                (surface) => {
+                    placeCaretAtOffset(surface, 'abc', 3);
+                    pressKey(surface, 'ArrowRight');
+                },
+                '**Z**', '**`abc`Z**', 'abc', null, 'abcZ', '**`abc`Z**X'],
+        ]) {
+            editor.setValue(source);
+            setup(editor.surface);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} exit`);
+            pasteIntoEditor(editor, payload);
+            assertEqual(control.value, expected, `${label} paste`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} toolbar`);
+            assertCaretOutsideCode(label);
+            assertContainers(label, {codeText, linkText, strongText, strongCount});
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, typed, `${label} typing`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
 export function testEscapeSuppressedTypingAtCodeBoundaryInsideLinkPreservesLink(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '[x `ab` y](https://e.com)');
     const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');

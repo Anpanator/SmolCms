@@ -771,6 +771,236 @@ export function testInlineCodeNonPlainPastePreservesContainersAndAffinity() {
     }
 }
 
+export function testInlineCodePasteBoundaryContainersAndTrailingNewlines() {
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const assertContainerSnapshot = (
+        label,
+        state,
+        {codeText, linkText = null, strongText = null, active, extraStrong = 0},
+    ) => {
+        assertEqual(
+            activeFormatting(state).inline['inline-code'],
+            active,
+            `${label} active`,
+        );
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, 1, `${label} code`);
+        assertEqual(
+            rendered.querySelector('code.wysiwyg-inline-code')?.textContent,
+            codeText,
+            `${label} code text`,
+        );
+        if (linkText !== null) {
+            assertEqual(rendered.querySelectorAll('a').length, 1, `${label} link`);
+            assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.com');
+            assertEqual(rendered.querySelector('a')?.textContent, linkText, `${label} link text`);
+        } else {
+            assertEqual(rendered.querySelectorAll('a').length, 0, `${label} no link`);
+        }
+        if (strongText !== null) {
+            assertEqual(
+                rendered.querySelectorAll('strong').length,
+                1 + extraStrong,
+                `${label} strong`,
+            );
+            assertEqual(
+                rendered.querySelector('strong')?.textContent,
+                strongText,
+                `${label} strong text`,
+            );
+        } else {
+            assertEqual(rendered.querySelectorAll('strong').length, 0, `${label} no strong`);
+        }
+    };
+
+    for (const [
+        label,
+        source,
+        offset,
+        payload,
+        expected,
+        codeText,
+        linkText,
+        strongText,
+        typed,
+    ] of [
+        ['top code start **Z** trailing newline', '`abc`', 0, '**Z**\n',
+            '`Zabc`', 'Zabc', null, null, '`ZXabc`'],
+        ['top code start CRLF trailing newline', '`abc`', 0, '**Z**\r\n',
+            '`Zabc`', 'Zabc', null, null, '`ZXabc`'],
+        ['top code mid PnQ trailing newline', '`abc`', 1, 'P\n\nQ\n',
+            '`aP Qbc`', 'aP Qbc', null, null, '`aP QXbc`'],
+        ['link code start **Z** trailing newline', link, 2, '**Z**\n',
+            '[x `Zabc` y](https://e.com)', 'Zabc', 'x Zabc y', null,
+            '[x `ZXabc` y](https://e.com)'],
+        ['link code start plain Z trailing newline', link, 2, 'Z\n',
+            '[x `Zabc` y](https://e.com)', 'Zabc', 'x Zabc y', null,
+            '[x `ZXabc` y](https://e.com)'],
+        ['link code mid PnQ trailing newline', link, 3, 'P\n\nQ\n',
+            '[x `aP Qbc` y](https://e.com)', 'aP Qbc', 'x aP Qbc y', null,
+            '[x `aP QXbc` y](https://e.com)'],
+        ['nested link code start **Z** trailing newline', nestedLink, 2, '**Z**\n',
+            '**[x `Zabc` y](https://e.com)**', 'Zabc', 'x Zabc y', 'x Zabc y',
+            '**[x `ZXabc` y](https://e.com)**'],
+        ['strong code start **Z** trailing newline', '**`abc`**', 0, '**Z**\n',
+            '**`Zabc`**', 'Zabc', null, 'Zabc', '**`ZXabc`**'],
+        ['strong code mid PnQ trailing newline', '**`abc`**', 1, 'P\n\nQ\n',
+            '**`aP Qbc`**', 'aP Qbc', null, 'aP Qbc', '**`aP QXbc`**'],
+    ]) {
+        let state = stateWithSelection(stateAt(source, [0], offset), [0], offset, 'inside-code');
+        state = pasteMarkdown(state, payload);
+        assertEqual(assertRenderRoundTrip(state), expected, `paste ${label}`);
+        assertContainerSnapshot(`paste ${label}`, state, {
+            codeText,
+            linkText,
+            strongText,
+            active: true,
+        });
+        state = insertText(state, 'X');
+        assertEqual(assertRenderRoundTrip(state), typed, `paste ${label} typing`);
+    }
+
+    for (const payload of ['\n', '\n\n', '   ']) {
+        for (const [offset, typed] of [
+            [2, '[x `Xabc` y](https://e.com)'],
+            [5, '[x `abcX` y](https://e.com)'],
+        ]) {
+            let state = stateWithSelection(stateAt(link, [0], offset), [0], offset, 'inside-code');
+            state = pasteMarkdown(state, payload);
+            assertEqual(
+                assertRenderRoundTrip(state),
+                link,
+                `blank paste ${JSON.stringify(payload)} at offset ${offset}`,
+            );
+            assertEqual(state.selection.anchor.offset, offset);
+            assertEqual(state.selection.anchor.affinity, 'inside-code');
+            assertContainerSnapshot(`blank paste ${JSON.stringify(payload)}`, state, {
+                codeText: 'abc',
+                linkText: 'x abc y',
+                active: true,
+            });
+            state = insertText(state, 'X');
+            assertEqual(assertRenderRoundTrip(state), typed);
+        }
+        let topState = stateWithSelection(stateAt('`abc`', [0], 3), [0], 3, 'inside-code');
+        topState = pasteMarkdown(topState, payload);
+        assertEqual(
+            assertRenderRoundTrip(topState),
+            '`abc`',
+            `blank paste ${JSON.stringify(payload)} at top-level code end`,
+        );
+        assertEqual(topState.selection.anchor.offset, 3);
+        assertEqual(topState.selection.anchor.affinity, 'inside-code');
+        assertEqual(activeFormatting(topState).inline['inline-code'], true);
+    }
+
+    for (const [
+        label,
+        source,
+        start,
+        end,
+        payload,
+        expected,
+        codeText,
+        linkText,
+        strongText,
+        typed,
+    ] of [
+        ['link whole **Z**', link, 2, 5, '**Z**', '[x `Z` y](https://e.com)',
+            'Z', 'x Z y', null, '[x `ZX` y](https://e.com)'],
+        ['link whole **Z** trailing newline', link, 2, 5, '**Z**\n',
+            '[x `Z` y](https://e.com)', 'Z', 'x Z y', null, '[x `ZX` y](https://e.com)'],
+        ['link whole PnQ', link, 2, 5, 'P\n\nQ', '[x `P Q` y](https://e.com)',
+            'P Q', 'x P Q y', null, '[x `P QX` y](https://e.com)'],
+        ['nested link whole **Z**', nestedLink, 2, 5, '**Z**',
+            '**[x `Z` y](https://e.com)**', 'Z', 'x Z y', 'x Z y',
+            '**[x `ZX` y](https://e.com)**'],
+        ['nested link whole PnQ', nestedLink, 2, 5, 'P\n\nQ',
+            '**[x `P Q` y](https://e.com)**', 'P Q', 'x P Q y', 'x P Q y',
+            '**[x `P QX` y](https://e.com)**'],
+        ['top whole a*b*', '`abc`', 0, 3, 'a*b*', '`ab`', 'ab', null, null, '`abX`'],
+        ['top whole **Z**', '`abc`', 0, 3, '**Z**', '`Z`', 'Z', null, null, '`ZX`'],
+        ['strong whole PnQ', '**`abc`**', 0, 3, 'P\n\nQ', '**`P Q`**', 'P Q', null,
+            'P Q', '**`P QX`**'],
+    ]) {
+        let state = stateAt(source, [0], start, [0], end);
+        state = {
+            ...state,
+            selection: createSelection(
+                createAnchor([0], start, 'inside-code'),
+                createAnchor([0], end),
+            ),
+        };
+        state = pasteMarkdown(state, payload);
+        assertEqual(assertRenderRoundTrip(state), expected, `paste ${label}`);
+        assertEqual(state.selection.anchor.affinity, 'inside-code', `${label} affinity`);
+        assertContainerSnapshot(`paste ${label}`, state, {
+            codeText,
+            linkText,
+            strongText,
+            active: true,
+        });
+        state = insertText(state, 'X');
+        assertEqual(assertRenderRoundTrip(state), typed, `paste ${label} typing`);
+    }
+
+    for (const [
+        label,
+        source,
+        offset,
+        payload,
+        expected,
+        codeText,
+        linkText,
+        strongText,
+        typed,
+        extraStrong = 0,
+    ] of [
+        ['link end outside **Z**', link, 5, '**Z**', '[x `abc`**Z** y](https://e.com)',
+            'abc', 'x abcZ y', 'Z', '[x `abc`**Z**X y](https://e.com)'],
+        ['link end outside **Z** trailing newline', link, 5, '**Z**\n',
+            '[x `abc`**Z** y](https://e.com)', 'abc', 'x abcZ y', 'Z',
+            '[x `abc`**Z**X y](https://e.com)'],
+        ['link end outside PnQ', link, 5, 'P\n\nQ',
+            '[x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', null,
+            '[x `abc`P QX y](https://e.com)'],
+        ['link end outside PnQ trailing newline', link, 5, 'P\n\nQ\n',
+            '[x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', null,
+            '[x `abc`P QX y](https://e.com)'],
+        ['link start outside **Z**', link, 2, '**Z**', '[x **Z**`abc` y](https://e.com)',
+            'abc', 'x Zabc y', 'Z', '[x **Z**X`abc` y](https://e.com)'],
+        ['link start outside PnQ', link, 2, 'P\n\nQ', '[x P Q`abc` y](https://e.com)',
+            'abc', 'x P Qabc y', null, '[x P QX`abc` y](https://e.com)'],
+        ['nested link end outside **Z**', nestedLink, 5, '**Z**',
+            '**[x `abc`**Z** y](https://e.com)**', 'abc', 'x abcZ y', 'x abcZ y',
+            '**[x `abc`**Z**X y](https://e.com)**', 1],
+        ['nested link end outside PnQ', nestedLink, 5, 'P\n\nQ',
+            '**[x `abc`P Q y](https://e.com)**', 'abc', 'x abcP Q y', 'x abcP Q y',
+            '**[x `abc`P QX y](https://e.com)**'],
+        ['nested link start outside PnQ', nestedLink, 2, 'P\n\nQ',
+            '**[x P Q`abc` y](https://e.com)**', 'abc', 'x P Qabc y', 'x P Qabc y',
+            '**[x P QX`abc` y](https://e.com)**'],
+        ['strong end outside **Z**', '**`abc`**', 3, '**Z**', '**`abc`Z**',
+            'abc', null, 'abcZ', '**`abc`Z**X'],
+    ]) {
+        let state = stateAt(source, [0], offset);
+        state = pasteMarkdown(state, payload);
+        assertEqual(assertRenderRoundTrip(state), expected, `paste ${label}`);
+        assertEqual(state.selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertContainerSnapshot(`paste ${label}`, state, {
+            codeText,
+            linkText,
+            strongText,
+            active: false,
+            extraStrong,
+        });
+        state = insertText(state, 'X');
+        assertEqual(assertRenderRoundTrip(state), typed, `paste ${label} typing`);
+    }
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');
