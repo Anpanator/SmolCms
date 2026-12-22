@@ -5029,3 +5029,297 @@ export function testCrossLeafNestedListDeletionReconcilesChildLists() {
         }
     }
 }
+
+
+export function testListOrderingConversionsReconcileSiblingChildLists() {
+    const quoteSource = (inner, depth) => {
+        if (depth === 0) {
+            return inner;
+        }
+        const marker = `${'> '.repeat(depth - 1)}>`;
+        return inner.split('\n').map((line) => (
+            line === '' ? marker : `${marker} ${line}`
+        )).join('\n');
+    };
+    const listBlockPath = (depth) => {
+        const path = [];
+        for (let level = 0; level < depth; level++) {
+            path.push(0, 'children');
+        }
+        path.push(0);
+        return path;
+    };
+    const containerBlocks = (doc, depth) => {
+        let blocks = doc.blocks;
+        for (let level = 0; level < depth; level++) {
+            blocks = blocks[0].contentDoc.blocks;
+        }
+        return blocks;
+    };
+    const childItemSuffix = ['items', 0, 'lists', 0, 'items', 0];
+    const cases = [
+        {
+            name: 'ordered child to bullet',
+            source: '- x\n  1. x\n  - one',
+            command: 'bullet-list',
+            anchor: childItemSuffix,
+            anchorOffset: 0,
+            focus: childItemSuffix,
+            focusOffset: 0,
+            expectedInner: '- x\n  - x\n  - one',
+            expectedAnchor: childItemSuffix,
+            expectedFocus: childItemSuffix,
+            ordered: false,
+        },
+        {
+            name: 'bullet child to ordered',
+            source: '- x\n  - x\n  1. one',
+            command: 'ordered-list',
+            anchor: childItemSuffix,
+            anchorOffset: 0,
+            focus: childItemSuffix,
+            focusOffset: 0,
+            expectedInner: '- x\n  1. x\n  1. one',
+            expectedAnchor: childItemSuffix,
+            expectedFocus: childItemSuffix,
+            ordered: true,
+        },
+        {
+            name: 'second ordered child to bullet remaps caret',
+            source: '- x\n  - x\n  1. one',
+            command: 'bullet-list',
+            anchor: ['items', 0, 'lists', 1, 'items', 0],
+            anchorOffset: 0,
+            focus: ['items', 0, 'lists', 1, 'items', 0],
+            focusOffset: 0,
+            expectedInner: '- x\n  - x\n  - one',
+            expectedAnchor: ['items', 0, 'lists', 0, 'items', 1],
+            expectedFocus: ['items', 0, 'lists', 0, 'items', 1],
+            ordered: false,
+        },
+        {
+            name: 'second bullet child to ordered remaps caret',
+            source: '- x\n  1. x\n  - one',
+            command: 'ordered-list',
+            anchor: ['items', 0, 'lists', 1, 'items', 0],
+            anchorOffset: 0,
+            focus: ['items', 0, 'lists', 1, 'items', 0],
+            focusOffset: 0,
+            expectedInner: '- x\n  1. x\n  1. one',
+            expectedAnchor: ['items', 0, 'lists', 0, 'items', 1],
+            expectedFocus: ['items', 0, 'lists', 0, 'items', 1],
+            ordered: true,
+        },
+        {
+            name: 'multi-list span to bullet at zero endpoint',
+            source: '- x\n  1. x\n  - one',
+            command: 'bullet-list',
+            anchor: childItemSuffix,
+            anchorOffset: 0,
+            focus: ['items', 0, 'lists', 1, 'items', 0],
+            focusOffset: 0,
+            expectedInner: '- x\n  - x\n  - one',
+            expectedAnchor: childItemSuffix,
+            expectedFocus: ['items', 0, 'lists', 0, 'items', 1],
+            ordered: false,
+        },
+        {
+            name: 'multi-list full span to bullet',
+            source: '- x\n  1. x\n  - one',
+            command: 'bullet-list',
+            anchor: childItemSuffix,
+            anchorOffset: 0,
+            focus: ['items', 0, 'lists', 1, 'items', 0],
+            focusOffset: 1,
+            expectedInner: '- x\n  - x\n  - one',
+            expectedAnchor: childItemSuffix,
+            expectedFocus: ['items', 0, 'lists', 0, 'items', 1],
+            ordered: false,
+        },
+        {
+            name: 'reverse multi-list span to ordered',
+            source: '- x\n  - x\n  1. one',
+            command: 'ordered-list',
+            anchor: ['items', 0, 'lists', 1, 'items', 0],
+            anchorOffset: 0,
+            focus: childItemSuffix,
+            focusOffset: 1,
+            expectedInner: '- x\n  1. x\n  1. one',
+            expectedAnchor: ['items', 0, 'lists', 0, 'items', 1],
+            expectedFocus: childItemSuffix,
+            ordered: true,
+        },
+    ];
+    for (const depth of [0, 1, 2]) {
+        const prefix = listBlockPath(depth);
+        for (const entry of cases) {
+            const label = `${entry.name} depth ${depth}`;
+            let state = stateAt(
+                quoteSource(entry.source, depth),
+                [...prefix, ...entry.anchor],
+                entry.anchorOffset,
+                [...prefix, ...entry.focus],
+                entry.focusOffset,
+            );
+            state = applyCommand(state, entry.command);
+            const raw = assertRenderRoundTrip(state);
+            assertEqual(raw, quoteSource(entry.expectedInner, depth), `${label} raw`);
+
+            const blocks = containerBlocks(state.document, depth);
+            assertEqual(blocks.length, 1, `${label} blocks`);
+            assertEqual(blocks[0].type, 'list', `${label} list type`);
+            const rootItem = blocks[0].items[0];
+            assertEqual(rootItem.children.length, 1, `${label} child list count`);
+            assertEqual(rootItem.children[0].ordered, entry.ordered, `${label} child ordered`);
+            assertEqual(
+                rootItem.children[0].items
+                    .map((child) => inlineVisibleText(child.inline ?? [])).join('|'),
+                'x|one',
+                `${label} child text`,
+            );
+            const reparsed = parseDocument(raw);
+            const reparsedBlocks = containerBlocks(reparsed, depth);
+            assertEqual(
+                reparsedBlocks[0].items[0].children.length,
+                1,
+                `${label} reparsed child list count`,
+            );
+
+            assertEqual(
+                state.selection.anchor.path.join(','),
+                [...prefix, ...entry.expectedAnchor].join(','),
+                `${label} anchor path`,
+            );
+            assertEqual(state.selection.anchor.offset, entry.anchorOffset, `${label} anchor offset`);
+            assertEqual(
+                state.selection.focus.path.join(','),
+                [...prefix, ...entry.expectedFocus].join(','),
+                `${label} focus path`,
+            );
+            assertEqual(state.selection.focus.offset, entry.focusOffset, `${label} focus offset`);
+        }
+    }
+}
+
+
+export function testDomRejectedMaxlengthDropPreservesSelectionAndPendingEscape() {
+    const previousCaretRangeFromPoint = document.caretRangeFromPoint;
+    const editors = [];
+    const controls = [];
+    const makeDropEvent = (text) => {
+        const event = new Event('drop', {bubbles: true, cancelable: true});
+        Object.defineProperty(event, 'dataTransfer', {
+            value: {
+                types: ['text/plain'],
+                getData(type) {
+                    return type === 'text/plain' ? text : '';
+                },
+            },
+        });
+        Object.defineProperty(event, 'clientX', {value: 10});
+        Object.defineProperty(event, 'clientY', {value: 10});
+        return event;
+    };
+    try {
+        const control = document.createElement('textarea');
+        control.value = 'a';
+        control.setAttribute('maxlength', '1');
+        document.body.append(control);
+        controls.push(control);
+        const editor = attachCanonicalWysiwygEditor(control);
+        editors.push(editor);
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+        const textNode = [...editor.surface.querySelector('p').childNodes]
+            .find((node) => node.nodeType === Node.TEXT_NODE);
+        const range = document.createRange();
+        range.setStart(textNode, 1);
+        range.collapse(true);
+        document.caretRangeFromPoint = () => range;
+
+        const beforeDomSelection = window.getSelection();
+        assertEqual(beforeDomSelection.anchorNode, textNode);
+        assertEqual(beforeDomSelection.anchorOffset, 0);
+        const dropEvent = makeDropEvent('X');
+        editor.surface.dispatchEvent(dropEvent);
+        assertTrue(dropEvent.defaultPrevented);
+        assertEqual(control.value, 'a');
+        const selection = editor.getSelection();
+        assertEqual(selection.anchor.path.join(','), '0');
+        assertEqual(selection.anchor.offset, 0);
+        assertEqual(selection.focus.path.join(','), '0');
+        assertEqual(selection.focus.offset, 0);
+        const afterDomSelection = window.getSelection();
+        assertEqual(afterDomSelection.anchorNode, textNode);
+        assertEqual(afterDomSelection.anchorOffset, 0);
+        assertEqual(afterDomSelection.focusOffset, 0);
+    } finally {
+        document.caretRangeFromPoint = previousCaretRangeFromPoint;
+        for (const editor of editors) {
+            editor.destroy();
+        }
+        for (const control of controls) {
+            control.remove();
+        }
+    }
+
+    try {
+        const control = document.createElement('textarea');
+        control.value = '# Title';
+        control.setAttribute('maxlength', '7');
+        document.body.append(control);
+        controls.push(control);
+        const editor = attachCanonicalWysiwygEditor(control);
+        editors.push(editor);
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+        const heading = editor.surface.querySelector('[role="heading"]');
+        const textNode = [...heading.childNodes]
+            .find((node) => node.nodeType === Node.TEXT_NODE);
+        const beforeDomSelection = window.getSelection();
+        assertEqual(beforeDomSelection.anchorNode, textNode);
+        assertEqual(beforeDomSelection.anchorOffset, 5);
+
+        const headingButton = editor.toolbar.querySelector('[data-wysiwyg-command="heading"]');
+        const escapeEvent = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+        });
+        editor.surface.dispatchEvent(escapeEvent);
+        assertEqual(headingButton.getAttribute('aria-pressed'), 'false');
+        assertTrue(editor.getState().pendingBlockEscape !== null);
+        assertEqual(activeFormatting(editor.getState()).block.heading, false);
+
+        const range = document.createRange();
+        range.setStart(textNode, 1);
+        range.collapse(true);
+        document.caretRangeFromPoint = () => range;
+        const dropEvent = makeDropEvent('Z');
+        editor.surface.dispatchEvent(dropEvent);
+        assertTrue(dropEvent.defaultPrevented);
+        assertEqual(control.value, '# Title');
+        assertEqual(headingButton.getAttribute('aria-pressed'), 'false');
+        assertEqual(activeFormatting(editor.getState()).block.heading, false);
+        assertTrue(editor.getState().pendingBlockEscape !== null);
+        assertEqual(editor.getState().pendingBlockEscape.selection.anchor.path.join(','), '0');
+        assertEqual(editor.getState().pendingBlockEscape.selection.anchor.offset, 5);
+        const selection = editor.getSelection();
+        assertEqual(selection.anchor.path.join(','), '0');
+        assertEqual(selection.anchor.offset, 5);
+        assertEqual(selection.focus.path.join(','), '0');
+        assertEqual(selection.focus.offset, 5);
+        const afterDomSelection = window.getSelection();
+        assertEqual(afterDomSelection.anchorNode, textNode);
+        assertEqual(afterDomSelection.anchorOffset, 5);
+        assertEqual(afterDomSelection.focusOffset, 5);
+    } finally {
+        document.caretRangeFromPoint = previousCaretRangeFromPoint;
+        for (const editor of editors) {
+            editor.destroy();
+        }
+        for (const control of controls) {
+            control.remove();
+        }
+    }
+}

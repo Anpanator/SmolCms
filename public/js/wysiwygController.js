@@ -4282,6 +4282,101 @@ function applyHeadingCommand(doc, selection) {
     };
 }
 
+function findListItemLeafPath(doc, targetItem) {
+    const visitList = (list, listPath) => {
+        const items = list?.items ?? [];
+        for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+            const item = items[itemIndex];
+            const itemPath = [...listPath, 'items', itemIndex];
+            if (item === targetItem) {
+                return itemPath;
+            }
+            const children = item.children ?? [];
+            for (let childIndex = 0; childIndex < children.length; childIndex++) {
+                const found = visitList(
+                    children[childIndex],
+                    [...itemPath, 'lists', childIndex],
+                );
+                if (found !== null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    };
+    const visitBlocks = (blocks, basePath) => {
+        for (let blockIndex = 0; blockIndex < (blocks ?? []).length; blockIndex++) {
+            const block = blocks[blockIndex];
+            const blockPath = [...basePath, blockIndex];
+            if (block?.type === 'list') {
+                const found = visitList(block, blockPath);
+                if (found !== null) {
+                    return found;
+                }
+            } else if (block?.type === 'blockquote' && block.contentDoc?.blocks !== undefined) {
+                const found = visitBlocks(block.contentDoc.blocks, [...blockPath, 'children']);
+                if (found !== null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    };
+    return visitBlocks(doc?.blocks ?? [], []);
+}
+
+function parentListItemForLeafPath(doc, leafPath) {
+    if (!Array.isArray(leafPath) || leafPath.length < 4
+        || leafPath[leafPath.length - 4] !== 'lists') {
+        return null;
+    }
+    const parentLeaf = locateLeaf(doc, leafPath.slice(0, -4));
+    return parentLeaf?.item ?? null;
+}
+
+function reconcileOrderedListConversions(doc, changedLists, listLeafPaths) {
+    const affectedParentItems = [];
+    const invalidationPaths = [];
+    for (const list of changedLists) {
+        const leafPath = listLeafPaths.get(list);
+        if (leafPath === undefined) {
+            continue;
+        }
+        invalidationPaths.push(leafPath);
+        const parentItem = parentListItemForLeafPath(doc, leafPath);
+        if (parentItem !== null && !affectedParentItems.includes(parentItem)) {
+            affectedParentItems.push(parentItem);
+        }
+    }
+    for (const leafPath of invalidationPaths) {
+        deleteSourcesAlongPath(doc, leafPath);
+    }
+    for (const parentItem of affectedParentItems) {
+        const previous = parentItem.children ?? [];
+        const merged = mergeCompatibleChildLists(parentItem, previous);
+        if (merged.length !== previous.length
+            || merged.some((child, index) => child !== previous[index])) {
+            parentItem.children = merged;
+        }
+    }
+}
+
+function mapSelectionAfterListChildMerge(doc, selection, anchorItem, focusItem) {
+    const mapAnchor = (anchor, item) => {
+        if (item === null || item === undefined) {
+            return createAnchor(anchor.path, anchor.offset);
+        }
+        const path = findListItemLeafPath(doc, item);
+        return path === null
+            ? createAnchor(anchor.path, anchor.offset)
+            : createAnchor(path, anchor.offset);
+    };
+    return createSelection(
+        mapAnchor(selection.anchor, anchorItem),
+        mapAnchor(selection.focus, focusItem),
+    );
+}
+
 function applyListCommand(doc, selection, ordered) {
     const orderedRange = orderedSelection(doc, selection);
     const startLeaf = locateLeaf(doc, orderedRange.start.path);
@@ -4289,18 +4384,24 @@ function applyListCommand(doc, selection, ordered) {
         return null;
     }
     if (startLeaf.item !== undefined) {
+        const anchorItem = locateLeaf(doc, selection.anchor.path)?.item ?? null;
+        const focusItem = locateLeaf(doc, selection.focus.path)?.item ?? null;
         const {selected} = selectionLeavesInRange(doc, selection);
         const lists = [];
+        const listLeafPaths = new Map();
         for (const segment of selected) {
             const segmentLeaf = locateLeaf(doc, segment.leaf.path);
             if (segmentLeaf?.item !== undefined && !lists.includes(segmentLeaf.list)) {
                 lists.push(segmentLeaf.list);
+                listLeafPaths.set(segmentLeaf.list, segmentLeaf.path);
             }
         }
         if (lists.length === 0) {
             lists.push(startLeaf.list);
+            listLeafPaths.set(startLeaf.list, startLeaf.path);
         }
         if (lists.length > 1) {
+            const changedLists = [];
             for (const list of lists) {
                 if (list.ordered === ordered) {
                     continue;
@@ -4313,10 +4414,15 @@ function applyListCommand(doc, selection, ordered) {
                     item.markerSpacing = ' ';
                 }
                 delete list.source;
+                changedLists.push(list);
             }
-            deleteSourcesAlongPath(doc, orderedRange.start.path);
-            deleteSourcesAlongPath(doc, orderedRange.end.path);
-            return {selection};
+            if (changedLists.length === 0) {
+                return {selection};
+            }
+            reconcileOrderedListConversions(doc, changedLists, listLeafPaths);
+            return {
+                selection: mapSelectionAfterListChildMerge(doc, selection, anchorItem, focusItem),
+            };
         }
         const list = lists[0];
         if (list.ordered === ordered) {
@@ -4371,8 +4477,11 @@ function applyListCommand(doc, selection, ordered) {
             item.marker = ordered ? `${index + 1}.` : '-';
             item.markerSpacing = ' ';
         }
-        deleteSourcesAlongPath(doc, orderedRange.start.path);
-        return {selection};
+        delete list.source;
+        reconcileOrderedListConversions(doc, [list], listLeafPaths);
+        return {
+            selection: mapSelectionAfterListChildMerge(doc, selection, anchorItem, focusItem),
+        };
     }
     if (startLeaf.kind !== 'inline') {
         return null;
@@ -6852,17 +6961,28 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
                 point = {node: range.startContainer, offset: range.startOffset};
             }
         }
+        const previousState = state;
+        let targetState = state;
         if (point !== null) {
             try {
                 const anchor = domPointToModel(surface, state.document, point.node, point.offset);
-                state = updateSelection(state, anchor, anchor);
+                targetState = updateSelection(state, anchor, anchor);
             } catch {
                 syncSelectionFromDom();
+                targetState = state;
             }
         } else {
             syncSelectionFromDom();
+            targetState = state;
         }
-        runTransition((current) => pasteMarkdown(current, markdown), false);
+        const nextState = pasteMarkdown(targetState, markdown);
+        if (nextState === targetState) {
+            state = previousState;
+            updateToolbar();
+            return;
+        }
+        state = nextState;
+        applyStateToDom();
     }
 
     function handleCompositionStart() {

@@ -310,12 +310,12 @@ nodes, direct code/link insertion dirties both seams and validates the reparsed
 visible text with a fully-dirtied fallback so trailing backslashes, brackets,
 and adjacent literal backticks cannot break the container, pending inline-code
 formatting inserts a code node, and active formatting reports code/link
-contexts. Nested list toolbar toggling, item merges, empty-item
-removal, outdenting, and empty-parent exits preserve child lists as valid
-standalone or reattached blocks, merging compatible sibling child lists when
-they reattach to an item with existing children while keeping differently
-ordered or indented child lists distinct so state and reparsed markdown render
-equivalently; Delete/Backspace boundaries merge adjacent
+contexts. Nested list toolbar toggling, orderedness conversions, item merges,
+empty-item removal, outdenting, and empty-parent exits preserve child lists as
+valid standalone or reattached blocks, merging compatible sibling child lists
+when they reattach to or become compatible under an affected item while keeping
+differently ordered or indented child lists distinct so state and reparsed
+markdown render equivalently; Delete/Backspace boundaries merge adjacent
 inline and code blocks symmetrically in both directions without dropping
 next-block content (including adjacent code blocks), non-text blocks remain
 intact except horizontal rules, which Delete at the end of the preceding block
@@ -369,7 +369,8 @@ multi-line headings, preserves canonical block gaps even when the insert point
 is at the end of a trailing quote, and drag-over/drop handlers cancel every
 surface drag while unsupported HTML and file payloads are ignored. A resolved
 drop anchor commits at the actual drop point without resynchronizing from the
-stale DOM selection. Maxlength
+stale DOM selection, and resolving that anchor leaves selection and pending
+Escape state untouched when the drop is rejected. Maxlength
 checks are atomic: a transaction whose resulting markdown would exceed the
 limit is rejected without changing the model, DOM, selection, or pending
 Escape state.
