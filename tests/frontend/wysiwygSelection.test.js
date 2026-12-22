@@ -230,6 +230,81 @@ export function testNestedListAndQuotePathsMapToRenderedNodes() {
     }
 }
 
+export function testInlineCodeBoundaryAffinityRoundTripsThroughDom() {
+    const {documentModel, surface} = renderFixture('a `code` b');
+    try {
+        const insideInterior = createAnchor([0], 3);
+        const insidePoint = modelPointToDom(surface, documentModel, insideInterior);
+        assertEqual(insidePoint.node.nodeType, Node.TEXT_NODE);
+        assertEqual(insidePoint.node.nodeValue, 'code');
+        assertEqual(insidePoint.offset, 1);
+        assertTrue(anchorsEqual(
+            domPointToModel(surface, documentModel, insidePoint.node, insidePoint.offset),
+            insideInterior,
+        ));
+
+        const insideEnd = createAnchor([0], 6, 'inside-code');
+        const insideEndPoint = modelPointToDom(surface, documentModel, insideEnd);
+        assertEqual(insideEndPoint.node.nodeValue, 'code');
+        assertEqual(insideEndPoint.offset, 4);
+        const insideEndRoundTrip = domPointToModel(
+            surface,
+            documentModel,
+            insideEndPoint.node,
+            insideEndPoint.offset,
+        );
+        assertTrue(anchorsEqual(insideEndRoundTrip, insideEnd));
+        assertEqual(insideEndRoundTrip.affinity, 'inside-code');
+
+        const insideStart = createAnchor([0], 2, 'inside-code');
+        const insideStartPoint = modelPointToDom(surface, documentModel, insideStart);
+        assertEqual(insideStartPoint.node.nodeValue, 'code');
+        assertEqual(insideStartPoint.offset, 0);
+        assertTrue(anchorsEqual(
+            domPointToModel(surface, documentModel, insideStartPoint.node, insideStartPoint.offset),
+            insideStart,
+        ));
+
+        const outsideEnd = createAnchor([0], 6);
+        const outsideEndPoint = modelPointToDom(surface, documentModel, outsideEnd);
+        assertEqual(outsideEndPoint.node, surface.querySelector('p'));
+        assertEqual(outsideEndPoint.offset, 2);
+        const outsideEndRoundTrip = domPointToModel(
+            surface,
+            documentModel,
+            outsideEndPoint.node,
+            outsideEndPoint.offset,
+        );
+        assertTrue(anchorsEqual(outsideEndRoundTrip, outsideEnd));
+        assertEqual(outsideEndRoundTrip.affinity ?? null, null);
+
+        const outsideStart = createAnchor([0], 2);
+        const outsideStartPoint = modelPointToDom(surface, documentModel, outsideStart);
+        assertEqual(outsideStartPoint.node.nodeValue, 'a ');
+        assertEqual(outsideStartPoint.offset, 2);
+        assertTrue(anchorsEqual(
+            domPointToModel(surface, documentModel, outsideStartPoint.node, outsideStartPoint.offset),
+            outsideStart,
+        ));
+
+        const interior = createAnchor([0], 4);
+        const interiorPoint = modelPointToDom(surface, documentModel, interior);
+        const interiorRoundTrip = domPointToModel(
+            surface,
+            documentModel,
+            interiorPoint.node,
+            interiorPoint.offset,
+        );
+        assertTrue(anchorsEqual(interiorRoundTrip, interior));
+        assertEqual(interiorRoundTrip.affinity ?? null, null);
+
+        assertEqual(normalizeAnchor(documentModel, createAnchor([0], 1, 'inside-code')).affinity ?? null, null,
+            'affinity outside an inline code boundary must be dropped');
+    } finally {
+        removeSurface(surface);
+    }
+}
+
 export function testClampAndInvalidPoints() {
     const {documentModel, surface} = renderFixture('abc');
     try {

@@ -544,6 +544,28 @@ export function inlineVisibleText(nodes) {
     return text;
 }
 
+export function inlineCodeRanges(nodes) {
+    const ranges = [];
+    const walk = (list, base) => {
+        let cursor = base;
+        for (const node of list ?? []) {
+            const length = inlineVisibleLength([node]);
+            const start = cursor;
+            const end = start + length;
+            cursor = end;
+            if (node?.type === 'code') {
+                if (length > 0) {
+                    ranges.push({start, end});
+                }
+            } else if (Array.isArray(node?.children)) {
+                walk(node.children, start);
+            }
+        }
+    };
+    walk(nodes, 0);
+    return ranges;
+}
+
 function escapeInlineText(text, previousContext = undefined, nextContext = undefined) {
     const lines = text.split('\n');
     return lines.map((line, lineIndex) => {

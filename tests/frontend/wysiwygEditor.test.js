@@ -3516,6 +3516,191 @@ export function testTypingAtStartAfterInlineFormatStaysPlain(fixture) {
         'typing after ArrowRight at a live markdown boundary must stay plain');
 }
 
+export function testLiveInlineCodeContinuationAndArrowExit(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertSelectionInCode = (label, text) => {
+        const range = window.getSelection().getRangeAt(0);
+        const container = range.startContainer;
+        const element = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+        assertTrue(range.collapsed, `${label} selection must stay collapsed`);
+        assertEqual(element?.closest('code.wysiwyg-inline-code')?.textContent, text,
+            `${label} caret must stay inside the inline code element`);
+    };
+    const assertSelectionOutsideCode = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        const container = range.startContainer;
+        const element = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+        assertEqual(element?.closest('code.wysiwyg-inline-code'), null,
+            `${label} caret must exit the inline code element`);
+    };
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`test`');
+        assertEqual(control.value, '`test`');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'test');
+        assertEqual(editor.element.querySelector('[data-wysiwyg-command="inline-code"]')
+            .getAttribute('aria-pressed'), 'true');
+        assertSelectionInCode('after live inline code', 'test');
+
+        typeCharacters(editor, 'more');
+        assertEqual(control.value, '`testmore`',
+            'typing after live inline code must extend the code span');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'testmore');
+        assertEqual(editor.surface.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+        assertSelectionInCode('after extending live inline code', 'testmore');
+
+        pressKey(editor.surface, 'ArrowRight');
+        assertEqual(control.value, '`testmore`');
+        assertSelectionOutsideCode('after ArrowRight at inline code end');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`testmore`X',
+            'typing after ArrowRight at the inline code boundary must stay outside');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'testmore');
+        assertEqual(editor.surface.textContent, 'testmoreX');
+
+        editor.setValue('world');
+        placeCaretInText(editor.surface, 'world', 'start');
+        typeCharacters(editor, '`test`more');
+        assertEqual(control.value, '`testmore`world',
+            'live inline code before existing text must keep extending until exit');
+        assertSelectionInCode('live inline code before existing text', 'testmore');
+        pressKey(editor.surface, 'ArrowRight');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`testmore`Xworld',
+            'ArrowRight must exit inline code before following text');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'testmore');
+
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`test`');
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '`tes`');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`tesX`',
+            'deleting at the inline code end must keep subsequent typing inside the code span');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testLiveInlineCodeExitsOnEnterAndLineBreak(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`test`');
+        pressKey(editor.surface, 'Enter');
+        assertEqual(control.value, '`test`\n\n');
+        assertEqual(editor.getState().selection.anchor.path.join(','), '1');
+        assertEqual(editor.getState().selection.anchor.offset, 0);
+        typeCharacters(editor, 'next');
+        assertEqual(control.value, '`test`\n\nnext',
+            'Enter must exit inline code and put subsequent text in the new paragraph');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'test');
+
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`test`');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        assertEqual(control.value, '`test`');
+        assertEqual(editor.getState().pendingBreak.count, 1);
+        const pendingRange = window.getSelection().getRangeAt(0);
+        const pendingContainer = pendingRange.startContainer;
+        const pendingElement = pendingContainer.nodeType === Node.TEXT_NODE
+            ? pendingContainer.parentElement
+            : pendingContainer;
+        assertEqual(pendingElement?.closest('code.wysiwyg-inline-code'), null,
+            'Shift+Enter at inline code end must place the caret on the new line outside the code');
+        typeCharacters(editor, 'next');
+        assertEqual(control.value, '`test`\nnext',
+            'typing after Shift+Enter must stay outside inline code');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'test');
+        assertTrue(editor.surface.querySelector('br[data-wysiwyg-break="soft"]') !== null);
+        assertEqual(editor.surface.textContent, 'testnext');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testEnterMovesCaretToNewEmptyParagraph(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const selectionInfo = () => {
+        const state = editor.getState().selection;
+        const range = window.getSelection().getRangeAt(0);
+        return {
+            path: state.anchor.path,
+            offset: state.anchor.offset,
+            range,
+            collapsed: range.collapsed,
+        };
+    };
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        pressKey(editor.surface, 'Enter');
+        assertEqual(control.value, '\n\n');
+        assertEqual(editor.surface.querySelectorAll('p').length, 2);
+        let info = selectionInfo();
+        assertEqual(info.path.join(','), '1', 'Enter in an empty paragraph must select the new block');
+        assertEqual(info.offset, 0);
+        assertTrue(info.range.startContainer === editor.surface.querySelectorAll('p')[1]
+            || editor.surface.querySelectorAll('p')[1].contains(info.range.startContainer),
+            'DOM caret must move to the newly created empty paragraph');
+        assertTrue(info.collapsed);
+        typeCharacters(editor, 'next');
+        assertEqual(control.value, '\n\nnext',
+            'typing immediately after Enter must land on the new line');
+        assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'),
+            '|next');
+
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, 'first');
+        pressKey(editor.surface, 'Enter');
+        typeCharacters(editor, 'second');
+        assertEqual(control.value, 'first\n\nsecond');
+        pressKey(editor.surface, 'Enter');
+        pressKey(editor.surface, 'Enter');
+        assertEqual(control.value, 'first\n\nsecond\n\n\n\n');
+        assertEqual(editor.surface.querySelectorAll('p').length, 4);
+        info = selectionInfo();
+        assertEqual(info.path.join(','), '3',
+            'repeated Enter on empty paragraphs must move the caret to the newest block');
+        typeCharacters(editor, 'third');
+        assertEqual(control.value, 'first\n\nsecond\n\n\n\nthird',
+            'typing after repeated Enter must land on the last created line');
+        assertEqual([...editor.surface.querySelectorAll('p')].map((p) => p.textContent).join('|'),
+            'first|second||third');
+
+        editor.setValue('> quote');
+        placeCaretInText(editor.surface, 'quote', 'end');
+        pressKey(editor.surface, 'Enter');
+        typeCharacters(editor, 'next');
+        assertEqual(control.value, '> quote\n>\n> next');
+        assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent)
+            .join('|'), 'quote|next');
+
+        editor.setValue('> quote');
+        placeCaretInText(editor.surface, 'quote', 'end');
+        pressKey(editor.surface, 'Enter');
+        pressKey(editor.surface, 'Enter');
+        typeCharacters(editor, 'next');
+        assertEqual(control.value, '> quote\n>\n>\n>\n> next',
+            'repeated Enter inside a quote must move the caret to the newest quote paragraph');
+        assertEqual([...editor.surface.querySelectorAll('blockquote p')].map((p) => p.textContent)
+            .join('|'), 'quote||next');
+
+        editor.setValue('- one');
+        placeCaretInText(editor.surface, 'one', 'end');
+        pressKey(editor.surface, 'Enter');
+        typeCharacters(editor, 'two');
+        assertEqual(control.value, '- one\n- two');
+        assertEqual([...editor.surface.querySelectorAll('li')].map((li) => li.textContent).join('|'),
+            'one|two');
+        assertEqual(editor.getState().selection.anchor.path.join(','), '0,items,1');
+    } finally {
+        editor.destroy();
+    }
+}
+
 export function testLiveFormattingClosingTokenCaretAndEscapeBoundary(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     const cases = [
@@ -3525,7 +3710,6 @@ export function testLiveFormattingClosingTokenCaretAndEscapeBoundary(fixture) {
         ['__under__', 'u', 'under', 'underline'],
         ['~~strike~~', 's', 'strike', 'strikethrough'],
         ['||spoiler||', '.wysiwyg-spoiler', 'spoiler', 'spoiler'],
-        ['`code`', 'code.wysiwyg-inline-code', 'code', 'inline-code'],
     ];
     for (const [markdown, selector, visible, command] of cases) {
         editor.setValue('');

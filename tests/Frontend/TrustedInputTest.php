@@ -357,6 +357,192 @@ JS);
         }
     }
 
+    public function testWysiwygTrustedEnterCaretAndInlineCodeBoundary(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__mountWysiwyg = (value) => {
+        window.__editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__editor = editor;
+        window.__control = control;
+        window.__trustedEvents = [];
+        for (const type of ['keydown', 'beforeinput', 'input']) {
+            editor.surface.addEventListener(type, (event) => {
+                window.__trustedEvents.push({type, trusted: event.isTrusted});
+            });
+        }
+        return true;
+    };
+})()
+JS);
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const editor = window.__editor;
+    const control = window.__control;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    const paragraphs = [...editor.surface.querySelectorAll('p')];
+    const paragraph = element?.closest ? element.closest('p') : null;
+    return {
+        value: control.value,
+        paragraphs: paragraphs.map((entry) => entry.textContent),
+        quoteParagraphs: [...editor.surface.querySelectorAll('blockquote p')]
+            .map((entry) => entry.textContent),
+        listItems: [...editor.surface.querySelectorAll('li')].map((entry) => entry.textContent),
+        paragraphIndex: paragraph ? paragraphs.indexOf(paragraph) : -1,
+        anchor: editor.getState().selection.anchor,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $clickSurface = static function (CdpPage $page): void {
+                $center = self::elementCenter($page, 'window.__editor.surface');
+                self::clickAt($page, $center['x'], $center['y']);
+            };
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
+            $clickSurface($page);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $emptyEnter = $snapshot($page);
+            self::assertSame("\n\n", $emptyEnter['value']);
+            self::assertSame(['', ''], $emptyEnter['paragraphs']);
+            self::assertSame(1, $emptyEnter['paragraphIndex']);
+            self::assertSame([1], $emptyEnter['anchor']['path']);
+            self::typeText($page, 'next');
+            $emptyTyped = $snapshot($page);
+            self::assertSame("\n\nnext", $emptyTyped['value']);
+            self::assertSame(['', 'next'], $emptyTyped['paragraphs']);
+            self::assertSame(1, $emptyTyped['paragraphIndex']);
+            $events = $page->evaluate('window.__trustedEvents');
+            self::assertIsArray($events);
+            self::assertNotEmpty($events);
+            foreach ($events as $event) {
+                self::assertIsArray($event);
+                self::assertTrue($event['trusted'] ?? false, 'Enter caret keyboard events must be trusted.');
+            }
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("first")'));
+            $clickSurface($page);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'second');
+            $nonEmpty = $snapshot($page);
+            self::assertSame("first\n\nsecond", $nonEmpty['value']);
+            self::assertSame(['first', 'second'], $nonEmpty['paragraphs']);
+            self::assertSame(1, $nonEmpty['paragraphIndex']);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'third');
+            $repeated = $snapshot($page);
+            self::assertSame("first\n\nsecond\n\n\n\nthird", $repeated['value']);
+            self::assertSame(['first', 'second', '', 'third'], $repeated['paragraphs']);
+            self::assertSame(3, $repeated['paragraphIndex']);
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("> quote")'));
+            $quote = self::elementCenter($page, 'window.__editor.surface.querySelector("blockquote p")');
+            self::clickAt($page, $quote['x'], $quote['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'next');
+            $quoteEnter = $snapshot($page);
+            self::assertSame("> quote\n>\n>\n>\n> next", $quoteEnter['value']);
+            self::assertSame(['quote', '', 'next'], $quoteEnter['quoteParagraphs']);
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("- one")'));
+            $item = self::elementCenter($page, 'window.__editor.surface.querySelector("li")');
+            self::clickAt($page, $item['x'], $item['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'two');
+            $listEnter = $snapshot($page);
+            self::assertSame("- one\n- two", $listEnter['value']);
+            self::assertSame(['one', 'two'], $listEnter['listItems']);
+            self::assertSame('0,items,1', implode(',', $listEnter['anchor']['path']));
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            $live = $snapshot($page);
+            self::assertSame('`test`', $live['value']);
+            self::assertSame('test', $live['codeText']);
+            self::assertSame('test', $live['inCode']);
+            self::typeText($page, 'more');
+            $continued = $snapshot($page);
+            self::assertSame('`testmore`', $continued['value']);
+            self::assertSame('testmore', $continued['codeText']);
+            self::assertSame('testmore', $continued['inCode']);
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            $exited = $snapshot($page);
+            self::assertSame('`testmore`', $exited['value']);
+            self::assertNull($exited['inCode']);
+            self::assertSame('testmore', $exited['codeText']);
+            self::typeText($page, 'X');
+            $outside = $snapshot($page);
+            self::assertSame('`testmore`X', $outside['value']);
+            self::assertSame('testmore', $outside['codeText']);
+            self::assertNull($outside['inCode']);
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $enter = $snapshot($page);
+            self::assertSame("`test`\n\n", $enter['value']);
+            self::assertSame('test', $enter['codeText']);
+            self::assertSame(1, $enter['paragraphIndex']);
+            self::typeText($page, 'next');
+            $enterTyped = $snapshot($page);
+            self::assertSame("`test`\n\nnext", $enterTyped['value']);
+            self::assertSame('test', $enterTyped['codeText']);
+            self::assertNull($enterTyped['inCode']);
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::pressKey($page, 'Enter', 'Enter', 13, 8, "\r");
+            $lineBreak = $snapshot($page);
+            self::assertSame('`test`', $lineBreak['value']);
+            self::assertNull($lineBreak['inCode']);
+            self::typeText($page, 'next');
+            $lineTyped = $snapshot($page);
+            self::assertSame("`test`\nnext", $lineTyped['value']);
+            self::assertSame('test', $lineTyped['codeText']);
+            self::assertNull($lineTyped['inCode']);
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("world")'));
+            $clickSurface($page);
+            self::pressKey($page, 'Home', 'Home', 36);
+            self::typeText($page, '`test`more');
+            $beforeText = $snapshot($page);
+            self::assertSame('`testmore`world', $beforeText['value']);
+            self::assertSame('testmore', $beforeText['inCode']);
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            self::typeText($page, 'X');
+            $beforeTextExited = $snapshot($page);
+            self::assertSame('`testmore`Xworld', $beforeTextExited['value']);
+            self::assertSame('testmore', $beforeTextExited['codeText']);
+            self::assertNull($beforeTextExited['inCode']);
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testHotkeysAndModalsUseTrustedKeyboardAndFocus(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
@@ -1263,6 +1449,7 @@ JS);
             ctype_digit($character) => [$character, 'Digit' . $character, ord($character)],
             $character === ' ' => [' ', 'Space', 32],
             $character === '*' => ['*', 'Digit8', 56],
+            $character === '`' => ['`', 'Backquote', 192],
             default => throw new InvalidArgumentException('Unsupported trusted typing character: ' . $character),
         };
     }

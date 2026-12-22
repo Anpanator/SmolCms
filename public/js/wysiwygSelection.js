@@ -7,18 +7,26 @@
  * deterministic rendered DOM and model in parallel; no WeakMap metadata keyed
  * by DOM text nodes and no zero-width-space sentinels are used.
  */
-import {inlineVisibleLength} from './wysiwygModel.js';
+import {inlineCodeRanges, inlineVisibleLength} from './wysiwygModel.js';
 
 function pathKey(path) {
     return JSON.stringify(path ?? []);
 }
 
-export function createAnchor(path, offset = 0) {
-    return {path: [...path], offset};
+export function createAnchor(path, offset = 0, affinity = null) {
+    const anchor = {path: [...path], offset};
+    if (affinity) {
+        anchor.affinity = affinity;
+    }
+    return anchor;
 }
 
 export function cloneAnchor(anchor) {
-    return {path: [...anchor.path], offset: anchor.offset};
+    const copy = {path: [...anchor.path], offset: anchor.offset};
+    if (anchor.affinity) {
+        copy.affinity = anchor.affinity;
+    }
+    return copy;
 }
 
 export function createSelection(anchor, focus = anchor) {
@@ -27,6 +35,7 @@ export function createSelection(anchor, focus = anchor) {
 
 export function anchorsEqual(first, second) {
     return first.offset === second.offset
+        && (first.affinity ?? null) === (second.affinity ?? null)
         && pathKey(first.path) === pathKey(second.path);
 }
 
@@ -114,7 +123,14 @@ export function normalizeAnchor(doc, anchor) {
         return createAnchor(leaves[0].path, 0);
     }
     const offset = Math.max(0, Math.min(Number(anchor.offset) || 0, leaf.length));
-    return createAnchor(leaf.path, offset);
+    let affinity = anchor?.affinity === 'inside-code' ? 'inside-code' : null;
+    if (affinity !== null && (leaf.kind !== 'inline'
+        || !inlineCodeRanges(leaf.node.inline ?? []).some((range) => (
+            range.start === offset || range.end === offset
+        )))) {
+        affinity = null;
+    }
+    return createAnchor(leaf.path, offset, affinity);
 }
 
 export function compareAnchors(doc, first, second) {
@@ -250,33 +266,108 @@ function domDepth(node) {
     return depth;
 }
 
-function domLeafAtOffset(domLeaf, offset) {
+function inlineCodeElementContaining(domLeaf, node) {
+    if (domLeaf.kind === 'code') {
+        return null;
+    }
+    let current = node;
+    while (current !== null && current !== domLeaf.domNode) {
+        if (current.nodeType === Node.ELEMENT_NODE && current.tagName === 'CODE') {
+            return current;
+        }
+        current = current.parentNode;
+    }
+    return null;
+}
+
+function domLeafAtOffset(domLeaf, offset, affinity = null) {
     const excludeLists = domLeaf.excludeLists;
     const container = domLeaf.domNode;
     const segments = [];
 
-    const collectSegments = (parent) => {
+    const collectSegments = (parent, codeElement) => {
         for (const child of parent.childNodes) {
             if (excludeLists && parent === container && isListElement(child)) {
                 continue;
             }
             if (child.nodeType === Node.TEXT_NODE) {
-                segments.push({kind: 'text', node: child, length: child.nodeValue.length});
+                segments.push({
+                    kind: 'text',
+                    node: child,
+                    length: child.nodeValue.length,
+                    codeElement,
+                });
             } else if (child.nodeType === Node.ELEMENT_NODE) {
                 if (isCaretAnchorNode(child)) {
                     continue;
                 }
                 if (child.tagName === 'BR') {
                     if (!isPlaceholderBreak(child)) {
-                        segments.push({kind: 'break', node: child, length: 1});
+                        segments.push({
+                            kind: 'break',
+                            node: child,
+                            length: 1,
+                            codeElement,
+                        });
                     }
+                } else if (domLeaf.kind !== 'code' && child.tagName === 'CODE') {
+                    collectSegments(child, child);
                 } else {
-                    collectSegments(child);
+                    collectSegments(child, codeElement);
                 }
             }
         }
     };
-    collectSegments(container);
+    collectSegments(container, null);
+
+    let cursor = 0;
+    const codeRanges = new Map();
+    for (const segment of segments) {
+        segment.start = cursor;
+        segment.end = cursor + segment.length;
+        cursor = segment.end;
+        if (segment.codeElement !== null) {
+            const existing = codeRanges.get(segment.codeElement);
+            if (existing === undefined) {
+                codeRanges.set(segment.codeElement, {
+                    start: segment.start,
+                    end: segment.end,
+                    element: segment.codeElement,
+                });
+            } else {
+                existing.end = segment.end;
+            }
+        }
+    }
+    const ranges = [...codeRanges.values()];
+
+    const pointInsideCodeRange = (range, targetOffset) => {
+        const matching = segments.filter((segment) => segment.codeElement === range.element);
+        if (matching.length === 0) {
+            return {node: range.element, offset: 0};
+        }
+        const exact = matching.find((segment) => (
+            targetOffset >= segment.start && targetOffset <= segment.end
+        ));
+        const segment = exact
+            ?? (targetOffset >= range.end ? matching[matching.length - 1] : matching[0]);
+        if (segment.kind === 'text') {
+            const localOffset = Math.max(
+                segment.start,
+                Math.min(targetOffset, segment.end),
+            ) - segment.start;
+            return {node: segment.node, offset: localOffset};
+        }
+        return {node: range.element, offset: 0};
+    };
+
+    if (affinity === 'inside-code') {
+        const range = ranges.find((candidate) => candidate.end === offset)
+            ?? ranges.find((candidate) => candidate.start === offset);
+        if (range !== undefined) {
+            return pointInsideCodeRange(range, offset);
+        }
+    }
 
     const anchor = directCaretAnchor(container);
     if (anchor !== null) {
@@ -286,32 +377,55 @@ function domLeafAtOffset(domLeaf, offset) {
         }
     }
 
-    let start = 0;
-    for (const segment of segments) {
-        const end = start + segment.length;
-        if (offset >= start && offset <= end) {
-            if (segment.kind === 'text') {
-                if (offset <= end) {
-                    return {node: segment.node, offset: offset - start};
+    const pointForOffset = (targetOffset) => {
+        let start = 0;
+        for (const segment of segments) {
+            const end = start + segment.length;
+            if (targetOffset >= start && targetOffset <= end) {
+                if (segment.kind === 'text') {
+                    if (targetOffset <= end) {
+                        return {node: segment.node, offset: targetOffset - start};
+                    }
+                } else if (segment.kind === 'break') {
+                    const parent = segment.node.parentNode;
+                    const index = Array.prototype.indexOf.call(parent.childNodes, segment.node);
+                    return {node: parent, offset: index + (targetOffset > start ? 1 : 0)};
                 }
-            } else if (segment.kind === 'break') {
-                const parent = segment.node.parentNode;
-                const index = Array.prototype.indexOf.call(parent.childNodes, segment.node);
-                return {node: parent, offset: index + (offset > start ? 1 : 0)};
             }
+            start = end;
         }
-        start = end;
+        if (segments.length === 0) {
+            return {node: container, offset: 0};
+        }
+        const last = segments[segments.length - 1];
+        if (last.kind === 'text') {
+            return {node: last.node, offset: last.node.nodeValue.length};
+        }
+        const parent = last.node.parentNode;
+        const index = Array.prototype.indexOf.call(parent.childNodes, last.node);
+        return {node: parent, offset: index + 1};
+    };
+
+    const point = pointForOffset(offset);
+    const pointCodeElement = inlineCodeElementContaining(domLeaf, point.node);
+    if (pointCodeElement !== null) {
+        const endingRange = ranges.find((range) => (
+            range.element === pointCodeElement && range.end === offset
+        ));
+        const startingRange = ranges.find((range) => (
+            range.element === pointCodeElement && range.start === offset
+        ));
+        const range = endingRange ?? startingRange;
+        if (range !== undefined) {
+            const parent = range.element.parentNode;
+            const index = Array.prototype.indexOf.call(parent.childNodes, range.element);
+            return {
+                node: parent,
+                offset: endingRange !== undefined ? index + 1 : index,
+            };
+        }
     }
-    if (segments.length === 0) {
-        return {node: container, offset: 0};
-    }
-    const last = segments[segments.length - 1];
-    if (last.kind === 'text') {
-        return {node: last.node, offset: last.node.nodeValue.length};
-    }
-    const parent = last.node.parentNode;
-    const index = Array.prototype.indexOf.call(parent.childNodes, last.node);
-    return {node: parent, offset: index + 1};
+    return point;
 }
 
 function offsetWithinLeaf(container, targetNode, targetOffset, excludeLists) {
@@ -410,7 +524,7 @@ export function modelPointToDom(root, doc, anchor) {
         const point = domLeafAtOffset({...pair.dom, excludeLists: false}, clamped.offset);
         return point;
     }
-    return domLeafAtOffset(pair.dom, clamped.offset);
+    return domLeafAtOffset(pair.dom, clamped.offset, clamped.affinity ?? null);
 }
 
 export function domPointToModel(root, doc, node, offset) {
@@ -495,7 +609,15 @@ export function domPointToModel(root, doc, node, offset) {
         best.dom.excludeLists,
     );
     const clamped = Math.max(0, Math.min(rawOffset, best.model.length));
-    return createAnchor(best.model.path, clamped);
+    let affinity = null;
+    const codeElement = inlineCodeElementContaining(best.dom, node);
+    if (codeElement !== null && best.model.kind === 'inline'
+        && inlineCodeRanges(best.model.node.inline ?? []).some((range) => (
+            range.start === clamped || range.end === clamped
+        ))) {
+        affinity = 'inside-code';
+    }
+    return createAnchor(best.model.path, clamped, affinity);
 }
 
 export const anchorToDom = modelPointToDom;

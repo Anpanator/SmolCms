@@ -110,6 +110,106 @@ export function testLiveMarkdownTypingAndUndoRedo() {
     assertTrue(typedState.undoStack.length >= 1);
 }
 
+export function testEnterOnEmptyBlocksSelectsNewLine() {
+    let state = stateAt('', [0], 0);
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '\n\n');
+    assertEqual(state.document.blocks.length, 2);
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'next');
+    assertEqual(serializeDocument(state.document), '\n\nnext');
+
+    state = pressEnter(pressEnter(stateAt('a', [0], 1)));
+    assertEqual(serializeDocument(state.document), 'a\n\n\n\n');
+    assertEqual(state.document.blocks.length, 3);
+    assertEqual(state.selection.anchor.path.join(','), '2');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'b');
+    assertEqual(serializeDocument(state.document), 'a\n\n\n\nb');
+
+    state = stateAt('> quote', [0, 'children', 0], 6);
+    state = pressEnter(state);
+    state = pressEnter(state);
+    assertEqual(state.selection.anchor.path.join(','), '0,children,2');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'next');
+    assertEqual(serializeDocument(state.document), '> quote\n>\n>\n>\n> next');
+
+    state = stateAt('- one', [0, 'items', 0], 3);
+    state = pressEnter(state);
+    assertEqual(state.selection.anchor.path.join(','), '0,items,1');
+    state = insertText(state, 'two');
+    assertEqual(serializeDocument(state.document), '- one\n- two');
+}
+
+export function testLiveInlineCodeContinuesUntilExit() {
+    let state = createEditorState('');
+    for (const character of '`test`') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '`test`');
+    assertEqual(state.document.blocks[0].inline.length, 1);
+    assertEqual(state.document.blocks[0].inline[0].type, 'code');
+    assertEqual(state.document.blocks[0].inline[0].text, 'test');
+    assertEqual(state.selection.anchor.offset, 4);
+
+    for (const character of 'more') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '`testmore`');
+    assertEqual(state.document.blocks[0].inline.length, 1);
+    assertEqual(state.document.blocks[0].inline[0].type, 'code');
+    assertEqual(state.document.blocks[0].inline[0].text, 'testmore');
+    assertEqual(state.selection.anchor.offset, 8);
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '`testmor`');
+    state = insertText(state, 'eX');
+    assertEqual(serializeDocument(state.document), '`testmoreX`');
+
+    const beforeEnter = state;
+    state = pressEnter(state);
+    assertEqual(serializeDocument(state.document), '`testmoreX`\n\n');
+    assertEqual(state.selection.anchor.path.join(','), '1');
+    assertEqual(state.selection.anchor.offset, 0);
+    state = insertText(state, 'next');
+    assertEqual(serializeDocument(state.document), '`testmoreX`\n\nnext');
+    assertEqual(beforeEnter.document.blocks[0].inline[0].type, 'code');
+
+    let lineBreak = createEditorState('');
+    for (const character of '`test`') {
+        lineBreak = insertText(lineBreak, character);
+    }
+    lineBreak = insertLineBreak(lineBreak);
+    assertEqual(lineBreak.pendingBreak.side, 'trailing');
+    lineBreak = insertText(lineBreak, 'next');
+    assertEqual(serializeDocument(lineBreak.document), '`test`\nnext');
+    assertEqual(lineBreak.document.blocks[0].inline[0].type, 'code');
+    assertEqual(lineBreak.document.blocks[0].inline[0].text, 'test');
+
+    let pasted = createEditorState('');
+    for (const character of '`test`') {
+        pasted = insertText(pasted, character);
+    }
+    pasted = pasteMarkdown(pasted, 'more');
+    assertEqual(serializeDocument(pasted.document), '`testmore`');
+    pasted = insertText(pasted, 'X');
+    assertEqual(serializeDocument(pasted.document), '`testmoreX`');
+
+    assertEqual(
+        serializeDocument(insertText(stateAt('hello `world` tail', [0], 11), 'X').document),
+        'hello `world`X tail',
+        'typing at an outside inline-code boundary must stay plain outside',
+    );
+    assertEqual(
+        serializeDocument(insertText(stateAt('`code`', [0], 4), ' text').document),
+        '`code` text',
+        'a model selection with no inside-code affinity keeps the existing outside boundary behavior',
+    );
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');

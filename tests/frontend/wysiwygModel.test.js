@@ -1,6 +1,7 @@
 import {assertDeepEqual, assertEqual, assertFalse, assertTrue} from './assert.js';
 import {
     cloneDocument,
+    inlineCodeRanges,
     inlineVisibleText,
     parseDocument,
     parseInline,
@@ -188,6 +189,15 @@ export function testCodeSpanSerializationPicksSafeFence() {
     assertEqual(doubleBacktick.blocks[0].inline.length, 1);
     assertEqual(doubleBacktick.blocks[0].inline[0].type, 'code');
     assertEqual(doubleBacktick.blocks[0].inline[0].text, '``');
+}
+
+export function testInlineCodeRangesTrackVisibleBoundariesAndNesting() {
+    assertDeepEqual(inlineCodeRanges(parseInline('a `code` b')), [{start: 2, end: 6}]);
+    assertDeepEqual(
+        inlineCodeRanges(parseInline('a `one` **b `two` c**')),
+        [{start: 2, end: 5}, {start: 8, end: 11}],
+    );
+    assertDeepEqual(inlineCodeRanges(parseInline('plain **bold**')), []);
 }
 
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {

@@ -135,8 +135,12 @@ input lands outside the unchanged label or replaces the selected link text
 with plain text. Escape in a block format opens a fresh
 plain paragraph after the block without touching existing following text.
 Typing markdown tokens directly formats text live once the closing token is
-entered, while typing at the right boundary of a formatted span or inline code
-stays plain outside it. Inline formatting commands ignore selections that
+entered. Typing at the right boundary of a formatted span stays plain outside
+it, while a live inline-code span keeps accepting typed text until the caret
+exits via arrow keys or Enter/Shift+Enter: typing stays inside the code span
+(including spaces), ArrowRight at the code end and ArrowLeft at the code start
+move the caret outside the code boundary, and Enter or Shift+Enter exits code
+mode onto the new line or paragraph. Inline formatting commands ignore selections that
 consist solely of inline code (including whitespace surrounding that code).
 Block Escape keeps pending plain-paragraph state across Backspace/Delete and
 rejected maxlength edits; Enter or Shift+Enter then materializes the fresh
@@ -149,8 +153,10 @@ text boundary. Block buttons create lists, block quotes, code blocks,
 headings, and horizontal rules. Enter on a plain line beginning with `#`, `##`, or `###`
 converts it to a heading, and Enter on a line beginning with `1.` or a bullet
 marker converts it to an ordered or unordered list with a fresh next item.
-Enter in an empty paragraph adds a blank paragraph, so successive Enter
-presses create multiple newlines that round-trip through raw markdown. The
+Enter in an empty paragraph adds a blank paragraph after the current one and
+moves the caret to that new line, so successive Enter presses create multiple
+newlines that round-trip through raw markdown and typing lands on the newest
+line (the same caret placement applies to empty quote child paragraphs). The
 list button moves marked text into a new line as the first list item. Inside
 lists, Enter at the end adds an item, Shift+Enter inserts a line break in the
 same item, and Enter on an empty item removes it and returns to normal
@@ -369,7 +375,15 @@ nodes, direct code/link insertion dirties both seams and validates the reparsed
 visible text with a fully-dirtied fallback so trailing backslashes, brackets,
 and adjacent literal backticks cannot break the container, pending inline-code
 formatting inserts a code node, and active formatting reports code/link
-contexts. Nested list toolbar toggling, orderedness conversions, item merges,
+contexts. Live inline-code formatting preserves an explicit inside-code
+boundary affinity through model and DOM selection mapping so following typing
+extends the code span until arrow keys or Enter/Shift+Enter clear it, while
+default model anchors at the trailing code boundary retain the plain
+outside-insertion behavior. Enter on an empty paragraph or quote child inserts
+the new blank block after the current one and selects it so the caret and
+subsequent trusted typing move to the newest line; repeated Enter presses keep
+advancing the caret to the new blank block instead of staying on an earlier
+empty line. Nested list toolbar toggling, orderedness conversions, item merges,
 empty-item removal, outdenting, and empty-parent exits preserve child lists as
 valid standalone or reattached blocks, merging compatible sibling child lists
 when they reattach to or become compatible under an affected item while keeping

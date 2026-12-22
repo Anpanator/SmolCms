@@ -335,6 +335,230 @@ JS);
         }
     }
 
+    public function testTrustedEnterCaretPlacement(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__canonical;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    const paragraphs = [...editor.surface.querySelectorAll('p')];
+    const paragraph = element?.closest ? element.closest('p') : null;
+    return {
+        value: control.value,
+        paragraphs: paragraphs.map((entry) => entry.textContent),
+        blockquoteParagraphs: [...editor.surface.querySelectorAll('blockquote p')]
+            .map((entry) => entry.textContent),
+        listItems: [...editor.surface.querySelectorAll('li')].map((entry) => entry.textContent),
+        paragraphIndex: paragraph ? paragraphs.indexOf(paragraph) : -1,
+        anchor: editor.getState().selection.anchor,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $clickSurface = static function (CdpPage $page): void {
+                $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+                self::clickAt($page, $center['x'], $center['y']);
+            };
+
+            self::mountEditor($page, '');
+            $clickSurface($page);
+            $page->evaluate(<<<'JS'
+(() => {
+    window.__canonicalInputEvents = [];
+    const surface = window.__canonical.editor.surface;
+    for (const type of ['keydown', 'beforeinput', 'input']) {
+        surface.addEventListener(type, (event) => {
+            window.__canonicalInputEvents.push({type, trusted: event.isTrusted});
+        });
+    }
+})()
+JS);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $emptyEnter = $snapshot($page);
+            self::assertSame("\n\n", $emptyEnter['value']);
+            self::assertSame('', $emptyEnter['paragraphs'][0]);
+            self::assertSame('', $emptyEnter['paragraphs'][1]);
+            self::assertSame(1, $emptyEnter['paragraphIndex']);
+            self::assertSame([1], $emptyEnter['anchor']['path']);
+            self::assertSame(0, $emptyEnter['anchor']['offset']);
+            self::typeText($page, 'next');
+            $emptyTyped = $snapshot($page);
+            self::assertSame("\n\nnext", $emptyTyped['value']);
+            self::assertSame(['', 'next'], $emptyTyped['paragraphs']);
+            self::assertSame(1, $emptyTyped['paragraphIndex']);
+            $events = $page->evaluate('window.__canonicalInputEvents');
+            self::assertIsArray($events);
+            self::assertNotEmpty($events);
+            foreach ($events as $event) {
+                self::assertIsArray($event);
+                self::assertTrue($event['trusted'] ?? false, 'Enter caret keyboard events must be trusted.');
+            }
+
+            self::mountEditor($page, 'first');
+            $clickSurface($page);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'second');
+            $nonEmptyEnter = $snapshot($page);
+            self::assertSame("first\n\nsecond", $nonEmptyEnter['value']);
+            self::assertSame(['first', 'second'], $nonEmptyEnter['paragraphs']);
+            self::assertSame(1, $nonEmptyEnter['paragraphIndex']);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'third');
+            $repeatedEnter = $snapshot($page);
+            self::assertSame("first\n\nsecond\n\n\n\nthird", $repeatedEnter['value']);
+            self::assertSame(['first', 'second', '', 'third'], $repeatedEnter['paragraphs']);
+            self::assertSame(3, $repeatedEnter['paragraphIndex']);
+            self::assertSame([3], $repeatedEnter['anchor']['path']);
+
+            self::mountEditor($page, '> quote');
+            $quote = self::elementCenter($page, 'window.__canonical.editor.surface.querySelector("blockquote p")');
+            self::clickAt($page, $quote['x'], $quote['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'next');
+            $quoteEnter = $snapshot($page);
+            self::assertSame("> quote\n>\n>\n>\n> next", $quoteEnter['value']);
+            self::assertSame(['quote', '', 'next'], $quoteEnter['blockquoteParagraphs']);
+
+            self::mountEditor($page, '- one');
+            $item = self::elementCenter($page, 'window.__canonical.editor.surface.querySelector("li")');
+            self::clickAt($page, $item['x'], $item['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'two');
+            $listEnter = $snapshot($page);
+            self::assertSame("- one\n- two", $listEnter['value']);
+            self::assertSame(['one', 'two'], $listEnter['listItems']);
+            self::assertSame('0,items,1', implode(',', $listEnter['anchor']['path']));
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testTrustedLiveInlineCodeContinuationAndExit(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__canonical;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+        value: control.value,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        paragraphIndex: [...editor.surface.querySelectorAll('p')].indexOf(element?.closest?.('p') ?? null),
+        anchor: editor.getState().selection.anchor,
+        surfaceText: editor.surface.textContent,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $clickSurface = static function (CdpPage $page): void {
+                $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+                self::clickAt($page, $center['x'], $center['y']);
+            };
+
+            self::mountEditor($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            $live = $snapshot($page);
+            self::assertSame('`test`', $live['value']);
+            self::assertSame('test', $live['codeText']);
+            self::assertSame('test', $live['inCode']);
+            self::assertSame(4, $live['anchor']['offset']);
+
+            self::typeText($page, 'more');
+            $continued = $snapshot($page);
+            self::assertSame('`testmore`', $continued['value']);
+            self::assertSame('testmore', $continued['codeText']);
+            self::assertSame('testmore', $continued['inCode']);
+            self::assertSame(8, $continued['anchor']['offset']);
+
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            $exited = $snapshot($page);
+            self::assertSame('`testmore`', $exited['value']);
+            self::assertNull($exited['inCode'], 'ArrowRight must move the caret outside the inline code.');
+            self::assertSame('testmore', $exited['codeText']);
+            self::typeText($page, 'X');
+            $outsideTyped = $snapshot($page);
+            self::assertSame('`testmore`X', $outsideTyped['value']);
+            self::assertSame('testmore', $outsideTyped['codeText']);
+            self::assertNull($outsideTyped['inCode']);
+
+            self::mountEditor($page, 'world');
+            $clickSurface($page);
+            self::pressKey($page, 'Home', 'Home', 36);
+            self::typeText($page, '`test`more');
+            $beforeText = $snapshot($page);
+            self::assertSame('`testmore`world', $beforeText['value']);
+            self::assertSame('testmore', $beforeText['inCode']);
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            self::typeText($page, 'X');
+            $beforeTextExited = $snapshot($page);
+            self::assertSame('`testmore`Xworld', $beforeTextExited['value']);
+            self::assertSame('testmore', $beforeTextExited['codeText']);
+            self::assertNull($beforeTextExited['inCode']);
+
+            self::mountEditor($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $enterExit = $snapshot($page);
+            self::assertSame("`test`\n\n", $enterExit['value']);
+            self::assertSame('test', $enterExit['codeText']);
+            self::assertSame(1, $enterExit['paragraphIndex']);
+            self::typeText($page, 'next');
+            $enterTyped = $snapshot($page);
+            self::assertSame("`test`\n\nnext", $enterTyped['value']);
+            self::assertSame('test', $enterTyped['codeText']);
+            self::assertNull($enterTyped['inCode']);
+
+            self::mountEditor($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::pressKey($page, 'Enter', 'Enter', 13, 8, "\r");
+            $lineBreakExit = $snapshot($page);
+            self::assertSame('`test`', $lineBreakExit['value']);
+            self::assertNull($lineBreakExit['inCode']);
+            self::typeText($page, 'next');
+            $lineBreakTyped = $snapshot($page);
+            self::assertSame("`test`\nnext", $lineBreakTyped['value']);
+            self::assertSame('test', $lineBreakTyped['codeText']);
+            self::assertNull($lineBreakTyped['inCode']);
+
+            self::mountEditor($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::pressKey($page, 'Home', 'Home', 36);
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::assertNull($snapshot($page)['inCode']);
+            self::typeText($page, 'X');
+            $leftExited = $snapshot($page);
+            self::assertSame('X`test`', $leftExited['value']);
+            self::assertSame('test', $leftExited['codeText']);
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
@@ -935,6 +1159,7 @@ JS);
             ctype_digit($character) => [$character, 'Digit' . $character, ord($character)],
             $character === ' ' => [' ', 'Space', 32],
             $character === '*' => ['*', 'Digit8', 56],
+            $character === '`' => ['`', 'Backquote', 192],
             $character === '#' => ['#', 'Digit3', 51],
             $character === '-' => ['-', 'Minus', 189],
             $character === '.' => ['.', 'Period', 190],
