@@ -4060,15 +4060,353 @@ export function testMultiBlockPasteMaterializesPendingBoundaryBreaks(fixture) {
         assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
         assertRenderedParity('repeated leading-boundary multi-block paste');
 
-        editor.setValue('hi');
-        placeCaretInText(editor.surface, 'hi', 'end');
+        for (const [count, expected] of [
+            [1, 'hi\na\n\nb'],
+            [2, 'hi\n\na\n\nb'],
+            [3, 'hi\n\n\na\n\nb'],
+        ]) {
+            editor.setValue('hi');
+            placeCaretInText(editor.surface, 'hi', 'end');
+            for (let index = 0; index < count; index++) {
+                pressKey(editor.surface, 'Enter', {shiftKey: true});
+            }
+            assertEqual(editor.getState().pendingBreak.count, count);
+            pasteIntoEditor(editor, 'a\n\nb');
+            assertEqual(control.value, expected, `trailing pending count ${count}`);
+            assertEqual(editor.serialize(), expected);
+            assertEqual(editor.getState().pendingBreak, null);
+            assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
+            assertRenderedParity(`trailing-boundary multi-block paste count ${count}`);
+        }
+
+        editor.setValue('');
+        editor.surface.focus();
         pressKey(editor.surface, 'Enter', {shiftKey: true});
-        pasteIntoEditor(editor, 'a\n\nb');
-        assertEqual(control.value, 'hi\n\na\n\nb');
+        pasteIntoEditor(editor, '\n\na');
+        assertEqual(control.value, '\n\n\\\na');
+        assertEqual(editor.serialize(), '\n\n\\\na');
         assertEqual(editor.getState().pendingBreak, null);
-        assertEqual(editor.surface.querySelectorAll('[data-wysiwyg-pending-break], [data-wysiwyg-caret-anchor], [data-wysiwyg-placeholder]').length, 0);
-        assertRenderedParity('trailing-boundary multi-block paste clears pending artifacts');
+        assertRenderedParity('empty-field blank-line paste preserves pending break');
+
+        editor.setValue('hi');
+        placeCaretInText(editor.surface, 'hi', 'start');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        pasteIntoEditor(editor, '\n\na');
+        assertEqual(control.value, '\n\n\\\na\n\nhi');
+        assertEqual(editor.serialize(), '\n\n\\\na\n\nhi');
+        assertEqual(editor.getState().pendingBreak, null);
+        assertRenderedParity('leading-boundary blank-line paste preserves pending break');
     } finally {
         editor.destroy();
     }
+}
+
+export function testLeadingPendingWhitespaceAndImeReviewParity(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertRoundTrip = (label) => {
+        const raw = control.value;
+        assertEqual(editor.serialize(), raw, `${label} serialize matches raw`);
+        const html = editor.surface.innerHTML;
+        editor.setValue(raw);
+        assertEqual(editor.surface.innerHTML, html, `${label} live DOM matches reparsed DOM`);
+    };
+    try {
+        editor.setValue('hi');
+        placeCaretInText(editor.surface, 'hi', 'start');
+        pressKey(editor.surface, 'Enter', {shiftKey: true});
+        typeCharacters(editor, ' ');
+        assertEqual(control.value, '\\\n hi');
+        assertEqual(editor.getState().pendingBreak, null);
+        assertRoundTrip('typed space after leading pending Shift+Enter');
+
+        for (const [label, data, expected] of [
+            ['tab', '\t', '\\\n\thi'],
+            ['full-width', '\u3000', '\\\n\u3000hi'],
+            ['ime-space', ' ', '\\\n hi'],
+        ]) {
+            editor.setValue('hi');
+            placeCaretInText(editor.surface, 'hi', 'start');
+            pressKey(editor.surface, 'Enter', {shiftKey: true});
+            if (label === 'ime-space') {
+                editor.surface.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true, data: ''}));
+                editor.surface.dispatchEvent(new CompositionEvent('compositionupdate', {bubbles: true, data}));
+                editor.surface.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data}));
+            } else {
+                insertSurfaceText(editor, data);
+            }
+            assertEqual(control.value, expected, `${label} must preserve pending break and whitespace`);
+            assertEqual(editor.getState().pendingBreak, null);
+            assertRoundTrip(`${label} leading pending whitespace`);
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+export function testEscapeFormattingStateSurvivesUnchangedCaretAndLinks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '**bold**');
+    const boldButton = editor.element.querySelector('[data-wysiwyg-command="bold"]');
+    placeCaretInText(editor.surface, 'bold');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    const before = window.getSelection().getRangeAt(0);
+    const beforeContainer = before.startContainer;
+    const beforeOffset = before.startOffset;
+    pressKey(editor.surface, 'ArrowDown');
+    const after = window.getSelection().getRangeAt(0);
+    assertEqual(after.startContainer, beforeContainer);
+    assertEqual(after.startOffset, beforeOffset);
+    assertEqual(boldButton.getAttribute('aria-pressed'), 'false');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '**bold**X');
+    assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+    editor.setValue('hello [link](https://example.com) tail');
+    placeCaretInText(editor.surface, 'link');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, 'hello [link](https://example.com) tail');
+    assertEqual(editor.surface.querySelector('a')?.textContent, 'link');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hello [link](https://example.com)X tail');
+    assertEqual(editor.surface.querySelector('a')?.textContent, 'link');
+
+    editor.setValue('hello [link](https://example.com) tail');
+    selectText(editor.surface, 'link');
+    pressKey(editor.surface, 'Escape');
+    assertEqual(control.value, 'hello [link](https://example.com) tail');
+    assertEqual(editor.surface.querySelector('a')?.textContent, 'link');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, 'hello X tail');
+    assertEqual(editor.surface.querySelector('a'), null);
+}
+
+export function testListButtonMovesMarkedTextIntoNewLineAsFirstListItem(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'before selected after');
+    selectText(editor.surface, 'selected');
+    clickCommand(editor, 'bullet-list');
+    const children = [...editor.surface.children];
+    assertEqual(children.map((node) => node.tagName).join('|'), 'P|UL|P');
+    assertEqual(children[0].textContent, 'before');
+    assertEqual(children[1].querySelector('li')?.textContent, 'selected');
+    assertEqual(children[2].textContent, 'after');
+    assertEqual(control.value, 'before\n\n- selected\n\nafter');
+
+    editor.setValue('one item');
+    placeCaretInText(editor.surface, 'one item');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(editor.surface.querySelector('ol.wysiwyg-list > li')?.textContent, 'one item');
+    assertEqual(control.value, '1. one item');
+}
+
+export function testBlockCommandsHandleCrossBlockAndListItemSelections(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'a\n\nb');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'bullet-list');
+    assertEqual([...editor.surface.querySelectorAll('ul > li')].map((li) => li.textContent).join('|'), 'a|b');
+    assertEqual(editor.surface.querySelectorAll('p').length, 0, 'selected blocks must not be duplicated');
+    assertEqual(control.value, '- a\n- b');
+
+    editor.setValue('first\n\nsecond');
+    selectAcross(editor.surface, 'first', 'second');
+    clickCommand(editor, 'blockquote');
+    const quoteText = editor.surface.querySelector('blockquote')?.textContent ?? '';
+    assertTrue(quoteText.includes('first') && quoteText.includes('second'));
+    assertEqual(editor.surface.textContent.split('second').length - 1, 1,
+        'cross-block quote selection must not duplicate the last block');
+    assertEqual(control.value, '> first\n>\n> second\n\n');
+    assertTrue(editor.surface.lastElementChild?.tagName === 'P');
+
+    editor.setValue('first\n\nsecond');
+    selectAcross(editor.surface, 'first', 'second');
+    clickCommand(editor, 'code-block');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'first\nsecond');
+    assertEqual(editor.surface.textContent.split('second').length - 1, 1,
+        'cross-block code selection must not duplicate the last block');
+    assertEqual(control.value, '```\nfirst\nsecond\n```\n\n');
+
+    editor.setValue('- one');
+    placeCaretInText(editor.surface, 'one');
+    clickCommand(editor, 'blockquote');
+    assertEqual(editor.surface.querySelector('ul'), null, 'quote conversion must replace the list item');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'one');
+    assertEqual(editor.surface.textContent.split('one').length - 1, 1,
+        'list item quote conversion must not duplicate content');
+    assertEqual(control.value, '> one\n\n');
+
+    editor.setValue('- one');
+    placeCaretInText(editor.surface, 'one');
+    clickCommand(editor, 'code-block');
+    assertEqual(editor.surface.querySelector('ul'), null, 'code conversion must replace the list item');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'one');
+    assertEqual(editor.surface.textContent.split('one').length - 1, 1,
+        'list item code conversion must not duplicate content');
+    assertEqual(control.value, '```\none\n```\n\n');
+
+    editor.setValue('- hello world');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- hello\n\n> world\n\n',
+        'partial list-item quote must preserve the unselected before content');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'world');
+
+    editor.setValue('- hello world');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- hello\n\n```\nworld\n```\n\n',
+        'partial list-item code conversion must preserve the unselected before content');
+    assertEqual(editor.surface.querySelector('ul > li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'world');
+
+    editor.setValue('- one\n- two');
+    selectAcross(editor.surface, 'ne', 'tw');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- o\n\n> ne\n>\n> tw\n\n- o',
+        'multi-item list selection must preserve both boundary fragments');
+    assertEqual([...editor.surface.querySelectorAll('ul > li')].map((li) => li.textContent).join('|'), 'o|o');
+
+    editor.setValue('- one\n\ntwo');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n>\n> two\n\n',
+        'list-plus-paragraph selection must convert both blocks without duplicating');
+    assertEqual(editor.surface.querySelector('ul'), null);
+    assertEqual(editor.surface.textContent.split('two').length - 1, 1);
+
+    editor.setValue('one\n\n- two');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n>\n> two\n\n',
+        'paragraph-plus-list selection must remove the emptied ancestor list');
+    assertEqual(editor.surface.querySelector('ul'), null);
+    assertEqual(editor.surface.textContent.split('two').length - 1, 1);
+
+    editor.setValue('- one\n\n- two');
+    selectAcross(editor.surface, 'ne', 'tw');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- o\n\n> ne\n>\n> tw\n\n- o',
+        'selection across separate lists must preserve boundary fragments and order');
+    assertEqual(editor.surface.querySelectorAll('ul').length, 2);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectText(editor.surface, 'nested');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n\n> nested\n\n- two',
+        'nested list selection must convert in place without reordering the outer list');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('blockquote ul'), null,
+        'the quote must not contain a list nested inside its paragraph');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectText(editor.surface, 'nested');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n\n```\nnested\n```\n\n- two',
+        'nested list selection to code block must preserve the outer list order');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'nested');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('- one\n  - nested\n- two');
+    selectText(editor.surface, 'nested');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- one\n  1. nested\n- two',
+        'nested list conversion must keep the outer list structure intact');
+    assertEqual(editor.surface.querySelector('ol.wysiwyg-list > li')?.textContent, 'nested');
+
+    editor.setValue('- one\n  - hello world\n- two');
+    selectText(editor.surface, 'world');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n  - hello\n\n> world\n\n- two',
+        'partial nested selection must keep the unselected nested content in order');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'world');
+
+    editor.setValue('a\nb');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'code-block');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'a\nb',
+        'line breaks in a paragraph must be preserved in a code block');
+    assertEqual(control.value, '```\na\nb\n```\n\n');
+
+    editor.setValue('a');
+    placeCaretInText(editor.surface, 'a');
+    pressKey(editor.surface, 'Enter', {shiftKey: true});
+    insertSurfaceText(editor, 'b');
+    selectAcross(editor.surface, 'a', 'b');
+    clickCommand(editor, 'code-block');
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'a\nb',
+        'Shift+Enter line breaks must be preserved when converting to a code block');
+    assertEqual(control.value, '```\na\nb\n```\n\n');
+}
+
+export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n  - nested\n\ntwo');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n\n> nested\n>\n> two\n\n',
+        'nested item plus paragraph quote must stay outside the list');
+    assertEqual(editor.surface.querySelector('li blockquote, li > blockquote, li p'), null);
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'nestedtwo');
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('- one\n  - nested\n\ntwo');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n\n```\nnested\ntwo\n```\n\n');
+    assertEqual(editor.surface.querySelector('li pre'), null);
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'nested\ntwo');
+
+    editor.setValue('- one\n  - nested\n\ntwo');
+    selectAcross(editor.surface, 'nested', 'two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- one\n\n1. nested\n2. two',
+        'nested item plus paragraph ordered-list must create a valid list outside the outer list');
+    assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
+    assertEqual([...editor.surface.querySelectorAll('ol > li')].map((li) => li.textContent).join('|'),
+        'nested|two');
+
+    editor.setValue('- one\n  - hello world\n\ntwo three');
+    selectAcross(editor.surface, 'world', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '- one\n  - hello\n\n> world\n>\n> two\n\nthree',
+        'partial nested and paragraph boundaries must be preserved in order');
+    assertEqual(editor.surface.querySelector('li blockquote, li > blockquote'), null);
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'hello');
+    assertEqual(editor.surface.querySelector('blockquote')?.textContent, 'worldtwo');
+    assertEqual(editor.surface.querySelector('blockquote')?.nextElementSibling?.textContent, 'three');
+
+    editor.setValue('- one\n  - hello world\n\ntwo three');
+    selectAcross(editor.surface, 'world', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '- one\n  - hello\n\n```\nworld\ntwo\n```\n\nthree');
+    assertEqual(editor.surface.querySelector('li pre'), null);
+    assertEqual(editor.surface.querySelector('pre code')?.textContent, 'world\ntwo');
+
+    editor.setValue('- one\n  - hello world\n\ntwo three');
+    selectAcross(editor.surface, 'world', 'two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '- one\n  - hello\n\n1. world\n2. two\n\nthree');
+    assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'blockquote');
+    assertEqual(control.value, '> one\n>\n> two\n\n- \n  - nested',
+        'paragraph plus nested-list quote must preserve the unselected nested item after the quote');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('li blockquote, li > blockquote'), null);
+    assertEqual(editor.surface.textContent.split('nested').length - 1, 1);
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'code-block');
+    assertEqual(control.value, '```\none\ntwo\n```\n\n- \n  - nested');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('li pre'), null);
+
+    editor.setValue('one\n\n- two\n  - nested');
+    selectAcross(editor.surface, 'one', 'two');
+    clickCommand(editor, 'ordered-list');
+    assertEqual(control.value, '1. one\n2. two\n\n- \n  - nested');
+    assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
+    assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
 }

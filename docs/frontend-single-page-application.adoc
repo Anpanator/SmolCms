@@ -129,7 +129,10 @@ labels, pressed state, and titles on the toolbar buttons. Inline buttons
 visible formatting immediately; the button for the formatting active at the
 caret/selection is highlighted, and Escape disables that active formatting
 mode without changing existing formatted text or moving the caret/selection,
-so subsequent input stays unformatted. Escape in a block format opens a fresh
+so subsequent input stays unformatted. Escape at the end of or inside a link
+label (or with link text selected) likewise suppresses the link, so following
+input lands outside the unchanged label or replaces the selected link text
+with plain text. Escape in a block format opens a fresh
 plain paragraph after the block without touching existing following text.
 Typing markdown tokens directly formats text live once the closing token is
 entered, while typing at the right boundary of a formatted span or inline code
@@ -331,10 +334,12 @@ pending breaks render only before the existing text, with no placeholder or
 caret anchor because that text supplies the second line. Backspace/Delete and
 modified word deletion consume/decrement pending breaks before touching text.
 Inserting or pasting (including multi-block paste on an empty or leading
-boundary) materializes round-trippable hard breaks before the inserted text
-(and repeated pending breaks materialize as repeated hard breaks where
-representable), while a single trailing break on non-empty text becomes a soft
-break; rendered line count and height match the reparsed serialized state. Inserting, pasting, or deleting text into a pair of consecutive
+boundary, and whitespace-only input such as spaces, tabs, full-width spaces,
+or IME composition) materializes round-trippable hard breaks before the
+inserted text (and repeated pending breaks materialize as repeated hard breaks
+where representable), while a single trailing break on non-empty text becomes
+a soft break; rendered line count and height match the reparsed serialized
+state. Inserting, pasting, or deleting text into a pair of consecutive
 soft/hard breaks from ordinary text splits the paragraph along the resulting
 blank line instead of leaving consecutive break nodes in one block, and
 trailing/orphaned boundary breaks are trimmed consistently while

@@ -2195,8 +2195,9 @@ export function testWhitespaceOnlyEditedLinesAndSuffixCanonicalize() {
     state = stateAt('a', [0], 0);
     state = insertLineBreak(state);
     state = insertText(state, ' ');
-    assertEqual(assertRenderRoundTrip(state), 'a');
-    assertEqual(state.document.blocks[0].inline.some((node) => node.type === 'break'), false);
+    assertEqual(assertRenderRoundTrip(state), '\\\n a');
+    assertEqual(state.document.blocks[0].inline.some((node) => node.type === 'break'), true);
+    assertEqual(state.pendingBreak, null);
 
     state = stateAt('a\nb', [0], 2);
     state = insertText(state, ' ');
@@ -5687,9 +5688,113 @@ export function testMultiBlockPasteMaterializesPendingBoundaryBreaksRoundTrip() 
     assertEqual(assertRenderRoundTrip(pasted), '\\\n\\\na\n\nb\n\nhi');
     assertEqual(pasted.pendingBreak, null);
 
-    let trailing = stateAt('hi', [0], 2);
-    trailing = insertLineBreak(trailing);
-    pasted = pasteMarkdown(trailing, 'a\n\nb');
-    assertEqual(assertRenderRoundTrip(pasted), 'hi\n\na\n\nb');
-    assertEqual(pasted.pendingBreak, null);
+    for (const [count, expected] of [
+        [1, 'hi\na\n\nb'],
+        [2, 'hi\n\na\n\nb'],
+        [3, 'hi\n\n\na\n\nb'],
+    ]) {
+        let trailing = stateAt('hi', [0], 2);
+        for (let index = 0; index < count; index++) {
+            trailing = insertLineBreak(trailing);
+        }
+        assertEqual(trailing.pendingBreak.count, count);
+        pasted = pasteMarkdown(trailing, 'a\n\nb');
+        assertEqual(assertRenderRoundTrip(pasted), expected);
+        assertEqual(pasted.pendingBreak, null);
+    }
+    for (const [count, expected] of [
+        [1, 'hi\nX'],
+        [2, 'hi\n\nX'],
+        [3, 'hi\n\n\nX'],
+    ]) {
+        let trailing = stateAt('hi', [0], 2);
+        for (let index = 0; index < count; index++) {
+            trailing = insertLineBreak(trailing);
+        }
+        const single = pasteMarkdown(trailing, 'X');
+        assertEqual(assertRenderRoundTrip(single), expected);
+        assertEqual(single.pendingBreak, null);
+    }
+
+    let blank = createEditorState('');
+    blank = insertLineBreak(blank);
+    let blankPasted = pasteMarkdown(blank, '\n\na');
+    assertEqual(assertRenderRoundTrip(blankPasted), '\n\n\\\na');
+    assertEqual(blankPasted.pendingBreak, null);
+
+    let leadingBlank = stateAt('hi', [0], 0);
+    leadingBlank = insertLineBreak(leadingBlank);
+    blankPasted = pasteMarkdown(leadingBlank, '\n\na');
+    assertEqual(assertRenderRoundTrip(blankPasted), '\n\n\\\na\n\nhi');
+    assertEqual(blankPasted.pendingBreak, null);
+
+    let blankRepeated = createEditorState('');
+    blankRepeated = insertLineBreak(blankRepeated);
+    blankRepeated = insertLineBreak(blankRepeated);
+    blankPasted = pasteMarkdown(blankRepeated, '\n\na');
+    assertEqual(assertRenderRoundTrip(blankPasted), '\n\n\\\n\\\na');
+    assertEqual(blankPasted.pendingBreak, null);
+}
+
+export function testLeadingPendingWhitespaceMaterializesHardBreakReviewParity() {
+    for (const whitespace of [' ', '\t', '\u3000']) {
+        let state = stateAt('hi', [0], 0);
+        state = insertLineBreak(state);
+        assertEqual(state.pendingBreak.side, 'leading');
+        state = insertText(state, whitespace);
+        assertEqual(
+            assertRenderRoundTrip(state),
+            `\\\n${whitespace}hi`,
+            `leading pending whitespace ${JSON.stringify(whitespace)} must materialize`,
+        );
+        assertEqual(state.pendingBreak, null);
+        assertEqual(state.selection.anchor.offset, 2);
+    }
+}
+
+export function testEscapeSuppressesLinkAtCaretAndSelectionReviewParity() {
+    let state = stateAt('hello [link](https://example.com) tail', [0], 10);
+    state = applyEscape(state);
+    assertEqual(state.suppressedInline.includes('link'), true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'hello [link](https://example.com)X tail');
+    assertEqual(state.suppressedInline.includes('link'), false);
+
+    state = stateAt('hello [link](https://example.com) tail', [0], 6, [0], 10);
+    state = applyEscape(state);
+    assertEqual(state.suppressedInline.includes('link'), true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'hello X tail');
+    assertEqual(assertRenderRoundTrip(state), 'hello X tail');
+}
+
+export function testBlockToolbarMixedContainerSelectionParityReview() {
+    for (const [command, expected] of [
+        ['bullet-list', 'before\n\n- selected\n\nafter'],
+        ['ordered-list', 'before\n\n1. selected\n\nafter'],
+    ]) {
+        let state = stateAt('before selected after', [0], 7, [0], 15);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `partial paragraph ${command}`);
+    }
+
+    for (const [command, expected] of [
+        ['blockquote', '> one\n>\n> two\n\n- \n  - nested'],
+        ['code-block', '```\none\ntwo\n```\n\n- \n  - nested'],
+        ['ordered-list', '1. one\n2. two\n\n- \n  - nested'],
+        ['bullet-list', '- one\n- two\n\n- \n  - nested'],
+    ]) {
+        let state = stateAt('one\n\n- two\n  - nested', [0], 0, [1, 'items', 0], 3);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `mixed paragraph-list ${command}`);
+    }
+
+    for (const [command, expected] of [
+        ['blockquote', '- o\n\n> ne\n>\n> tw\n\n- o'],
+        ['code-block', '- o\n\n```\nne\ntw\n```\n\n- o'],
+    ]) {
+        let state = stateAt('- one\n\n- two', [0, 'items', 0], 1, [1, 'items', 0], 2);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `separate lists ${command}`);
+    }
 }
