@@ -4745,6 +4745,193 @@ export function testEscapeSuppressedPasteAndSelectionContainers(fixture) {
     }
 }
 
+export function testEscapeSuppressedPerKeyTypingMatchesBulkInsertion(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const selectionElement = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const node = range.startContainer;
+        return node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    };
+    const typePayload = (payload) => {
+        for (const character of payload) {
+            if (character === '\n') {
+                pressKey(editor.surface, 'Enter');
+            } else {
+                insertSurfaceText(editor, character);
+            }
+        }
+    };
+    const assertEditorSnapshot = (label, expected, {
+        codeCount,
+        codeText = null,
+        linkText = null,
+        linkHref = null,
+        strongText = null,
+        listCount = 0,
+        quoteCount = 0,
+    }) => {
+        assertEqual(control.value, expected, `${label} value`);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} toolbar`);
+        assertEqual(
+            selectionElement()?.closest('code.wysiwyg-inline-code'),
+            null,
+            `${label} caret outside code`,
+        );
+        assertEqual(editor.getState().suppressedInline.length, 0, `${label} suppression cleared`);
+        assertTrue(editor.getState().literalInlineRun !== null, `${label} literal run active`);
+        assertEqual(editor.getState().selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertEqual(
+            editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+            codeCount,
+            `${label} code count`,
+        );
+        if (codeText !== null) {
+            assertEqual(
+                editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent,
+                codeText,
+                `${label} code text`,
+            );
+        }
+        assertEqual(
+            editor.surface.querySelectorAll('em, s, u, .wysiwyg-spoiler').length,
+            0,
+            `${label} no extra inline formatting`,
+        );
+        if (linkText !== null) {
+            assertEqual(editor.surface.querySelectorAll('a').length, 1, `${label} link`);
+            assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), linkHref);
+            assertEqual(editor.surface.querySelector('a')?.textContent, linkText, `${label} link text`);
+            assertEqual(editor.surface.querySelector('a a'), null, `${label} nested anchors`);
+        } else {
+            assertEqual(editor.surface.querySelectorAll('a').length, 0, `${label} no link`);
+        }
+        if (strongText !== null) {
+            assertEqual(editor.surface.querySelectorAll('strong').length, 1, `${label} strong`);
+            assertEqual(editor.surface.querySelector('strong')?.textContent, strongText);
+        } else {
+            assertEqual(editor.surface.querySelectorAll('strong').length, 0, `${label} no strong`);
+        }
+        assertEqual(editor.surface.querySelectorAll('ul, ol').length, listCount, `${label} lists`);
+        assertEqual(editor.surface.querySelectorAll('blockquote').length, quoteCount, `${label} quotes`);
+    };
+
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const listLink = '- [x `abc` y](https://e.com)';
+    const quoteLink = '> [x `abc` y](https://e.com)';
+    const wrapper = '**x `abc` y**';
+    try {
+        for (const [
+            label,
+            source,
+            selection,
+            payload,
+            expected,
+            codeCount,
+            codeText,
+            linkText,
+            linkHref,
+            strongText,
+            listCount,
+            quoteCount,
+        ] of [
+            ['link start keys strong', link, [0, 0], '**P**',
+                '[x \\*\\*P\\*\\*`abc` y](https://e.com)',
+                1, 'abc', 'x **P**abc y', 'https://e.com', null, 0, 0],
+            ['link end keys strike', link, [3, 3], '~~Z~~',
+                '[x `abc`\\~\\~Z\\~\\~ y](https://e.com)',
+                1, 'abc', 'x abc~~Z~~ y', 'https://e.com', null, 0, 0],
+            ['link start keys spoiler', link, [0, 0], '||Z||',
+                '[x \\|\\|Z\\|\\|`abc` y](https://e.com)',
+                1, 'abc', 'x ||Z||abc y', 'https://e.com', null, 0, 0],
+            ['link start keys underline', link, [0, 0], '__Z__',
+                '[x \\_\\_Z\\_\\_`abc` y](https://e.com)',
+                1, 'abc', 'x __Z__abc y', 'https://e.com', null, 0, 0],
+            ['link start keys link', link, [0, 0], '[Z](https://x.com)',
+                '[x \\[Z\\](https://x.com)`abc` y](https://e.com)',
+                1, 'abc', 'x [Z](https://x.com)abc y', 'https://e.com', null, 0, 0],
+            ['link start keys enter', link, [0, 0], '**P\nQ**',
+                '[x \\*\\*P Q\\*\\*`abc` y](https://e.com)',
+                1, 'abc', 'x **P Q**abc y', 'https://e.com', null, 0, 0],
+            ['nested link start keys underline', nestedLink, [0, 0], '__Z__',
+                '**[x \\_\\_Z\\_\\_`abc` y](https://e.com)**',
+                1, 'abc', 'x __Z__abc y', 'https://e.com', 'x __Z__abc y', 0, 0],
+            ['wrapper start keys strong', wrapper, [0, 0], '**P**',
+                '**x \\*\\*P\\*\\*`abc` y**',
+                1, 'abc', null, null, 'x **P**abc y', 0, 0],
+            ['wrapper start keys enter', wrapper, [0, 0], '**P\nQ**',
+                '**x \\*\\*P Q\\*\\*`abc` y**',
+                1, 'abc', null, null, 'x **P Q**abc y', 0, 0],
+            ['wrapper end keys spoiler', wrapper, [3, 3], '||Z||',
+                '**x `abc`\\|\\|Z\\|\\| y**',
+                1, 'abc', null, null, 'x abc||Z|| y', 0, 0],
+            ['list link start keys strike', listLink, [0, 0], '~~Z~~',
+                '- [x \\~\\~Z\\~\\~`abc` y](https://e.com)',
+                1, 'abc', 'x ~~Z~~abc y', 'https://e.com', null, 1, 0],
+            ['quote link start keys underline', quoteLink, [0, 0], '__Z__',
+                '> [x \\_\\_Z\\_\\_`abc` y](https://e.com)',
+                1, 'abc', 'x __Z__abc y', 'https://e.com', null, 0, 1],
+            ['link partial selection keys strike', link, [0, 1], '~~Z~~',
+                '[x \\~\\~Z\\~\\~`bc` y](https://e.com)',
+                1, 'bc', 'x ~~Z~~bc y', 'https://e.com', null, 0, 0],
+            ['link whole selection keys strong', link, [0, 3], '**P**',
+                '[x \\*\\*P\\*\\* y](https://e.com)',
+                0, null, 'x **P** y', 'https://e.com', null, 0, 0],
+            ['nested partial selection keys underline', nestedLink, [0, 1], '__Z__',
+                '**[x \\_\\_Z\\_\\_`bc` y](https://e.com)**',
+                1, 'bc', 'x __Z__bc y', 'https://e.com', 'x __Z__bc y', 0, 0],
+            ['wrapper partial selection keys underline', wrapper, [0, 1], '__Z__',
+                '**x \\_\\_Z\\_\\_`bc` y**',
+                1, 'bc', null, null, 'x __Z__bc y', 0, 0],
+            ['list partial selection keys enter', listLink, [0, 1], '**P\nQ**',
+                '- [x \\*\\*P Q\\*\\*`bc` y](https://e.com)',
+                1, 'bc', 'x **P Q**bc y', 'https://e.com', null, 1, 0],
+            ['quote whole selection keys spoiler', quoteLink, [0, 3], '||Z||',
+                '> [x \\|\\|Z\\|\\| y](https://e.com)',
+                0, null, 'x ||Z|| y', 'https://e.com', null, 0, 1],
+        ]) {
+            editor.setValue(source);
+            if (selection[0] === selection[1]) {
+                placeCaretAtOffset(editor.surface, 'abc', selection[0]);
+            } else {
+                selectTextOffsets(editor.surface, 'abc', selection[0], selection[1]);
+            }
+            pressKey(editor.surface, 'Escape');
+            assertEscapeSuppressedInlineCode(editor);
+            typePayload(payload);
+            assertEditorSnapshot(label, expected, {
+                codeCount,
+                codeText,
+                linkText,
+                linkHref,
+                strongText,
+                listCount,
+                quoteCount,
+            });
+        }
+
+        editor.setValue(link);
+        placeCaretAtOffset(editor.surface, 'abc', 0);
+        pressKey(editor.surface, 'Escape');
+        typeCharacters(editor, '**');
+        assertTrue(editor.getState().literalInlineRun !== null);
+        setModelSelection(editor, [0], 0, [0], 0);
+        assertEqual(editor.getState().literalInlineRun, null, 'caret change must clear the literal run');
+        assertEqual(editor.getState().suppressedInline.length, 0);
+
+        editor.setValue(link);
+        placeCaretAtOffset(editor.surface, 'abc', 0);
+        pressKey(editor.surface, 'Escape');
+        typeCharacters(editor, '*');
+        assertTrue(editor.getState().literalInlineRun !== null);
+        pressKey(editor.surface, 'Escape');
+        assertEqual(editor.getState().literalInlineRun, null, 'Escape must exit the literal run');
+    } finally {
+        editor.destroy();
+    }
+}
+
 function assertEscapeSuppressedInlineCode(editor) {
     assertTrue(editor.getState().suppressedInline.includes('inline-code'));
 }

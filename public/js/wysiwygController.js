@@ -608,12 +608,25 @@ function maxLengthAllows(previousRaw, nextRaw, maxLength) {
     return nextRaw.length < previousRaw.length;
 }
 
+function cloneLiteralInlineRun(run) {
+    if (run === null || run === undefined) {
+        return null;
+    }
+    return {
+        path: [...(run.path ?? [])],
+        start: run.start,
+        text: String(run.text ?? ''),
+        suppressedInline: [...(run.suppressedInline ?? [])],
+    };
+}
+
 function snapshotOf(state) {
     return {
         document: cloneDocument(state.document),
         selection: cloneSelection(state.selection),
         suppressedInline: [...(state.suppressedInline ?? [])],
         pendingInline: [...(state.pendingInline ?? [])],
+        literalInlineRun: cloneLiteralInlineRun(state.literalInlineRun),
         pendingBlockEscape: state.pendingBlockEscape === null || state.pendingBlockEscape === undefined
             ? null
             : {selection: cloneSelection(state.pendingBlockEscape.selection)},
@@ -651,6 +664,7 @@ function commitState(state, nextDocument, nextSelection, extras = {}) {
         redoStack: nextRaw !== previousRaw ? [] : [...(state.redoStack ?? [])],
         suppressedInline: extras.suppressedInline ?? [],
         pendingInline: extras.pendingInline ?? [],
+        literalInlineRun: cloneLiteralInlineRun(extras.literalInlineRun ?? null),
         pendingBlockEscape: extras.pendingBlockEscape ?? null,
         pendingBreak: extras.pendingBreak ?? null,
     };
@@ -685,6 +699,7 @@ export function createEditorState(source = '', options = {}) {
         redoStack: [],
         suppressedInline: [],
         pendingInline: [],
+        literalInlineRun: null,
         pendingBlockEscape: null,
         pendingBreak: null,
         maxLength: options.maxLength ?? null,
@@ -703,6 +718,7 @@ export function updateSelection(state, anchor, focus = anchor) {
         selection: nextSelection,
         suppressedInline: [],
         pendingInline: [],
+        literalInlineRun: null,
         pendingBlockEscape: null,
         pendingBreak: null,
     };
@@ -723,6 +739,7 @@ export function undo(state) {
         redoStack: [...(state.redoStack ?? []), current],
         suppressedInline: [...snapshot.suppressedInline],
         pendingInline: [...snapshot.pendingInline],
+        literalInlineRun: cloneLiteralInlineRun(snapshot.literalInlineRun),
         pendingBlockEscape: snapshot.pendingBlockEscape,
         pendingBreak: null,
     };
@@ -743,6 +760,7 @@ export function redo(state) {
         redoStack: redoStack.slice(0, -1),
         suppressedInline: [...snapshot.suppressedInline],
         pendingInline: [...snapshot.pendingInline],
+        literalInlineRun: cloneLiteralInlineRun(snapshot.literalInlineRun),
         pendingBlockEscape: snapshot.pendingBlockEscape,
         pendingBreak: null,
     };
@@ -2482,17 +2500,114 @@ function suppressedInlineLiteralInsertion(state) {
     return (state.suppressedInline ?? []).includes('inline-code');
 }
 
+function literalInlineRunContinuation(state) {
+    const run = state.literalInlineRun;
+    if (run === null || run === undefined) {
+        return null;
+    }
+    if (!anchorsEqual(state.selection.anchor, state.selection.focus)) {
+        return null;
+    }
+    if (!sameLeafPath(state.selection.anchor.path, run.path)) {
+        return null;
+    }
+    if (state.selection.anchor.offset !== run.start + run.text.length) {
+        return null;
+    }
+    return run;
+}
+
+function literalInlineSuppressionActive(state) {
+    return suppressedInlineLiteralInsertion(state)
+        || literalInlineRunContinuation(state) !== null;
+}
+
+function replaceInlineLiteralRunText(inline, start, end, text) {
+    if (!Number.isInteger(start) || !Number.isInteger(end)
+        || start < 0 || end <= start || end > inlineVisibleLength(inline)) {
+        return null;
+    }
+    let position = 0;
+    for (let index = 0; index < inline.length; index++) {
+        const node = inline[index];
+        const nodeStart = position;
+        const nodeEnd = nodeStart + inlineVisibleLength([node]);
+        position = nodeEnd;
+        if (nodeEnd <= nodeStart) {
+            continue;
+        }
+        if ((node.type === 'link' || isWrapperNode(node))
+            && Array.isArray(node.children)
+            && nodeStart <= start && end <= nodeEnd) {
+            const inner = replaceInlineLiteralRunText(
+                node.children,
+                start - nodeStart,
+                end - nodeStart,
+                text,
+            );
+            if (inner === null) {
+                continue;
+            }
+            const updated = [...inline];
+            const replacement = {...node, children: inner};
+            delete replacement.source;
+            updated[index] = replacement;
+            return updated;
+        }
+    }
+    const slice = sliceInline(inline, start, end);
+    const before = dirtyInlineEnd(slice.before);
+    const after = dirtyInlineStart(slice.after);
+    return mergeAdjacentInline([
+        ...before,
+        {type: 'text', text},
+        ...after,
+    ]);
+}
+
 export function insertText(state, text, options = {}) {
     let value = String(text ?? '').replace(/\r\n?/g, '\n');
     if (value === '') {
         return state;
     }
-    const literalSuppression = suppressedInlineLiteralInsertion(state);
+    const activeLiteralRun = literalInlineRunContinuation(state);
+    const literalSuppression = activeLiteralRun !== null
+        || suppressedInlineLiteralInsertion(state);
     if (literalSuppression) {
         value = value.replace(/[ \t]*\n+[ \t]*/g, ' ');
         if (value === '') {
             return state;
         }
+    }
+    if (activeLiteralRun !== null) {
+        const nextDoc = cloneDocument(state.document);
+        const leaf = locateLeaf(nextDoc, activeLiteralRun.path);
+        if (leaf === null || leaf.kind !== 'inline') {
+            return state;
+        }
+        const combined = activeLiteralRun.text + value;
+        const updated = replaceInlineLiteralRunText(
+            leaf.node.inline ?? [],
+            activeLiteralRun.start,
+            activeLiteralRun.start + activeLiteralRun.text.length,
+            combined,
+        );
+        if (updated === null) {
+            return state;
+        }
+        setLeafInline(nextDoc, activeLiteralRun.path, updated);
+        const nextSelection = selectionAtLeaf(
+            activeLiteralRun.path,
+            activeLiteralRun.start + combined.length,
+        );
+        return commitState(state, nextDoc, nextSelection, {
+            literalInlineRun: {
+                path: [...activeLiteralRun.path],
+                start: activeLiteralRun.start,
+                text: combined,
+                suppressedInline: [...(activeLiteralRun.suppressedInline ?? [])],
+            },
+        });
     }
     const nextDoc = cloneDocument(state.document);
     let selection = cloneSelection(state.selection);
@@ -2581,6 +2696,7 @@ export function insertText(state, text, options = {}) {
         const nextSelection = selectionAtLeaf(ordered.start.path, startOffset + value.length);
         return commitState(state, nextDoc, nextSelection);
     }
+    const literalRunStart = startOffset;
     const result = insertInlineTextIntoLeaf(workingInline, startOffset, endOffset, value, {
         suppressedInline: state.suppressedInline ?? [],
         pendingInline: state.pendingInline ?? [],
@@ -2608,7 +2724,7 @@ export function insertText(state, text, options = {}) {
                 ));
         }
     }
-    if (leaf.item === undefined
+    if (!literalSuppression && leaf.item === undefined
         && (leaf.block.type === 'heading' || leaf.block.type === 'subtext')) {
         const lines = splitInlineIntoLines(result.inline);
         if (lines.length > 1) {
@@ -2637,7 +2753,7 @@ export function insertText(state, text, options = {}) {
             );
         }
     }
-    if (leaf.item === undefined && leaf.block.type === 'paragraph') {
+    if (!literalSuppression && leaf.item === undefined && leaf.block.type === 'paragraph') {
         const segments = decomposeInlineBreakRuns(result.inline);
         if (segments.length > 1) {
             const replacement = replaceInlineLeafWithSegments(
@@ -2675,7 +2791,14 @@ export function insertText(state, text, options = {}) {
         result.caretOffset,
         affinity,
     );
-    return commitState(state, nextDoc, nextSelection);
+    return commitState(state, nextDoc, nextSelection, literalSuppression ? {
+        literalInlineRun: {
+            path: [...ordered.start.path],
+            start: literalRunStart,
+            text: value,
+            suppressedInline: [...(state.suppressedInline ?? [])],
+        },
+    } : {});
 }
 
 function sameLeafPath(first, second) {
@@ -2974,6 +3097,9 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
 }
 
 export function insertLineBreak(state) {
+    if (literalInlineSuppressionActive(state)) {
+        return insertText(state, ' ');
+    }
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         const nextDoc = cloneDocument(state.document);
         const selection = materializeBlockEscape(
@@ -3061,6 +3187,9 @@ export function insertLineBreak(state) {
 }
 
 export function pressEnter(state) {
+    if (literalInlineSuppressionActive(state)) {
+        return insertText(state, ' ');
+    }
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         const nextDoc = cloneDocument(state.document);
         const selection = materializeBlockEscape(
@@ -5428,6 +5557,7 @@ export function applyCommand(state, command) {
                 ...state,
                 suppressedInline: [...suppressed],
                 pendingInline: [...pending],
+                literalInlineRun: null,
                 pendingBlockEscape: null,
                 pendingBreak: null,
             };
@@ -5444,6 +5574,7 @@ function applyInlineCommandAcrossLeaves(state, command) {
         ...state,
         suppressedInline: [],
         pendingInline: [],
+        literalInlineRun: null,
         pendingBlockEscape: null,
         pendingBreak: null,
     });
@@ -7783,6 +7914,16 @@ function selectionHasLinkAtSelection(doc, selection) {
 }
 
 export function applyEscape(state) {
+    if (state.literalInlineRun !== null && state.literalInlineRun !== undefined) {
+        return {
+            ...state,
+            suppressedInline: [],
+            pendingInline: [],
+            literalInlineRun: null,
+            pendingBlockEscape: null,
+            pendingBreak: null,
+        };
+    }
     const activeInlineWrappers = Object.keys(INLINE_COMMAND_TYPES)
         .filter((command) => selectionHasInlineFormat(state.document, state.selection, command));
     const linkActive = selectionHasLinkAtSelection(state.document, state.selection);
@@ -7794,6 +7935,7 @@ export function applyEscape(state) {
                 ...(linkActive ? ['link'] : []),
             ],
             pendingInline: [],
+            literalInlineRun: null,
             pendingBlockEscape: null,
             pendingBreak: null,
         };
@@ -7811,6 +7953,7 @@ export function applyEscape(state) {
             ...state,
             suppressedInline: [],
             pendingInline: [],
+            literalInlineRun: null,
             pendingBlockEscape: {selection: cloneSelection(state.selection)},
             pendingBreak: null,
         };
@@ -7821,6 +7964,7 @@ export function applyEscape(state) {
             ...state,
             suppressedInline: [],
             pendingInline: [],
+            literalInlineRun: null,
             pendingBlockEscape: null,
             pendingBreak: null,
         };

@@ -18,6 +18,7 @@ import {
     cutSelection,
     selectionToMarkdown,
     selectionToPlainText,
+    updateSelection,
     activeFormatting,
 } from '../../public/js/wysiwygController.js';
 import {
@@ -1451,6 +1452,212 @@ export function testEscapeSuppressedPasteAndSelectionContainers() {
             quoteCount,
         });
     }
+}
+
+export function testEscapeLiteralTypingRunMatchesBulkInsertionAndClearsOnBoundary() {
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const listLink = '- [x `abc` y](https://e.com)';
+    const quoteLink = '> [x `abc` y](https://e.com)';
+    const wrapper = '**x `abc` y**';
+    const typePayload = (state, payload) => {
+        let next = state;
+        for (const character of payload) {
+            next = character === '\n'
+                ? pressEnter(next)
+                : insertText(next, character);
+        }
+        return next;
+    };
+    const assertTypedState = (label, state, expected, {
+        codeCount,
+        codeText = null,
+        linkText = null,
+        linkHref = null,
+        strongText = null,
+        listCount = 0,
+        quoteCount = 0,
+    }) => {
+        assertEqual(assertRenderRoundTrip(state), expected, `${label} value`);
+        assertEqual(state.suppressedInline.length, 0, `${label} suppression cleared`);
+        assertTrue(state.literalInlineRun !== null, `${label} literal run active`);
+        assertEqual(state.selection.anchor.affinity ?? null, null, `${label} affinity`);
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(
+            rendered.querySelectorAll('code.wysiwyg-inline-code').length,
+            codeCount,
+            `${label} code count`,
+        );
+        if (codeText !== null) {
+            assertEqual(
+                rendered.querySelector('code.wysiwyg-inline-code')?.textContent,
+                codeText,
+                `${label} code text`,
+            );
+        }
+        assertEqual(
+            rendered.querySelectorAll('em, s, u, .wysiwyg-spoiler').length,
+            0,
+            `${label} no extra inline formatting`,
+        );
+        if (linkText !== null) {
+            assertEqual(rendered.querySelectorAll('a').length, 1, `${label} link`);
+            assertEqual(rendered.querySelector('a')?.getAttribute('href'), linkHref);
+            assertEqual(rendered.querySelector('a')?.textContent, linkText, `${label} link text`);
+            assertEqual(rendered.querySelector('a a'), null, `${label} nested anchors`);
+        } else {
+            assertEqual(rendered.querySelectorAll('a').length, 0, `${label} no link`);
+        }
+        if (strongText !== null) {
+            assertEqual(rendered.querySelectorAll('strong').length, 1, `${label} strong`);
+            assertEqual(
+                rendered.querySelector('strong')?.textContent,
+                strongText,
+                `${label} strong text`,
+            );
+        } else {
+            assertEqual(rendered.querySelectorAll('strong').length, 0, `${label} no strong`);
+        }
+        assertEqual(rendered.querySelectorAll('ul, ol').length, listCount, `${label} lists`);
+        assertEqual(rendered.querySelectorAll('blockquote').length, quoteCount, `${label} quotes`);
+    };
+
+    for (const [
+        label,
+        source,
+        path,
+        start,
+        end,
+        payload,
+        expected,
+        codeCount,
+        codeText,
+        linkText,
+        linkHref,
+        strongText,
+        listCount,
+        quoteCount,
+    ] of [
+        ['link start keys strong', link, [0], 2, 2, '**P**',
+            '[x \\*\\*P\\*\\*`abc` y](https://e.com)',
+            1, 'abc', 'x **P**abc y', 'https://e.com', null, 0, 0],
+        ['link end keys strike', link, [0], 5, 5, '~~Z~~',
+            '[x `abc`\\~\\~Z\\~\\~ y](https://e.com)',
+            1, 'abc', 'x abc~~Z~~ y', 'https://e.com', null, 0, 0],
+        ['link start keys spoiler', link, [0], 2, 2, '||Z||',
+            '[x \\|\\|Z\\|\\|`abc` y](https://e.com)',
+            1, 'abc', 'x ||Z||abc y', 'https://e.com', null, 0, 0],
+        ['link start keys underline', link, [0], 2, 2, '__Z__',
+            '[x \\_\\_Z\\_\\_`abc` y](https://e.com)',
+            1, 'abc', 'x __Z__abc y', 'https://e.com', null, 0, 0],
+        ['link start keys link', link, [0], 2, 2, '[Z](https://x.com)',
+            '[x \\[Z\\](https://x.com)`abc` y](https://e.com)',
+            1, 'abc', 'x [Z](https://x.com)abc y', 'https://e.com', null, 0, 0],
+        ['link start keys enter', link, [0], 2, 2, '**P\nQ**',
+            '[x \\*\\*P Q\\*\\*`abc` y](https://e.com)',
+            1, 'abc', 'x **P Q**abc y', 'https://e.com', null, 0, 0],
+        ['link end keys enter', link, [0], 5, 5, '~~P\nQ~~',
+            '[x `abc`\\~\\~P Q\\~\\~ y](https://e.com)',
+            1, 'abc', 'x abc~~P Q~~ y', 'https://e.com', null, 0, 0],
+        ['nested link start keys underline', nestedLink, [0], 2, 2, '__Z__',
+            '**[x \\_\\_Z\\_\\_`abc` y](https://e.com)**',
+            1, 'abc', 'x __Z__abc y', 'https://e.com', 'x __Z__abc y', 0, 0],
+        ['wrapper start keys strong', wrapper, [0], 2, 2, '**P**',
+            '**x \\*\\*P\\*\\*`abc` y**',
+            1, 'abc', null, null, 'x **P**abc y', 0, 0],
+        ['wrapper start keys enter', wrapper, [0], 2, 2, '**P\nQ**',
+            '**x \\*\\*P Q\\*\\*`abc` y**',
+            1, 'abc', null, null, 'x **P Q**abc y', 0, 0],
+        ['wrapper end keys spoiler', wrapper, [0], 5, 5, '||Z||',
+            '**x `abc`\\|\\|Z\\|\\| y**',
+            1, 'abc', null, null, 'x abc||Z|| y', 0, 0],
+        ['list link start keys strike', listLink, [0, 'items', 0], 2, 2, '~~Z~~',
+            '- [x \\~\\~Z\\~\\~`abc` y](https://e.com)',
+            1, 'abc', 'x ~~Z~~abc y', 'https://e.com', null, 1, 0],
+        ['quote link start keys underline', quoteLink, [0, 'children', 0], 2, 2, '__Z__',
+            '> [x \\_\\_Z\\_\\_`abc` y](https://e.com)',
+            1, 'abc', 'x __Z__abc y', 'https://e.com', null, 0, 1],
+        ['link partial selection keys strike', link, [0], 2, 3, '~~Z~~',
+            '[x \\~\\~Z\\~\\~`bc` y](https://e.com)',
+            1, 'bc', 'x ~~Z~~bc y', 'https://e.com', null, 0, 0],
+        ['link whole selection keys strong', link, [0], 2, 5, '**P**',
+            '[x \\*\\*P\\*\\* y](https://e.com)',
+            0, null, 'x **P** y', 'https://e.com', null, 0, 0],
+        ['link whole selection keys link', link, [0], 2, 5, '[Z](https://x.com)',
+            '[x \\[Z\\](https://x.com) y](https://e.com)',
+            0, null, 'x [Z](https://x.com) y', 'https://e.com', null, 0, 0],
+        ['nested partial selection keys underline', nestedLink, [0], 2, 3, '__Z__',
+            '**[x \\_\\_Z\\_\\_`bc` y](https://e.com)**',
+            1, 'bc', 'x __Z__bc y', 'https://e.com', 'x __Z__bc y', 0, 0],
+        ['wrapper partial selection keys underline', wrapper, [0], 2, 3, '__Z__',
+            '**x \\_\\_Z\\_\\_`bc` y**',
+            1, 'bc', null, null, 'x __Z__bc y', 0, 0],
+        ['wrapper whole selection keys enter', wrapper, [0], 2, 5, '**P\nQ**',
+            '**x \\*\\*P Q\\*\\* y**',
+            0, null, null, null, 'x **P Q** y', 0, 0],
+        ['list partial selection keys enter', listLink, [0, 'items', 0], 2, 3, '**P\nQ**',
+            '- [x \\*\\*P Q\\*\\*`bc` y](https://e.com)',
+            1, 'bc', 'x **P Q**bc y', 'https://e.com', null, 1, 0],
+        ['quote whole selection keys spoiler', quoteLink, [0, 'children', 0], 2, 5, '||Z||',
+            '> [x \\|\\|Z\\|\\| y](https://e.com)',
+            0, null, 'x ||Z|| y', 'https://e.com', null, 0, 1],
+    ]) {
+        let state = stateAt(source, path, start, path, end);
+        state = {...state, selection: createSelection(
+            createAnchor(path, start, 'inside-code'),
+            createAnchor(path, end, start === end ? 'inside-code' : null),
+        )};
+        state = applyEscape(state);
+        assertTrue(state.suppressedInline.includes('inline-code'), `${label} Escape`);
+        const keyed = typePayload(state, payload);
+        const bulk = insertText(state, payload);
+        assertEqual(
+            serializeDocument(keyed.document),
+            serializeDocument(bulk.document),
+            `${label} matches bulk insertion`,
+        );
+        assertEqual(
+            keyed.selection.anchor.offset,
+            bulk.selection.anchor.offset,
+            `${label} caret matches bulk insertion`,
+        );
+        assertTypedState(label, keyed, expected, {
+            codeCount,
+            codeText,
+            linkText,
+            linkHref,
+            strongText,
+            listCount,
+            quoteCount,
+        });
+    }
+
+    let escaped = stateAt(link, [0], 2);
+    escaped = {...escaped, selection: createSelection(
+        createAnchor([0], 2, 'inside-code'),
+        createAnchor([0], 2, 'inside-code'),
+    )};
+    escaped = applyEscape(escaped);
+    let changed = insertText(escaped, '*');
+    assertTrue(changed.literalInlineRun !== null);
+    changed = updateSelection(changed, createAnchor([0], 5), createAnchor([0], 5));
+    assertEqual(changed.literalInlineRun, null, 'caret change must clear the literal run');
+    assertEqual(changed.suppressedInline.length, 0);
+
+    let exited = insertText(escaped, '*');
+    assertTrue(exited.literalInlineRun !== null);
+    exited = applyEscape(exited);
+    assertEqual(exited.literalInlineRun, null, 'Escape must exit the literal run');
+
+    let shifted = insertText(escaped, '**P');
+    shifted = insertLineBreak(shifted);
+    shifted = insertText(shifted, 'Q**');
+    assertEqual(
+        assertRenderRoundTrip(shifted),
+        '[x \\*\\*P Q\\*\\*`abc` y](https://e.com)',
+        'Shift+Enter must flatten inside the literal run',
+    );
 }
 
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {

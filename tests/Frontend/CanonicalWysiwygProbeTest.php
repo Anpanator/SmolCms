@@ -2935,6 +2935,329 @@ JS));
         }
     }
 
+    public function testTrustedEscapeSuppressedInlineCodePerKeyTyping(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            self::assertTrue($page->evaluate(<<<'JS'
+(() => {
+    window.__escTypingSelect = (start, end) => {
+        const {editor} = window.__canonical;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const current = walker.currentNode;
+            const index = current.nodeValue.indexOf('abc');
+            if (index !== -1 && current.parentElement?.closest('code.wysiwyg-inline-code')) {
+                node = current;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Inline code text not found.');
+        }
+        const range = document.createRange();
+        range.setStart(node, base + start);
+        range.setEnd(node, base + end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            start: state.anchor.offset,
+            end: state.focus.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    return true;
+})()
+JS));
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__canonical;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    const state = editor.getState();
+    return {
+        value: control.value,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+        linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkCount: editor.surface.querySelectorAll('a.wysiwyg-link').length,
+        linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
+        nestedLinkCount: editor.surface.querySelectorAll('a.wysiwyg-link a').length,
+        strongText: editor.surface.querySelector('strong')?.textContent ?? null,
+        strongCount: editor.surface.querySelectorAll('strong').length,
+        extraInlineCount: editor.surface.querySelectorAll('em, s, u, .wysiwyg-spoiler').length,
+        listCount: editor.surface.querySelectorAll('ul, ol').length,
+        quoteCount: editor.surface.querySelectorAll('blockquote').length,
+        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        suppressedInline: state.suppressedInline,
+        literalRun: state.literalInlineRun !== null && state.literalInlineRun !== undefined,
+        affinity: state.selection.anchor.affinity ?? null,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $assertState = static function (array $state, array $expected): void {
+                self::assertSame($expected['value'], $state['value']);
+                self::assertSame($expected['codeText'] ?? null, $state['codeText']);
+                self::assertSame($expected['codeCount'] ?? 0, $state['codeCount']);
+                self::assertSame($expected['linkText'] ?? null, $state['linkText']);
+                self::assertSame($expected['linkCount'] ?? 0, $state['linkCount']);
+                self::assertSame($expected['linkHref'] ?? null, $state['linkHref']);
+                self::assertSame(0, $state['nestedLinkCount']);
+                self::assertSame($expected['strongText'] ?? null, $state['strongText']);
+                self::assertSame($expected['strongCount'] ?? 0, $state['strongCount']);
+                self::assertSame(0, $state['extraInlineCount']);
+                self::assertSame($expected['listCount'] ?? 0, $state['listCount']);
+                self::assertSame($expected['quoteCount'] ?? 0, $state['quoteCount']);
+                self::assertSame([], $state['suppressedInline']);
+                self::assertTrue($state['literalRun']);
+                self::assertNull($state['affinity']);
+                self::assertSame('false', $state['codePressed']);
+                self::assertNull($state['inCode']);
+            };
+            $runTyped = static function (
+                CdpPage $page,
+                string $source,
+                int $start,
+                int $end,
+                string $payload,
+                array $expected,
+            ) use ($snapshot, $assertState): void {
+                self::mountEditor($page, $source);
+                $selected = $page->evaluate(
+                    'window.__escTypingSelect(' . json_encode($start) . ', ' . json_encode($end) . ')',
+                );
+                self::assertIsArray($selected);
+                self::assertSame(2 + $start, $selected['start']);
+                self::assertSame(2 + $end, $selected['end']);
+                self::assertSame('inside-code', $selected['affinity']);
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                $escaped = $snapshot($page);
+                self::assertSame('false', $escaped['codePressed']);
+                self::assertContains('inline-code', $escaped['suppressedInline']);
+                self::typeText($page, $payload);
+                self::waitForCondition(
+                    $page,
+                    'window.__canonical.control.value === ' . json_encode($expected['value']),
+                    'escape per-key typing ' . json_encode($payload),
+                );
+                $assertState($snapshot($page), $expected);
+            };
+
+            $link = '[x `abc` y](https://e.com)';
+            $nestedLink = '**[x `abc` y](https://e.com)**';
+            $listLink = '- [x `abc` y](https://e.com)';
+            $quoteLink = '> [x `abc` y](https://e.com)';
+            $wrapper = '**x `abc` y**';
+
+            $runTyped($page, $link, 0, 0, '**P**', [
+                'value' => '[x \\*\\*P\\*\\*`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x **P**abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 3, 3, '~~Z~~', [
+                'value' => '[x `abc`\\~\\~Z\\~\\~ y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x abc~~Z~~ y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 0, 0, '||Z||', [
+                'value' => '[x \\|\\|Z\\|\\|`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x ||Z||abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 0, 0, '__Z__', [
+                'value' => '[x \\_\\_Z\\_\\_`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x __Z__abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 0, 0, '[Z](https://x.com)', [
+                'value' => '[x \\[Z\\](https://x.com)`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x [Z](https://x.com)abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 0, 0, "**P\nQ**", [
+                'value' => '[x \\*\\*P Q\\*\\*`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x **P Q**abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 3, 3, "~~P\nQ~~", [
+                'value' => '[x `abc`\\~\\~P Q\\~\\~ y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x abc~~P Q~~ y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $nestedLink, 0, 0, '__Z__', [
+                'value' => '**[x \\_\\_Z\\_\\_`abc` y](https://e.com)**',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'strongText' => 'x __Z__abc y',
+                'strongCount' => 1,
+                'linkText' => 'x __Z__abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $wrapper, 0, 0, '**P**', [
+                'value' => '**x \\*\\*P\\*\\*`abc` y**',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'strongText' => 'x **P**abc y',
+                'strongCount' => 1,
+            ]);
+            $runTyped($page, $wrapper, 0, 0, "**P\nQ**", [
+                'value' => '**x \\*\\*P Q\\*\\*`abc` y**',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'strongText' => 'x **P Q**abc y',
+                'strongCount' => 1,
+            ]);
+            $runTyped($page, $wrapper, 3, 3, '||Z||', [
+                'value' => '**x `abc`\\|\\|Z\\|\\| y**',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'strongText' => 'x abc||Z|| y',
+                'strongCount' => 1,
+            ]);
+            $runTyped($page, $listLink, 0, 0, '~~Z~~', [
+                'value' => '- [x \\~\\~Z\\~\\~`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x ~~Z~~abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'listCount' => 1,
+            ]);
+            $runTyped($page, $quoteLink, 0, 0, '__Z__', [
+                'value' => '> [x \\_\\_Z\\_\\_`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x __Z__abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'quoteCount' => 1,
+            ]);
+            $runTyped($page, $link, 0, 1, '~~Z~~', [
+                'value' => '[x \\~\\~Z\\~\\~`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x ~~Z~~bc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 0, 3, '**P**', [
+                'value' => '[x \\*\\*P\\*\\* y](https://e.com)',
+                'linkText' => 'x **P** y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $link, 0, 3, '[Z](https://x.com)', [
+                'value' => '[x \\[Z\\](https://x.com) y](https://e.com)',
+                'linkText' => 'x [Z](https://x.com) y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $nestedLink, 0, 1, '__Z__', [
+                'value' => '**[x \\_\\_Z\\_\\_`bc` y](https://e.com)**',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'strongText' => 'x __Z__bc y',
+                'strongCount' => 1,
+                'linkText' => 'x __Z__bc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runTyped($page, $wrapper, 0, 1, '__Z__', [
+                'value' => '**x \\_\\_Z\\_\\_`bc` y**',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'strongText' => 'x __Z__bc y',
+                'strongCount' => 1,
+            ]);
+            $runTyped($page, $wrapper, 0, 3, "**P\nQ**", [
+                'value' => '**x \\*\\*P Q\\*\\* y**',
+                'strongText' => 'x **P Q** y',
+                'strongCount' => 1,
+            ]);
+            $runTyped($page, $listLink, 0, 1, "**P\nQ**", [
+                'value' => '- [x \\*\\*P Q\\*\\*`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x **P Q**bc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'listCount' => 1,
+            ]);
+            $runTyped($page, $quoteLink, 0, 3, '||Z||', [
+                'value' => '> [x \\|\\|Z\\|\\| y](https://e.com)',
+                'linkText' => 'x ||Z|| y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'quoteCount' => 1,
+            ]);
+
+            self::mountEditor($page, $link);
+            $selected = $page->evaluate('window.__escTypingSelect(0, 0)');
+            self::assertIsArray($selected);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::typeText($page, '**');
+            self::assertTrue($snapshot($page)['literalRun']);
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::waitForCondition(
+                $page,
+                'window.__canonical.editor.getState().literalInlineRun === null',
+                'caret movement to end the literal typing run',
+            );
+            $moved = $snapshot($page);
+            self::assertFalse($moved['literalRun']);
+            self::assertSame([], $moved['suppressedInline']);
+
+            self::mountEditor($page, $link);
+            $selected = $page->evaluate('window.__escTypingSelect(0, 0)');
+            self::assertIsArray($selected);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::typeText($page, '*');
+            self::assertTrue($snapshot($page)['literalRun']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $exited = $snapshot($page);
+            self::assertFalse($exited['literalRun']);
+            self::assertSame([], $exited['suppressedInline']);
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
@@ -3518,6 +3841,10 @@ JS);
     private static function typeText(CdpPage $page, string $text): void
     {
         foreach (str_split($text) as $character) {
+            if ($character === "\n") {
+                self::pressKey($page, 'Enter', 'Enter', 13);
+                continue;
+            }
             [$key, $code, $virtualKeyCode] = self::characterKey($character);
             self::pressKey($page, $key, $code, $virtualKeyCode, 0, $character);
         }
@@ -3540,6 +3867,15 @@ JS);
             $character === '-' => ['-', 'Minus', 189],
             $character === '.' => ['.', 'Period', 190],
             $character === '!' => ['!', 'Digit1', 49],
+            $character === '~' => ['~', 'Backquote', 192],
+            $character === '|' => ['|', 'Backslash', 220],
+            $character === '_' => ['_', 'Minus', 189],
+            $character === '[' => ['[', 'BracketLeft', 219],
+            $character === ']' => [']', 'BracketRight', 221],
+            $character === '(' => ['(', 'Digit9', 57],
+            $character === ')' => [')', 'Digit0', 48],
+            $character === ':' => [':', 'Semicolon', 186],
+            $character === '/' => ['/', 'Slash', 191],
             default => throw new InvalidArgumentException('Unsupported trusted typing character: ' . $character),
         };
     }
