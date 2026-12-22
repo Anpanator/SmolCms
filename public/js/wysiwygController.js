@@ -619,6 +619,7 @@ function cloneLiteralInlineRun(run, selection = undefined) {
             : cloneSelection(run.baseSelection),
         suppressedInline: [...(run.suppressedInline ?? [])],
         text: String(run.text ?? ''),
+        visible: run.visible !== false,
         selection: selection === undefined
             ? (run.selection === null || run.selection === undefined
                 ? null
@@ -2535,6 +2536,46 @@ function literalInlineSuppressionActive(state) {
         || literalInlineRunContinuation(state) !== null;
 }
 
+function literalInlineRunHasVisibleText(beforeInline, afterInline, text) {
+    const value = String(text ?? '');
+    if (value.trim() !== '') {
+        return true;
+    }
+    const beforeLength = inlineVisibleText(beforeInline).length;
+    const afterLength = inlineVisibleText(afterInline).length;
+    return beforeLength - afterLength < value.length;
+}
+
+function clearLiteralInlineRunState(state) {
+    return {
+        ...state,
+        suppressedInline: [],
+        pendingInline: [],
+        literalInlineRun: null,
+        pendingBlockEscape: null,
+        pendingBreak: null,
+    };
+}
+
+function literalRunDeleteForwardTargetsCode(state) {
+    const selection = state.selection;
+    if (!anchorsEqual(selection.anchor, selection.focus)) {
+        return false;
+    }
+    const leaf = locateLeaf(state.document, selection.anchor.path);
+    if (leaf === null || leaf.kind !== 'inline') {
+        return false;
+    }
+    const offset = selection.anchor.offset;
+    const inline = leaf.node.inline ?? [];
+    if (offset >= inlineVisibleLength(inline)) {
+        return false;
+    }
+    return inlineCodeRanges(inline).some((range) => (
+        range.start <= offset && offset < range.end
+    ));
+}
+
 function remapInlineCaretAfterCanonicalization(beforeInline, caretOffset, afterInline) {
     const beforeText = inlineVisibleText(beforeInline);
     const afterText = inlineVisibleText(afterInline);
@@ -2599,6 +2640,7 @@ export function insertText(state, text, options = {}) {
                 baseSelection: cloneSelection(activeLiteralRun.baseSelection),
                 suppressedInline: [...(activeLiteralRun.suppressedInline ?? [])],
                 text: combined,
+                visible: recomputed.literalInlineRun?.visible !== false,
                 selection: cloneSelection(recomputed.selection),
             },
         });
@@ -2765,15 +2807,23 @@ export function insertText(state, text, options = {}) {
     }
     setLeafInline(nextDoc, ordered.start.path, result.inline);
     let nextCaretOffset = result.caretOffset;
+    let literalRunVisible = false;
     if (literalSuppression) {
+        let finalizedInline = result.inline;
         const finalizedLeaf = locateLeaf(nextDoc, ordered.start.path);
         if (finalizedLeaf !== null && finalizedLeaf.kind === 'inline') {
+            finalizedInline = finalizedLeaf.node.inline ?? [];
             nextCaretOffset = remapInlineCaretAfterCanonicalization(
                 result.inline,
                 result.caretOffset,
-                finalizedLeaf.node.inline ?? [],
+                finalizedInline,
             );
         }
+        literalRunVisible = literalInlineRunHasVisibleText(
+            result.inline,
+            finalizedInline,
+            value,
+        );
     }
     if (!literalSuppression) {
         const liveSelection = applyLiveTypingBlockConversion(
@@ -2801,6 +2851,7 @@ export function insertText(state, text, options = {}) {
             baseSelection: cloneSelection(state.selection),
             suppressedInline: [...(state.suppressedInline ?? [])],
             text: value,
+            visible: literalRunVisible,
             selection: cloneSelection(nextSelection),
         },
     } : {});
@@ -3313,10 +3364,11 @@ export function pressEnter(state) {
 
 export function deleteBackward(state) {
     const activeLiteralRun = literalInlineRunContinuation(state);
-    if (activeLiteralRun !== null
-        && activeLiteralRun.text.trim() === ''
-        && state.selection.anchor.offset === 0) {
-        return state;
+    if (activeLiteralRun !== null) {
+        if (activeLiteralRun.visible === false) {
+            return clearLiteralInlineRunState(state);
+        }
+        state = clearLiteralInlineRunState(state);
     }
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         return state;
@@ -3973,8 +4025,13 @@ function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
 }
 
 export function deleteForward(state) {
-    if (literalInlineRunContinuation(state) !== null) {
-        return state;
+    const activeLiteralRun = literalInlineRunContinuation(state);
+    if (activeLiteralRun !== null) {
+        if (activeLiteralRun.visible === false
+            || literalRunDeleteForwardTargetsCode(state)) {
+            return clearLiteralInlineRunState(state);
+        }
+        state = clearLiteralInlineRunState(state);
     }
     if (state.pendingBlockEscape !== null && state.pendingBlockEscape !== undefined) {
         return state;

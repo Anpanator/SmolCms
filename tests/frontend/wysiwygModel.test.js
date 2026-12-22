@@ -899,6 +899,72 @@ export function testSuppressedWhitespaceBoundarySourcesKeepContainers() {
             linkText: ' Pabc',
             strongText: 'Pabc',
         },
+        {
+            source: '[x `abc`Zy](https://e.com)',
+            text: 'x abcZy',
+            codeText: 'abc',
+            linkText: 'x abcZy',
+        },
+        {
+            source: '# **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+        },
+        {
+            source: '-# **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+        },
+        {
+            source: '- **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 1,
+        },
+        {
+            source: '1. **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 1,
+        },
+        {
+            source: '- parent\n  - **P**`abc`',
+            text: 'parentPabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 2,
+        },
+        {
+            source: '> - **P**`abc`',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 1,
+            quoteCount: 1,
+        },
+        {
+            source: '# **P****`abc`**',
+            text: 'Pabc',
+            codeText: 'abc',
+            strongText: 'P',
+            strongCount: 2,
+        },
+        {
+            source: '# `abc`Ztail',
+            text: 'abcZtail',
+            codeText: 'abc',
+        },
+        {
+            source: '- `abc`Z**P**tail',
+            text: 'abcZPtail',
+            codeText: 'abc',
+            strongText: 'P',
+            listCount: 1,
+        },
     ]) {
         const parsed = parseDocument(source);
         assertEqual(serializeDocument(parsed), source);

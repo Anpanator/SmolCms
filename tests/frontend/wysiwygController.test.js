@@ -1859,9 +1859,11 @@ export function testEscapeLiteralTypingRunRemapsCaretAfterLeadingTrim() {
             assertCaretOutsideCode(textLabel, state, path, 0);
             const back = deleteBackward(state);
             assertEqual(assertRenderRoundTrip(back), source, `${textLabel} Backspace`);
+            assertEqual(back.literalInlineRun, null, `${textLabel} Backspace run ended`);
             assertCaretOutsideCode(`${textLabel} Backspace`, back, path, 0);
             const forward = deleteForward(state);
             assertEqual(assertRenderRoundTrip(forward), source, `${textLabel} Delete`);
+            assertEqual(forward.literalInlineRun, null, `${textLabel} Delete run ended`);
             assertCaretOutsideCode(`${textLabel} Delete`, forward, path, 0);
         }
     }
@@ -1893,9 +1895,11 @@ export function testEscapeLiteralTypingRunRemapsCaretAfterLeadingTrim() {
         assertTrue(state.literalInlineRun !== null, `${label} literal run active`);
         const back = deleteBackward(state);
         assertEqual(assertRenderRoundTrip(back), afterBackspace, `${label} Backspace`);
+        assertEqual(back.literalInlineRun, null, `${label} Backspace run ended`);
         assertCaretOutsideCode(`${label} Backspace`, back, path, 0);
         const forward = deleteForward(state);
         assertEqual(assertRenderRoundTrip(forward), expected, `${label} Delete`);
+        assertEqual(forward.literalInlineRun, null, `${label} Delete run ended`);
         assertCaretOutsideCode(`${label} Delete`, forward, path, 1);
     }
 
@@ -1923,9 +1927,11 @@ export function testEscapeLiteralTypingRunRemapsCaretAfterLeadingTrim() {
         assertCaretOutsideCode(label, state, path, 1);
         const back = deleteBackward(state);
         assertEqual(assertRenderRoundTrip(back), afterBackspace, `${label} Backspace`);
+        assertEqual(back.literalInlineRun, null, `${label} Backspace run ended`);
         assertCaretOutsideCode(`${label} Backspace`, back, path, 0);
         const forward = deleteForward(state);
         assertEqual(assertRenderRoundTrip(forward), expected, `${label} Delete`);
+        assertEqual(forward.literalInlineRun, null, `${label} Delete run ended`);
         assertCaretOutsideCode(`${label} Delete`, forward, path, 1);
     }
 
@@ -1937,17 +1943,176 @@ export function testEscapeLiteralTypingRunRemapsCaretAfterLeadingTrim() {
         const expected = source.replace('abc', 'bc');
         assertEqual(assertRenderRoundTrip(state), expected, `${label} value`);
         assertCaretOutsideCode(label, state, path, 0);
-        assertEqual(
-            assertRenderRoundTrip(deleteBackward(state)),
-            expected,
-            `${label} Backspace`,
-        );
-        assertEqual(
-            assertRenderRoundTrip(deleteForward(state)),
-            expected,
-            `${label} Delete`,
-        );
-        assertCaretOutsideCode(`${label} Delete`, deleteForward(state), path, 0);
+        const back = deleteBackward(state);
+        assertEqual(assertRenderRoundTrip(back), expected, `${label} Backspace`);
+        assertEqual(back.literalInlineRun, null, `${label} Backspace run ended`);
+        const forward = deleteForward(state);
+        assertEqual(assertRenderRoundTrip(forward), expected, `${label} Delete`);
+        assertEqual(forward.literalInlineRun, null, `${label} Delete run ended`);
+        assertCaretOutsideCode(`${label} Delete`, forward, path, 0);
+    }
+}
+
+export function testLiteralTypingRunEndsOnDeleteAndClearsWhitespaceOnlyRuns() {
+    const typePayload = (state, payload) => {
+        let next = state;
+        for (const character of payload) {
+            next = character === '\n'
+                ? pressEnter(next)
+                : insertText(next, character);
+        }
+        return next;
+    };
+    const escapedAt = (source, path, start = 0, end = start) => {
+        let state = createEditorState(source);
+        state = {...state, selection: createSelection(
+            createAnchor(path, start, 'inside-code'),
+            createAnchor(path, end, start === end ? 'inside-code' : null),
+        )};
+        state = applyEscape(state);
+        assertTrue(state.suppressedInline.includes('inline-code'), 'Escape suppresses inline code');
+        return state;
+    };
+    const assertOutsideCode = (label, state, path, offset) => {
+        assertEqual(state.selection.anchor.path.join(','), path.join(','), `${label} path`);
+        assertEqual(state.selection.anchor.offset, offset, `${label} offset`);
+        assertEqual(state.selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertEqual(activeFormatting(state).inline['inline-code'], false, `${label} toolbar`);
+    };
+    const assertRunEnded = (label, state) => {
+        assertEqual(state.literalInlineRun, null, `${label} literal run ended`);
+        assertEqual(state.suppressedInline.length, 0, `${label} suppression cleared`);
+        assertEqual(state.pendingInline.length, 0, `${label} pending inline cleared`);
+    };
+
+    const blocks = [
+        {label: 'heading', source: '# `abc`', path: [0], expectedP: '# **P**`abc`'},
+        {label: 'subtext', source: '-# `abc`', path: [0], expectedP: '-# **P**`abc`'},
+        {label: 'list', source: '- `abc`', path: [0, 'items', 0], expectedP: '- **P**`abc`'},
+        {label: 'ordered', source: '1. `abc`', path: [0, 'items', 0], expectedP: '1. **P**`abc`'},
+        {label: 'nested', source: '- parent\n  - `abc`',
+            path: [0, 'items', 0, 'lists', 0, 'items', 0],
+            expectedP: '- parent\n  - **P**`abc`'},
+        {label: 'quote-list', source: '> - `abc`', path: [0, 'children', 0, 'items', 0],
+            expectedP: '> - **P**`abc`'},
+        {label: 'wrapper heading', source: '# **`abc`**', path: [0],
+            expectedP: '# **P****`abc`**'},
+    ];
+
+    for (const block of blocks) {
+        for (const [kind, payload] of [['Space', ' '], ['Enter', '\n']]) {
+            for (const [key, clear] of [['Backspace', deleteBackward], ['Delete', deleteForward]]) {
+                const label = `${block.label} Escape ${kind} ${key}`;
+                const state = typePayload(escapedAt(block.source, block.path), payload);
+                assertEqual(assertRenderRoundTrip(state), block.source, `${label} whitespace value`);
+                assertTrue(state.literalInlineRun !== null, `${label} run active`);
+                assertEqual(state.literalInlineRun.visible, false, `${label} whitespace trimmed`);
+                assertOutsideCode(label, state, block.path, 0);
+                const cleared = clear(state);
+                assertRunEnded(label, cleared);
+                assertEqual(assertRenderRoundTrip(cleared), block.source, `${label} raw unchanged`);
+                assertOutsideCode(`${label} cleared`, cleared, block.path, 0);
+                const typed = typePayload(cleared, '**P**');
+                assertEqual(assertRenderRoundTrip(typed), block.expectedP, `${label} markdown value`);
+                assertRunEnded(`${label} markdown`, typed);
+                assertOutsideCode(`${label} markdown`, typed, block.path, 1);
+            }
+        }
+    }
+
+    for (const block of blocks) {
+        for (const [key, clear] of [['Backspace', deleteBackward], ['Delete', deleteForward]]) {
+            const label = `${block.label} selection Space ${key}`;
+            const state = typePayload(escapedAt(block.source, block.path, 0, 1), ' ');
+            const rest = block.source.replace('`abc`', '`bc`');
+            assertEqual(assertRenderRoundTrip(state), rest, `${label} value`);
+            assertTrue(state.literalInlineRun !== null, `${label} run active`);
+            assertEqual(state.literalInlineRun.visible, false, `${label} whitespace trimmed`);
+            assertOutsideCode(label, state, block.path, 0);
+            const cleared = clear(state);
+            assertRunEnded(label, cleared);
+            assertEqual(assertRenderRoundTrip(cleared), rest, `${label} raw unchanged`);
+            assertOutsideCode(`${label} cleared`, cleared, block.path, 0);
+            const expected = block.label === 'wrapper heading'
+                ? '# **P****`bc`**'
+                : block.source.replace('`abc`', '**P**`bc`');
+            const typed = typePayload(cleared, '**P**');
+            assertEqual(assertRenderRoundTrip(typed), expected, `${label} markdown value`);
+            assertRunEnded(`${label} markdown`, typed);
+            assertOutsideCode(`${label} markdown`, typed, block.path, 1);
+        }
+    }
+
+    let linkState = escapedAt('[x `abc` y](https://e.com)', [0], 5, 5);
+    assertEqual(linkState.selection.anchor.offset, 5, 'link code end offset');
+    assertEqual(linkState.selection.anchor.affinity, 'inside-code', 'link code end affinity');
+    linkState = insertText(linkState, 'Z');
+    assertEqual(
+        assertRenderRoundTrip(linkState),
+        '[x `abc`Z y](https://e.com)',
+        'link visible literal value',
+    );
+    assertTrue(linkState.literalInlineRun !== null, 'link literal run active');
+    assertOutsideCode('link visible literal', linkState, [0], 6);
+    const linkDeleted = deleteForward(linkState);
+    assertRunEnded('link Delete', linkDeleted);
+    assertEqual(
+        assertRenderRoundTrip(linkDeleted),
+        '[x `abc`Zy](https://e.com)',
+        'link Delete value',
+    );
+    assertOutsideCode('link Delete', linkDeleted, [0], 6);
+    const linkDeletedRender = document.createElement('div');
+    linkDeletedRender.append(render(linkDeleted.document));
+    assertEqual(linkDeletedRender.querySelectorAll('a').length, 1, 'link preserved after Delete');
+    assertEqual(linkDeletedRender.querySelector('a')?.getAttribute('href'), 'https://e.com');
+    assertEqual(linkDeletedRender.querySelector('a')?.textContent, 'x abcZy');
+    assertEqual(linkDeletedRender.querySelector('code.wysiwyg-inline-code')?.textContent, 'abc');
+    const linkTyped = typePayload(linkDeleted, '**B**');
+    assertEqual(
+        assertRenderRoundTrip(linkTyped),
+        '[x `abc`Z**B**y](https://e.com)',
+        'link markdown after Delete',
+    );
+    assertRunEnded('link markdown after Delete', linkTyped);
+
+    const linkBackState = insertText(
+        escapedAt('[x `abc` y](https://e.com)', [0], 5, 5),
+        'Z',
+    );
+    const linkBack = deleteBackward(linkBackState);
+    assertRunEnded('link Backspace', linkBack);
+    assertEqual(assertRenderRoundTrip(linkBack), '[x `abc` y](https://e.com)', 'link Backspace value');
+    assertOutsideCode('link Backspace', linkBack, [0], 5);
+
+    for (const {
+        label,
+        source,
+        path,
+        expected,
+    } of [
+        {label: 'heading tail', source: '# `abc` tail', path: [0], expected: '# `abc`Ztail'},
+        {label: 'subtext tail', source: '-# `abc` tail', path: [0], expected: '-# `abc`Ztail'},
+        {label: 'list tail', source: '- `abc` tail', path: [0, 'items', 0],
+            expected: '- `abc`Ztail'},
+        {label: 'ordered tail', source: '1. `abc` tail', path: [0, 'items', 0],
+            expected: '1. `abc`Ztail'},
+        {label: 'nested tail', source: '- parent\n  - `abc` tail',
+            path: [0, 'items', 0, 'lists', 0, 'items', 0],
+            expected: '- parent\n  - `abc`Ztail'},
+        {label: 'quote-list tail', source: '> - `abc` tail',
+            path: [0, 'children', 0, 'items', 0],
+            expected: '> - `abc`Ztail'},
+        {label: 'wrapper heading tail', source: '# **`abc`** tail', path: [0],
+            expected: '# **`abc`Z**tail'},
+    ]) {
+        let state = escapedAt(source, path, 3, 3);
+        state = insertText(state, 'Z');
+        assertTrue(state.literalInlineRun !== null, `${label} run active`);
+        const deleted = deleteForward(state);
+        assertRunEnded(label, deleted);
+        assertEqual(assertRenderRoundTrip(deleted), expected, `${label} Delete value`);
+        assertOutsideCode(label, deleted, path, 4);
     }
 }
 

@@ -5151,6 +5151,7 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
                 assertCodeText(textLabel, 'abc');
                 pressKey(editor.surface, 'Backspace');
                 assertEqual(control.value, source, `${textLabel} Backspace`);
+                assertEqual(editor.getState().literalInlineRun, null, `${textLabel} Backspace run ended`);
                 assertOutsideCode(`${textLabel} Backspace`, path, 0);
                 assertCodeText(`${textLabel} Backspace`, 'abc');
 
@@ -5158,6 +5159,7 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
                 typePayload(payload);
                 pressKey(editor.surface, 'Delete');
                 assertEqual(control.value, source, `${textLabel} Delete`);
+                assertEqual(editor.getState().literalInlineRun, null, `${textLabel} Delete run ended`);
                 assertOutsideCode(`${textLabel} Delete`, path, 0);
                 assertCodeText(`${textLabel} Delete`, 'abc');
             }
@@ -5191,6 +5193,7 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
             assertCodeText(label, 'abc');
             pressKey(editor.surface, 'Backspace');
             assertEqual(control.value, afterBackspace, `${label} Backspace`);
+            assertEqual(editor.getState().literalInlineRun, null, `${label} Backspace run ended`);
             assertOutsideCode(`${label} Backspace`, path, 0);
             assertCodeText(`${label} Backspace`, 'abc');
 
@@ -5198,6 +5201,7 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
             typePayload(payload);
             pressKey(editor.surface, 'Delete');
             assertEqual(control.value, expected, `${label} Delete`);
+            assertEqual(editor.getState().literalInlineRun, null, `${label} Delete run ended`);
             assertOutsideCode(`${label} Delete`, path, 1);
             assertCodeText(`${label} Delete`, 'abc');
         }
@@ -5228,6 +5232,7 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
             assertCodeText(label, 'bc');
             pressKey(editor.surface, 'Backspace');
             assertEqual(control.value, afterBackspace, `${label} Backspace`);
+            assertEqual(editor.getState().literalInlineRun, null, `${label} Backspace run ended`);
             assertOutsideCode(`${label} Backspace`, path, 0);
             assertCodeText(`${label} Backspace`, 'bc');
 
@@ -5235,6 +5240,7 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
             typePayload(payload);
             pressKey(editor.surface, 'Delete');
             assertEqual(control.value, expected, `${label} Delete`);
+            assertEqual(editor.getState().literalInlineRun, null, `${label} Delete run ended`);
             assertOutsideCode(`${label} Delete`, path, 1);
             assertCodeText(`${label} Delete`, 'bc');
         }
@@ -5251,6 +5257,7 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
             assertCodeText(label, 'bc');
             pressKey(editor.surface, 'Backspace');
             assertEqual(control.value, expected, `${label} Backspace`);
+            assertEqual(editor.getState().literalInlineRun, null, `${label} Backspace run ended`);
             assertOutsideCode(`${label} Backspace`, path, 0);
             assertCodeText(`${label} Backspace`, 'bc');
 
@@ -5258,8 +5265,213 @@ export function testEscapeSuppressedPerKeyTypingRemapsCaretAfterLeadingTrim(fixt
             typePayload(' ');
             pressKey(editor.surface, 'Delete');
             assertEqual(control.value, expected, `${label} Delete`);
+            assertEqual(editor.getState().literalInlineRun, null, `${label} Delete run ended`);
             assertOutsideCode(`${label} Delete`, path, 0);
             assertCodeText(`${label} Delete`, 'bc');
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testEscapeLiteralRunEndsOnDeleteAndClearsWhitespaceOnlyRuns(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const selectionElement = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const node = range.startContainer;
+        return node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    };
+    const typePayload = (payload) => {
+        for (const character of payload) {
+            if (character === '\n') {
+                pressKey(editor.surface, 'Enter');
+            } else {
+                insertSurfaceText(editor, character);
+            }
+        }
+    };
+    const escapeAt = (source, place) => {
+        editor.setValue(source);
+        place();
+        pressKey(editor.surface, 'Escape');
+        assertTrue(
+            editor.getState().suppressedInline.includes('inline-code'),
+            'Escape must suppress inline code',
+        );
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+    };
+    const assertOutsideCode = (label, path, offset) => {
+        const selection = editor.getState().selection;
+        assertEqual(selection.anchor.path.join(','), path.join(','), `${label} path`);
+        assertEqual(selection.anchor.offset, offset, `${label} offset`);
+        assertEqual(selection.anchor.affinity ?? null, null, `${label} affinity`);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} toolbar`);
+        assertEqual(
+            selectionElement()?.closest('code.wysiwyg-inline-code'),
+            null,
+            `${label} DOM caret outside code`,
+        );
+    };
+    const assertRunEnded = (label) => {
+        const state = editor.getState();
+        assertEqual(state.literalInlineRun, null, `${label} literal run ended`);
+        assertEqual(state.suppressedInline.length, 0, `${label} suppression cleared`);
+        assertEqual(state.pendingInline.length, 0, `${label} pending inline cleared`);
+    };
+    const assertCodeText = (label, codeText) => {
+        assertEqual(
+            editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent,
+            codeText,
+            `${label} code text`,
+        );
+    };
+
+    const blocks = [
+        {label: 'heading', source: '# `abc`', path: [0], expectedP: '# **P**`abc`'},
+        {label: 'subtext', source: '-# `abc`', path: [0], expectedP: '-# **P**`abc`'},
+        {label: 'list', source: '- `abc`', path: [0, 'items', 0], expectedP: '- **P**`abc`'},
+        {label: 'ordered', source: '1. `abc`', path: [0, 'items', 0], expectedP: '1. **P**`abc`'},
+        {label: 'nested', source: '- parent\n  - `abc`',
+            path: [0, 'items', 0, 'lists', 0, 'items', 0],
+            expectedP: '- parent\n  - **P**`abc`'},
+        {label: 'quote-list', source: '> - `abc`', path: [0, 'children', 0, 'items', 0],
+            expectedP: '> - **P**`abc`'},
+        {label: 'wrapper heading', source: '# **`abc`**', path: [0],
+            expectedP: '# **P****`abc`**'},
+    ];
+
+    try {
+        escapeAt('[x `abc` y](https://e.com)', () => {
+            placeCaretAtOffset(editor.surface, 'abc', 3);
+        });
+        assertEqual(editor.getState().selection.anchor.offset, 5);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        typeCharacters(editor, 'Z');
+        assertEqual(control.value, '[x `abc`Z y](https://e.com)');
+        assertTrue(editor.getState().literalInlineRun !== null);
+        assertOutsideCode('link visible literal', [0], 6);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '[x `abc`Zy](https://e.com)');
+        assertRunEnded('link Delete');
+        assertOutsideCode('link Delete', [0], 6);
+        assertCodeText('link Delete', 'abc');
+        assertEqual(
+            editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href'),
+            'https://e.com',
+        );
+        assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.textContent, 'x abcZy');
+        typeCharacters(editor, '**B**');
+        assertEqual(control.value, '[x `abc`Z**B**y](https://e.com)');
+        assertRunEnded('link markdown after Delete');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'B');
+
+        escapeAt('[x `abc` y](https://e.com)', () => {
+            placeCaretAtOffset(editor.surface, 'abc', 3);
+        });
+        typeCharacters(editor, 'Z');
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '[x `abc` y](https://e.com)');
+        assertRunEnded('link Backspace');
+        assertOutsideCode('link Backspace', [0], 5);
+        assertCodeText('link Backspace', 'abc');
+
+        for (const block of blocks) {
+            for (const [kind, payload] of [['Space', ' '], ['Enter', '\n']]) {
+                for (const key of ['Backspace', 'Delete']) {
+                    const label = `${block.label} Escape ${kind} ${key}`;
+                    escapeAt(block.source, () => {
+                        placeCaretAtOffset(editor.surface, 'abc', 0);
+                    });
+                    assertEqual(
+                        editor.getState().selection.anchor.affinity,
+                        'inside-code',
+                        `${label} initial affinity`,
+                    );
+                    typePayload(payload);
+                    assertEqual(control.value, block.source, `${label} whitespace value`);
+                    assertTrue(editor.getState().literalInlineRun !== null, `${label} run active`);
+                    assertEqual(
+                        editor.getState().literalInlineRun.visible,
+                        false,
+                        `${label} whitespace trimmed`,
+                    );
+                    assertOutsideCode(label, block.path, 0);
+                    pressKey(editor.surface, key);
+                    assertEqual(control.value, block.source, `${label} raw unchanged`);
+                    assertRunEnded(label);
+                    assertOutsideCode(`${label} cleared`, block.path, 0);
+                    typeCharacters(editor, '**P**');
+                    assertEqual(control.value, block.expectedP, `${label} markdown value`);
+                    assertRunEnded(`${label} markdown`);
+                    assertOutsideCode(`${label} markdown`, block.path, 1);
+                    assertCodeText(`${label} markdown`, 'abc');
+                }
+            }
+        }
+
+        for (const block of blocks) {
+            for (const key of ['Backspace', 'Delete']) {
+                const label = `${block.label} selection Space ${key}`;
+                escapeAt(block.source, () => {
+                    selectTextOffsets(editor.surface, 'abc', 0, 1);
+                });
+                typePayload(' ');
+                const rest = block.source.replace('`abc`', '`bc`');
+                assertEqual(control.value, rest, `${label} value`);
+                assertTrue(editor.getState().literalInlineRun !== null, `${label} run active`);
+                assertEqual(
+                    editor.getState().literalInlineRun.visible,
+                    false,
+                    `${label} whitespace trimmed`,
+                );
+                assertOutsideCode(label, block.path, 0);
+                pressKey(editor.surface, key);
+                assertEqual(control.value, rest, `${label} raw unchanged`);
+                assertRunEnded(label);
+                assertOutsideCode(`${label} cleared`, block.path, 0);
+                typeCharacters(editor, '**P**');
+                const expected = block.label === 'wrapper heading'
+                    ? '# **P****`bc`**'
+                    : block.source.replace('`abc`', '**P**`bc`');
+                assertEqual(control.value, expected, `${label} markdown value`);
+                assertRunEnded(`${label} markdown`);
+                assertOutsideCode(`${label} markdown`, block.path, 1);
+                assertCodeText(`${label} markdown`, 'bc');
+            }
+        }
+
+        for (const {
+            label,
+            source,
+            path,
+            expected,
+        } of [
+            {label: 'heading tail', source: '# `abc` tail', path: [0], expected: '# `abc`Ztail'},
+            {label: 'subtext tail', source: '-# `abc` tail', path: [0], expected: '-# `abc`Ztail'},
+            {label: 'list tail', source: '- `abc` tail', path: [0, 'items', 0],
+                expected: '- `abc`Ztail'},
+            {label: 'ordered tail', source: '1. `abc` tail', path: [0, 'items', 0],
+                expected: '1. `abc`Ztail'},
+            {label: 'nested tail', source: '- parent\n  - `abc` tail',
+                path: [0, 'items', 0, 'lists', 0, 'items', 0],
+                expected: '- parent\n  - `abc`Ztail'},
+            {label: 'quote-list tail', source: '> - `abc` tail',
+                path: [0, 'children', 0, 'items', 0],
+                expected: '> - `abc`Ztail'},
+            {label: 'wrapper heading tail', source: '# **`abc`** tail', path: [0],
+                expected: '# **`abc`Z**tail'},
+        ]) {
+            escapeAt(source, () => {
+                placeCaretAtOffset(editor.surface, 'abc', 3);
+            });
+            typeCharacters(editor, 'Z');
+            assertTrue(editor.getState().literalInlineRun !== null, `${label} run active`);
+            pressKey(editor.surface, 'Delete');
+            assertEqual(control.value, expected, `${label} Delete value`);
+            assertRunEnded(label);
+            assertOutsideCode(label, path, 4);
+            assertCodeText(label, 'abc');
         }
     } finally {
         editor.destroy();
