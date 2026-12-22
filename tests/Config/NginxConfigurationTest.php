@@ -76,6 +76,90 @@ class NginxConfigurationTest extends SimpleTestCase
         }
     }
 
+    public function testGlobalGzipCompressesTextResponses(): void
+    {
+        foreach ($this->configurations() as $name => $configuration) {
+            $http = $this->httpDirectives($this->activeConfiguration($configuration), $name);
+            self::assertMatchesRegularExpression('/^\s*gzip on;$/m', $http, $name);
+            self::assertMatchesRegularExpression('/^\s*gzip_vary on;$/m', $http, $name);
+            self::assertMatchesRegularExpression('/^\s*gzip_proxied any;$/m', $http, $name);
+            self::assertMatchesRegularExpression('/^\s*gzip_comp_level [1-9];$/m', $http, $name);
+            self::assertMatchesRegularExpression('/^\s*gzip_min_length [1-9][0-9]*;$/m', $http, $name);
+
+            $types = $this->gzipTypes($http, $name);
+            foreach ([
+                'text/plain',
+                'text/css',
+                'text/javascript',
+                'application/javascript',
+                'application/json',
+                'application/xml',
+                'text/xml',
+                'application/xhtml+xml',
+                'image/svg+xml',
+            ] as $expectedType) {
+                self::assertContains($expectedType, $types, "$name gzip_types must include $expectedType");
+            }
+            self::assertNotContains(
+                'text/html',
+                $types,
+                "$name must rely on nginx's implicit text/html compression instead of listing it twice",
+            );
+        }
+    }
+
+    public function testBinaryImageResponsesAreExplicitlyNotGzipped(): void
+    {
+        foreach ($this->configurations() as $name => $configuration) {
+            $active = $this->activeConfiguration($configuration);
+            $types = $this->gzipTypes($this->httpDirectives($active, $name), $name);
+            foreach ($types as $type) {
+                if (str_starts_with($type, 'image/')) {
+                    self::assertSame(
+                        'image/svg+xml',
+                        $type,
+                        "$name may gzip text-based SVG but no binary image type",
+                    );
+                }
+            }
+            foreach (['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'] as $binaryType) {
+                self::assertNotContains($binaryType, $types, "$name must not gzip $binaryType");
+            }
+
+            foreach (['thumb', 'sample', 'dl'] as $kind) {
+                self::assertMatchesRegularExpression(
+                    '#location \^~ /internal/img/' . $kind . '/\s*\{[^}]*^\s*gzip off;#m',
+                    $active,
+                    "$name must explicitly disable gzip for the internal $kind image location",
+                );
+            }
+        }
+    }
+
+    private function httpDirectives(string $activeConfiguration, string $name): string
+    {
+        $httpPosition = strpos($activeConfiguration, 'http {');
+        $serverPosition = strpos($activeConfiguration, '    server {');
+        self::assertIsInt($httpPosition, $name);
+        self::assertIsInt($serverPosition, $name);
+        self::assertLessThan($serverPosition, $httpPosition, $name);
+
+        return substr($activeConfiguration, $httpPosition, $serverPosition - $httpPosition);
+    }
+
+    /** @return list<string> */
+    private function gzipTypes(string $httpDirectives, string $name): array
+    {
+        $matches = [];
+        $result = preg_match('/^\s*gzip_types\s+([^;]+);/m', $httpDirectives, $matches);
+        self::assertSame(1, $result, "$name must declare gzip_types in the http block");
+        self::assertArrayHasKey(1, $matches);
+        $types = preg_split('/\s+/', trim($matches[1]));
+        self::assertIsArray($types);
+
+        return array_values($types);
+    }
+
     private function activeConfiguration(string $configuration): string
     {
         $lines = preg_split('/\R/', $configuration);

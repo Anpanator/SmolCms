@@ -126,7 +126,10 @@ The shipped Nginx configuration serves `/public/` statically, denies
 `/private/` and dotfiles/PHP paths, marks protected image locations internal,
 and sends `Cross-Origin-Resource-Policy: same-site`, a strict Content Security
 Policy, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and
-`X-Frame-Options: DENY`. PHP sends the same headers (plus HSTS on HTTPS);
+`X-Frame-Options: DENY`. It enables gzip compression with
+`Vary: Accept-Encoding` for compressible text responses including SVG and
+explicitly leaves binary image responses uncompressed. PHP sends the same
+headers (plus HSTS on HTTPS);
 Nginx hides PHP's upstream copies so each response has one instance. Nginx does
 not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP to
 HTTPS, and add HSTS there. Treat `/src/` as deployment guidance and never serve

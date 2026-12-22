@@ -13,7 +13,11 @@ status responses. Protected image delivery uses internal Nginx locations with
 
 The reference Nginx configuration (`private/references/nginx.conf`) serves
 `/public/` statically except protected thumbnails, denies `/private/`, and
-sends other requests to `src/app.php`. Copy
+sends other requests to `src/app.php`. Both shipped configurations enable
+global gzip compression with `Vary: Accept-Encoding` for compressible text
+responses (HTML, CSS, JavaScript, JSON, XML, plain text, and SVG) and leave
+binary image responses, including the internal image locations, uncompressed.
+Copy
 `docker/nginx-security-headers.conf` next to the main configuration on a manual
 host, for example into `/etc/nginx/`. See <<_security_considerations>> and
 <<_image_uploads>>.
