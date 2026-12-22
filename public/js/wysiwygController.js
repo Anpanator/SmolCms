@@ -8220,7 +8220,7 @@ function flattenedInlinePasteText(pastedDoc, sourceText) {
     return source.replace(/[ \t]*\n+[ \t]*/g, ' ');
 }
 
-function inlinePasteTargetInsideContainer(nodes, start, end) {
+function inlinePasteTargetContext(nodes, start, end) {
     const collapsed = start === end;
     let position = 0;
     for (const node of nodes ?? []) {
@@ -8235,6 +8235,38 @@ function inlinePasteTargetInsideContainer(nodes, start, end) {
             ? nodeStart < start && start < nodeEnd
             : start >= nodeStart && end <= nodeEnd && end > start
                 && (start > nodeStart || end < nodeEnd)) {
+            const inner = inlinePasteTargetContext(
+                node.children ?? [],
+                start - nodeStart,
+                end - nodeStart,
+            );
+            return {
+                insideContainer: true,
+                insideLink: node.type === 'link' || inner.insideLink,
+            };
+        }
+    }
+    return {insideContainer: false, insideLink: false};
+}
+
+function inlineNodesContainBreak(nodes) {
+    for (const node of nodes ?? []) {
+        if (node?.type === 'break') {
+            return true;
+        }
+        if (Array.isArray(node?.children) && inlineNodesContainBreak(node.children)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function inlineNodesContainLink(nodes) {
+    for (const node of nodes ?? []) {
+        if (node?.type === 'link') {
+            return true;
+        }
+        if (Array.isArray(node?.children) && inlineNodesContainLink(node.children)) {
             return true;
         }
     }
@@ -8452,6 +8484,20 @@ export function pasteMarkdown(state, markdown) {
         inlineCodePastedPlainText = flattenedInlinePasteText(pastedDoc, text);
         simpleInlinePaste = true;
     }
+    const pasteContext = leaf.kind === 'inline'
+        ? inlinePasteTargetContext(
+            leaf.node.inline ?? [],
+            ordered.start.offset,
+            ordered.start.offset,
+        )
+        : {insideContainer: false, insideLink: false};
+    if (!inlineCodeTarget
+        && simpleInlinePaste
+        && pasteContext.insideContainer
+        && (inlineNodesContainBreak(pastedInline)
+            || (pasteContext.insideLink && inlineNodesContainLink(pastedInline)))) {
+        simpleInlinePaste = false;
+    }
     if (simpleInlinePaste && leaf.kind === 'inline') {
         let inline = leaf.node.inline ?? [];
         let pos = ordered.start.offset;
@@ -8530,8 +8576,7 @@ export function pasteMarkdown(state, markdown) {
             }
         }
         let result = insertInlineNodes(inline, pos, pos, pastedInline);
-        const preserveInlineContainer = inlineCodeTarget
-            || inlinePasteTargetInsideContainer(inline, ordered.start.offset, ordered.start.offset);
+        const preserveInlineContainer = inlineCodeTarget || pasteContext.insideContainer;
         const blankInlineCodePaste = inlineCodeTarget && inlineCodePastedPlainText === '';
         if (pastedDoc.suffix === '\n') {
             const allLeaves = collectLeavesForSelection(nextDoc);
@@ -8620,11 +8665,7 @@ export function pasteMarkdown(state, markdown) {
         });
     }
     if (leaf.kind === 'inline') {
-        const containerTarget = inlinePasteTargetInsideContainer(
-            leaf.node.inline ?? [],
-            ordered.start.offset,
-            ordered.start.offset,
-        );
+        const containerTarget = pasteContext.insideContainer;
         if (containerTarget) {
             const flattened = flattenedInlinePasteText(pastedDoc, text);
             if (flattened === '') {

@@ -2093,6 +2093,415 @@ JS));
         }
     }
 
+    public function testWysiwygTrustedPasteInlineCodeMultilineAndLinkBoundaries(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__mbMount = (value) => {
+        window.__mbEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__mbEditor = editor;
+        window.__mbControl = control;
+        return true;
+    };
+    const codeTextNode = (editor) => {
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeValue.includes('abc')
+                && node.parentElement?.closest('code.wysiwyg-inline-code') !== null) {
+                return node;
+            }
+        }
+        throw new Error('Inline code text not found.');
+    };
+    window.__mbPlace = (offset) => {
+        const editor = window.__mbEditor;
+        editor.surface.focus();
+        const node = codeTextNode(editor);
+        const range = document.createRange();
+        range.setStart(node, node.nodeValue.indexOf('abc') + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            offset: state.anchor.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__mbMount(' . json_encode($value) . ')'));
+            };
+            $place = static function (CdpPage $page, int $offset): array {
+                $result = $page->evaluate('window.__mbPlace(' . $offset . ')');
+                self::assertIsArray($result);
+                return $result;
+            };
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const editor = window.__mbEditor;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+        value: window.__mbControl.value,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+        linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkCount: editor.surface.querySelectorAll('a.wysiwyg-link').length,
+        linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
+        nestedLinkCount: editor.surface.querySelectorAll('a.wysiwyg-link a').length,
+        strongText: editor.surface.querySelector('strong')?.textContent ?? null,
+        strongCount: editor.surface.querySelectorAll('strong').length,
+        listCount: editor.surface.querySelectorAll('ul, ol').length,
+        quoteCount: editor.surface.querySelectorAll('blockquote').length,
+        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        anchor: editor.getState().selection.anchor,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+        inLink: element?.closest('a.wysiwyg-link')?.textContent ?? null,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $exitAt = static function (
+                CdpPage $page,
+                string $side,
+            ) use ($place, $snapshot): array {
+                $placed = $place($page, $side === 'end' ? 3 : 0);
+                self::assertSame('inside-code', $placed['affinity']);
+                if ($side === 'end') {
+                    self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+                } else {
+                    self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+                }
+                $state = $snapshot($page);
+                self::assertSame('false', $state['codePressed']);
+                self::assertNull($state['anchor']['affinity'] ?? null);
+                return $state;
+            };
+            $pasteText = static function (CdpPage $page, string $text, string $expected): void {
+                self::assertTrue($page->evaluate(
+                    'navigator.clipboard.writeText(' . json_encode($text) . ').then(() => true)',
+                ));
+                self::assertTrue($page->evaluate(<<<'JS'
+(() => {
+    window.__mbPasteObserved = false;
+    window.__mbEditor.surface.addEventListener(
+        'paste',
+        () => { window.__mbPasteObserved = true; },
+        {once: true},
+    );
+    return true;
+})()
+JS));
+                self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+                self::waitForCondition(
+                    $page,
+                    'window.__mbControl.value === ' . json_encode($expected)
+                        . ' && window.__mbPasteObserved === true',
+                    'paste ' . json_encode($text),
+                );
+            };
+
+            $link = '[x `abc` y](https://e.com)';
+            $nestedLink = '**[x `abc` y](https://e.com)**';
+            $listLink = '- [x `abc` y](https://e.com)';
+            $nestedListLink = "- one\n  - [x `abc` y](https://e.com)";
+            $quoteLink = '> [x `abc` y](https://e.com)';
+            $hardBreak = 'P' . chr(92) . "\nQ";
+
+            $mount($page, $link);
+            $exitAt($page, 'end');
+            $pasteText($page, "P\nQ", '[x `abc`P Q y](https://e.com)');
+            $linkSoft = $snapshot($page);
+            self::assertSame('abc', $linkSoft['codeText']);
+            self::assertSame(1, $linkSoft['codeCount']);
+            self::assertSame('x abcP Q y', $linkSoft['linkText']);
+            self::assertSame(1, $linkSoft['linkCount']);
+            self::assertSame(0, $linkSoft['nestedLinkCount']);
+            self::assertSame('https://e.com', $linkSoft['linkHref']);
+            self::assertSame('false', $linkSoft['codePressed']);
+            self::assertNull($linkSoft['inCode']);
+            self::assertSame('x abcP Q y', $linkSoft['inLink']);
+            self::typeText($page, 'X');
+            self::assertSame('[x `abc`P QX y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $link);
+            $exitAt($page, 'start');
+            $pasteText($page, "P\nQ", '[x P Q`abc` y](https://e.com)');
+            $linkStartSoft = $snapshot($page);
+            self::assertSame('abc', $linkStartSoft['codeText']);
+            self::assertSame('x P Qabc y', $linkStartSoft['linkText']);
+            self::assertSame(1, $linkStartSoft['linkCount']);
+            self::assertSame(0, $linkStartSoft['nestedLinkCount']);
+            self::assertSame('false', $linkStartSoft['codePressed']);
+            self::assertNull($linkStartSoft['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('[x P QX`abc` y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $link);
+            $exitAt($page, 'end');
+            $pasteText($page, $hardBreak, '[x `abc`P Q y](https://e.com)');
+            $linkHard = $snapshot($page);
+            self::assertSame('abc', $linkHard['codeText']);
+            self::assertSame('x abcP Q y', $linkHard['linkText']);
+            self::assertSame(1, $linkHard['linkCount']);
+            self::assertSame(0, $linkHard['nestedLinkCount']);
+            self::assertSame('false', $linkHard['codePressed']);
+            self::assertNull($linkHard['inCode']);
+
+            $mount($page, $link);
+            $exitAt($page, 'end');
+            $pasteText($page, "**P**\nQ", '[x `abc`P Q y](https://e.com)');
+            $linkFormatted = $snapshot($page);
+            self::assertSame('abc', $linkFormatted['codeText']);
+            self::assertSame('x abcP Q y', $linkFormatted['linkText']);
+            self::assertSame(1, $linkFormatted['linkCount']);
+            self::assertSame(0, $linkFormatted['strongCount']);
+            self::assertSame('false', $linkFormatted['codePressed']);
+            self::assertNull($linkFormatted['inCode']);
+
+            $mount($page, $nestedLink);
+            $exitAt($page, 'end');
+            $pasteText($page, "P\nQ", '**[x `abc`P Q y](https://e.com)**');
+            $nestedSoft = $snapshot($page);
+            self::assertSame('abc', $nestedSoft['codeText']);
+            self::assertSame('x abcP Q y', $nestedSoft['strongText']);
+            self::assertSame('x abcP Q y', $nestedSoft['linkText']);
+            self::assertSame('https://e.com', $nestedSoft['linkHref']);
+            self::assertSame(1, $nestedSoft['strongCount']);
+            self::assertSame(1, $nestedSoft['linkCount']);
+            self::assertSame('false', $nestedSoft['codePressed']);
+            self::assertNull($nestedSoft['inCode']);
+            self::assertSame('x abcP Q y', $nestedSoft['inLink']);
+            self::typeText($page, 'X');
+            self::assertSame('**[x `abc`P QX y](https://e.com)**', $snapshot($page)['value']);
+
+            $mount($page, $nestedLink);
+            $exitAt($page, 'start');
+            $pasteText($page, "**P**\nQ", '**[x P Q`abc` y](https://e.com)**');
+            $nestedFormatted = $snapshot($page);
+            self::assertSame('abc', $nestedFormatted['codeText']);
+            self::assertSame('x P Qabc y', $nestedFormatted['strongText']);
+            self::assertSame('x P Qabc y', $nestedFormatted['linkText']);
+            self::assertSame(1, $nestedFormatted['strongCount']);
+            self::assertSame(1, $nestedFormatted['linkCount']);
+            self::assertSame('false', $nestedFormatted['codePressed']);
+            self::assertNull($nestedFormatted['inCode']);
+
+            $mount($page, '**x `abc` y**');
+            $exitAt($page, 'end');
+            $pasteText($page, "P\nQ", '**x `abc`P Q y**');
+            $wrapperSoft = $snapshot($page);
+            self::assertSame('abc', $wrapperSoft['codeText']);
+            self::assertSame('x abcP Q y', $wrapperSoft['strongText']);
+            self::assertSame(1, $wrapperSoft['strongCount']);
+            self::assertSame(0, $wrapperSoft['linkCount']);
+            self::assertSame('false', $wrapperSoft['codePressed']);
+            self::assertNull($wrapperSoft['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('**x `abc`P QX y**', $snapshot($page)['value']);
+
+            $mount($page, '**x `abc` y**');
+            $exitAt($page, 'start');
+            $pasteText($page, $hardBreak, '**x P Q`abc` y**');
+            $wrapperHard = $snapshot($page);
+            self::assertSame('abc', $wrapperHard['codeText']);
+            self::assertSame('x P Qabc y', $wrapperHard['strongText']);
+            self::assertSame(1, $wrapperHard['strongCount']);
+            self::assertSame('false', $wrapperHard['codePressed']);
+            self::assertNull($wrapperHard['inCode']);
+
+            $mount($page, $listLink);
+            $exitAt($page, 'end');
+            $pasteText($page, "P\nQ", '- [x `abc`P Q y](https://e.com)');
+            $listSoft = $snapshot($page);
+            self::assertSame('abc', $listSoft['codeText']);
+            self::assertSame('x abcP Q y', $listSoft['linkText']);
+            self::assertSame(1, $listSoft['linkCount']);
+            self::assertSame(1, $listSoft['listCount']);
+            self::assertSame('false', $listSoft['codePressed']);
+            self::assertNull($listSoft['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('- [x `abc`P QX y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $quoteLink);
+            $exitAt($page, 'end');
+            $pasteText($page, $hardBreak, '> [x `abc`P Q y](https://e.com)');
+            $quoteHard = $snapshot($page);
+            self::assertSame('abc', $quoteHard['codeText']);
+            self::assertSame('x abcP Q y', $quoteHard['linkText']);
+            self::assertSame(1, $quoteHard['linkCount']);
+            self::assertSame(1, $quoteHard['quoteCount']);
+            self::assertSame('false', $quoteHard['codePressed']);
+            self::assertNull($quoteHard['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('> [x `abc`P QX y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $nestedListLink);
+            $exitAt($page, 'end');
+            $pasteText($page, "**P**\nQ", "- one\n  - [x `abc`P Q y](https://e.com)");
+            $nestedListSoft = $snapshot($page);
+            self::assertSame('abc', $nestedListSoft['codeText']);
+            self::assertSame('x abcP Q y', $nestedListSoft['linkText']);
+            self::assertSame(1, $nestedListSoft['linkCount']);
+            self::assertSame(2, $nestedListSoft['listCount']);
+            self::assertSame('false', $nestedListSoft['codePressed']);
+            self::assertNull($nestedListSoft['inCode']);
+            self::assertSame('x abcP Q y', $nestedListSoft['inLink']);
+
+            $mount($page, '- **x `abc` y**');
+            $exitAt($page, 'end');
+            $pasteText($page, "**P**\nQ", '- **x `abc`P Q y**');
+            $listWrapper = $snapshot($page);
+            self::assertSame('abc', $listWrapper['codeText']);
+            self::assertSame('x abcP Q y', $listWrapper['strongText']);
+            self::assertSame(1, $listWrapper['strongCount']);
+            self::assertSame(1, $listWrapper['listCount']);
+            self::assertSame('false', $listWrapper['codePressed']);
+            self::assertNull($listWrapper['inCode']);
+
+            $mount($page, '> **x `abc` y**');
+            $exitAt($page, 'start');
+            $pasteText($page, $hardBreak, '> **x P Q`abc` y**');
+            $quoteWrapper = $snapshot($page);
+            self::assertSame('abc', $quoteWrapper['codeText']);
+            self::assertSame('x P Qabc y', $quoteWrapper['strongText']);
+            self::assertSame(1, $quoteWrapper['strongCount']);
+            self::assertSame(1, $quoteWrapper['quoteCount']);
+            self::assertSame('false', $quoteWrapper['codePressed']);
+            self::assertNull($quoteWrapper['inCode']);
+
+            $mount($page, $link);
+            $exitAt($page, 'end');
+            $pasteText($page, '[Z](https://x.com)', '[x `abc`Z y](https://e.com)');
+            $linkPastedLink = $snapshot($page);
+            self::assertSame('abc', $linkPastedLink['codeText']);
+            self::assertSame('x abcZ y', $linkPastedLink['linkText']);
+            self::assertSame(1, $linkPastedLink['linkCount']);
+            self::assertSame(0, $linkPastedLink['nestedLinkCount']);
+            self::assertSame('https://e.com', $linkPastedLink['linkHref']);
+            self::assertSame('false', $linkPastedLink['codePressed']);
+            self::assertNull($linkPastedLink['inCode']);
+            self::assertSame('x abcZ y', $linkPastedLink['inLink']);
+            self::typeText($page, 'X');
+            self::assertSame('[x `abc`ZX y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $link);
+            $exitAt($page, 'start');
+            $pasteText($page, '[Z](https://x.com)', '[x Z`abc` y](https://e.com)');
+            $linkStartPastedLink = $snapshot($page);
+            self::assertSame('abc', $linkStartPastedLink['codeText']);
+            self::assertSame('x Zabc y', $linkStartPastedLink['linkText']);
+            self::assertSame(1, $linkStartPastedLink['linkCount']);
+            self::assertSame(0, $linkStartPastedLink['nestedLinkCount']);
+            self::assertSame('https://e.com', $linkStartPastedLink['linkHref']);
+            self::assertSame('false', $linkStartPastedLink['codePressed']);
+            self::assertNull($linkStartPastedLink['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('[x ZX`abc` y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $nestedLink);
+            $exitAt($page, 'end');
+            $pasteText($page, '[Z](https://x.com)', '**[x `abc`Z y](https://e.com)**');
+            $nestedPastedLink = $snapshot($page);
+            self::assertSame('abc', $nestedPastedLink['codeText']);
+            self::assertSame('x abcZ y', $nestedPastedLink['strongText']);
+            self::assertSame('x abcZ y', $nestedPastedLink['linkText']);
+            self::assertSame('https://e.com', $nestedPastedLink['linkHref']);
+            self::assertSame(1, $nestedPastedLink['strongCount']);
+            self::assertSame(1, $nestedPastedLink['linkCount']);
+            self::assertSame(0, $nestedPastedLink['nestedLinkCount']);
+            self::assertSame('false', $nestedPastedLink['codePressed']);
+            self::assertNull($nestedPastedLink['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('**[x `abc`ZX y](https://e.com)**', $snapshot($page)['value']);
+
+            $mount($page, $nestedLink);
+            $exitAt($page, 'start');
+            $pasteText($page, '[Z](https://x.com)', '**[x Z`abc` y](https://e.com)**');
+            $nestedStartPastedLink = $snapshot($page);
+            self::assertSame('abc', $nestedStartPastedLink['codeText']);
+            self::assertSame('x Zabc y', $nestedStartPastedLink['strongText']);
+            self::assertSame('x Zabc y', $nestedStartPastedLink['linkText']);
+            self::assertSame(1, $nestedStartPastedLink['linkCount']);
+            self::assertSame(0, $nestedStartPastedLink['nestedLinkCount']);
+            self::assertSame('false', $nestedStartPastedLink['codePressed']);
+            self::assertNull($nestedStartPastedLink['inCode']);
+
+            $mount($page, $listLink);
+            $exitAt($page, 'end');
+            $pasteText($page, '[Z](https://x.com)', '- [x `abc`Z y](https://e.com)');
+            $listPastedLink = $snapshot($page);
+            self::assertSame('abc', $listPastedLink['codeText']);
+            self::assertSame('x abcZ y', $listPastedLink['linkText']);
+            self::assertSame(1, $listPastedLink['linkCount']);
+            self::assertSame(0, $listPastedLink['nestedLinkCount']);
+            self::assertSame(1, $listPastedLink['listCount']);
+            self::assertSame('https://e.com', $listPastedLink['linkHref']);
+            self::assertSame('false', $listPastedLink['codePressed']);
+            self::assertNull($listPastedLink['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('- [x `abc`ZX y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $quoteLink);
+            $exitAt($page, 'start');
+            $pasteText($page, '[Z](https://x.com)', '> [x Z`abc` y](https://e.com)');
+            $quotePastedLink = $snapshot($page);
+            self::assertSame('abc', $quotePastedLink['codeText']);
+            self::assertSame('x Zabc y', $quotePastedLink['linkText']);
+            self::assertSame(1, $quotePastedLink['linkCount']);
+            self::assertSame(0, $quotePastedLink['nestedLinkCount']);
+            self::assertSame(1, $quotePastedLink['quoteCount']);
+            self::assertSame('https://e.com', $quotePastedLink['linkHref']);
+            self::assertSame('false', $quotePastedLink['codePressed']);
+            self::assertNull($quotePastedLink['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame('> [x ZX`abc` y](https://e.com)', $snapshot($page)['value']);
+
+            $mount($page, $nestedListLink);
+            $exitAt($page, 'end');
+            $pasteText(
+                $page,
+                '[Z](https://x.com)',
+                "- one\n  - [x `abc`Z y](https://e.com)",
+            );
+            $nestedListPastedLink = $snapshot($page);
+            self::assertSame('abc', $nestedListPastedLink['codeText']);
+            self::assertSame('x abcZ y', $nestedListPastedLink['linkText']);
+            self::assertSame(1, $nestedListPastedLink['linkCount']);
+            self::assertSame(0, $nestedListPastedLink['nestedLinkCount']);
+            self::assertSame(2, $nestedListPastedLink['listCount']);
+            self::assertSame('https://e.com', $nestedListPastedLink['linkHref']);
+            self::assertSame('false', $nestedListPastedLink['codePressed']);
+            self::assertNull($nestedListPastedLink['inCode']);
+            self::typeText($page, 'X');
+            self::assertSame(
+                "- one\n  - [x `abc`ZX y](https://e.com)",
+                $snapshot($page)['value'],
+            );
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testHotkeysAndModalsUseTrustedKeyboardAndFocus(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);

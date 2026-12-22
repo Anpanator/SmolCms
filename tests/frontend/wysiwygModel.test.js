@@ -247,6 +247,80 @@ export function testFlattenedInlineCodePasteSourcesRoundTripNestedContainers() {
     }
 }
 
+function documentInlineCodeCount(documentModel) {
+    let count = 0;
+    const visitInline = (inline) => {
+        count += inlineCodeRanges(inline ?? []).length;
+    };
+    const visitBlock = (block) => {
+        if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'subtext') {
+            visitInline(block.inline);
+        } else if (block.type === 'blockquote') {
+            for (const child of block.contentDoc?.blocks ?? []) {
+                visitBlock(child);
+            }
+        } else if (block.type === 'list') {
+            for (const item of block.items ?? []) {
+                visitInline(item.inline);
+                for (const child of item.children ?? []) {
+                    visitBlock(child);
+                }
+            }
+        }
+    };
+    for (const block of documentModel.blocks ?? []) {
+        visitBlock(block);
+    }
+    return count;
+}
+
+export function testFlattenedPasteBoundarySourcesRoundTripListsQuotesAndLinks() {
+    const linkSources = [
+        '**x `abc`P Q y**',
+        '**x P Q`abc` y**',
+        '[x `abc`P Q y](https://e.com)',
+        '[x P Q`abc` y](https://e.com)',
+        '[x `abc`Z y](https://e.com)',
+        '**[x `abc`P Q y](https://e.com)**',
+        '**[x P Q`abc` y](https://e.com)**',
+        '**[x `abc`Z y](https://e.com)**',
+        '**[x Z`abc` y](https://e.com)**',
+        '- [x `abc`P Q y](https://e.com)',
+        '- [x Z`abc` y](https://e.com)',
+        '- one\n  - [x `abc`P Q y](https://e.com)',
+        '- one\n  - [x `abc`Z y](https://e.com)',
+        '> [x `abc`P Q y](https://e.com)',
+        '> [x Z`abc` y](https://e.com)',
+    ];
+    for (const source of linkSources) {
+        const parsed = parseDocument(source);
+        assertEqual(serializeDocument(parsed), source);
+        assertEqual(documentInlineCodeCount(parsed), 1);
+        const rendered = document.createElement('div');
+        rendered.append(render(parsed));
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+        if (source.includes('](')) {
+            assertEqual(rendered.querySelectorAll('a').length, 1);
+            assertEqual(rendered.querySelector('a a'), null, 'pasted links must not nest anchors');
+        }
+        if (source.startsWith('**')) {
+            assertEqual(rendered.querySelectorAll('strong').length, 1);
+        }
+    }
+    for (const source of [
+        '- **x `abc`P Q y**',
+        '> **x `abc`P Q y**',
+    ]) {
+        const parsed = parseDocument(source);
+        assertEqual(serializeDocument(parsed), source);
+        assertEqual(documentInlineCodeCount(parsed), 1);
+        const rendered = document.createElement('div');
+        rendered.append(render(parsed));
+        assertEqual(rendered.querySelectorAll('strong').length, 1);
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+    }
+}
+
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
     const nodes = parseInline('a\\*b->c **bold**');
     const source = serializeInline(nodes);

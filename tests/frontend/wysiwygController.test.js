@@ -1001,6 +1001,127 @@ export function testInlineCodePasteBoundaryContainersAndTrailingNewlines() {
     }
 }
 
+export function testInlineCodePasteBoundaryMultilineAndNestedLinkContainers() {
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const listLink = '- [x `abc` y](https://e.com)';
+    const nestedListLink = '- one\n  - [x `abc` y](https://e.com)';
+    const quoteLink = '> [x `abc` y](https://e.com)';
+    const hardBreak = 'P' + String.fromCharCode(92) + '\nQ';
+
+    for (const [
+        label,
+        source,
+        path,
+        offset,
+        payload,
+        expected,
+        codeText,
+        linkText,
+        linkHref,
+        strongText,
+        typed,
+    ] of [
+        ['link end soft break', link, [0], 5, 'P\nQ',
+            '[x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', 'https://e.com', null,
+            '[x `abc`P QX y](https://e.com)'],
+        ['link start soft break', link, [0], 2, 'P\nQ',
+            '[x P Q`abc` y](https://e.com)', 'abc', 'x P Qabc y', 'https://e.com', null,
+            '[x P QX`abc` y](https://e.com)'],
+        ['link end hard break', link, [0], 5, hardBreak,
+            '[x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', 'https://e.com', null,
+            '[x `abc`P QX y](https://e.com)'],
+        ['link end formatted multiline', link, [0], 5, '**P**\nQ',
+            '[x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', 'https://e.com', null,
+            '[x `abc`P QX y](https://e.com)'],
+        ['nested link end soft break', nestedLink, [0], 5, 'P\nQ',
+            '**[x `abc`P Q y](https://e.com)**', 'abc', 'x abcP Q y', 'https://e.com',
+            'x abcP Q y', '**[x `abc`P QX y](https://e.com)**'],
+        ['nested link start formatted multiline', nestedLink, [0], 2, '**P**\nQ',
+            '**[x P Q`abc` y](https://e.com)**', 'abc', 'x P Qabc y', 'https://e.com',
+            'x P Qabc y', '**[x P QX`abc` y](https://e.com)**'],
+        ['wrapper end soft break', '**x `abc` y**', [0], 5, 'P\nQ',
+            '**x `abc`P Q y**', 'abc', null, null, 'x abcP Q y',
+            '**x `abc`P QX y**'],
+        ['wrapper start hard break', '**x `abc` y**', [0], 2, hardBreak,
+            '**x P Q`abc` y**', 'abc', null, null, 'x P Qabc y',
+            '**x P QX`abc` y**'],
+        ['list link end soft break', listLink, [0, 'items', 0], 5, 'P\nQ',
+            '- [x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', 'https://e.com', null,
+            '- [x `abc`P QX y](https://e.com)'],
+        ['quote link end hard break', quoteLink, [0, 'children', 0], 5, hardBreak,
+            '> [x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y', 'https://e.com', null,
+            '> [x `abc`P QX y](https://e.com)'],
+        ['nested list link end formatted multiline', nestedListLink,
+            [0, 'items', 0, 'lists', 0, 'items', 0], 5, '**P**\nQ',
+            '- one\n  - [x `abc`P Q y](https://e.com)', 'abc', 'x abcP Q y',
+            'https://e.com', null,
+            '- one\n  - [x `abc`P QX y](https://e.com)'],
+        ['list wrapper end formatted multiline', '- **x `abc` y**', [0, 'items', 0], 5,
+            '**P**\nQ', '- **x `abc`P Q y**', 'abc', null, null, 'x abcP Q y',
+            '- **x `abc`P QX y**'],
+        ['quote wrapper start hard break', '> **x `abc` y**', [0, 'children', 0], 2,
+            hardBreak, '> **x P Q`abc` y**', 'abc', null, null, 'x P Qabc y',
+            '> **x P QX`abc` y**'],
+        ['link end pasted link', link, [0], 5, '[Z](https://x.com)',
+            '[x `abc`Z y](https://e.com)', 'abc', 'x abcZ y', 'https://e.com', null,
+            '[x `abc`ZX y](https://e.com)'],
+        ['link start pasted link', link, [0], 2, '[Z](https://x.com)',
+            '[x Z`abc` y](https://e.com)', 'abc', 'x Zabc y', 'https://e.com', null,
+            '[x ZX`abc` y](https://e.com)'],
+        ['nested link end pasted link', nestedLink, [0], 5, '[Z](https://x.com)',
+            '**[x `abc`Z y](https://e.com)**', 'abc', 'x abcZ y', 'https://e.com',
+            'x abcZ y', '**[x `abc`ZX y](https://e.com)**'],
+        ['nested link start pasted link', nestedLink, [0], 2, '[Z](https://x.com)',
+            '**[x Z`abc` y](https://e.com)**', 'abc', 'x Zabc y', 'https://e.com',
+            'x Zabc y', '**[x ZX`abc` y](https://e.com)**'],
+        ['list link end pasted link', listLink, [0, 'items', 0], 5, '[Z](https://x.com)',
+            '- [x `abc`Z y](https://e.com)', 'abc', 'x abcZ y', 'https://e.com', null,
+            '- [x `abc`ZX y](https://e.com)'],
+        ['quote link start pasted link', quoteLink, [0, 'children', 0], 2,
+            '[Z](https://x.com)', '> [x Z`abc` y](https://e.com)', 'abc', 'x Zabc y',
+            'https://e.com', null, '> [x ZX`abc` y](https://e.com)'],
+        ['nested list link end pasted link', nestedListLink,
+            [0, 'items', 0, 'lists', 0, 'items', 0], 5, '[Z](https://x.com)',
+            '- one\n  - [x `abc`Z y](https://e.com)', 'abc', 'x abcZ y',
+            'https://e.com', null, '- one\n  - [x `abc`ZX y](https://e.com)'],
+    ]) {
+        let state = stateAt(source, path, offset);
+        state = pasteMarkdown(state, payload);
+        assertEqual(assertRenderRoundTrip(state), expected, `paste ${label}`);
+        assertEqual(activeFormatting(state).inline['inline-code'], false, `${label} active`);
+        assertEqual(state.selection.anchor.affinity ?? null, null, `${label} affinity`);
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, 1, `${label} code`);
+        assertEqual(
+            rendered.querySelector('code.wysiwyg-inline-code')?.textContent,
+            codeText,
+            `${label} code text`,
+        );
+        if (linkText !== null) {
+            assertEqual(rendered.querySelectorAll('a').length, 1, `${label} link`);
+            assertEqual(rendered.querySelector('a')?.getAttribute('href'), linkHref);
+            assertEqual(rendered.querySelector('a')?.textContent, linkText, `${label} link text`);
+            assertEqual(rendered.querySelector('a a'), null, `${label} nested anchors`);
+        } else {
+            assertEqual(rendered.querySelectorAll('a').length, 0, `${label} no link`);
+        }
+        if (strongText !== null) {
+            assertEqual(rendered.querySelectorAll('strong').length, 1, `${label} strong`);
+            assertEqual(
+                rendered.querySelector('strong')?.textContent,
+                strongText,
+                `${label} strong text`,
+            );
+        } else {
+            assertEqual(rendered.querySelectorAll('strong').length, 0, `${label} no strong`);
+        }
+        state = insertText(state, 'X');
+        assertEqual(assertRenderRoundTrip(state), typed, `paste ${label} typing`);
+    }
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');
