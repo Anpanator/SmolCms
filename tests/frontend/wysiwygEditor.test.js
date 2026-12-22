@@ -4410,3 +4410,110 @@ export function testNestedListAndParagraphSelectionsConvertWithoutCorruption(fix
     assertEqual(editor.surface.querySelector('ul ul li')?.textContent, 'nested');
     assertEqual(editor.surface.querySelector('li ol, li > ol'), null);
 }
+
+export function testMixedContainerSelectionCleanupAndQuoteConversionReviewParity(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const assertReparseParity = (label) => {
+        const raw = control.value;
+        assertEqual(editor.serialize(), raw, `${label} serialize matches raw`);
+        const liveHtml = editor.surface.innerHTML;
+        editor.setValue(raw);
+        assertEqual(editor.surface.innerHTML, liveHtml, `${label} live DOM matches reparsed DOM`);
+    };
+    try {
+        const rootQuoteSource = 'one\n\n- two\n  - nested\n\n> quote';
+        for (const [command, expected] of [
+            ['bullet-list', '- one\n- two\n- nested\n- quote'],
+            ['ordered-list', '1. one\n2. two\n3. nested\n4. quote'],
+            ['code-block', '```\none\ntwo\nnested\nquote\n```\n\n'],
+            ['blockquote', '> one\n>\n> two\n>\n> nested\n>\n> quote\n\n'],
+        ]) {
+            editor.setValue(rootQuoteSource);
+            setModelSelection(editor, [0], 0, [2, 'children', 0], 5);
+            clickCommand(editor, command);
+            assertEqual(control.value, expected, `root mixed selection ${command}`);
+            assertEqual((editor.surface.textContent.match(/quote/g) ?? []).length, 1);
+            assertEqual(editor.surface.querySelectorAll('blockquote').length, command === 'blockquote' ? 1 : 0);
+            assertReparseParity(`root mixed selection ${command}`);
+        }
+
+        editor.setValue('one\n\n- two\n  - nested\n\n> - quote');
+        setModelSelection(editor, [0], 0, [2, 'children', 0, 'items', 0], 5);
+        clickCommand(editor, 'bullet-list');
+        assertEqual(control.value, '- one\n- two\n- nested\n- quote');
+        assertEqual(editor.surface.querySelectorAll('blockquote').length, 0);
+        assertReparseParity('root mixed selection ending in quote list');
+
+        const quoteSource = '> one\n>\n> - two\n>   - nested\n>\n> quote';
+        for (const [command, expected] of [
+            ['bullet-list', '> - one\n> - two\n> - nested\n> - quote'],
+            ['ordered-list', '> 1. one\n> 2. two\n> 3. nested\n> 4. quote'],
+            ['code-block', '> ```\n> one\n> two\n> nested\n> quote\n> ```\n>\n>'],
+        ]) {
+            editor.setValue(quoteSource);
+            setModelSelection(editor, [0, 'children', 0], 0, [0, 'children', 2], 5);
+            clickCommand(editor, command);
+            assertEqual(control.value, expected, `quote mixed selection ${command}`);
+            assertEqual(editor.surface.querySelectorAll('blockquote').length, 1);
+            assertEqual((editor.surface.textContent.match(/quote/g) ?? []).length, 1);
+            assertReparseParity(`quote mixed selection ${command}`);
+        }
+
+        editor.setValue('one\n\n- two');
+        setModelSelection(editor, [0], 0, [1, 'items', 0], 3);
+        clickCommand(editor, 'ordered-list');
+        assertEqual(control.value, '1. one\n2. two');
+        assertEqual([...editor.surface.querySelectorAll('ol.wysiwyg-list > li')].map((li) => li.textContent).join('|'), 'one|two');
+        assertReparseParity('root paragraph-list ordered conversion');
+
+        for (const [command, expected, selector, content] of [
+            ['ordered-list', '> 1. one\n> 2. two', 'blockquote ol.wysiwyg-list > li', 'one|two'],
+            ['bullet-list', '> - one\n> - two', 'blockquote ul.wysiwyg-list > li', 'one|two'],
+            ['code-block', '> ```\n> one\n> two\n> ```\n>\n>', 'blockquote pre code', 'one\ntwo'],
+        ]) {
+            editor.setValue('> one\n>\n> - two');
+            setModelSelection(editor, [0, 'children', 0], 0, [0, 'children', 1, 'items', 0], 3);
+            clickCommand(editor, command);
+            assertEqual(control.value, expected, `quote paragraph-list ${command}`);
+            const elements = [...editor.surface.querySelectorAll(selector)];
+            const renderedContent = command === 'code-block'
+                ? elements[0]?.textContent
+                : elements.map((element) => element.textContent).join('|');
+            assertEqual(renderedContent, content);
+            assertReparseParity(`quote paragraph-list ${command}`);
+        }
+
+        for (const [command, expected, selector, content] of [
+            ['ordered-list', '> 1. one\n> 2. two\n>\n> - \n>   - nested', 'blockquote ol.wysiwyg-list > li', 'one|two'],
+            ['bullet-list', '> - one\n> - two\n>\n> - \n>   - nested', 'blockquote > ul.wysiwyg-list > li', 'one|two|nested'],
+            ['code-block', '> ```\n> one\n> two\n> ```\n>\n> - \n>   - nested', 'blockquote pre code', 'one\ntwo'],
+        ]) {
+            editor.setValue('> one\n>\n> - two\n>   - nested');
+            setModelSelection(editor, [0, 'children', 0], 0, [0, 'children', 1, 'items', 0], 3);
+            clickCommand(editor, command);
+            assertEqual(control.value, expected, `nested quote paragraph-list ${command}`);
+            const elements = [...editor.surface.querySelectorAll(selector)];
+            const renderedContent = command === 'code-block'
+                ? elements[0]?.textContent
+                : elements.map((element) => element.textContent).join('|');
+            assertEqual(renderedContent, content);
+            assertEqual(editor.surface.querySelector('blockquote ul ul li')?.textContent, 'nested');
+            assertReparseParity(`nested quote paragraph-list ${command}`);
+        }
+
+        editor.setValue('> > one\n> >\n> > - two');
+        setModelSelection(
+            editor,
+            [0, 'children', 0, 'children', 0],
+            0,
+            [0, 'children', 0, 'children', 1, 'items', 0],
+            3,
+        );
+        clickCommand(editor, 'ordered-list');
+        assertEqual(control.value, '> > 1. one\n> > 2. two');
+        assertEqual([...editor.surface.querySelectorAll('blockquote blockquote ol.wysiwyg-list > li')].map((li) => li.textContent).join('|'), 'one|two');
+        assertReparseParity('nested quote paragraph-list ordered conversion');
+    } finally {
+        editor.destroy();
+    }
+}

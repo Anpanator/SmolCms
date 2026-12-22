@@ -5798,3 +5798,164 @@ export function testBlockToolbarMixedContainerSelectionParityReview() {
         assertEqual(assertRenderRoundTrip(state), expected, `separate lists ${command}`);
     }
 }
+
+export function testMixedSelectionWithNestedListEndingInQuotePrunesQuoteSourceReviewParity() {
+    const rootSource = 'one\n\n- two\n  - nested\n\n> quote';
+    for (const [command, expected, blockTypes] of [
+        ['bullet-list', '- one\n- two\n- nested\n- quote', 'list'],
+        ['ordered-list', '1. one\n2. two\n3. nested\n4. quote', 'list'],
+        ['code-block', '```\none\ntwo\nnested\nquote\n```\n\n', 'codeBlock,paragraph'],
+        ['blockquote', '> one\n>\n> two\n>\n> nested\n>\n> quote\n\n', 'blockquote,paragraph'],
+    ]) {
+        let state = stateAt(rootSource, [0], 0, [2, 'children', 0], 5);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `root mixed selection ${command}`);
+        assertEqual(state.document.blocks.map((block) => block.type).join(','), blockTypes);
+        assertEqual(
+            serializeDocument(parseDocument(expected)),
+            expected,
+            `root mixed selection ${command} raw reparse canonicalization`,
+        );
+        assertEqual(
+            state.document.blocks.some((block) => (
+                block.type === 'blockquote' && block.contentDoc.blocks.length === 0
+            )),
+            false,
+            `root mixed selection ${command} must prune emptied quote containers`,
+        );
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(
+            (rendered.textContent.match(/quote/g) ?? []).length,
+            1,
+            `root mixed selection ${command} must not duplicate selected quote text`,
+        );
+    }
+
+    const quoteSource = '> one\n>\n> - two\n>   - nested\n>\n> quote';
+    for (const [command, expected, childTypes] of [
+        ['bullet-list', '> - one\n> - two\n> - nested\n> - quote', 'list'],
+        ['ordered-list', '> 1. one\n> 2. two\n> 3. nested\n> 4. quote', 'list'],
+        ['code-block', '> ```\n> one\n> two\n> nested\n> quote\n> ```\n>\n>', 'codeBlock,paragraph'],
+    ]) {
+        let state = stateAt(quoteSource, [0, 'children', 0], 0, [0, 'children', 2], 5);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `quote mixed selection ${command}`);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'blockquote');
+        assertEqual(state.document.blocks[0].source, undefined);
+        assertEqual(
+            state.document.blocks[0].contentDoc.blocks.map((block) => block.type).join(','),
+            childTypes,
+        );
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual((rendered.textContent.match(/quote/g) ?? []).length, 1);
+    }
+
+    const nestedQuoteSource = '> > one\n> >\n> > - two\n> >   - nested\n> >\n> > quote';
+    for (const [command, expected] of [
+        ['bullet-list', '> > - one\n> > - two\n> > - nested\n> > - quote'],
+        ['ordered-list', '> > 1. one\n> > 2. two\n> > 3. nested\n> > 4. quote'],
+        ['code-block', '> > ```\n> > one\n> > two\n> > nested\n> > quote\n> > ```\n> >\n> >'],
+    ]) {
+        let state = stateAt(
+            nestedQuoteSource,
+            [0, 'children', 0, 'children', 0],
+            0,
+            [0, 'children', 0, 'children', 2],
+            5,
+        );
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `nested quote mixed selection ${command}`);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'blockquote');
+        assertEqual(state.document.blocks[0].contentDoc.blocks.length, 1);
+        assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'blockquote');
+    }
+}
+
+export function testMixedParagraphAndListSelectionsInsideQuoteConvertReviewParity() {
+    for (const [command, expected, blockTypes] of [
+        ['ordered-list', '1. one\n2. two', 'list'],
+        ['bullet-list', '- one\n- two', 'list'],
+        ['code-block', '```\none\ntwo\n```\n\n', 'codeBlock,paragraph'],
+    ]) {
+        let state = stateAt('one\n\n- two', [0], 0, [1, 'items', 0], 3);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `root paragraph-list ${command}`);
+        assertEqual(state.document.blocks.map((block) => block.type).join(','), blockTypes);
+    }
+
+    const quoteSource = '> one\n>\n> - two';
+    for (const [command, expected, childTypes] of [
+        ['ordered-list', '> 1. one\n> 2. two', 'list'],
+        ['bullet-list', '> - one\n> - two', 'list'],
+        ['code-block', '> ```\n> one\n> two\n> ```\n>\n>', 'codeBlock,paragraph'],
+    ]) {
+        let state = stateAt(quoteSource, [0, 'children', 0], 0, [0, 'children', 1, 'items', 0], 3);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `quote paragraph-list ${command}`);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'blockquote');
+        assertEqual(state.document.blocks[0].source, undefined);
+        assertEqual(
+            state.document.blocks[0].contentDoc.blocks.map((block) => block.type).join(','),
+            childTypes,
+        );
+    }
+
+    const nestedSource = '> one\n>\n> - two\n>   - nested';
+    for (const [command, expected] of [
+        ['ordered-list', '> 1. one\n> 2. two\n>\n> - \n>   - nested'],
+        ['bullet-list', '> - one\n> - two\n>\n> - \n>   - nested'],
+        ['code-block', '> ```\n> one\n> two\n> ```\n>\n> - \n>   - nested'],
+    ]) {
+        let state = stateAt(nestedSource, [0, 'children', 0], 0, [0, 'children', 1, 'items', 0], 3);
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `nested quote paragraph-list ${command}`);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].source, undefined);
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('blockquote ul ul li')?.textContent, 'nested');
+        assertEqual((rendered.textContent.match(/two/g) ?? []).length, 1);
+    }
+
+    for (const [command, expected] of [
+        ['ordered-list', '> 1. one\n> 2. two\n> 3. nested'],
+        ['bullet-list', '> - one\n> - two\n> - nested'],
+        ['code-block', '> ```\n> one\n> two\n> nested\n> ```\n>\n>'],
+    ]) {
+        let state = stateAt(
+            nestedSource,
+            [0, 'children', 0],
+            0,
+            [0, 'children', 1, 'items', 0, 'lists', 0, 'items', 0],
+            6,
+        );
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `full nested quote paragraph-list ${command}`);
+        assertEqual(state.document.blocks[0].contentDoc.blocks[0].type === 'list', command !== 'code-block');
+    }
+
+    const nestedQuoteSource = '> > one\n> >\n> > - two';
+    for (const [command, expected] of [
+        ['ordered-list', '> > 1. one\n> > 2. two'],
+        ['bullet-list', '> > - one\n> > - two'],
+        ['code-block', '> > ```\n> > one\n> > two\n> > ```\n> >\n> >'],
+    ]) {
+        let state = stateAt(
+            nestedQuoteSource,
+            [0, 'children', 0, 'children', 0],
+            0,
+            [0, 'children', 0, 'children', 1, 'items', 0],
+            3,
+        );
+        state = applyCommand(state, command);
+        assertEqual(assertRenderRoundTrip(state), expected, `nested quote paragraph-list ${command}`);
+        assertEqual(state.document.blocks.length, 1);
+        assertEqual(state.document.blocks[0].type, 'blockquote');
+        assertEqual(state.document.blocks[0].contentDoc.blocks[0].type, 'blockquote');
+    }
+}

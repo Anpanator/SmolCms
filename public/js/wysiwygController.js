@@ -6106,6 +6106,56 @@ function selectionIncludesInlineListItem(doc, selection) {
     return false;
 }
 
+function blockquoteAncestorsForPath(doc, path) {
+    const quotes = [];
+    if (!Array.isArray(path) || path.length === 0) {
+        return quotes;
+    }
+    let blocks = doc.blocks;
+    let block = blocks[path[0]];
+    if (block === undefined) {
+        return quotes;
+    }
+    if (block.type === 'blockquote') {
+        quotes.push(block);
+    }
+    let item = null;
+    let pos = 1;
+    while (pos < path.length) {
+        const key = path[pos];
+        if (key === 'children') {
+            blocks = block.contentDoc?.blocks ?? [];
+            block = blocks[path[pos + 1]];
+            if (block === undefined) {
+                break;
+            }
+            if (block.type === 'blockquote') {
+                quotes.push(block);
+            }
+            pos += 2;
+        } else if (key === 'items') {
+            item = block?.items?.[path[pos + 1]];
+            if (item === undefined) {
+                break;
+            }
+            pos += 2;
+        } else if (key === 'lists') {
+            blocks = item?.children ?? [];
+            block = blocks[path[pos + 1]];
+            if (block === undefined) {
+                break;
+            }
+            if (block.type === 'blockquote') {
+                quotes.push(block);
+            }
+            pos += 2;
+        } else {
+            break;
+        }
+    }
+    return quotes;
+}
+
 function blockHasEditableContent(block) {
     if (block === null || typeof block !== 'object') {
         return false;
@@ -6309,17 +6359,15 @@ function tryExtractSimpleBlockSelection(doc, selection, kind) {
     };
 }
 
-function applyResidualInlinePartToLeaf(leaf, before, after) {
+function applyResidualInlinePartToLeaf(doc, leaf, before, after) {
     const hasBefore = inlineVisibleLength(before) > 0;
     const hasAfter = inlineVisibleLength(after) > 0;
     if (leaf.item === undefined) {
         if (!hasBefore && !hasAfter) {
-            const index = leaf.blocks.indexOf(leaf.block);
-            if (index !== -1) {
-                leaf.blocks.splice(index, 1);
-            }
+            removeBlockByPath(doc, leaf.path);
             return;
         }
+        deleteSourcesAlongPath(doc, leaf.path);
         const replacement = [];
         const originalGap = leaf.block.gapBefore ?? '\n\n';
         if (hasBefore) {
@@ -6340,6 +6388,7 @@ function applyResidualInlinePartToLeaf(leaf, before, after) {
         }
         return;
     }
+    deleteSourcesAlongPath(doc, leaf.path);
     const list = leaf.list;
     const item = leaf.item;
     const index = list.items.indexOf(item);
@@ -6409,7 +6458,6 @@ function extractMixedSelectionStartingInline(doc, selection, kind) {
     }
     if (records.length === 0
         || records[0].leaf.item !== undefined
-        || records[0].leaf.path.length !== 1
         || !records.some((record) => record.leaf.item !== undefined)) {
         return null;
     }
@@ -6421,9 +6469,35 @@ function extractMixedSelectionStartingInline(doc, selection, kind) {
     }
     const parts = records.map((record) => record.selectedText);
     const generated = createGeneratedSelectionBlock(kind, parts);
+    const touchedQuotes = [];
+    for (const record of records) {
+        for (const quote of blockquoteAncestorsForPath(doc, record.leaf.path)) {
+            if (!touchedQuotes.includes(quote)) {
+                touchedQuotes.push(quote);
+            }
+        }
+    }
     for (let index = records.length - 1; index >= 1; index--) {
         const record = records[index];
-        applyResidualInlinePartToLeaf(record.leaf, record.before, record.after);
+        applyResidualInlinePartToLeaf(doc, record.leaf, record.before, record.after);
+    }
+    pruneEmptyListsThroughout(doc);
+    touchedQuotes.sort((firstQuote, secondQuote) => {
+        const firstPath = findBlockPathInDocument(doc, firstQuote);
+        const secondPath = findBlockPathInDocument(doc, secondQuote);
+        return (secondPath?.length ?? 0) - (firstPath?.length ?? 0);
+    });
+    for (const quote of touchedQuotes) {
+        const quotePath = findBlockPathInDocument(doc, quote);
+        if (quotePath === null) {
+            continue;
+        }
+        const hasContent = (quote.contentDoc?.blocks ?? []).some(
+            (block) => blockHasEditableContent(block),
+        );
+        if (!hasContent) {
+            removeBlockByPath(doc, quotePath);
+        }
     }
     const first = records[0];
     const blocks = first.leaf.blocks;
@@ -6431,6 +6505,7 @@ function extractMixedSelectionStartingInline(doc, selection, kind) {
     if (firstIndex === -1) {
         return null;
     }
+    deleteSourcesAlongPath(doc, first.leaf.path);
     const originalGap = first.leaf.block.gapBefore ?? '\n\n';
     const finalNodes = [];
     if (inlineVisibleLength(first.before) > 0) {
