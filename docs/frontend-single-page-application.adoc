@@ -92,7 +92,9 @@ and replacing a whole code selection stays inside its container. Pasting at an
 inline-code boundary with outside-code affinity preserves the surrounding link
 or wrapper, inserts outside code, and flattens multi-block, break-bearing, and
 nested-link payloads to literal inline text so containers stay valid without
-nested anchors or re-parsed formatting.
+nested anchors or re-parsed formatting. Escape suppression at an inline-code
+boundary likewise inserts literal text and preserves the enclosing link or
+wrapper for collapsed and selection edits.
 `renderMarkdown()` builds DOM nodes directly (never
 `innerHTML`), caps quote nesting, and renders saved description and comment
 bodies with the same subset. Whitespace-only markdown renders no nodes.

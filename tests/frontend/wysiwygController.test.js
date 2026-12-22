@@ -1236,6 +1236,223 @@ export function testInlineCodePasteBoundaryLiteralMarkdownContainers() {
     }
 }
 
+export function testEscapeSuppressedPasteAndSelectionContainers() {
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const listLink = '- [x `abc` y](https://e.com)';
+    const quoteLink = '> [x `abc` y](https://e.com)';
+    const wrapper = '**x `abc` y**';
+    const splitLink = '[Z\nQ](https://x.com)';
+    const assertSnapshot = (label, state, expected, {
+        codeCount,
+        codeText = null,
+        linkText = null,
+        linkHref = null,
+        strongText = null,
+        listCount = 0,
+        quoteCount = 0,
+    }) => {
+        assertEqual(assertRenderRoundTrip(state), expected, `${label} value`);
+        assertEqual(state.suppressedInline.length, 0, `${label} suppression cleared`);
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(
+            rendered.querySelectorAll('code.wysiwyg-inline-code').length,
+            codeCount,
+            `${label} code count`,
+        );
+        if (codeText !== null) {
+            assertEqual(
+                rendered.querySelector('code.wysiwyg-inline-code')?.textContent,
+                codeText,
+                `${label} code text`,
+            );
+        }
+        assertEqual(rendered.querySelectorAll('em').length, 0, `${label} no emphasis`);
+        if (linkText !== null) {
+            assertEqual(rendered.querySelectorAll('a').length, 1, `${label} link`);
+            assertEqual(rendered.querySelector('a')?.getAttribute('href'), linkHref);
+            assertEqual(rendered.querySelector('a')?.textContent, linkText, `${label} link text`);
+            assertEqual(rendered.querySelector('a a'), null, `${label} nested anchors`);
+        } else {
+            assertEqual(rendered.querySelectorAll('a').length, 0, `${label} no link`);
+        }
+        if (strongText !== null) {
+            assertEqual(rendered.querySelectorAll('strong').length, 1, `${label} strong`);
+            assertEqual(
+                rendered.querySelector('strong')?.textContent,
+                strongText,
+                `${label} strong text`,
+            );
+        } else {
+            assertEqual(rendered.querySelectorAll('strong').length, 0, `${label} no strong`);
+        }
+        assertEqual(rendered.querySelectorAll('ul, ol').length, listCount, `${label} lists`);
+        assertEqual(rendered.querySelectorAll('blockquote').length, quoteCount, `${label} quotes`);
+    };
+
+    for (const [
+        label,
+        source,
+        path,
+        offset,
+        operation,
+        payload,
+        expected,
+        codeText,
+        linkText,
+        linkHref,
+        strongText,
+        listCount,
+        quoteCount,
+    ] of [
+        ['link start Escape paste split link', link, [0], 2, 'paste', splitLink,
+            '[x \\[Z Q\\](https://x.com)`abc` y](https://e.com)',
+            'abc', 'x [Z Q](https://x.com)abc y', 'https://e.com', null, 0, 0],
+        ['link end Escape paste split link', link, [0], 5, 'paste', splitLink,
+            '[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)',
+            'abc', 'x abc[Z Q](https://x.com) y', 'https://e.com', null, 0, 0],
+        ['link start Escape paste split strong', link, [0], 2, 'paste', '**P\nQ**',
+            '[x \\*\\*P Q\\*\\*`abc` y](https://e.com)',
+            'abc', 'x **P Q**abc y', 'https://e.com', null, 0, 0],
+        ['link end Escape paste split strong', link, [0], 5, 'paste', '**P\nQ**',
+            '[x `abc`\\*\\*P Q\\*\\* y](https://e.com)',
+            'abc', 'x abc**P Q** y', 'https://e.com', null, 0, 0],
+        ['link start Escape type split strong', link, [0], 2, 'type', '**P\nQ**',
+            '[x \\*\\*P Q\\*\\*`abc` y](https://e.com)',
+            'abc', 'x **P Q**abc y', 'https://e.com', null, 0, 0],
+        ['link start Escape type formatted', link, [0], 2, 'type', '**P**',
+            '[x \\*\\*P\\*\\*`abc` y](https://e.com)',
+            'abc', 'x **P**abc y', 'https://e.com', null, 0, 0],
+        ['nested link start Escape paste split link', nestedLink, [0], 2, 'paste', splitLink,
+            '**[x \\[Z Q\\](https://x.com)`abc` y](https://e.com)**',
+            'abc', 'x [Z Q](https://x.com)abc y', 'https://e.com',
+            'x [Z Q](https://x.com)abc y', 0, 0],
+        ['nested link end Escape paste split strong', nestedLink, [0], 5, 'paste', '**P\nQ**',
+            '**[x `abc`\\*\\*P Q\\*\\* y](https://e.com)**',
+            'abc', 'x abc**P Q** y', 'https://e.com', 'x abc**P Q** y', 0, 0],
+        ['wrapper start Escape paste split link', wrapper, [0], 2, 'paste', splitLink,
+            '**x \\[Z Q\\](https://x.com)`abc` y**',
+            'abc', null, null, 'x [Z Q](https://x.com)abc y', 0, 0],
+        ['wrapper start Escape paste split strong', wrapper, [0], 2, 'paste', '**P\nQ**',
+            '**x \\*\\*P Q\\*\\*`abc` y**',
+            'abc', null, null, 'x **P Q**abc y', 0, 0],
+        ['wrapper end Escape type emphasis', wrapper, [0], 5, 'type', '*P*',
+            '**x `abc`\\*P\\* y**',
+            'abc', null, null, 'x abc*P* y', 0, 0],
+        ['list link start Escape paste split link', listLink, [0, 'items', 0], 2,
+            'paste', splitLink,
+            '- [x \\[Z Q\\](https://x.com)`abc` y](https://e.com)',
+            'abc', 'x [Z Q](https://x.com)abc y', 'https://e.com', null, 1, 0],
+        ['quote link end Escape paste split strong', quoteLink, [0, 'children', 0], 5,
+            'paste', '**P\nQ**',
+            '> [x `abc`\\*\\*P Q\\*\\* y](https://e.com)',
+            'abc', 'x abc**P Q** y', 'https://e.com', null, 0, 1],
+    ]) {
+        let state = stateAt(source, path, offset);
+        state = {...state, selection: createSelection(
+            createAnchor(path, offset, 'inside-code'),
+            createAnchor(path, offset, 'inside-code'),
+        )};
+        state = applyEscape(state);
+        assertTrue(state.suppressedInline.includes('inline-code'));
+        state = operation === 'paste'
+            ? pasteMarkdown(state, payload)
+            : insertText(state, payload);
+        assertSnapshot(label, state, expected, {
+            codeCount: 1,
+            codeText,
+            linkText,
+            linkHref,
+            strongText,
+            listCount,
+            quoteCount,
+        });
+    }
+
+    for (const [
+        label,
+        source,
+        path,
+        start,
+        end,
+        operation,
+        payload,
+        expected,
+        codeCount,
+        codeText,
+        linkText,
+        linkHref,
+        strongText,
+        listCount,
+        quoteCount,
+    ] of [
+        ['link selection Escape paste plain', link, [0], 2, 3, 'paste', 'X',
+            '[x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y', 'https://e.com', null, 0, 0],
+        ['link selection Escape type plain', link, [0], 2, 3, 'type', 'X',
+            '[x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y', 'https://e.com', null, 0, 0],
+        ['link selection Escape paste PnQ', link, [0], 2, 3, 'paste', 'P\nQ',
+            '[x P Q`bc` y](https://e.com)', 1, 'bc', 'x P Qbc y', 'https://e.com', null, 0, 0],
+        ['link selection Escape paste formatted', link, [0], 2, 3, 'paste', '**Z**',
+            '[x Z`bc` y](https://e.com)', 1, 'bc', 'x Zbc y', 'https://e.com', null, 0, 0],
+        ['link selection Escape type formatted', link, [0], 2, 3, 'type', '**Z**',
+            '[x \\*\\*Z\\*\\*`bc` y](https://e.com)', 1, 'bc', 'x **Z**bc y',
+            'https://e.com', null, 0, 0],
+        ['link whole Escape paste plain', link, [0], 2, 5, 'paste', 'X',
+            '[x X y](https://e.com)', 0, null, 'x X y', 'https://e.com', null, 0, 0],
+        ['link whole Escape type plain', link, [0], 2, 5, 'type', 'X',
+            '[x X y](https://e.com)', 0, null, 'x X y', 'https://e.com', null, 0, 0],
+        ['link whole Escape paste PnQ', link, [0], 2, 5, 'paste', 'P\nQ',
+            '[x P Q y](https://e.com)', 0, null, 'x P Q y', 'https://e.com', null, 0, 0],
+        ['link whole Escape paste formatted', link, [0], 2, 5, 'paste', '**Z**',
+            '[x Z y](https://e.com)', 0, null, 'x Z y', 'https://e.com', null, 0, 0],
+        ['nested selection Escape paste PnQ', nestedLink, [0], 2, 3, 'paste', 'P\nQ',
+            '**[x P Q`bc` y](https://e.com)**', 1, 'bc', 'x P Qbc y',
+            'https://e.com', 'x P Qbc y', 0, 0],
+        ['nested selection Escape type formatted', nestedLink, [0], 2, 3, 'type', '**Z**',
+            '**[x \\*\\*Z\\*\\*`bc` y](https://e.com)**', 1, 'bc', 'x **Z**bc y',
+            'https://e.com', 'x **Z**bc y', 0, 0],
+        ['nested whole Escape paste plain', nestedLink, [0], 2, 5, 'paste', 'X',
+            '**[x X y](https://e.com)**', 0, null, 'x X y', 'https://e.com',
+            'x X y', 0, 0],
+        ['wrapper selection Escape paste plain', wrapper, [0], 2, 3, 'paste', 'X',
+            '**x X`bc` y**', 1, 'bc', null, null, 'x Xbc y', 0, 0],
+        ['wrapper selection Escape type formatted', wrapper, [0], 2, 3, 'type', '**Z**',
+            '**x \\*\\*Z\\*\\*`bc` y**', 1, 'bc', null, null, 'x **Z**bc y', 0, 0],
+        ['wrapper whole Escape paste plain', wrapper, [0], 2, 5, 'paste', 'X',
+            '**x X y**', 0, null, null, null, 'x X y', 0, 0],
+        ['list selection Escape paste plain', listLink, [0, 'items', 0], 2, 3,
+            'paste', 'X',
+            '- [x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y', 'https://e.com', null, 1, 0],
+        ['quote selection Escape type plain', quoteLink, [0, 'children', 0], 2, 3,
+            'type', 'X',
+            '> [x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y', 'https://e.com', null, 0, 1],
+        ['list whole Escape paste PnQ', listLink, [0, 'items', 0], 2, 5,
+            'paste', 'P\nQ',
+            '- [x P Q y](https://e.com)', 0, null, 'x P Q y', 'https://e.com', null, 1, 0],
+    ]) {
+        let state = stateAt(source, path, start, path, end);
+        state = {...state, selection: createSelection(
+            createAnchor(path, start, 'inside-code'),
+            createAnchor(path, end),
+        )};
+        state = applyEscape(state);
+        assertTrue(state.suppressedInline.includes('link') || source === wrapper);
+        state = operation === 'paste'
+            ? pasteMarkdown(state, payload)
+            : insertText(state, payload);
+        assertSnapshot(label, state, expected, {
+            codeCount,
+            codeText,
+            linkText,
+            linkHref,
+            strongText,
+            listCount,
+            quoteCount,
+        });
+    }
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');

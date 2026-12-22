@@ -2608,6 +2608,333 @@ JS));
         }
     }
 
+    public function testTrustedEscapeSuppressedInlineCodeBoundaryPasteAndSelection(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
+            self::assertTrue($page->evaluate(<<<'JS'
+(() => {
+    window.__escSelect = (start, end) => {
+        const {editor} = window.__canonical;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const current = walker.currentNode;
+            const index = current.nodeValue.indexOf('abc');
+            if (index !== -1 && current.parentElement?.closest('code.wysiwyg-inline-code')) {
+                node = current;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Inline code text not found.');
+        }
+        const range = document.createRange();
+        range.setStart(node, base + start);
+        range.setEnd(node, base + end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            start: state.anchor.offset,
+            end: state.focus.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    return true;
+})()
+JS));
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const {editor, control} = window.__canonical;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+        value: control.value,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+        linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkCount: editor.surface.querySelectorAll('a.wysiwyg-link').length,
+        linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
+        nestedLinkCount: editor.surface.querySelectorAll('a.wysiwyg-link a').length,
+        strongText: editor.surface.querySelector('strong')?.textContent ?? null,
+        strongCount: editor.surface.querySelectorAll('strong').length,
+        emCount: editor.surface.querySelectorAll('em').length,
+        listCount: editor.surface.querySelectorAll('ul, ol').length,
+        quoteCount: editor.surface.querySelectorAll('blockquote').length,
+        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        suppressedInline: editor.getState().suppressedInline,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $selectEscape = static function (CdpPage $page, int $start, int $end) use ($snapshot): void {
+                $selected = $page->evaluate(
+                    'window.__escSelect(' . json_encode($start) . ', ' . json_encode($end) . ')',
+                );
+                self::assertIsArray($selected);
+                self::assertSame(2 + $start, $selected['start']);
+                self::assertSame(2 + $end, $selected['end']);
+                self::assertSame('inside-code', $selected['affinity']);
+                self::pressKey($page, 'Escape', 'Escape', 27);
+                $state = $snapshot($page);
+                self::assertSame('false', $state['codePressed']);
+                self::assertContains('inline-code', $state['suppressedInline']);
+            };
+            $pasteText = static function (CdpPage $page, string $text, string $expected): void {
+                self::assertTrue($page->evaluate(
+                    'navigator.clipboard.writeText(' . json_encode($text) . ').then(() => true)',
+                ));
+                self::assertTrue($page->evaluate(<<<'JS'
+(() => {
+    window.__escPasteObserved = false;
+    window.__canonical.editor.surface.addEventListener(
+        'paste',
+        () => { window.__escPasteObserved = true; },
+        {once: true},
+    );
+    return true;
+})()
+JS));
+                self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+                self::waitForCondition(
+                    $page,
+                    'window.__canonical.control.value === ' . json_encode($expected)
+                        . ' && window.__escPasteObserved === true',
+                    'escape paste ' . json_encode($text),
+                );
+            };
+            $assertState = static function (array $state, array $expected): void {
+                self::assertSame($expected['value'], $state['value']);
+                self::assertSame($expected['codeText'] ?? null, $state['codeText']);
+                self::assertSame($expected['codeCount'] ?? 0, $state['codeCount']);
+                self::assertSame($expected['linkText'] ?? null, $state['linkText']);
+                self::assertSame($expected['linkCount'] ?? 0, $state['linkCount']);
+                self::assertSame($expected['linkHref'] ?? null, $state['linkHref']);
+                self::assertSame(0, $state['nestedLinkCount']);
+                self::assertSame($expected['strongText'] ?? null, $state['strongText']);
+                self::assertSame($expected['strongCount'] ?? 0, $state['strongCount']);
+                self::assertSame(0, $state['emCount']);
+                self::assertSame($expected['listCount'] ?? 0, $state['listCount']);
+                self::assertSame($expected['quoteCount'] ?? 0, $state['quoteCount']);
+                self::assertSame([], $state['suppressedInline']);
+                self::assertSame('false', $state['codePressed']);
+                self::assertNull($state['inCode']);
+            };
+            $runPaste = static function (
+                CdpPage $page,
+                string $source,
+                int $start,
+                int $end,
+                string $payload,
+                array $expected,
+            ) use ($selectEscape, $pasteText, $snapshot, $assertState): void {
+                self::mountEditor($page, $source);
+                $selectEscape($page, $start, $end);
+                $pasteText($page, $payload, $expected['value']);
+                $assertState($snapshot($page), $expected);
+            };
+            $runType = static function (
+                CdpPage $page,
+                string $source,
+                int $start,
+                int $end,
+                array $expected,
+            ) use ($selectEscape, $snapshot, $assertState): void {
+                self::mountEditor($page, $source);
+                $selectEscape($page, $start, $end);
+                self::typeText($page, 'X');
+                self::waitForCondition(
+                    $page,
+                    'window.__canonical.control.value === ' . json_encode($expected['value']),
+                    'escape typing X',
+                );
+                $assertState($snapshot($page), $expected);
+            };
+
+            $link = '[x `abc` y](https://e.com)';
+            $nestedLink = '**[x `abc` y](https://e.com)**';
+            $listLink = '- [x `abc` y](https://e.com)';
+            $quoteLink = '> [x `abc` y](https://e.com)';
+            $wrapper = '**x `abc` y**';
+            $splitLink = "[Z\nQ](https://x.com)";
+
+            $runPaste($page, $link, 0, 0, $splitLink, [
+                'value' => '[x \\[Z Q\\](https://x.com)`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x [Z Q](https://x.com)abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $link, 3, 3, $splitLink, [
+                'value' => '[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x abc[Z Q](https://x.com) y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $link, 0, 0, "**P\nQ**", [
+                'value' => '[x \\*\\*P Q\\*\\*`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x **P Q**abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $nestedLink, 0, 0, $splitLink, [
+                'value' => '**[x \\[Z Q\\](https://x.com)`abc` y](https://e.com)**',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'strongText' => 'x [Z Q](https://x.com)abc y',
+                'strongCount' => 1,
+                'linkText' => 'x [Z Q](https://x.com)abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $wrapper, 0, 0, "**P\nQ**", [
+                'value' => '**x \\*\\*P Q\\*\\*`abc` y**',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'strongText' => 'x **P Q**abc y',
+                'strongCount' => 1,
+            ]);
+            $runPaste($page, $wrapper, 3, 3, $splitLink, [
+                'value' => '**x `abc`\\[Z Q\\](https://x.com) y**',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'strongText' => 'x abc[Z Q](https://x.com) y',
+                'strongCount' => 1,
+            ]);
+            $runPaste($page, $listLink, 0, 0, $splitLink, [
+                'value' => '- [x \\[Z Q\\](https://x.com)`abc` y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x [Z Q](https://x.com)abc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'listCount' => 1,
+            ]);
+            $runPaste($page, $quoteLink, 3, 3, "**P\nQ**", [
+                'value' => '> [x `abc`\\*\\*P Q\\*\\* y](https://e.com)',
+                'codeText' => 'abc',
+                'codeCount' => 1,
+                'linkText' => 'x abc**P Q** y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'quoteCount' => 1,
+            ]);
+
+            $runPaste($page, $link, 0, 1, 'X', [
+                'value' => '[x X`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x Xbc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runType($page, $link, 0, 1, [
+                'value' => '[x X`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x Xbc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $link, 0, 1, "P\nQ", [
+                'value' => '[x P Q`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x P Qbc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $link, 0, 1, '**Z**', [
+                'value' => '[x Z`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x Zbc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $link, 0, 3, 'X', [
+                'value' => '[x X y](https://e.com)',
+                'linkText' => 'x X y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $nestedLink, 0, 1, "P\nQ", [
+                'value' => '**[x P Q`bc` y](https://e.com)**',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'strongText' => 'x P Qbc y',
+                'strongCount' => 1,
+                'linkText' => 'x P Qbc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $nestedLink, 0, 3, 'X', [
+                'value' => '**[x X y](https://e.com)**',
+                'strongText' => 'x X y',
+                'strongCount' => 1,
+                'linkText' => 'x X y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+            ]);
+            $runPaste($page, $listLink, 0, 1, 'X', [
+                'value' => '- [x X`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x Xbc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'listCount' => 1,
+            ]);
+            $runPaste($page, $listLink, 0, 3, "P\nQ", [
+                'value' => '- [x P Q y](https://e.com)',
+                'linkText' => 'x P Q y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'listCount' => 1,
+            ]);
+            $runType($page, $quoteLink, 0, 1, [
+                'value' => '> [x X`bc` y](https://e.com)',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'linkText' => 'x Xbc y',
+                'linkCount' => 1,
+                'linkHref' => 'https://e.com',
+                'quoteCount' => 1,
+            ]);
+            $runPaste($page, $wrapper, 0, 1, '**Z**', [
+                'value' => '**x Z`bc` y**',
+                'codeText' => 'bc',
+                'codeCount' => 1,
+                'strongText' => 'x Zbc y',
+                'strongCount' => 1,
+            ]);
+            $runPaste($page, $wrapper, 0, 3, 'X', [
+                'value' => '**x X y**',
+                'strongText' => 'x X y',
+                'strongCount' => 1,
+            ]);
+        } finally {
+            $browser->close();
+        }
+    }
+
     public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
     {
         $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);

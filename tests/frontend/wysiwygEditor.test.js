@@ -4544,6 +4544,211 @@ export function testInlineCodePasteBoundaryLiteralMarkdownContainers(fixture) {
     }
 }
 
+export function testEscapeSuppressedPasteAndSelectionContainers(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const selectionElement = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const node = range.startContainer;
+        return node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    };
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const listLink = '- [x `abc` y](https://e.com)';
+    const quoteLink = '> [x `abc` y](https://e.com)';
+    const wrapper = '**x `abc` y**';
+    const splitLink = '[Z\nQ](https://x.com)';
+    const assertEditorSnapshot = (label, expected, {
+        codeCount,
+        codeText = null,
+        linkText = null,
+        linkHref = null,
+        strongText = null,
+        listCount = 0,
+        quoteCount = 0,
+    }) => {
+        assertEqual(control.value, expected, `${label} value`);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} toolbar`);
+        assertEqual(
+            selectionElement()?.closest('code.wysiwyg-inline-code'),
+            null,
+            `${label} caret outside code`,
+        );
+        assertEqual(
+            editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
+            codeCount,
+            `${label} code count`,
+        );
+        if (codeText !== null) {
+            assertEqual(
+                editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent,
+                codeText,
+                `${label} code text`,
+            );
+        }
+        assertEqual(editor.surface.querySelectorAll('em').length, 0, `${label} no emphasis`);
+        if (linkText !== null) {
+            assertEqual(editor.surface.querySelectorAll('a').length, 1, `${label} link`);
+            assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), linkHref);
+            assertEqual(editor.surface.querySelector('a')?.textContent, linkText);
+            assertEqual(editor.surface.querySelector('a a'), null, `${label} nested anchors`);
+        } else {
+            assertEqual(editor.surface.querySelectorAll('a').length, 0, `${label} no link`);
+        }
+        if (strongText !== null) {
+            assertEqual(editor.surface.querySelectorAll('strong').length, 1, `${label} strong`);
+            assertEqual(editor.surface.querySelector('strong')?.textContent, strongText);
+        } else {
+            assertEqual(editor.surface.querySelectorAll('strong').length, 0, `${label} no strong`);
+        }
+        assertEqual(editor.surface.querySelectorAll('ul, ol').length, listCount);
+        assertEqual(editor.surface.querySelectorAll('blockquote').length, quoteCount);
+    };
+    try {
+        for (const [
+            label,
+            source,
+            offset,
+            operation,
+            payload,
+            expected,
+            codeText,
+            linkText,
+            linkHref,
+            strongText,
+            listCount,
+            quoteCount,
+        ] of [
+            ['link start Escape paste split link', link, 0, 'paste', splitLink,
+                '[x \\[Z Q\\](https://x.com)`abc` y](https://e.com)',
+                'abc', 'x [Z Q](https://x.com)abc y', 'https://e.com', null, 0, 0],
+            ['link end Escape paste split strong', link, 3, 'paste', '**P\nQ**',
+                '[x `abc`\\*\\*P Q\\*\\* y](https://e.com)',
+                'abc', 'x abc**P Q** y', 'https://e.com', null, 0, 0],
+            ['nested link end Escape paste split strong', nestedLink, 3, 'paste', '**P\nQ**',
+                '**[x `abc`\\*\\*P Q\\*\\* y](https://e.com)**',
+                'abc', 'x abc**P Q** y', 'https://e.com', 'x abc**P Q** y', 0, 0],
+            ['wrapper start Escape paste split link', wrapper, 0, 'paste', splitLink,
+                '**x \\[Z Q\\](https://x.com)`abc` y**',
+                'abc', null, null, 'x [Z Q](https://x.com)abc y', 0, 0],
+            ['wrapper start Escape paste split strong', wrapper, 0, 'paste', '**P\nQ**',
+                '**x \\*\\*P Q\\*\\*`abc` y**',
+                'abc', null, null, 'x **P Q**abc y', 0, 0],
+            ['list link start Escape paste split link', listLink, 0, 'paste', splitLink,
+                '- [x \\[Z Q\\](https://x.com)`abc` y](https://e.com)',
+                'abc', 'x [Z Q](https://x.com)abc y', 'https://e.com', null, 1, 0],
+            ['quote link end Escape paste split strong', quoteLink, 3, 'paste', '**P\nQ**',
+                '> [x `abc`\\*\\*P Q\\*\\* y](https://e.com)',
+                'abc', 'x abc**P Q** y', 'https://e.com', null, 0, 1],
+            ['list link start Escape type plain', listLink, 0, 'type', 'X',
+                '- [x X`abc` y](https://e.com)',
+                'abc', 'x Xabc y', 'https://e.com', null, 1, 0],
+            ['quote link end Escape type plain', quoteLink, 3, 'type', 'X',
+                '> [x `abc`X y](https://e.com)',
+                'abc', 'x abcX y', 'https://e.com', null, 0, 1],
+        ]) {
+            editor.setValue(source);
+            placeCaretAtOffset(editor.surface, 'abc', offset);
+            pressKey(editor.surface, 'Escape');
+            assertEscapeSuppressedInlineCode(editor);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} Escape`);
+            if (operation === 'paste') {
+                pasteIntoEditor(editor, payload);
+            } else {
+                typeCharacters(editor, payload);
+            }
+            assertEditorSnapshot(label, expected, {
+                codeCount: 1,
+                codeText,
+                linkText,
+                linkHref,
+                strongText,
+                listCount,
+                quoteCount,
+            });
+        }
+
+        for (const [
+            label,
+            source,
+            start,
+            end,
+            operation,
+            payload,
+            expected,
+            codeCount,
+            codeText,
+            linkText,
+            linkHref,
+            strongText,
+            listCount,
+            quoteCount,
+        ] of [
+            ['link selection Escape paste plain', link, 0, 1, 'paste', 'X',
+                '[x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y', 'https://e.com', null, 0, 0],
+            ['link selection Escape type plain', link, 0, 1, 'type', 'X',
+                '[x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y', 'https://e.com', null, 0, 0],
+            ['link selection Escape paste PnQ', link, 0, 1, 'paste', 'P\nQ',
+                '[x P Q`bc` y](https://e.com)', 1, 'bc', 'x P Qbc y',
+                'https://e.com', null, 0, 0],
+            ['link selection Escape paste formatted', link, 0, 1, 'paste', '**Z**',
+                '[x Z`bc` y](https://e.com)', 1, 'bc', 'x Zbc y', 'https://e.com', null, 0, 0],
+            ['link whole Escape paste plain', link, 0, 3, 'paste', 'X',
+                '[x X y](https://e.com)', 0, null, 'x X y', 'https://e.com', null, 0, 0],
+            ['link whole Escape type plain', link, 0, 3, 'type', 'X',
+                '[x X y](https://e.com)', 0, null, 'x X y', 'https://e.com', null, 0, 0],
+            ['link whole Escape paste PnQ', link, 0, 3, 'paste', 'P\nQ',
+                '[x P Q y](https://e.com)', 0, null, 'x P Q y', 'https://e.com', null, 0, 0],
+            ['link whole Escape paste formatted', link, 0, 3, 'paste', '**Z**',
+                '[x Z y](https://e.com)', 0, null, 'x Z y', 'https://e.com', null, 0, 0],
+            ['nested selection Escape paste PnQ', nestedLink, 0, 1, 'paste', 'P\nQ',
+                '**[x P Q`bc` y](https://e.com)**', 1, 'bc', 'x P Qbc y',
+                'https://e.com', 'x P Qbc y', 0, 0],
+            ['nested whole Escape paste plain', nestedLink, 0, 3, 'paste', 'X',
+                '**[x X y](https://e.com)**', 0, null, 'x X y', 'https://e.com',
+                'x X y', 0, 0],
+            ['wrapper selection Escape paste plain', wrapper, 0, 1, 'paste', 'X',
+                '**x X`bc` y**', 1, 'bc', null, null, 'x Xbc y', 0, 0],
+            ['wrapper whole Escape paste plain', wrapper, 0, 3, 'paste', 'X',
+                '**x X y**', 0, null, null, null, 'x X y', 0, 0],
+            ['list selection Escape paste plain', listLink, 0, 1, 'paste', 'X',
+                '- [x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y',
+                'https://e.com', null, 1, 0],
+            ['quote selection Escape type plain', quoteLink, 0, 1, 'type', 'X',
+                '> [x X`bc` y](https://e.com)', 1, 'bc', 'x Xbc y',
+                'https://e.com', null, 0, 1],
+            ['list whole Escape paste PnQ', listLink, 0, 3, 'paste', 'P\nQ',
+                '- [x P Q y](https://e.com)', 0, null, 'x P Q y',
+                'https://e.com', null, 1, 0],
+        ]) {
+            editor.setValue(source);
+            selectTextOffsets(editor.surface, 'abc', start, end);
+            pressKey(editor.surface, 'Escape');
+            assertEscapeSuppressedInlineCode(editor);
+            if (operation === 'paste') {
+                pasteIntoEditor(editor, payload);
+            } else {
+                typeCharacters(editor, payload);
+            }
+            assertEditorSnapshot(label, expected, {
+                codeCount,
+                codeText,
+                linkText,
+                linkHref,
+                strongText,
+                listCount,
+                quoteCount,
+            });
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
+function assertEscapeSuppressedInlineCode(editor) {
+    assertTrue(editor.getState().suppressedInline.includes('inline-code'));
+}
+
 export function testEscapeSuppressedTypingAtCodeBoundaryInsideLinkPreservesLink(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '[x `ab` y](https://e.com)');
     const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');

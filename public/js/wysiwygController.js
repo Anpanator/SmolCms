@@ -1152,9 +1152,19 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
     if (direct !== null) {
         if (direct.node.type === 'link') {
             const suppressedInterior = suppressed.includes('link')
-                && collapsed
-                && direct.nodeStart < start
-                && start < direct.nodeEnd;
+                && (collapsed
+                    ? (direct.nodeStart < start && start < direct.nodeEnd)
+                        || (includeCodeBoundary && containsSpecialInlineTarget(
+                            direct.node.children ?? [],
+                            start - direct.nodeStart,
+                            end - direct.nodeStart,
+                            true,
+                            includeTrailingBoundary,
+                            includeCodeBoundary,
+                        ))
+                    : start >= direct.nodeStart && end <= direct.nodeEnd
+                        && end > start
+                        && (start > direct.nodeStart || end < direct.nodeEnd));
             if (!suppressed.includes('link') || suppressedInterior) {
                 const inner = insertInlineTextIntoLeaf(
                     direct.node.children ?? [],
@@ -2468,10 +2478,21 @@ function applyLiveTypingBlockConversion(doc, path, caretOffset, value, insideCod
 /* Core typing/enter/delete transitions                                */
 /* ------------------------------------------------------------------ */
 
+function suppressedInlineLiteralInsertion(state) {
+    return (state.suppressedInline ?? []).includes('inline-code');
+}
+
 export function insertText(state, text, options = {}) {
-    const value = String(text ?? '').replace(/\r\n?/g, '\n');
+    let value = String(text ?? '').replace(/\r\n?/g, '\n');
     if (value === '') {
         return state;
+    }
+    const literalSuppression = suppressedInlineLiteralInsertion(state);
+    if (literalSuppression) {
+        value = value.replace(/[ \t]*\n+[ \t]*/g, ' ');
+        if (value === '') {
+            return state;
+        }
     }
     const nextDoc = cloneDocument(state.document);
     let selection = cloneSelection(state.selection);
@@ -2508,7 +2529,7 @@ export function insertText(state, text, options = {}) {
     let workingInline = leaf.node.inline ?? [];
     let startOffset = ordered.start.offset;
     let endOffset = ordered.end.offset;
-    let skipLiveMarkdown = false;
+    let skipLiveMarkdown = literalSuppression;
     if (pendingBreak !== null
         && anchorsEqual(ordered.start, ordered.end)
         && leaf.kind === 'inline'
@@ -2566,6 +2587,7 @@ export function insertText(state, text, options = {}) {
         protectNeighbors: isCleanBlock(leaf.block),
         includeTrailingBoundary: options.includeTrailingBoundary === true,
         includeCodeBoundary: insideCodeBoundary,
+        literalText: literalSuppression,
     });
     let insideCode = result.insideCode === true
         || inlineCodeRanges(result.inline).some((range) => (
@@ -2633,15 +2655,17 @@ export function insertText(state, text, options = {}) {
         }
     }
     setLeafInline(nextDoc, ordered.start.path, result.inline);
-    const liveSelection = applyLiveTypingBlockConversion(
-        nextDoc,
-        ordered.start.path,
-        result.caretOffset,
-        value,
-        insideCode,
-    );
-    if (liveSelection !== null) {
-        return commitState(state, nextDoc, liveSelection);
+    if (!literalSuppression) {
+        const liveSelection = applyLiveTypingBlockConversion(
+            nextDoc,
+            ordered.start.path,
+            result.caretOffset,
+            value,
+            insideCode,
+        );
+        if (liveSelection !== null) {
+            return commitState(state, nextDoc, liveSelection);
+        }
     }
     const affinity = insideCode
         ? inlineCodeBoundaryAffinity(result.inline, result.caretOffset)
@@ -8520,6 +8544,8 @@ export function pasteMarkdown(state, markdown) {
                         pendingInline: state.pendingInline ?? [],
                         protectNeighbors: isCleanBlock(leaf.block),
                         includeCodeBoundary: insideCodeBoundary,
+                        literalText: inlineCodePastedPlainText !== null
+                            || suppressedInlineLiteralInsertion(state),
                     },
                 );
                 return {
