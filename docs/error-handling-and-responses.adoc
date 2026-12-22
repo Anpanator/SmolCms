@@ -23,13 +23,17 @@ to responses.
 For `application/json` requests, `RequestFactory` reads at most
 `JSON_REQUEST_MAX_BYTES` (64 KiB by default) and rejects oversized bodies with
 `413`. `ContentTypePreControllerAction` rejects non-JSON bodies on `/api`
-routes with `415`. Malformed JSON yields no mapped parameters, so validation
-fails with `400`.
+routes with `415`. Malformed JSON yields no mapped parameters; validated
+handlers reject missing required fields with `400`, while handlers with only
+optional or no fields may still succeed.
 
 Common success statuses: `200` for `POST /login` and `POST /settings`, `201`
 for `POST /register` and `POST /upload-image`, `204` for `POST /logout`.
-`GET /api/session` returns `user` (`null` or `{id, displayName, accessLevel}`),
-`quickTagsEnabled`, and `csrfToken` (`null` when anonymous). `GET /healthz`
-returns `200` or `503`. Rate-limited requests return `429` with `Retry-After`.
-`JsonResponse` sets the JSON content type; a `null` payload leaves the body
-empty.
+`GET /api/session` returns four fields: `user` (`null` for anonymous sessions;
+otherwise `{id, displayName, accessLevel}`), `quickTagsEnabled` (boolean;
+`false` for anonymous sessions), `csrfToken` (the session CSRF token when
+authenticated, or a pre-authentication token issued for anonymous sessions),
+and `theme` (`light` or `dark`, defaulting to `light` without a user).
+`GET /healthz` returns `200` or `503`. Rate-limited requests return `429` with
+`Retry-After`. `JsonResponse` sets the JSON content type; a `null` payload
+leaves the body empty.

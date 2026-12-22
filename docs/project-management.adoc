@@ -29,8 +29,10 @@ are globally unique case-insensitively. Every task-scoped endpoint and
 request-body task reference (`dependsOnTaskId`, creation `dependencyIds`)
 accepts either a positive numeric task ID or a Project ID matched
 case-insensitively. Project-ID lookups must resolve to a membership in a
-project visible to the actor. Unknown, malformed, overflow, or invisible
-lookups return the same empty `404`.
+project visible to the actor. Path task identifiers return the same empty
+`404` for unknown, malformed, overflow, or invisible lookups. Malformed or
+overflow request-body identifiers fail validation with `400`; well-formed
+unknown or invisible request-body references return `404`.
 
 Project states default to Refinement, TODO, WIP, QA, Done, and Rejected. TODO,
 WIP, Done, and Rejected are mandatory. Removing a custom state requires a

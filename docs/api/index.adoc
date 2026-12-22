@@ -6,7 +6,9 @@ This reference documents the API-key-enabled HTTP endpoints. The project and
 task endpoints under `/api/projects` also accept API keys and are documented by
 the generated OpenAPI reference at `/public/openapi/projects.json`. Other
 endpoints (login, registration, profile, session, image queries, tagging,
-review, and API-key management) are session-only and are not covered here.
+review, and API-key management) do not enable `apiEnabled` and do not accept API
+keys; they are outside this reference and may use session authentication or be
+public.
 
 toc::[]
 
@@ -239,5 +241,5 @@ headers.
 
 When another non-project handler enables `apiEnabled`, add an endpoint section
 here with its request fields, constraints, response, and error statuses. Only
-API-key-enabled handlers belong in this reference; do not list session-only
-handlers.
+handlers with `apiEnabled` belong in this reference; do not list other
+endpoints.

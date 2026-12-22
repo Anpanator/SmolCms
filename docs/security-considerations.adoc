@@ -127,7 +127,7 @@ The shipped Nginx configuration serves `/public/` statically, denies
 and sends `Cross-Origin-Resource-Policy: same-site`, a strict Content Security
 Policy, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and
 `X-Frame-Options: DENY`. PHP sends the same headers (plus HSTS on HTTPS);
-Nginx hides its own PHP copies so each response has one instance. Nginx does
+Nginx hides PHP's upstream copies so each response has one instance. Nginx does
 not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP to
 HTTPS, and add HSTS there. Treat `/src/` as deployment guidance and never serve
 it statically. Regenerate the SRI hash (`--generate-js-integrity`) whenever

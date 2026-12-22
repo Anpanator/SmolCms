@@ -91,8 +91,9 @@ task titles and text custom fields uses the connection-local
 
 Task content updates use `task.revision` for optimistic concurrency: the row
 and field values are read, compared, and written in one immediate transaction,
-and a stale revision aborts with `409`. Image deletion, queue restore, review
-rejection, and worker commits use immediate transactions plus reference
-rechecks so concurrent uploads or workers cannot leave orphaned files or
-recreate deleted state. See <<_image_uploads>> and
+and a stale revision aborts with `409`. Image deletion, review rejection, and
+worker file commits use immediate transactions and recheck references so
+concurrent uploads or workers cannot leave orphaned files or recreate deleted
+state. Queueing and restoring an image update only its row and audit entry in a
+transaction, without file reference rechecks. See <<_image_uploads>> and
 <<_project_management>>.

@@ -66,4 +66,5 @@ changes; keep the default `runner.html` suite on its fast path:
   +0.01 s).
 * CSS rule coverage at least 20% (baseline 172/615, about 28%).
 * Production JS function coverage at least 25% (baseline 285/903, about 32%),
-  with required board, task panel, and comments render functions executed.
+  with required board, task panel, and comments scripts loaded and executing,
+  and the named board/task render functions observed.
