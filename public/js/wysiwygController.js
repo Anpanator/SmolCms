@@ -1139,6 +1139,7 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
     const pending = options.pendingInline ?? [];
     const includeTrailingBoundary = options.includeTrailingBoundary === true;
     const includeCodeBoundary = options.includeCodeBoundary === true;
+    const literalText = options.literalText === true;
     const direct = findDirectInlineNode(
         inline,
         start,
@@ -1282,7 +1283,9 @@ function insertInlineTextIntoLeaf(inline, start, end, text, options = {}) {
             marker: INLINE_FORMAT_MARKERS[command],
         }))
         .filter((pendingWrapper) => pendingWrapper.type !== undefined);
-    const rawNode = {type: 'text', text, source: text};
+    const rawNode = literalText
+        ? {type: 'text', text}
+        : {type: 'text', text, source: text};
     const contentNode = pending.includes('inline-code')
         ? {type: 'code', text}
         : rawNode;
@@ -8410,6 +8413,7 @@ export function pasteMarkdown(state, markdown) {
                 pendingInline: state.pendingInline ?? [],
                 protectNeighbors: isCleanBlock(leaf.block),
                 includeCodeBoundary: inlineCodeTargetInfo.start === inlineCodeTargetInfo.end,
+                literalText: true,
             },
         );
         setLeafInline(nextDoc, inlineCodeTargetInfo.path, inserted.inline);
@@ -8685,6 +8689,7 @@ export function pasteMarkdown(state, markdown) {
                     pendingInline: state.pendingInline ?? [],
                     protectNeighbors: isCleanBlock(leaf.block),
                     includeCodeBoundary: false,
+                    literalText: true,
                 },
             );
             setLeafInline(nextDoc, ordered.start.path, inserted.inline);

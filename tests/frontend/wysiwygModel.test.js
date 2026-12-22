@@ -321,6 +321,102 @@ export function testFlattenedPasteBoundarySourcesRoundTripListsQuotesAndLinks() 
     }
 }
 
+export function testLiteralFlattenedPasteSourcesKeepContainersAndRenderLiteral() {
+    for (const {
+        source,
+        text,
+        linkCount,
+        strongCount,
+        linkHref = null,
+        linkText = null,
+        strongText = null,
+    } of [
+        {
+            source: '[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)',
+            text: 'x abc[Z Q](https://x.com) y',
+            linkCount: 1,
+            strongCount: 0,
+            linkHref: 'https://e.com',
+            linkText: 'x abc[Z Q](https://x.com) y',
+        },
+        {
+            source: '[x `abc`\\[\\`P Q\\`\\](https://x.com) y](https://e.com)',
+            text: 'x abc[`P Q`](https://x.com) y',
+            linkCount: 1,
+            strongCount: 0,
+            linkHref: 'https://e.com',
+            linkText: 'x abc[`P Q`](https://x.com) y',
+        },
+        {
+            source: '[x `abc`\\*\\*P Q\\*\\* y](https://e.com)',
+            text: 'x abc**P Q** y',
+            linkCount: 1,
+            strongCount: 0,
+            linkHref: 'https://e.com',
+            linkText: 'x abc**P Q** y',
+        },
+        {
+            source: '[x `abc`\\*P Q\\* y](https://e.com)',
+            text: 'x abc*P Q* y',
+            linkCount: 1,
+            strongCount: 0,
+            linkHref: 'https://e.com',
+            linkText: 'x abc*P Q* y',
+        },
+        {
+            source: '[x `abc`!\\[P Q\\](https://x.com/p.png) y](https://e.com)',
+            text: 'x abc![P Q](https://x.com/p.png) y',
+            linkCount: 1,
+            strongCount: 0,
+            linkHref: 'https://e.com',
+            linkText: 'x abc![P Q](https://x.com/p.png) y',
+        },
+        {
+            source: '**[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)**',
+            text: 'x abc[Z Q](https://x.com) y',
+            linkCount: 1,
+            strongCount: 1,
+            linkHref: 'https://e.com',
+            linkText: 'x abc[Z Q](https://x.com) y',
+            strongText: 'x abc[Z Q](https://x.com) y',
+        },
+        {
+            source: '**x `abc`\\*\\*P Q\\*\\* y**',
+            text: 'x abc**P Q** y',
+            linkCount: 0,
+            strongCount: 1,
+            strongText: 'x abc**P Q** y',
+        },
+        {
+            source: '**x \\*P Q\\*`abc` y**',
+            text: 'x *P Q*abc y',
+            linkCount: 0,
+            strongCount: 1,
+            strongText: 'x *P Q*abc y',
+        },
+    ]) {
+        const parsed = parseDocument(source);
+        assertEqual(serializeDocument(parsed), source);
+        assertEqual(documentInlineCodeCount(parsed), 1);
+        const rendered = document.createElement('div');
+        rendered.append(render(parsed));
+        assertEqual(rendered.textContent, text);
+        assertEqual(rendered.querySelectorAll('a').length, linkCount);
+        assertEqual(rendered.querySelector('a a'), null);
+        assertEqual(rendered.querySelectorAll('strong').length, strongCount);
+        assertEqual(rendered.querySelectorAll('em').length, 0);
+        assertEqual(rendered.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+        assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, 'abc');
+        if (linkText !== null) {
+            assertEqual(rendered.querySelector('a')?.textContent, linkText);
+            assertEqual(rendered.querySelector('a')?.getAttribute('href'), linkHref);
+        }
+        if (strongText !== null) {
+            assertEqual(rendered.querySelector('strong')?.textContent, strongText);
+        }
+    }
+}
+
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
     const nodes = parseInline('a\\*b->c **bold**');
     const source = serializeInline(nodes);

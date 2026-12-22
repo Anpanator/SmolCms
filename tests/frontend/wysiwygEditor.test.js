@@ -4412,6 +4412,138 @@ export function testInlineCodePasteBoundaryMultilineAndLinkContainers(fixture) {
     }
 }
 
+export function testInlineCodePasteBoundaryLiteralMarkdownContainers(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const selectionElement = () => {
+        const range = window.getSelection().getRangeAt(0);
+        const node = range.startContainer;
+        return node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    };
+    const exitCodeBoundary = (side) => (surface) => {
+        placeCaretAtOffset(surface, 'abc', side === 'end' ? 3 : 0);
+        pressKey(surface, side === 'end' ? 'ArrowRight' : 'ArrowLeft');
+    };
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const splitLink = '[Z\nQ](https://x.com)';
+    const splitLinkHard = '[Z' + String.fromCharCode(92) + '\nQ](https://x.com)';
+    const codeLink = '[`P\nQ`](https://x.com)';
+    const splitStrongLink = '[**Z**\nQ](https://x.com)';
+    try {
+        for (const [
+            label,
+            source,
+            setup,
+            payload,
+            expected,
+            codeText,
+            linkText,
+            linkHref,
+            strongText,
+            typed,
+        ] of [
+            ['link end split-label link', link, exitCodeBoundary('end'), splitLink,
+                '[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)',
+                'abc', 'x abc[Z Q](https://x.com) y', 'https://e.com', null,
+                '[x `abc`\\[Z Q\\](https://x.com)X y](https://e.com)'],
+            ['link start split-label link', link, exitCodeBoundary('start'), splitLink,
+                '[x \\[Z Q\\](https://x.com)`abc` y](https://e.com)',
+                'abc', 'x [Z Q](https://x.com)abc y', 'https://e.com', null,
+                '[x \\[Z Q\\](https://x.com)X`abc` y](https://e.com)'],
+            ['link end hard-break split link', link, exitCodeBoundary('end'), splitLinkHard,
+                '[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)',
+                'abc', 'x abc[Z Q](https://x.com) y', 'https://e.com', null, null],
+            ['link end split code-link', link, exitCodeBoundary('end'), codeLink,
+                '[x `abc`\\[\\`P Q\\`\\](https://x.com) y](https://e.com)',
+                'abc', 'x abc[`P Q`](https://x.com) y', 'https://e.com', null,
+                '[x `abc`\\[\\`P Q\\`\\](https://x.com)X y](https://e.com)'],
+            ['link end split strong', link, exitCodeBoundary('end'), '**P\nQ**',
+                '[x `abc`\\*\\*P Q\\*\\* y](https://e.com)',
+                'abc', 'x abc**P Q** y', 'https://e.com', null,
+                '[x `abc`\\*\\*P Q\\*\\*X y](https://e.com)'],
+            ['link end split emphasis', link, exitCodeBoundary('end'), '*P\nQ*',
+                '[x `abc`\\*P Q\\* y](https://e.com)',
+                'abc', 'x abc*P Q* y', 'https://e.com', null, null],
+            ['link end split image', link, exitCodeBoundary('end'), '![P\nQ](https://x.com/p.png)',
+                '[x `abc`!\\[P Q\\](https://x.com/p.png) y](https://e.com)',
+                'abc', 'x abc![P Q](https://x.com/p.png) y', 'https://e.com', null, null],
+            ['link end split formatted label', link, exitCodeBoundary('end'), splitStrongLink,
+                '[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)',
+                'abc', 'x abc[Z Q](https://x.com) y', 'https://e.com', null, null],
+            ['nested link end split-label link', nestedLink, exitCodeBoundary('end'), splitLink,
+                '**[x `abc`\\[Z Q\\](https://x.com) y](https://e.com)**',
+                'abc', 'x abc[Z Q](https://x.com) y', 'https://e.com',
+                'x abc[Z Q](https://x.com) y',
+                '**[x `abc`\\[Z Q\\](https://x.com)X y](https://e.com)**'],
+            ['nested link start split code-link', nestedLink, exitCodeBoundary('start'), codeLink,
+                '**[x \\[\\`P Q\\`\\](https://x.com)`abc` y](https://e.com)**',
+                'abc', 'x [`P Q`](https://x.com)abc y', 'https://e.com',
+                'x [`P Q`](https://x.com)abc y', null],
+            ['nested link start split strong', nestedLink, exitCodeBoundary('start'), '**P\nQ**',
+                '**[x \\*\\*P Q\\*\\*`abc` y](https://e.com)**',
+                'abc', 'x **P Q**abc y', 'https://e.com', 'x **P Q**abc y', null],
+            ['wrapper end split strong', '**x `abc` y**', exitCodeBoundary('end'), '**P\nQ**',
+                '**x `abc`\\*\\*P Q\\*\\* y**',
+                'abc', null, null, 'x abc**P Q** y',
+                '**x `abc`\\*\\*P Q\\*\\*X y**'],
+            ['wrapper start split emphasis', '**x `abc` y**', exitCodeBoundary('start'), '*P\nQ*',
+                '**x \\*P Q\\*`abc` y**',
+                'abc', null, null, 'x *P Q*abc y',
+                '**x \\*P Q\\*X`abc` y**'],
+            ['list link end split-label link', '- [x `abc` y](https://e.com)',
+                exitCodeBoundary('end'), splitLink,
+                '- [x `abc`\\[Z Q\\](https://x.com) y](https://e.com)',
+                'abc', 'x abc[Z Q](https://x.com) y', 'https://e.com', null,
+                '- [x `abc`\\[Z Q\\](https://x.com)X y](https://e.com)'],
+        ]) {
+            editor.setValue(source);
+            setup(editor.surface);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} exit`);
+            pasteIntoEditor(editor, payload);
+            assertEqual(control.value, expected, `${label} paste`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false', `${label} toolbar`);
+            assertTrue(window.getSelection().getRangeAt(0).collapsed, `${label} caret collapsed`);
+            assertEqual(
+                selectionElement()?.closest('code.wysiwyg-inline-code'),
+                null,
+                `${label} caret outside code`,
+            );
+            assertEqual(editor.surface.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+            assertEqual(
+                editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent,
+                codeText,
+                `${label} code text`,
+            );
+            assertEqual(editor.surface.querySelectorAll('em').length, 0, `${label} no emphasis`);
+            if (linkText !== null) {
+                assertEqual(editor.surface.querySelectorAll('a').length, 1, `${label} link`);
+                assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), linkHref);
+                assertEqual(editor.surface.querySelector('a')?.textContent, linkText);
+                assertEqual(editor.surface.querySelector('a a'), null, `${label} nested anchors`);
+            } else {
+                assertEqual(editor.surface.querySelectorAll('a').length, 0, `${label} no link`);
+            }
+            if (strongText !== null) {
+                assertEqual(editor.surface.querySelectorAll('strong').length, 1, `${label} strong`);
+                assertEqual(editor.surface.querySelector('strong')?.textContent, strongText);
+            } else {
+                assertEqual(editor.surface.querySelectorAll('strong').length, 0, `${label} no strong`);
+            }
+            if (source.startsWith('- ')) {
+                assertTrue(editor.surface.querySelector('ul, ol') !== null, `${label} list container`);
+            }
+            if (typed !== null) {
+                typeCharacters(editor, 'X');
+                assertEqual(control.value, typed, `${label} typing`);
+                assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+            }
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
 export function testEscapeSuppressedTypingAtCodeBoundaryInsideLinkPreservesLink(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '[x `ab` y](https://e.com)');
     const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
