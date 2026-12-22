@@ -2353,13 +2353,39 @@ function singleNewlineSeparatesBlocks(previous, block) {
     return true;
 }
 
+export function stripGapHorizontalWhitespace(gap) {
+    const tokens = [];
+    const text = String(gap ?? '');
+    for (let index = 0; index < text.length; index++) {
+        if (text[index] === '\r') {
+            if (text[index + 1] === '\n') {
+                tokens.push('\r\n');
+                index++;
+            } else {
+                tokens.push('\r');
+            }
+        } else if (text[index] === '\n') {
+            tokens.push('\n');
+        }
+    }
+    let stripped = '';
+    for (let index = 0; index < tokens.length; index++) {
+        let token = tokens[index];
+        if (token === '\r' && tokens[index + 1] === '\n') {
+            token = '\n';
+        }
+        stripped += token;
+    }
+    return stripped;
+}
+
 function serializedBlockGap(previous, block) {
     if (isDirtyEmptyParagraphBlock(previous) || isDirtyEmptyParagraphBlock(block)) {
         return '\n\n';
     }
     let gap = typeof block.gapBefore === 'string' ? block.gapBefore : '\n\n';
     if (!isCleanBlock(previous) || !isCleanBlock(block)) {
-        gap = gap.replace(/[^\r\n]/g, '');
+        gap = stripGapHorizontalWhitespace(gap);
     }
     const newlineCount = countNewlines(gap);
     if (newlineCount >= 2) {

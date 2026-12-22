@@ -4380,3 +4380,86 @@ export function testQuotedHorizontalRuleDeletionPreservesCRLFChildSources() {
         );
     }
 }
+
+
+export function testEmptyParagraphGapsSurviveHorizontalRuleDeletion() {
+    for (const nextBlock of [
+        '> q',
+        '# h',
+        '-# s',
+        '```\ncode\n```',
+        '- item',
+        '1. item',
+        '> > nested',
+    ]) {
+        const source = `a\n\n\n\n---\n${nextBlock}`;
+        let state = stateAt(source, [1], 0);
+        state = deleteForward(state);
+        const raw = assertRenderRoundTrip(state);
+        assertEqual(raw, `a\n\n\n\n${nextBlock}`, `forward HR ${nextBlock}`);
+        assertEqual(
+            state.document.blocks.map((block) => block.type).join(','),
+            `paragraph,paragraph,${nextBlock.startsWith('>')
+                ? 'blockquote'
+                : nextBlock.startsWith('#')
+                    ? 'heading'
+                    : nextBlock.startsWith('-#')
+                        ? 'subtext'
+                        : nextBlock.startsWith('```')
+                            ? 'codeBlock'
+                            : 'list'}`,
+        );
+        assertEqual(parseDocument(raw).blocks.length, state.document.blocks.length);
+    }
+
+    let state = stateAt('> q\n---\n\n\n\nx', [2], 0);
+    state = deleteBackward(state);
+    const raw = assertRenderRoundTrip(state);
+    assertEqual(raw, '> q\n\n\n\nx');
+    assertEqual(
+        state.document.blocks.map((block) => block.type).join(','),
+        'blockquote,paragraph,paragraph',
+    );
+    assertEqual(parseDocument(raw).blocks.length, state.document.blocks.length);
+}
+
+export function testDeletingEmptyParagraphDropsWhitespaceGapLines() {
+    for (const [source, expected, expectedTypes] of [
+        ['a\n\n   \n\nb', 'a\n\nb', 'paragraph,paragraph'],
+        ['# h\n\n   \n\n\nb', '# h\n\nb', 'heading,paragraph'],
+        ['- item\n\n\n   \n> q', '- item\n\n> q', 'list,blockquote'],
+    ]) {
+        let state = stateAt(source, [1], 0);
+        state = deleteBackward(state);
+        const raw = assertRenderRoundTrip(state);
+        assertEqual(raw, expected, `whitespace gap deletion for ${JSON.stringify(source)}`);
+        assertEqual(state.document.blocks.map((block) => block.type).join(','), expectedTypes);
+        assertEqual(parseDocument(raw).blocks.length, state.document.blocks.length);
+    }
+}
+
+export function testMixedCrLfGapWhitespacePreservesNewlineCount() {
+    for (const [source, path, offset, expected, expectedTypes] of [
+        [
+            '> q\r   \n\n\nx',
+            [0, 'children', 0],
+            1,
+            '> qX\n\n\n\nx',
+            'blockquote,paragraph,paragraph',
+        ],
+        [
+            '# h\r   \n\n\nx',
+            [0],
+            1,
+            '# hX\n\n\n\nx',
+            'heading,paragraph,paragraph',
+        ],
+    ]) {
+        let state = stateAt(source, path, offset);
+        state = insertText(state, 'X');
+        const raw = assertRenderRoundTrip(state);
+        assertEqual(raw, expected, `mixed CR/LF gap ${JSON.stringify(source)}`);
+        assertEqual(state.document.blocks.map((block) => block.type).join(','), expectedTypes);
+        assertEqual(parseDocument(raw).blocks.length, state.document.blocks.length);
+    }
+}

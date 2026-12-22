@@ -22,6 +22,7 @@ import {
     serializeInlineWithTargetEnd,
     sourceOffsetToVisibleOffset,
     sliceInline,
+    stripGapHorizontalWhitespace,
 } from './wysiwygModel.js';
 import {
     applySelectionToDom,
@@ -2469,6 +2470,10 @@ export function deleteBackward(state) {
             if (lastItem !== null) {
                 const targetPath = [...path.slice(0, -1), leaf.blockIndex - 1, 'items', lastItem.index];
                 if (currentEmpty) {
+                    const nextBlock = leaf.blocks[leaf.blockIndex + 1];
+                    if (nextBlock !== undefined) {
+                        nextBlock.gapBefore = '\n\n';
+                    }
                     deleteSourcesAlongPath(nextDoc, path);
                     leaf.blocks.splice(leaf.blockIndex, 1);
                     return commitState(state, nextDoc, selectionAtLeaf(
@@ -2492,6 +2497,10 @@ export function deleteBackward(state) {
         if (currentEmpty) {
             const targetPath = lastLeafPathInBlock(previous, [...path.slice(0, -1), leaf.blockIndex - 1]);
             if (targetPath !== null) {
+                const nextBlock = leaf.blocks[leaf.blockIndex + 1];
+                if (nextBlock !== undefined) {
+                    nextBlock.gapBefore = '\n\n';
+                }
                 deleteSourcesAlongPath(nextDoc, path);
                 leaf.blocks.splice(leaf.blockIndex, 1);
                 const lastLeaf = locateLeaf(nextDoc, targetPath.path);
@@ -2954,17 +2963,25 @@ function followingHrBoundary(doc, path, offset, leaf, length) {
 function removeAdjacentHrBoundary(doc, boundary, path, offset, direction) {
     const {frame, hrIndex, ancestors} = boundary;
     const hrGap = frame.blocks[hrIndex]?.gapBefore;
+    const nextBlock = frame.blocks[hrIndex + 1];
     for (const ancestor of ancestors ?? []) {
         delete ancestor.source;
     }
     frame.blocks.splice(hrIndex, 1);
     if (direction !== 'backward') {
+        if (nextBlock !== undefined) {
+            if (hrGap !== undefined) {
+                nextBlock.gapBefore = stripGapHorizontalWhitespace(hrGap);
+            } else {
+                delete nextBlock.gapBefore;
+            }
+        }
         return selectionAtLeaf(path, offset);
     }
-    if (hrGap !== undefined) {
-        frame.block.gapBefore = hrGap;
-    } else {
+    if (hrIndex === 0) {
         delete frame.block.gapBefore;
+    } else if (typeof frame.block.gapBefore === 'string') {
+        frame.block.gapBefore = stripGapHorizontalWhitespace(frame.block.gapBefore);
     }
     const nextPath = [...path];
     nextPath[frame.pathIndex] = frame.blockIndex - 1;

@@ -226,8 +226,10 @@ later serialized block in that container provides a matching closing-fence line
 or from pasted clean code blocks), that paragraph is serialized with escaped
 fence prefixes so the edited block context cannot reinterpret the untouched
 line as a fence opener. Empty or whitespace-only gaps adjacent to edited blocks
-drop horizontal whitespace so tabs or spaces on blank lines cannot leak into
-marker spacing or indented content.
+drop horizontal whitespace while preserving the original newline sequence
+count, so tabs or spaces on blank lines cannot leak into marker spacing or
+indented content and mixed CR/LF gaps cannot coalesce into a shorter newline
+run that drops adjacent empty paragraphs.
 
 `render(model)` builds the documented Discord-style subset directly with DOM
 nodes and existing CSS classes, never `innerHTML`. Raw HTML stays text, only
@@ -319,7 +321,10 @@ enclosing container sources whose child block arrays changed, preserving exact
 source lexemes on adjacent and child leaves such as quote marker spacing,
 literal fence lines, and code-block fence formatting; quoted and nested-quoted
 child blocks retain their original per-line CR/CRLF/LF separators when an
-enclosing dirty quote reserializes, and Enter on an empty
+enclosing dirty quote reserializes; removing a rule carries the retained side's
+gap forward canonically so adjacent empty paragraphs survive reparsing, and
+deleting an empty paragraph canonicalizes the following gap to doubled newlines
+without leaving whitespace-only gap text behind, and Enter on an empty
 list item leaves list mode without inserting paragraphs into list children.
 Block toolbar commands honour the ordered
 selection range in either selection direction and convert every selected list
