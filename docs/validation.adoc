@@ -1,13 +1,9 @@
 [#_validation]
 == Validation
 
-Validation attributes describe constraints on request-object properties.
-`Validator` evaluates property rules and can recursively validate nested
-objects with `ValidateObject`; multiple different rules may be applied to one
-property. Null is allowed unless a rule such as `ValidateNotNull` rejects it.
-Request classes stay pure data: every rule is declared as an attribute, and
-handlers and services can assume that a `ValidatedRequest` which reached them
-is well-formed.
+Validation rules are attributes on request-object properties. `Validator`
+evaluates them and recursively validates nested objects marked with
+`ValidateObject`. Request classes stay pure data:
 
 [source,php]
 ----
@@ -25,21 +21,15 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 ----
 
 `ValidateStringSize` measures Unicode code points and rejects malformed UTF-8;
-`trim: true` ignores surrounding whitespace first, as the browser does (never
-for passwords).
-`ValidateTagName` and `ValidateCategoryName` accept exactly the names the tag
-services store; both the services and the attributes derive the rule from
-`TagName`, so they cannot disagree. `ValidateEnumValue(MyEnum::class)` accepts
-the backing values of an enum instead of a hand-maintained list.
+`trim: true` trims surrounding whitespace (not used for passwords).
+`ValidateTagName` and `ValidateCategoryName` share their rules with the tag
+services through `TagName`. `ValidateEnumValue(MyEnum::class)` validates enum
+backing values.
 
-=== Rules that need other properties or services
+=== Rules that need context or services
 
-Attribute instances are created by reflection, so they cannot take constructor
-dependencies. Every rule therefore receives a `ValidationContext` as the second
-argument of `validate()`. It carries the object being validated, which lets a
-rule compare sibling properties (`#[ValidateSameAs(property: 'password')]` on a
-password confirmation), and it resolves application services lazily through the
-`ServiceResolver` interface that `ServiceBuilder` implements:
+A rule's `validate()` receives a `ValidationContext` and can resolve services
+through the `ServiceResolver` interface:
 
 [source,php]
 ----
@@ -47,27 +37,20 @@ $tagService = $context->service(TagService::class);
 return $tagService->categoryExists($value);
 ----
 
-`CoreServiceConfiguration` wires the resolver into `Validator`. A rule that
-resolves a service should return early for `null` and malformed values, so the
-lookup only runs when it can change the outcome. In unit tests, pass a stub or
-mock resolver to `Validator` or build a `ValidationContext` directly; the
-`TestServiceResolver` under `tests/TestUtils` fails on any lookup, which proves
-that a rule needs no service.
+The context exposes the object being validated for sibling comparisons such as
+`#[ValidateSameAs(property: 'password')]`. Return early for `null` or malformed
+values. Tests can inject a stub resolver or use `TestServiceResolver`.
 
-=== Browser contract
+=== Browser validation
 
-The browser repeats the field rules in `public/js/validation.js` and the task
-panel for faster feedback; server validation remains authoritative. The limits
-they enforce come from `public/js/validationContract.js`, which is generated from
-the request attributes (and shared backend constants where a rule is not attached
-to a request field), so the two sides cannot drift. After changing a request
-attribute or an exported backend limit, regenerate the module and commit it:
+The browser repeats field rules in `public/js/validation.js` using limits from
+the generated `public/js/validationContract.js`; server validation remains
+authoritative. Regenerate after changing request attributes or shared limits:
 
 [source,shell]
 ----
 php src/app.php --generate-validation-contract
 ----
 
-`ValidationContractTest` fails while the module is out of date and also checks
-that request classes which share a field, such as `loginName`, apply the same
-rule to it.
+`ValidationContractTest` checks that the generated module is current and that
+shared fields use consistent rules.

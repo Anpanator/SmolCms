@@ -2,19 +2,26 @@
 :toc: macro
 :icons: font
 
-SmolCms is a small PHP learning project with a vanilla-JavaScript SPA, JSON
-API, user accounts, SQLite persistence by default, image uploads, tagging,
-API-key upload access, quick tags, persistent light/dark themes, and moderation. It requires PHP 8.6 or newer,
-the extensions declared in `composer.json`, and SQLite as its runtime database.
-`private/init/init_sqlite.sql` contains the consolidated SQLite schema and base
-seed data, and `private/init/import_tags.sql` adds the imported reference tags
-that `--init-db` loads by default; `private/init/init.sql` is a MySQL 8
-reference translation of the same schema and seed data. Historical migration
-files were consolidated into these scripts and removed from `private/sql` (git
-history preserves them).
+SmolCms is a small PHP learning project with a JSON API, a vanilla JavaScript
+single-page frontend, user accounts, SQLite persistence, image uploads and
+moderation, tagging, API keys, and project/task management.
 
-The repository has no `LICENSE` file or `license` field in `composer.json`;
-review licensing before reuse.
+It requires PHP 8.6 or newer, the extensions listed in `composer.json` (`pdo`,
+`mbstring`, `pdo_sqlite`, `gd`, `ctype`), and SQLite as its runtime database.
+No license file is included; review licensing before reuse.
+
+== Quick start
+
+[source,shell]
+----
+composer install
+php src/app.php --init-db
+# Container workflow: ./deploy.sh
+----
+
+Manual hosts serve `public/` as static files and route other requests to
+`src/app.php` through PHP-FPM. See <<_installation_and_setup>> and
+<<_running_the_application>>.
 
 toc::[]
 
@@ -62,66 +69,9 @@ include::docs/security-considerations.adoc[]
 
 == API documentation
 
-Endpoints that accept API-key authentication (`Authorization: Bearer <key>`) are
-referenced in link:docs/api/index.adoc[the API documentation]. Only handlers
-whose authorization attribute sets `apiEnabled: true` belong to that reference;
-currently this covers `POST /upload-image` and the project/task endpoints under
-`/api/projects`. The upload endpoint also answers
-`OPTIONS` preflight requests so cross-origin browser clients can upload with an
-API key from an origin listed in `ALLOWED_ORIGINS`.
-
-The project management endpoints have a generated OpenAPI 3.0 document at
-`/public/openapi/projects.json`. It is derived from the
-`SmolCms\Controller\Project` routes and their request DTOs, contains only those
-endpoints, and is regenerated during the image build by
-`php src/app.php --generate-openapi` (run it locally after changing the project
-controllers or request classes). The generated file is not tracked. Project
-task Shorts and displayed Project IDs are globally unique case-insensitively.
-A schema migration stops for manual audit when existing duplicates or
-inconsistent memberships are found; it does not rename Shorts or rewrite public
-Project IDs. Every task endpoint that takes a task ID (including task detail,
-updates, deletion, state transitions, membership and dependency changes, and
-comment routes) accepts a positive numeric task ID or the displayed Project ID
-(case-insensitively); the requested membership must be visible to the actor.
-Request-body task references accept the same two forms. Unknown, malformed,
-overflow, or invisible lookups return the same empty `404` response, and both
-forms produce the same filtered visible result. Task comments may carry a
-one-time decision; see <<_comments>> for the payload and resolution endpoint.
-
-== Security and operations
-
-Session-authenticated unsafe requests rely on the browser's
-`Sec-Fetch-Site: same-origin` signal; the `X-CSRF-Token` returned by
-`GET /api/session` is the fallback for clients that do not send Fetch Metadata.
-The token check is port-independent, so changing the exposed port does not
-require configuration changes. API-key requests are exempt because the Bearer
-token is not ambient browser authority. Login, registration, uploads, and
-API-key generation are rate-limited in the database; clients receive `429` with
-`Retry-After`. Responses include a strict Content Security Policy, `nosniff`,
-`Referrer-Policy`, frame denial, and HSTS on HTTPS. Session writes are
-existence-checked, so a stale write cannot recreate the session identifier that
-logout deleted. These behaviours are described in <<_security_considerations>>.
-
-For an authorized operator cleanup, `--delete-projects` removes only whole
-project units after a verified backup and refuses tasks shared with projects
-outside the requested set; individual membership deletes are not a substitute.
-
-Deployment-specific values such as `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`,
-`ALLOWED_ORIGINS` (exact trusted origins for same-origin fallback checks and
-CORS response headers), `TRUSTED_PROXIES`,
-the `FS_APP_LEVEL_WHITELIST`/`FS_CLI_LEVEL_WHITELIST` filesystem allowlists,
-upload limits, rate limits, and `APP_TIMEZONE` belong in the optional,
-git-ignored `config.local.php`; do not edit tracked configuration for one
-deployment. Date-times are stored and returned in UTC by default.
-`ALLOWED_HOSTS` defaults to the loopback names used by local development and
-must list a deployment's public hostnames; an empty or invalid list aborts
-startup. A TLS-terminating proxy should forward `X-Forwarded-Proto`, and its
-address or CIDR range must be in `TRUSTED_PROXIES`. That list gates both
-forwarded headers: the right-most `X-Forwarded-For` value becomes the client
-address for rate limits and audit contexts, and the right-most
-`X-Forwarded-Proto` value decides the request scheme. Untrusted peers cannot
-set either value.
-`GET /healthz` reports readiness. Take a backup before schema changes with
-`php src/app.php --backup`, restore with `--restore <file>`, and use the
-`smolcms:dev-previous` image tag left by `deploy.sh` if a deployment must be
-rolled back.
+API-key endpoints are documented in link:docs/api/index.adoc[the API
+reference]. The project and task endpoints also have a generated OpenAPI 3.0
+document at `/public/openapi/projects.json`, built with
+`php src/app.php --generate-openapi`. Only handlers whose `#[Authenticated]`
+attribute enables `apiEnabled` are API-key accessible. See
+<<_project_management>> and <<_security_considerations>>.

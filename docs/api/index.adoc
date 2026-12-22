@@ -2,451 +2,204 @@
 :toc: macro
 :icons: font
 
-This document is a standalone reference for the SmolCms HTTP API endpoints that
-accept an API key. It describes the credential itself, the request conventions
-shared by those endpoints, and the upload endpoint in detail, including
-request-field and error tables. Project and task endpoints also accept API keys;
-their generated OpenAPI reference is served at `/public/openapi/projects.json`.
-The generated reference marks the fields that accept Discord-style Markdown:
-task descriptions and comment bodies.
-Architecture notes live in the other `docs/*.adoc` files; this file is not
-included by `README.adoc` and is meant to be read on its own.
+This reference documents the API-key-enabled HTTP endpoints. The project and
+task endpoints under `/api/projects` also accept API keys and are documented by
+the generated OpenAPI reference at `/public/openapi/projects.json`. Other
+endpoints (login, registration, profile, session, image queries, tagging,
+review, and API-key management) are session-only and are not covered here.
 
 toc::[]
 
-== Scope of this reference
+== Scope and authentication
 
-The API-key-enabled handlers are those whose `#[Authenticated]` attribute sets
-`apiEnabled: true`. The flag defaults to `false`; enabling it is what allows a
-handler to be called with `Authorization: Bearer <key>` when no session user is
-present. Currently these are:
+A handler accepts API keys when its `#[Authenticated]` attribute sets
+`apiEnabled: true`. Currently this covers `POST /upload-image` and the project
+and task endpoints under `/api/projects`. `OPTIONS /upload-image` is the public
+CORS preflight counterpart.
 
-* `POST /upload-image`
-  (`ImageUploadController::postAction`, route `RouteEnum::UPLOAD_IMAGE`),
-  documented in detail below.
-* The project and task endpoints under `/api/projects`, documented by the
-  generated OpenAPI reference at `/public/openapi/projects.json`.
-
-The public `OPTIONS /upload-image` route is the CORS preflight counterpart. It
-does not authenticate and does not process an API key.
-
-All other endpoints, including login, registration, profile and settings,
-session state, image queries, tagging, review, and the session-only API-key
-management endpoints, are not `apiEnabled`: they do not accept an API key and
-are out of scope here. They are intentionally not listed, and their absence does
-not imply that they can be called with an API key.
-
-== Authentication
-
-An `apiEnabled` handler accepts either of two credentials:
-
-. A session cookie issued by `POST /login` (the browser and SPA path).
-. An `Authorization: Bearer <key>` header. This path is intended for
-  server-to-server clients and for browser code, including cross-origin clients
-  allowed by the upload endpoint's CORS policy.
-
-The session is resolved first, and the API key is consulted only when no session
-identity exists. A request carrying both is therefore processed as the session
-user; the `Authorization` header is ignored entirely in that case, even if it is
-malformed or belongs to a different account. Side effects of such a request are
-not marked as API-key-authenticated (see the audit notes below). A signed-in
-browser sends its session cookie automatically, so use `credentials: 'omit'`
-(or a browser profile without a session) when the Bearer key must select the
-identity.
-
-A request that authenticates by API key and presents no session cookie does not
-start or resume a PHP session, write session data, or receive a session cookie;
-the identity lives only in the request-scoped `RequestIdentityService`.
-`SessionService::resumeSession()` starts a session only when a `session` cookie
-is already present. If a stale or invalid `session` cookie is presented, startup
-discards it before authorization and still does not start a session.
+An opted-in handler accepts either a session cookie from `POST /login` or
+`Authorization: Bearer <key>`. When both are present, the session identity wins
+and the Authorization header is ignored. API-key requests without a session
+cookie do not start, resume, or write a session and receive no session cookie;
+the identity exists only for the request.
 
 === API key format and storage
 
 |===
 | Property | Value
 
-| Length | Exactly 64 characters.
-| Alphabet | Lowercase hexadecimal (`0-9`, `a-f`), generated from 32 random
-  bytes with `bin2hex(random_bytes(32))`.
-| Header | `Authorization: Bearer <key>`.
-| Stored form | Unsalted SHA-256 hex hash in `api_key.key_hash`.
-| Expiry | Not set by generation yet. The nullable `expires_at` column and
-  rejection of expired keys exist, but the expiry policy is planned (SMC-16), so
-  keys currently remain valid until replaced or deleted.
-| Scopes | None; a key can call every `apiEnabled` endpoint its owner may call.
-| Last used | `last_used_at`, updated on each successful API-key authentication.
+| Length and alphabet | Exactly 64 lowercase hexadecimal characters from 32 random bytes.
+| Header | `Authorization: Bearer <key>` (scheme is case-insensitive; whitespace is required after it).
+| Stored form | Unsalted SHA-256 hex hash; key lookups hash the literal header value, so keys are case-sensitive.
+| Expiry | Not set by generation; expired keys are rejected if an expiry is present.
+| Scopes and limits | No scopes; a key can call every opted-in endpoint its owner may call. `last_used_at` updates on authentication.
 |===
 
-The `api_key` table has columns `id`, `user_id` (`UNIQUE`, so a user has at most
-one key), `key_hash` (`UNIQUE`), `created`, `last_used_at`, and `expires_at`.
-Generating a key replaces the previous row, so regeneration invalidates the old
-key immediately.
+API keys are created or replaced only while signed in at `WIZARD` level through
+`POST /api/profile/api-key` (returns `201` with the plaintext once) and deleted
+through `DELETE /api/profile/api-key`. Regeneration replaces the old key
+immediately. Generating replaces the previous key, so each user has at most
+one key.
 
-=== Header parsing
-
-`ApiKeyAuthenticationService` performs these steps:
-
-. Look up the request header whose name equals `Authorization`
-  case-insensitively.
-. Trim the value and match it against `/^Bearer\s+([a-f0-9]{64})$/iD`. The
-  scheme is case-insensitive (`Bearer`, `bearer`, and other spellings are
-  accepted), one or more whitespace characters must follow it, and the key must
-  be exactly 64 hexadecimal characters. Anything else, including trailing extra
-  text, does not match.
-. Hash the matched key with SHA-256 and look it up in `api_key`. The hash is
-  computed over the characters exactly as sent.
-
-Because the hash is computed over the literal text, keys are effectively
-case-sensitive: the `i` flag lets `A-F` through the pattern, but an uppercase
-spelling of a lowercase issued key does not reproduce the stored hash and is
-treated as unknown. Always copy the key exactly as issued.
-
-=== Failure behavior
+=== Authentication failures
 
 |===
-| Situation | Status | Notes
+| Situation | Status
 
-| No session identity and no `Authorization` header | `401` | The request is
-  treated as anonymous.
-| Header present but malformed | `401` | Wrong scheme, no whitespace after the
-  scheme, wrong length, non-hex characters, or trailing text.
-| Well-formed key not found | `401` | Unknown or already replaced keys look the
-  same as malformed ones.
-| Key found, but the owner row was deleted | `403` | Orphaned key. The session,
-  if any, is not destroyed.
-| Owner's stored state is not `active` | `401` | `disabled` or `banned` owners
-  stop authenticating.
-| Owner's current access level is below the endpoint minimum | `403` | The
-  level is read from the database on every request.
-| A session identity exists but its user was deleted or is not active | `401` |
-  This is the session path; the session is destroyed and the request continues
-  as anonymous, so protected handlers return `401`.
+| No session identity and no Authorization header | `401`
+| Header malformed (wrong scheme, spacing, length, non-hex, trailing text) | `401`
+| Well-formed key not found or already replaced | `401`
+| Key owner deleted (orphaned key) | `403`
+| Key owner state is not `active` | `401`
+| Owner's current access level is below the endpoint minimum | `403`
+| Present session user deleted or inactive | `401`; the session is destroyed
 |===
 
-Authorization reloads the owner's current access level and state on every
-request. A deleted owner produces the orphaned-key `403`; an inactive owner
-stops authenticating. Access-level changes apply to API clients on their next
-request, with no caching or token refresh step.
-
-=== Key lifecycle
-
-API keys are issued only while signed in: `POST /api/profile/api-key`
-(requires `WIZARD`, returns `201` with the new plaintext key) and
-`DELETE /api/profile/api-key` are session-only profile endpoints and are not
-`apiEnabled`, so a Bearer header alone cannot manage a key and gets `401`. The
-prerequisite for API access is therefore a `WIZARD` browser session; the key is
-shown when generated, and regenerating it replaces the old row, so the previous
-key stops working immediately. Users below `WIZARD` cannot create a key.
-
-=== Audit context
-
-Uploads performed through this API are recorded like session uploads, with one
-difference: when the Bearer key supplied the identity, `;via=api` is appended to
-the `IMAGE_UPLOADED` context. The resulting value is `image_id=<id>;via=api`.
-When a session identity was present, the session path wins and the suffix is
-absent even though a key was sent.
+The owner's access level and state are reloaded on every request.
+Access-level changes apply on the next request. Audit recording adds
+`;via=api` to the `IMAGE_UPLOADED` context only when the Bearer key supplied
+the identity; a session identity takes precedence.
 
 == Request conventions
 
 === Origin checks and CORS
 
-`POST /upload-image` supports cross-origin browser uploads authenticated by an
-API key. `OPTIONS /upload-image` answers a CORS preflight without authentication
-with `204 No Content`. CORS trust is the configured `ALLOWED_ORIGINS` list:
-the `Access-Control-Allow-*` headers below appear only when the request `Origin`
-exactly matches one of its entries. Matching normalizes scheme/host case and
-default ports and accepts a trailing slash, but never matches substrings or
-prefixes; `*` is not supported.
+`POST /upload-image` supports cross-origin browser uploads with a Bearer key
+and no cookies (`credentials: 'omit'`). `OPTIONS /upload-image` answers
+preflight with `204 No Content` and CORS headers only when the request `Origin`
+exactly matches an entry in `ALLOWED_ORIGINS`. Entries are full origins; scheme
+and host case and default ports are normalized, a trailing slash is accepted,
+and wildcards or prefix matches are not supported.
 
+[cols="2,3", options="header"]
 |===
 | Header | Value
 
-| `Access-Control-Allow-Origin` | The exact matching configured origin (never `*`)
+| `Access-Control-Allow-Origin` | The exact configured origin (never `*`)
 | `Access-Control-Allow-Methods` | `POST, OPTIONS`
 | `Access-Control-Allow-Headers` | `Authorization, Content-Type`
 | `Access-Control-Max-Age` | `86400`
 | `Vary` | `Origin`
 |===
 
-The actual `POST` response carries the same exact `Access-Control-Allow-Origin`
-and `Vary: Origin`, including framework-generated error responses such as `403`
-and `500`. An untrusted or malformed `Origin` gets no
-`Access-Control-Allow-*` headers and keeps `Vary: Origin`; a missing `Origin`
-gets no CORS headers at all. A preflight from an untrusted origin still returns
-`204` with `Allow: POST, OPTIONS`, but without trust headers. There is no
-`Access-Control-Allow-Credentials`, so a cross-origin browser client must send
-the Bearer key and must not send cookies; use `credentials: 'omit'`.
+Actual `POST` responses mirror the allowed origin and `Vary: Origin`, including
+on error responses. A missing `Origin` gets no CORS headers; an untrusted or
+malformed origin gets no `Access-Control-Allow-*` headers. There is no
+`Access-Control-Allow-Credentials`.
 
-For `POST`, `PUT`, `PATCH`, and `DELETE`, a same-origin pre-controller check runs
-before authentication:
+Unsafe requests (`POST`, `PUT`, `PATCH`, `DELETE`) also run a same-origin check
+before authentication. A `Sec-Fetch-Site` value other than `same-origin` is
+cross-origin. Without it, `Origin` or `Referer` must exactly match an entry in
+`ALLOWED_ORIGINS`; the client-supplied `Host` is never used. A cross-origin
+request is accepted only on a CORS-enabled, API-key-enabled handler with a
+Bearer header and no session cookie; every other cross-origin request returns
+`403`. Session-authenticated unsafe requests without trusted same-origin
+metadata must send the session `X-CSRF-Token` from `GET /api/session`.
 
-* If `Sec-Fetch-Site` is present and does not equal `same-origin`
-  (case-insensitive after trimming), the request is cross-origin.
-* Without `Sec-Fetch-Site`, an `Origin` (or `Referer` fallback) is compared
-  against the configured `ALLOWED_ORIGINS`; only an exact scheme/host/port match
-  counts, and the client-supplied `Host` is never used. With no configured
-  origins, such a value is unverifiable and cross-origin.
-* A cross-origin request is allowed only on a CORS-enabled, API-key-enabled
-  handler when it carries a Bearer `Authorization` header and no session
-  cookie. Every other cross-origin request is rejected with `403` before
-  authentication.
-* API-key requests without a session cookie are exempt from the CSRF-token
-  requirement because a Bearer token is not ambient browser authority. A
-  session-authenticated unsafe request without trusted same-origin metadata must
-  present the session's `X-CSRF-Token` from `GET /api/session`; a presented token
-  must always match.
+=== Error responses
 
-Session-authenticated cross-origin requests are not supported, even when a
-Bearer header is also present: the `session` cookie takes precedence during
-authentication, so the pre-check rejects the request. Every response also
-carries `Cross-Origin-Resource-Policy: same-site`; this does not block CORS
-fetches, it only restricts no-cors embedding.
-
-=== Error responses and bodies
-
-Application-generated error responses have empty bodies. There is no JSON error
-envelope, no error code, and no message; clients must map the status code to a
-user-facing message. For the endpoint in this document, the only JSON response
-is the success body described below; `400`, `401`, `403`, `404`, `405`, `413`,
-`415`, `429`, and `500` from the application all have empty bodies. Exception
-messages and stack traces are never returned; they are written to the
-application log with a request correlation ID instead. A rate-limited upload
-returns `429 Too Many Requests` with a `Retry-After` header.
-
-An unmatched path returns framework `404`; a known path with another method
-returns `405` with an `Allow` header. A body on an API route must use a JSON
-content type, otherwise the response is `415 Unsupported Media Type`. Note that
-`GET /upload-image` is registered as an SPA page route and serves the HTML shell
-with `200`, not JSON. `POST` is the upload endpoint and `OPTIONS` is its CORS
-preflight route.
+Application error responses have empty bodies; clients map status codes to
+messages. Exception details and stack traces stay in the log with a request
+correlation ID. Rate-limited requests return `429` with `Retry-After`.
+Unmatched paths return `404`; a known path with another method returns `405`
+with `Allow`. A non-JSON body sent to a JSON API route returns `415`. Note that
+`GET /upload-image` serves the SPA HTML shell, `POST /upload-image` is the
+upload endpoint, and `OPTIONS` is its preflight.
 
 == `POST /upload-image`
 
-Uploads one or more images. The handler is `ImageUploadController::postAction`,
-the route constants are `RouteEnum::UPLOAD_IMAGE` (page) and
-`RouteEnum::UPLOAD_IMAGE_POST` (upload), and authorization is
-`#[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]`. `NOVICE` is the
-lowest level in `AccessLevel`, so the level check mainly verifies that the key
-owner still exists; a level of `NOVICE` or higher passes.
-
-The call is synchronous for the original bytes and the database record. Display
-variants are generated later, by a separate worker. Requests are rate-limited
-per authenticated user; a blocked request fails with `429` before validation.
+Upload one or more images as multipart/form-data. Authentication requires
+`NOVICE` or higher (session or API key). The request is rate-limited per
+authenticated user before validation. Originals and their database rows are
+stored synchronously; variants are generated later by the worker.
 
 === Request
 
-`POST /upload-image` with `Content-Type: multipart/form-data`. The multipart
-body is the only input; query parameters and JSON fields are not read.
-
-|===
-| Part | Kind | Required | Constraints
-
-| `image` | file | One of `image` or `image[]` | A single upload entry in the
-  standard PHP `$_FILES` shape.
-| `image[]` | file array | One of `image` or `image[]` | The same entry shape,
-  repeated once per file. The bundled SPA uses this spelling.
-| (any other part) | text or file | No | Ignored. The handler reads no metadata,
-  caption, tag, or status field.
-|===
-
-Send either spelling, not both. At least one file is required, and at most 10
-files are accepted per request (`ImageUploadValidator::MAX_FILES = 10`). A
-request with no files, or with no `image` part at all, fails with `400` after
-authentication. A JSON, URL-encoded, or otherwise non-multipart body contains no
-file entries and fails the same way; this endpoint has no JSON request schema.
-
-Each entry must be a real SAPI upload with `name`, `tmp_name`, `type`, `error`,
-and `size` values. PHP presents multi-file inputs as column-oriented arrays; the
-application normalizes them into per-file entries. A missing `tmp_name` column,
-a non-array column, or keys that do not line up across the columns is rejected
-with `400`.
+Send either a single `image` file part or repeated `image[]` parts, not both.
+At least one and at most 10 files are accepted. Other parts are ignored. A
+missing file, non-multipart body, malformed PHP upload arrays, or more than 10
+files returns `400`.
 
 === Per-file validation
 
-Every file in the batch must satisfy all of the following. Validation is
-all-or-nothing: if any single file fails, no file from the request is stored.
-`ImageUploadService::uploadBatch()` owns the checks, reads, checksum, type
-detection, duplicate lookup, and byte-budget accounting; the controller only
-maps request files to `UploadedFile` values and maps the result failure to the
-statuses below.
+All files must pass; validation is all-or-nothing, so one failed file stores
+nothing from the request.
 
 |===
 | Check | Rule | Failure
 
-| SAPI upload | `tmp_name` must be a real uploaded file according to
-  `is_uploaded_file()`. A local filesystem path is rejected. | `400`
-| Upload status | `error` must be `UPLOAD_ERR_OK`; other codes map as shown in
-  the next table. A missing or non-integer code counts as unknown. | `400`,
-  `413`, or `500`
-| Content type | The image type is detected from the file content signature,
-  never from the client-supplied `name` or `type`. Accepted types are PNG,
-  JPEG, AVIF, and WebP; anything else is rejected. | `400`
-| Duplicate content | The SHA-256 checksum of the original bytes must not match
-  an existing image record, including another file in the same request. | `409`
-| Dimensions | `getimagesize()` must succeed. Width and height must both be
-  positive, each at most 16,384 pixels, and `width * height` at most
-  20,000,000 pixels. | `400`
-| Byte size | No application-level per-file limit; the whole request is capped
-  at 100 MiB (`IMAGE_UPLOAD_MAX_TOTAL_BYTES`, configurable). The sum of reported
-  sizes is checked before any file is read, and the sum of actual bytes read is
-  rechecked before any image is decoded or stored. Deployment PHP and web-server
-  limits still apply to each file; see below. | `413` from PHP, the web server,
-  or the request-budget check
+| SAPI upload | `tmp_name` must be a real uploaded file (`is_uploaded_file()`). | `400`
+| Upload status | `error` must be `UPLOAD_ERR_OK`; other codes map as below. | `400`, `413`, or `500`
+| Content type | Detected from content signature: PNG, JPEG, AVIF, or WebP. | `400`
+| Duplicate content | SHA-256 checksum must not match an existing image or another file in the request. | `409`
+| Dimensions | `getimagesize()` succeeds; width and height at most 16,384 px; product at most 20,000,000 px. | `400`
+| Byte budget | Request total at most `IMAGE_UPLOAD_MAX_TOTAL_BYTES` (100 MiB by default), checked against reported sizes and actual bytes read. | `413`
 |===
 
-=== PHP upload error codes
+PHP upload error codes: `UPLOAD_ERR_OK` (0) continues; `UPLOAD_ERR_INI_SIZE`
+(1) and `UPLOAD_ERR_FORM_SIZE` (2) return `413`; `UPLOAD_ERR_PARTIAL` (3),
+`UPLOAD_ERR_NO_FILE` (4), and unknown/missing codes return `400`;
+`UPLOAD_ERR_NO_TMP_DIR` (6), `UPLOAD_ERR_CANT_WRITE` (7), and
+`UPLOAD_ERR_EXTENSION` (8) return `500`.
 
-|===
-| `error` value | Meaning | Response
-
-| `UPLOAD_ERR_OK` (0) | The file arrived completely. | Continue validation.
-| `UPLOAD_ERR_INI_SIZE` (1) | Larger than `upload_max_filesize`. | `413`
-| `UPLOAD_ERR_FORM_SIZE` (2) | Larger than the form's `MAX_FILE_SIZE`. | `413`
-| `UPLOAD_ERR_PARTIAL` (3) | Only part of the file was uploaded. | `400`
-| `UPLOAD_ERR_NO_FILE` (4) | No file was uploaded. | `400`
-| `UPLOAD_ERR_NO_TMP_DIR` (6) | The temporary directory is missing. | `500`
-| `UPLOAD_ERR_CANT_WRITE` (7) | Writing the temporary file failed. | `500`
-| `UPLOAD_ERR_EXTENSION` (8) | A PHP extension stopped the upload. | `500`
-| Unknown or missing code | Not a recognized upload status. | `400`
-|===
-
-=== Deployment body-size limits
+=== Deployment limits
 
 The application caps a request at 100 MiB across at most 10 files
-(`IMAGE_UPLOAD_MAX_TOTAL_BYTES`), and the shipped deployment's
-`docker/php-dev.ini` sets `upload_max_filesize = 100M` so a single file can use
-the full budget. It also sets `post_max_size = 105M`, and `docker/nginx.conf`
-(as well as the non-Docker reference `private/references/nginx.conf`) sets
-`client_max_body_size 105m`; the extra 5 MiB covers multipart framing without
-letting the body arrive as empty `$_FILES`. `memory_limit = 1G` leaves headroom
-for GD decoding capped at 20 million pixels. These are configuration values, not
-application constants; manual hosts must set compatible limits.
-
-Consequences worth knowing:
-
-* A total request body above `post_max_size` makes PHP discard the body, so
-  `$_FILES` is empty and the application answers `400`, not `413`.
-* nginx may reject an oversized body itself with `413` and an HTML page before
-  PHP runs. That response does not follow the empty-body convention.
-* A single file above `upload_max_filesize` arrives as `UPLOAD_ERR_INI_SIZE` and
-  maps to `413`.
-
-JSON request bodies have a separate application limit:
-`JSON_REQUEST_MAX_BYTES` (64 KiB by default). Requests above it are rejected
-with an empty `413` before JSON decoding; this does not affect multipart
-uploads.
+(`IMAGE_UPLOAD_MAX_TOTAL_BYTES`). The shipped deployment configures
+`upload_max_filesize = 100M`, `post_max_size = 105M`, and
+`client_max_body_size 105m`; the extra 5 MiB covers multipart framing. Manual
+hosts must set compatible limits. A body over `post_max_size` arrives with
+empty `$_FILES` and returns `400`; Nginx may reject an oversized body with its
+own `413` HTML response. JSON request bodies use a separate limit,
+`JSON_REQUEST_MAX_BYTES` (64 KiB by default), and reject larger bodies with an
+empty `413`.
 
 === Success response
 
-A successful call returns `201 Created`, the header
-`Content-Type: application/json`, and exactly this body:
+`201 Created` with `Content-Type: application/json` and a fixed body:
 
 [source,json]
 ----
 {"message":"Image uploaded successfully."}
 ----
 
-The response also carries `Cross-Origin-Resource-Policy: same-site` (emitted at
-application startup and repeated by the shipped nginx configuration) and, when
-the request has an `Origin` header, `Vary: Origin`. Only an origin that exactly
-matches `ALLOWED_ORIGINS` also receives `Access-Control-Allow-Origin` with that
-exact origin. A request
-that presented no session cookie receives no `Set-Cookie` header; if a stale
-session cookie was discarded, the only cookie set is an expired `session` cookie
-that clears it. The response has no `WWW-Authenticate` or `Content-Disposition`
-header, so same-origin and cross-origin API-key clients can read the JSON body
-normally. The message is identical whether one file or ten files were uploaded.
-The response carries no image IDs, count, checksums, paths, or per-file results,
-so a client cannot correlate the call with individual records from the response
-alone.
+The response carries no image IDs, checksums, or per-file results. Without a
+session cookie no `Set-Cookie` header is sent (a stale cookie may be cleared
+with an expired one). Variants and approval happen later; new images are
+pending and not publicly visible.
 
 === Side effects
 
-A successful call stores each file and creates one image record per file:
+Each file becomes a pending image owned by the authenticated user with a
+content-addressed original named `<sha-256>.<extension>` (`png`, `jpeg`,
+`avif`, or `webp`), width, height, size, checksum, the `tagme` tag, and an
+`IMAGE_UPLOADED` audit entry. API-key uploads append `;via=api` to the audit
+context.
 
-* The record is owned by the authenticated user and starts in `pending` status.
-* It stores the SHA-256 checksum of the original bytes, the detected width and
-  height, the byte size, and the detected format extension.
-* The stored original is content-addressed; its file name is
-  `<sha-256>.<extension>` with the extension `png`, `jpeg`, `avif`, or `webp`
-  (note `jpeg`, not `jpg`). The client-supplied filename is ignored.
-* The `tagme` tag is attached to the new image.
-* An `IMAGE_UPLOADED` audit entry is written with context `image_id=<id>`. When
-  the identity came from the Bearer key, `;via=api` is appended, producing
-  `image_id=<id>;via=api`.
+Storage is all-or-nothing: originals, rows, tag links, and audit entries are
+written in one immediate transaction. Validation, byte accounting, decoding,
+and hashing run before storage. If storage fails, the transaction rolls back
+and cleanup removes attempted originals after rechecking references under the
+write lock. A failed call returns `500` after rollback and cleanup.
 
-A `201` only confirms that the originals and their pending records exist.
-Thumbnails, viewing samples, and download variants are produced later by the
-asynchronous `php src/app.php --worker` process (or a one-off
-`--process-images` batch). At response time the
-image is not approved, has no variant files, and is not publicly visible.
-
-Validation, byte accounting, decoding, and storage are all-or-nothing for the
-batch. All files are validated, read, hashed, type-detected, checked against the
-request byte budget, and decoded before the storage pass begins, so a validation
-or decode failure stores nothing. Storage writes the original files, inserts the
-pending image rows, attaches the `tagme` tag, and records the audit entries in
-one immediate transaction. If storage throws, the transaction rolls back every
-row, tag link, and audit entry in the batch, and cleanup removes every original
-whose write was attempted by that request after rechecking references under the
-write lock. A concurrent upload that already references the same content keeps
-its file. The failed call returns `500` only after that rollback and cleanup, so
-it does not leave a partially stored batch; if cleanup itself fails, a warning
-is logged and the unreferenced original may remain on disk for a later cleanup
-pass, but no rows or audit entries from the failed batch remain.
-
-=== Error responses
-
-Failures occur in this order: same-origin check, authentication, user lookup and
-access check, upload rate limit, then upload validation, then byte reading,
-duplicate and type checks, decoding, and storage. Later checks are not reached
-when an earlier one applies, which is why an unauthenticated request with no
-files returns `401` rather than `400`.
+=== Error summary
 
 |===
-| Status | Condition | Body
+| Status | Condition
 
-| `401` | No session identity and no usable Bearer header: absent, malformed,
-  not exactly 64 hex characters, or unknown. This includes unauthenticated
-  requests that also lack files. | Empty
-| `403` | Same-origin pre-check rejection: a cross-origin request without a
-  Bearer header, with a session cookie, or to a handler without CORS. May occur
-  before authentication. | Empty
-| `403` | Key owner row no longer exists (orphaned key); no session is
-  destroyed. Alternatively, the owner's current access level is below `NOVICE`.
-  | Empty
-| `429` | The user's upload limit is exhausted. The `Retry-After` response
-  header contains the number of seconds to wait. | Empty
-| `400` | Zero files, the `image` part missing, or a non-multipart body such as
-  JSON. Also malformed `$_FILES` entries, mismatched multi-file column keys, a
-  missing or non-string `name`/`tmp_name`, or more than 10 files. | Empty
-| `400` | An upload error code of `UPLOAD_ERR_NO_FILE`, `UPLOAD_ERR_PARTIAL`, or
-  an unknown code; a non-SAPI upload path; `getimagesize()` failure or a
-  dimension limit violation; or content not recognized as PNG, JPEG, AVIF, or
-  WebP. | Empty
-| `409` | A file's SHA-256 checksum matches an existing image record, including
-  another file in the same request. No file from the request is stored. | Empty
-| `413` | The total upload exceeds the request budget
-  (`IMAGE_UPLOAD_MAX_TOTAL_BYTES`, 100 MiB by default), measured from reported
-  file sizes or actual bytes read. Also a per-file `UPLOAD_ERR_INI_SIZE` or
-  `UPLOAD_ERR_FORM_SIZE`. A web server may also return its own `413` for an
-  oversized body. | Empty from the application; possibly HTML from nginx
-| `500` | `UPLOAD_ERR_NO_TMP_DIR`, `UPLOAD_ERR_CANT_WRITE`, or
-  `UPLOAD_ERR_EXTENSION`; the temporary file became unreadable after validation;
-  image decoding failed; or storing a file, saving a record, attaching the tag,
-  or writing the audit entry failed. A storage failure rolls back the batch and
-  cleans up attempted originals (see Side effects). | Empty
-| `404` | The path does not match a route. See the note above about
-  `GET /upload-image` serving the SPA shell. | Empty
-| `405` | The path exists, but not for this HTTP method. The response includes
-  an `Allow` header. | Empty
-| `415` | A non-JSON body was sent to a JSON API route. | Empty
+| `401` | Missing/malformed/unknown key or session, or inactive owner.
+| `403` | Origin/CORS rejection, orphaned key, or below required access level.
+| `429` | Upload rate limit exhausted (`Retry-After` header).
+| `400` | Missing files, non-multipart body, malformed upload arrays, no file, partial upload, non-SAPI file, bad dimensions, or unsupported type.
+| `409` | Duplicate content checksum, including another file in the request.
+| `413` | Request byte budget exceeded, or PHP/web-server size limit (a web-server `413` may be HTML).
+| `500` | Temporary-directory/write/extension upload errors, decode failure, or storage transaction failure.
+| `404` | Unmatched path; `GET /upload-image` serves the SPA shell.
+| `405` | Path exists for another method (`Allow` header included).
+| `415` | Non-JSON body on a JSON API route.
 |===
 
 === Examples
-
-Upload a single image with an API key:
 
 [source,shell]
 ----
@@ -456,76 +209,36 @@ curl --silent --show-error --include \
   --form "image=@photo.png"
 ----
 
-A successful call prints the status line, the JSON content type, and the fixed
-body:
+Successful output includes `201`, `content-type: application/json`, and the
+fixed JSON body. Upload several files by repeating `image[]`:
 
 [source,shell]
 ----
-HTTP/2 201
-content-type: application/json
-
-{"message":"Image uploaded successfully."}
-----
-
-Upload several images in one request by repeating the `image[]` part, up to ten
-files:
-
-[source,shell]
-----
-curl --silent --show-error --include \
-  --request POST https://example.com/upload-image \
+curl --request POST https://example.com/upload-image \
   --header "Authorization: Bearer <64-hex-api-key>" \
   --form "image[]=@first.png" \
   --form "image[]=@second.webp" \
   --form "image[]=@third.jpeg"
 ----
 
-To use an existing browser session instead of a key, omit the header and send
-the session cookie with `--cookie "session=<session-id>"`. Same-origin browser
-code may send the Bearer header instead; the browser supplies a matching
-`Origin` and `Sec-Fetch-Site: same-origin` automatically, and the pre-controller
-check accepts them.
-
-Cross-origin browser code should send the Bearer key with
-`credentials: 'omit'` so the session cookie is not attached. The browser will
-handle the preflight automatically:
+For session authentication, omit the Authorization header and send the session
+cookie. Cross-origin browser code sends the Bearer key with
+`credentials: 'omit'` and lets the browser preflight:
 
 [source,shell]
 ----
-curl --silent --show-error --include \
-  --request OPTIONS https://example.com/upload-image \
+curl --request OPTIONS https://example.com/upload-image \
   --header "Origin: https://app.example" \
   --header "Access-Control-Request-Method: POST" \
   --header "Access-Control-Request-Headers: authorization"
 ----
 
-The example origin `https://app.example` must be listed in `ALLOWED_ORIGINS`;
-otherwise the preflight still returns `204`, but without CORS trust headers.
-
-Server-to-server clients normally send neither `Origin` nor `Sec-Fetch-Site`.
-If such a client sends cross-origin headers, it must also send a Bearer key and
-no session cookie; otherwise the request is rejected with `403` before
-authentication.
-
-An unknown, replaced, or malformed key is rejected before validation, and the
-response has no body:
-
-[source,shell]
-----
-curl --silent --show-error --output /dev/null \
-  --write-out "%{http_code}\n" \
-  --request POST https://example.com/upload-image \
-  --header "Authorization: Bearer <64-hex-api-key>" \
-  --form "image[]=@photo.png"
-# 401
-----
+`https://app.example` must be listed in `ALLOWED_ORIGINS` to receive CORS
+headers.
 
 == Maintenance note
 
-This reference documents API-key authentication and `POST /upload-image` in
-detail. The project and task handlers whose `#[Authenticated]` attribute
-(`SmolCms\Service\Core\Attribute\Authenticated`) sets `apiEnabled: true` are
-documented by the generated OpenAPI reference instead. When another non-project
-handler starts opting in, add a matching endpoint section here with its request
-fields, constraints, response, side effects, and error matrix in the same
-change. Do not list session-only handlers in the endpoint catalog.
+When another non-project handler enables `apiEnabled`, add an endpoint section
+here with its request fields, constraints, response, and error statuses. Only
+API-key-enabled handlers belong in this reference; do not list session-only
+handlers.

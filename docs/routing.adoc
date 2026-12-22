@@ -1,11 +1,9 @@
 == Routing
 
-`RoutingConfiguration` registers `Route` objects keyed by a `RouteEnum` case
-name. `RouteEnum` is a pure enum so multiple method-specific cases can share a
-path; call `path()` for the URL and use `->name` as the routing key. A match
-requires both the URL path and HTTP method. A `{name}` path segment is passed
-to a same-named handler argument. If no handler is specified, the method name
-defaults to `getAction`, `postAction`, and so on.
+`RoutingConfiguration` registers `Route` objects keyed by `RouteEnum` case
+name. A route matches both path and HTTP method; a `{name}` path segment is
+passed to the same-named handler argument. Without an explicit handler, the
+method name defaults to `getAction`, `postAction`, and so on.
 
 [source,php]
 ----
@@ -17,31 +15,19 @@ new Route(
 ),
 ----
 
-Handlers accept a `$request` typed as `Request` or a readonly
-`ValidatedRequest` subclass and return a `Response`. Client-page `GET` routes
-serve the SPA shell; API handlers usually return `JsonResponse`. Protected
-sample and download routes instead return a plain `Response` with
-`X-Accel-Redirect` for Nginx file delivery.
+Handlers take a `Request` or readonly `ValidatedRequest` subclass named
+`$request` and return a `Response`. Client-page `GET` routes serve the SPA
+shell; API handlers return `JsonResponse`. Protected sample and download routes
+return a `Response` with `X-Accel-Redirect`.
 
-At startup `ApplicationCore::init()` resolves the metadata of every route
-handler before building the service graph. A route that points at an unknown
-controller, a missing or non-public method, or unreadable handler attributes
-aborts startup with `InvalidStateException` naming the route, controller, and
-handler. Resolution failures never fall back to public/no-CORS metadata, so a
-misspelled handler cannot silently become an unauthenticated route. A handler
-is public only when it genuinely lacks `#[Authenticated]`; `#[CorsEnabled]` and
-access-level attributes are read from the method itself. Object-level resource
-checks are explicit handler code rather than route metadata; see
-<<_security_considerations>> for the image route matrix.
-
-An unmatched path returns `404`. If the path exists for another method, the
-router answers `405 Method Not Allowed` with an `Allow` header instead. The
-public `GET /healthz` readiness route checks the database connection and
-returns `200` or `503`.
+At startup `ApplicationCore::init()` validates every route handler's metadata.
+An unknown controller, missing or non-public method, or unreadable attribute
+aborts startup with `InvalidStateException`. Public handlers lack
+`#[Authenticated]`; `#[CorsEnabled]` and access-level attributes are read from
+the handler method. Unmatched paths return `404`; known paths with another
+method return `405` with an `Allow` header. `GET /healthz` returns `200` or
+`503`.
 
 When adding a page, register its `RouteEnum` case and server route, then update
-the client path map and view wiring (and navigation when needed); see
-<<_frontend_single_page_application>>. The route test suite verifies that route
-keys are enum cases, every enum case has a route, `(method, path)` pairs are
-unique, every handler method exists, and every enum case matches
-`public/js/routes.js`.
+`public/js/routes.js`, the view map in `main.js`, and `nav.js` as needed. See
+<<_frontend_single_page_application>>.

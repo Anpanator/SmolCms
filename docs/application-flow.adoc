@@ -1,26 +1,20 @@
 == Application flow
 
-. `src/app.php` loads `constants.php`, `config.php`, and Composer's autoloader,
-  then builds the service graph and resolves `ApplicationCore`.
+. `src/app.php` loads `constants.php`, the optional `config.local.php`,
+   `config.php`, and Composer's autoloader, then builds the service graph and
+   resolves `ApplicationCore`.
 . `ApplicationCore::init()` restricts PHP file access, registers the
-  database-backed session handler, resumes a valid session, and sets the
-  security headers.
-. CLI invocations run the selected command and return an exit code to the
-  entrypoint (`0` for a handled command, `1` when an executor fails). HTTP
-  requests get one correlation ID before request construction and reuse it for
-  handling and log lines, then are matched to a route by both path and HTTP
-  method.
-. Before a handler runs, the pre-controller chain checks request origin and
-  media type, authorization, request mapping, and validation. The handler then
-  produces a response.
-. An unmatched path returns `404`; a known path with another method returns
-  `405` with an `Allow` header. Domain exceptions map to their `HttpException`
-  status (for example `400`, `403`, `404`, or `409`), and other handler errors
-  or invalid handler results map to `500`.
-. `GET /healthz` probes the database and returns `200` or `503` for readiness
-  checks.
+   database-backed session handler, resumes a valid session, and sets security
+   headers.
+. CLI invocations run the selected command and return an exit code (`0` on
+   success, `1` when an executor fails). HTTP requests receive a correlation ID,
+   match a route by path and method, and run the pre-controller chain before the
+   handler.
+. Unmatched paths return `404`; a known path with another method returns `405`
+   with an `Allow` header. Domain exceptions map to their `HttpException` status
+   (`400`, `403`, `404`, `409`, and so on); other handler failures return `500`.
+. `GET /healthz` probes the database and returns `200` or `503`.
 
-Image variants are generated asynchronously by the long-running `--worker`;
-`--process-images` remains available for one-off batches. See <<_image_uploads>> for
-the upload lifecycle and <<_error_handling_and_responses>> for response
-behavior.
+Image variants are generated asynchronously by `--worker`, or in batches with
+`--process-images`. See <<_image_uploads>> and
+<<_error_handling_and_responses>>.

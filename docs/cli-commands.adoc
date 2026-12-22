@@ -1,92 +1,52 @@
 [#_cli_commands]
-== CLI Commands
+== CLI commands
 
-Commands run through `php src/app.php`. Non-flag values following a command are
-passed as its arguments. Run `php src/app.php` without a command to print the
-full `Available commands:` list. `--reset` and `--no-import-tags` modify
-`--init-db`, while `--noconfirm` suppresses confirmation prompts; modifiers do
-not run commands by themselves.
+Run commands through `php src/app.php`. Arguments after a command are passed to
+it. Running without a command prints the command list. `--noconfirm` skips
+confirmation prompts; `--reset` and `--no-import-tags` modify `--init-db`.
 
 |===
 | Command | Description
 
 | `--generate-migration "<description>"`
-| Creates an empty, timestamped SQL migration file in `private/sql`; edit it
-before applying migrations. The description is only a neutralised file comment.
+| Create an empty timestamped SQL migration file in `private/sql`; edit it before applying.
 
 | `--migrations`
-| Applies pending, non-empty `.sql` migrations in filename order inside a
-transaction and records each filename with its SHA-256 checksum. A changed
-already-applied file aborts the command. A confirmation prompt can be skipped
-with `--noconfirm`. Historical migrations were consolidated and removed, so a
-normal checkout reports that no migration files are present.
+| Apply pending non-empty `.sql` migrations in filename order inside transactions and record SHA-256 checksums. Changed applied files abort the command.
 
-| `--init-db`
-| Initializes an empty SQLite database from the consolidated
-`private/init/init_sqlite.sql` schema and base seed, then imports the complete
-`private/init/import_tags.sql` reference tag seed in the same transaction. It
-then records any migration files currently present in `private/sql` with their
-checksum (normally none, leaving an empty ledger). The MySQL reference script
-`private/init/init.sql` is not applied by this command. Add `--reset` to drop
-and recreate its tables; this destructive operation prompts unless
-`--noconfirm` is supplied. Add `--no-import-tags` to initialize only the schema
-and base seed; the reset option and tag import can be combined.
+| `--init-db [--reset] [--no-import-tags]`
+| Initialize an empty SQLite database from `private/init/init_sqlite.sql`, import `private/init/import_tags.sql` by default, and record migration files currently present in `private/sql`. `--reset` drops and recreates tables (destructive, prompts unless `--noconfirm`); `--no-import-tags` skips the reference tags.
 
 | `--generate-js-integrity`
-| Rewrites the HTML shell's script integrity hash to match the deployed
-`public/js/main.js`. Run it at the end of every deployment; the Docker image
-does so during its build.
+| Rewrite the `main.js` SRI hash in `private/assets/index.html` to match `public/js/main.js`.
 
 | `--generate-validation-contract`
-| Regenerates `public/js/validationContract.js` from the request validation
-attributes. Run it after changing a limit such as a `ValidateStringSize`; a
-test fails while the module is out of date.
+| Regenerate `public/js/validationContract.js` from validation attributes.
 
 | `--generate-audit-action-labels`
-| Regenerates `public/js/auditActionLabels.js` from the `AuditActionType`
-labels. Run it after adding, removing, or renaming an action type; a test fails
-while the module is out of date.
+| Regenerate `public/js/auditActionLabels.js` from `AuditActionType`.
 
 | `--generate-openapi`
-| Regenerates `public/openapi/projects.json` from the project controller routes
-and request DTOs. Only handlers in `SmolCms\Controller\Project` are included.
-Run it after changing those controllers or their request classes; the Docker
-image does so during its build, and the file is served statically.
+| Regenerate `public/openapi/projects.json` from the project controller routes and request classes.
 
 | `--backup [<file>]`
-| Writes a consistent SQLite snapshot with `VACUUM INTO`. The default path is
-next to the database with a timestamp. An explicit target must be inside
-`FS_CLI_LEVEL_WHITELIST`; an existing target, the live database, or one of its
-sidecars is refused and never replaced. The target filesystem must support hard
-links, because the completed snapshot is hard-linked into place without an
-overwrite.
+| Write a consistent SQLite snapshot with `VACUUM INTO`. Default target is beside the database with a timestamp. An explicit target must be inside `FS_CLI_LEVEL_WHITELIST`, must not exist, and must support hard links.
 
 | `--restore <file>`
-| Validates a backup and atomically replaces the live database file. Stop the
-application and worker before restoring. The backup file must be inside
-`FS_CLI_LEVEL_WHITELIST`.
+| Validate a backup and atomically replace the live database. Stop the application and worker first. The file must be inside `FS_CLI_LEVEL_WHITELIST`.
 
 | `--delete-projects <id>[,<id>...]`
-| Deletes only the explicitly listed whole project units, including their tasks
-and dependent rows. It prompts unless `--noconfirm` is supplied, verifies the
-requested projects, and refuses to remove a task shared with a project outside
-the cleanup set. Verify a backup before running it; never substitute individual
-membership deletes for whole-unit cleanup.
+| Delete the listed whole projects, including tasks and dependent rows. Verifies the projects, prompts unless `--noconfirm`, and refuses tasks shared with projects outside the set. Verify a backup first.
 
 | `--worker [batch-size]`
-| Runs the image worker until terminated, reusing one process and one database
-connection. It holds the same lock as `--process-images`. Failed pending images
-use bounded retries with backoff and are quarantined after three attempts; see
-<<_image_uploads>> for cleanup of permanently failing rows.
+| Run the image worker continuously with one database connection and the shared processing lock. Failed rows use bounded retries and quarantine after three attempts.
 
 | `--process-images [batch-size]`
-| Processes one image batch and exits. Default batch size is 100.
+| Process one image batch (default 100) and exit.
 |===
 
-Migrations are forward-only; there is no down command. Write them to be
-idempotent where practical, and take a `--backup` before a risky change.
-
-For example, create and apply a migration:
+Migrations are forward-only. Write them to be idempotent where practical and
+take a backup before risky changes.
 
 [source,shell]
 ----
@@ -96,21 +56,17 @@ php src/app.php --backup
 php src/app.php --migrations --noconfirm
 ----
 
-Restore procedure:
+Restore procedure (stop the web tier and worker first):
 
 [source,shell]
 ----
-# Stop the web tier and worker first.
 php src/app.php --restore /path/to/backup.sq3
 php src/app.php --migrations --noconfirm
 ----
 
-Add external backup locations to `FS_CLI_LEVEL_WHITELIST` in
-`config.local.php` (and keep them covered by `FS_DIRECTORY_WHITELIST`).
+Add external backup locations to `FS_CLI_LEVEL_WHITELIST` and
+`FS_DIRECTORY_WHITELIST` in `config.local.php`.
 
-In CLI mode, `ApplicationCore::runCli()` returns the command status instead of
-terminating the process, and the `src/app.php` entrypoint exits with it. A
-handled command returns 0, including when it prints the command list. An
-executor exception is reported and returns 1, so a failed migration, restore,
-or migration-file write fails container start-up loudly while command handling
-stays testable in-process.
+`ApplicationCore::runCli()` returns the command status; `src/app.php` exits
+with it. A handled command returns `0`, including the command list. An executor
+exception is reported and returns `1`.

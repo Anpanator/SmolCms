@@ -2,19 +2,12 @@
 == Configuring services
 
 `CoreServiceConfiguration` holds service definitions keyed by identifier.
-`ServiceRegistry` caches built objects by that same identifier, so one
-identifier represents one shared instance; use distinct identifiers when a
-class needs multiple instances. `ServiceBuilder::getService()` checks the
-registry, then configuration, then autowires a class with resolvable
-class-typed constructor dependencies.
+`ServiceRegistry` caches one shared instance per identifier.
+`ServiceBuilder::getService()` checks the registry, then configuration, then
+autowires class-typed constructor dependencies.
 
-Use an explicit `Service` definition when a constructor needs builtin or
-untyped values, a chosen implementation, or an alternate identifier. Constructor
-parameters can be positional (integer keys) or named (string keys). The builder
-maps named keys to constructor parameter names and rejects unknown names or a
-parameter configured both positionally and by name. Class-typed positions take
-service identifiers, while builtin or untyped positions take raw values. A
-missing required raw argument can raise `ArgumentCountError` at construction.
+Declare a `Service` explicitly when a constructor needs raw values, a chosen
+implementation, or an alternate identifier:
 
 [source,php]
 ----
@@ -28,30 +21,17 @@ new Service(
 ),
 ----
 
-`name` gives a repeated class a first-class instance identity; the registry key
-is `Class.name` (see `Service::identifierFor()`). An explicit `identifier` still
-wins for backwards compatibility. Service identifiers may name classes or be
-application-defined strings.
+Parameters may be positional or named. Class-typed positions take service
+identifiers; builtin or untyped positions take raw values. `name` gives a
+repeated class the identifier `Class.name`; an explicit `identifier` overrides
+the registry key.
 
-Services whose dependencies are always supplied by the container declare them
-as required constructor parameters instead of optional fallbacks; this covers
-the authorization actions, `CorsService`, `LoggingService`,
-`UserManagementController`, and `UserService`. An incomplete definition
-therefore fails during warm-up with `AutowireException` or
-`ArgumentCountError` instead of at request time. Services that intentionally
-support standalone construction, such as `SessionService` and
-`RequestFactory`, keep their optional seams.
-
-At start-up `ApplicationCore::init()` validates every route handler's metadata,
-then `ServiceBuilder::warmUp()` resolves every configured service and every
-route controller once, then freezes the registry. Request handling only looks
-up already-built instances; a late `addService()` fails with
-`ServiceConflictException`. Constructor reflection metadata is cached per class,
-so repeated resolution does not reflect again. Tests build a fresh container
-before `ApplicationCore::init()`, which keeps reconfiguration working.
+At startup `ApplicationCore::init()` validates route handler metadata, warms
+up every configured service and controller, and freezes the registry. Request
+handling uses the already-built instances; tests build a fresh container before
+`init()`.
 
 All entity services share the single `PDO` instance created for `PDO::class`.
-`EntityService::withinTransaction()` checks that connection's `inTransaction()`
-state to detect nesting, so it relies on that invariant: do not construct a
-second `PDO` or register an alternate connection, or nested writes can commit
-or roll back independently. See <<_database_and_persistence>>.
+`EntityService::withinTransaction()` relies on that shared connection to detect
+nested transactions; do not register another `PDO`. See
+<<_database_and_persistence>>.

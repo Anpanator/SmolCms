@@ -1,44 +1,38 @@
 [#_running_the_application]
 == Running the application
 
-The entry point is `src/app.php`. It handles the commands in
-<<_cli_commands>>; HTTP requests require a web server with PHP-FPM or another
+`src/app.php` is the single entry point. It handles CLI commands (see
+<<_cli_commands>>) and serves HTTP requests through PHP-FPM or another
 CGI-compatible PHP runtime.
 
-Every configured `GET` route for a client page returns the same HTML shell,
-which loads the SPA into `<div id="app"></div>`. API routes normally return
-JSON; unmatched routes and framework errors are status responses, while
-protected image delivery uses `X-Accel-Redirect` rather than a JSON body.
+Every page `GET` route returns the same HTML shell in
+`private/assets/index.html`, which loads the SPA into `<div id="app"></div>`.
+API routes return JSON; unmatched paths and framework errors return empty
+status responses. Protected image delivery uses internal Nginx locations with
+`X-Accel-Redirect`.
 
 The reference Nginx configuration (`private/references/nginx.conf`) serves
-`/public/` as static files except for the protected thumbnail path, denies
-`/private/`, and sends other requests to `src/app.php`. The Docker configuration
-follows the same boundary. Image originals remain private, thumbnails are
-delivered through the authorized `/api/image/thumb` endpoint and an internal
-Nginx location, and sample and download variants are private and delivered only
-through their internal Nginx locations (see <<_image_uploads>>). Both configurations include
-`nginx-security-headers.conf` (shipped as
-`docker/nginx-security-headers.conf`); on a manual host, copy it next to the
-main `nginx.conf`, for example into `/etc/nginx/`.
+`/public/` statically except protected thumbnails, denies `/private/`, and
+sends other requests to `src/app.php`. Copy
+`docker/nginx-security-headers.conf` next to the main configuration on a manual
+host, for example into `/etc/nginx/`. See <<_security_considerations>> and
+<<_image_uploads>>.
 
-For local smoke testing, run `./deploy.sh` to rebuild and replace the
-`smolcms-dev` container, then verify changes against that deployment. See
-link:docker/README.md[Docker images] for the container workflow.
+For local smoke tests, `./deploy.sh` rebuilds and replaces the `smolcms-dev`
+container; see link:docker/README.md[Docker images].
 
-Every deployment ends with regenerating the HTML shell's script integrity
-hash: `php src/app.php --generate-js-integrity`. It rewrites the `integrity`
-attribute of the `main.js` tag in `private/assets/index.html` to match the
-deployed `public/js/main.js`; with a stale hash the browser refuses the entry
-script and the page stays blank. The Docker image runs the command during its
-build; a manual deployment runs it once `public/js/` is in place.
+Regenerate the SPA script integrity hash after deploying `public/js/` changes:
 
-=== Non-Docker PHP-FPM deployments
+[source,shell]
+----
+php src/app.php --generate-js-integrity
+----
 
-On a manual host, ensure PHP-FPM can write the runtime data directories. A
-systemd `ProtectSystem` policy can make an application installed under `/usr`
-read-only; use `private/references/php-fpm-override.conf` as a starting point
-and include every writable path used by the deployment, including logs.
+Docker does this during the build. A stale hash leaves the page blank.
 
-On a manual host, configure PHP errors to a host-selected log file writable by
-PHP-FPM. Docker instead configures PHP to log under
-`private/logs/php-error.log`.
+=== Non-Docker PHP-FPM
+
+Configure PHP errors to a host log file writable by PHP-FPM. Docker writes
+`private/logs/php-error.log`. If a systemd `ProtectSystem` policy makes the
+application tree read-only, use `private/references/php-fpm-override.conf` as a
+starting point and include every writable runtime directory.

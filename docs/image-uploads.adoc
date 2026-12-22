@@ -1,211 +1,99 @@
 == Image uploads
 
-Authenticated users can select multiple images. The browser uploads each
-sequentially in a multipart `POST /upload-image` request using field `image[]`.
-The server recognizes PNG, JPEG, AVIF, and WebP by signature and verifies that
-each image can be decoded. Dimensions are checked before GD decoding: neither
-side may exceed 16,384 pixels and the image may not exceed 20 million pixels.
-One request may contain at most 10 files and at most 100 MiB in total
-(`IMAGE_UPLOAD_MAX_TOTAL_BYTES`); exceeding either limit is rejected with `400`
-or `413` respectively, so a single file may use the full 100 MiB budget. The
-Docker PHP/Nginx configuration sets `upload_max_filesize = 100M`; its
-`post_max_size = 105M` and `client_max_body_size 105m` leave 5 MiB for
-multipart framing around the 100 MiB body. Manual hosts must set compatible PHP
-and web-server limits.
+Authenticated users can upload multiple images through multipart
+`POST /upload-image` using `image[]` (or a single `image`). API keys are also
+accepted; see link:docs/api/index.adoc[the API reference] for the full request
+and error reference.
 
-Upload orchestration lives in `ImageUploadService`, not in the controller. The
-HTTP handler only maps the request's `UploadedFile` values and maps the returned
-`ImageUploadResult` failure to a status code; CLI, worker, and direct callers use
-`uploadBatch()` with the same input values. The service validates every file
-through `ImageUploadValidator`, which rejects a request whose reported sizes
-exceed the total budget and validates file structure, upload status, SAPI path,
-and dimensions; it then reads each temporary file once, hashes the bytes once,
-detects the type once, and enforces the actual-byte budget before decoding or
-storing anything. One duplicate lookup covers all checksums in the batch before
-decoding; a second lookup under the write lock closes the race with a concurrent
-upload. A duplicate is rejected with `409` before any file or row is written.
+=== Upload rules
 
-Upload validation probes the image before decoding to enforce the limits, then
-decodes it once to confirm it is readable and capture its dimensions; the
-decoded GD resource is released immediately and is never decoded again on the
-upload path. A second dimension check on the decoded pixels guards the same
-limits without probing the bytes again. The prepared content, checksum, type,
-and dimensions flow into storage, which writes originals as
-`<sha-256>.<extension>` without re-reading, re-hashing, or re-decoding them. The
-original writes in the batch are all-or-nothing: they share one immediate
-transaction with the row inserts, tag associations, and `IMAGE_UPLOADED` audit
-entries, so either the whole batch commits or none of it does, and an in-flight
-upload is never mistaken for an orphan. If storage fails after writing an
-original, the transaction rolls back every row, tag link, and audit entry in the
-batch, and cleanup removes every original whose write was attempted after
-rechecking references in an immediate transaction. The request returns `500`
-only after that rollback and cleanup. Generated variants remain content-addressed
-in sharded directories. A new image starts pending and is tagged `tagme`.
-Per-user upload requests are rate-limited with `429` and `Retry-After`
-responses; the limits
-live in `config.php`. Uploads can also authenticate with an API key for browser
-code (including cross-origin clients using the endpoint's CORS preflight) and
-server-to-server clients; see `docs/api/index.adoc`.
+The server recognizes PNG, JPEG, AVIF, and WebP by content signature, not by
+the client-supplied name or type. Each image must be decodable and within
+16,384 pixels per side and 20 million total pixels. A request may contain at
+most 10 files and 100 MiB in total (`IMAGE_UPLOAD_MAX_TOTAL_BYTES`). Exceeding
+the file count or byte budget returns `400` or `413`; a single file may use the
+full budget. Duplicate content (matching SHA-256) returns `409`. Uploads are
+rate-limited per user, returning `429` with `Retry-After`.
 
-The SPA uploads files one at a time. A failed file does not stop the remaining
-files, and the view keeps a list of every failed file name with its mapped reason in a dedicated error column next to the form, so later progress messages do not hide earlier failures.
-The form is only reset after a fully successful batch.
+Validation, reads, hashing, type detection, duplicate checks, decoding, and
+storage are all-or-nothing for the batch. Originals are stored
+content-addressed as `<sha-256>.<extension>`, rows start in `pending` status
+with the `tagme` tag attached, and an `IMAGE_UPLOADED` audit entry is written.
+Original files, rows, tag links, and audit entries share one immediate transaction; if storage fails, rows roll back and attempted files are cleaned up after reference rechecks. API-key uploads add `via=api` to the audit context.
 
-=== Processing and delivery
+The SPA uploads files sequentially; failures are collected per file and do not
+stop the remaining files.
 
-The asynchronous worker asks the database for the next pending or partially
-written image records, oldest first and capped by the batch size, then derives
-the original files from those records' checksums. The checksum is also the file
-name, so the worker verifies the association without reading and hashing every
-backlog file; the bytes are read once when variants are generated. A candidate
-finder selects the batch, a duplicate reconciler prunes it, a variant generator
-encodes outside the database write lock, a committer records the moved files in
-one transaction, and an original cleanup service retries deletions in its own
-transaction. As a secondary safeguard, byte-identical image input is checked again at
-processing time: multiple active records with the same original-byte checksum
-are treated as duplicates, the oldest record is kept, and newer active
-duplicates are deleted before any variants are encoded. Queued records are left
-untouched so they can still be restored. Partial records are fully regenerated, overwriting their
-content-addressed variants. Encoding and temporary writes happen outside the
-database write lock; the generated files are then moved into place and their
-filenames committed in one immediate transaction. The worker re-reads every row
-inside that transaction, so an image deleted or queued during encoding stays
-deleted or queued. After that commit, a separate immediate transaction rechecks
-references and removes the original; cleanup failures leave it for a later pass.
-Temporary variants use random tokens, so an abrupt termination can leave
-`.tmp-*` files that a retry does not overwrite. Already-moved content-addressed
-variants are overwritten when a retry generates the same output; files moved
-before an interrupted commit that no row references are removed by the cleanup
-below. If every matching record is already complete, the worker warns and
-deletes the redundant original without reprocessing it. Every worker pass also
-runs bounded cleanup batches that warn about and delete stale temporary variants
-and unreferenced final variants from the variant directories, plus completed
-leftovers and originals with no matching database record, even while pending
-rows remain or fail. Final-variant references are rechecked inside the write-lock
-transaction before unlinking. Variant files still referenced by any image row,
-including queued rows, and originals retained for queued or unprocessed rows are
-skipped without consuming their cleanup batch, so later orphans are still
-reached.
-Processing decodes every original to truecolor before resizing or encoding,
-including palette PNGs. It creates an AVIF thumbnail, a private WebP viewing
-sample, and a private download. Downloads remain in the source format except PNG,
-which becomes pixel-lossless WebP; JPEG downloads are re-encoded at quality 90
-rather than 100 to avoid amplifying disk usage. The worker moves pending images to
-the accepted collection or moderation queue according to the uploader's role.
+=== Deployment limits
 
-Run `php src/app.php --process-images 100` to process one batch, or
-`php src/app.php --worker 100` for the long-running worker used by Docker. Both
-honour the same advisory lock, so they never process images concurrently; the
-worker retries the lock while another process holds it. The lock file is never
-deleted. Failed originals remain on disk while their retry metadata is retained.
-The original is never served to users. Thumbnails are delivered through
-`GET /api/image/thumb` and an internal Nginx location; the old
-`/public/img/thumb/` static URLs are denied. Accepted-image details, thumbnails,
-and viewing samples are accessible anonymously; viewing and download files are
-delivered through internal Nginx locations with `X-Accel-Redirect`. Downloads
-require authentication.
+Docker sets `upload_max_filesize = 100M`, `post_max_size = 105M`, and Nginx
+`client_max_body_size 105m` so one file can use the full budget and multipart
+framing fits. Manual hosts must configure compatible PHP and web-server limits.
+A body over `post_max_size` arrives with empty `$_FILES` and returns `400`;
+Nginx rejects an oversized body itself with `413`.
 
-Each failed row receives a persistent attempt count and capped exponential
-backoff. After three failed attempts the row is quarantined and excluded from
-normal candidate selection, so it cannot occupy every worker batch or grow the
-error log indefinitely. Other candidates in the same batch continue to process,
-and cleanup still runs. To find stuck rows, look for `Failed to process original
-<checksum>.<extension>` in the error log (`private/logs/error.log` by default) and
-inspect `processing_attempts`, `processing_next_attempt_at`, and
-`processing_quarantined_at` in the `image` table. Quarantined rows require
-operator cleanup or a controlled retry-metadata reset before processing resumes.
-A `MOD` user can queue and permanently delete the row through the delete-queue
-API (`POST /api/image/delete?id=<id>` followed by
-`POST /api/delete-queue/delete?id=<id>`), which removes the row and unreferenced
-files including the original. Alternatively, stop the application and worker and
-delete the row directly in SQLite with foreign keys enabled; the next worker pass
-removes the orphaned original. Take a backup before manual database changes.
+=== Processing and variants
 
-`GET /api/images` returns accepted images to anonymous viewers, plus the
-signed-in viewer's own pending-review images; `MOD` and higher can see all
-pending-review images. Each page is one ordered query for only the requested
-rows: accepted-only pages use the status/date index, pages that also include
-pending-review rows use the visibility/date index described in
-`docs/database-and-persistence.adoc`. Neither path fetches an offset prefix per
-status branch or merges rows in PHP.
+Run `php src/app.php --process-images 100` for one batch, or
+`php src/app.php --worker 100` for the continuous worker used by Docker. Both
+use the same advisory lock so they never process concurrently; the worker
+retries the lock while another process holds it. Processing creates an AVIF
+thumbnail, a private WebP viewing sample, and a private download (source format
+except PNG becomes pixel-lossless WebP; JPEG re-encodes at quality 90).
 
-Thumbnail URLs use the protected `/api/image/thumb?name=...` endpoint and are
-built from the stored `thumb_filename`, without a filesystem check per image in
-listings; a page of 200 moderation entries performs zero filesystem checks.
-Delivery checks the file when requested. The processing worker moves a thumbnail
-into its content-addressed path before committing the filename, so a committed
-name normally has a file. A file that disappears externally yields a `404` for
-that image and can be regenerated by reprocessing; an image with no stored
-`thumb_filename` still renders the existing placeholder. A stored variant name
-is resolved only when it matches the `<sha-256>.<extension>` contract; a
-malformed legacy or imported name is treated as a missing variant instead of
-producing a path outside the variant directory, and deletion cleanup skips and
-logs it for the same reason. Direct `/public/img/thumb/` requests return `404`.
-The image access policy is split into named rules per path rather than one broad
-predicate:
+Failed rows retain an attempt count and capped exponential backoff. After three
+failed attempts a row is quarantined and skipped by normal candidate selection;
+look for `Failed to process original` in the error log and inspect
+`processing_attempts`, `processing_next_attempt_at`, and
+`processing_quarantined_at` on `image`. Resolve quarantined rows through the
+moderator delete queue, a controlled metadata reset, or offline SQLite cleanup;
+take a backup first.
 
-* Accepted images are public: detail, thumbnail, and viewing sample are
-  anonymous; a download still requires an authenticated user.
+Worker passes also clean bounded batches of stale `.tmp-*` files, unreferenced
+final variants, completed leftovers, and originals without matching records.
+Referenced files, including those of queued rows, are never removed.
+
+=== Delivery and access
+
+The processing worker moves images to the accepted collection or moderation
+queue according to the uploader's role. Access rules:
+
+* Accepted images are public for detail, thumbnail, and viewing sample;
+  downloads require authentication.
 * The uploader and `MOD` or higher can view and download a pending-review image.
-* The tagme game may view the sample of a pending-review image tagged `tagme`.
-  Authenticated users may also download it and add or remove its tags; tagme
-  downloads stay allowed by the documented policy. Suggestions require the
-  same image visibility. For a foreign pending-review image, the random game
-  response contains only the image id, sample/download URLs, and tags; regular
-  detail metadata remains restricted to the owner and moderators. Owners,
-  moderators, and accepted images retain the full detail representation.
-* A pending-review image without `tagme` stays invisible to other users on
-  every path, including detail, thumbnail, sample, download, and tag mutation.
-  The tagme exception does not expose its thumbnail to foreign game users.
-* Images in the delete queue, unprocessed images, and rejected images are
-  `MOD`-only on every path.
+* A pending-review image tagged `tagme` allows anonymous sample access; signed
+  in users may download it and add or remove tags. Its detail and thumbnail
+  remain restricted to the owner and moderators.
+* A pending-review image without `tagme` is invisible to other users on every
+  path.
+* Queued-for-deletion, unprocessed, and rejected images are `MOD`-only.
 
-Direct tagging is open to every registered user (`NOVICE`) because it is core
-to the tagme game; suggestions, which reach the moderation queue, require
-`FELLOW`. Tag input is capped at 2,048 characters and 20 names, with a maximum
-of 100 characters per tag. The `GET /api/images?tags=` filter enforces the same
-tag-list limits, and tag search queries are limited to 100 characters; malformed
-UTF-8 in either is rejected with `400`.
+Content-addressed variant filenames may be shared by several image rows, so
+variant routes authorize against all referencing rows and serve the file when
+any row is visible; queued-only files remain `MOD`-only. Stored variant names
+must match `<sha-256>.<extension>`.
 
-`GET /api/image/detail?id=...` returns details for accepted images anonymously;
-pending-review details require the uploader or a moderator. Neighbor navigation
-uses the same detail rule. The thumbnail endpoint is `GET /api/image/thumb`;
-the sample and download endpoints are `GET /api/image/sample` and
-`GET /api/image/download`. They deliver files through `X-Accel-Redirect`, with
-downloads sent as an attachment built from the database-stored file name.
-Thumbnail delivery follows detail visibility, so tagme does not expose a
-pending-review thumbnail to foreign users. Because variant filenames are
-content-addressed, different original uploads whose processed pixels match can
-reference the same thumbnail, sample, or download file. These endpoints load
-every image row referencing the requested filename in deterministic id order and
-authorize the request when any referencing row is visible to the viewer under the
-path's rule; a hidden pending or queued row does not block a visible accepted row
-sharing the same file, while queued-only files remain `MOD`-only. Moderators use
-`GET /api/review/queue`,
-`POST /api/review/approve`, and `POST /api/review/reject`. Approval moves a
-pending-review image to accepted. Rejection permanently deletes only a
-pending-review image that is not in the delete queue; its row and unreferenced
-files are removed instead of assigning a rejected status. An unknown id, any
-other status, and an already queued image return `404` and keep the row and
-files untouched; accepted and queued images are removed through the delete
-queue described below. A content-addressed file is retained while another
-image record references it. The row lookup, status check, file collection, and
-row deletion share one immediate transaction, so a worker save cannot add a
-variant between collection and deletion.
-The review and delete queues return at most 200 entries per request.
+Endpoints:
 
-Moderators can also move an image to the delete queue with
-`POST /api/image/delete`. The image view does this immediately (no confirmation
-dialog) and then opens the previous visible neighbor, or the home page when none
-exists, replacing the image in history. Queued images keep their row and
-generated variants so they can be restored, although the processing worker may
-already have removed the original bytes. They are excluded from the home page,
-profile uploads, tagme, neighbor navigation, and regular detail/sample/download
-access. `GET /api/delete-queue`
-lists them for `MOD` and higher; `POST /api/delete-queue/restore` makes an image
-visible again according to its review status, while
-`POST /api/delete-queue/delete` permanently deletes the row and unreferenced
-files and records an `IMAGE_DELETED` audit entry. Queueing and restoring are
-idempotent: repeating either request returns `204` without changing the stored
-state, and only a request that actually changes the queue state records its
-`IMAGE_QUEUED_FOR_DELETION` or `IMAGE_RESTORED` audit entry.
+* `GET /api/images` lists accepted images anonymously plus the viewer's pending
+  images; `MOD`+ sees all pending images. `GET /api/image/detail` and
+  `GET /api/image/neighbor` follow detail visibility.
+* `GET /api/image/thumb` follows detail visibility; `GET /api/image/sample`
+  follows sample access; `GET /api/image/download` returns an attachment and
+  requires authentication. Files are delivered through internal Nginx
+  locations with `X-Accel-Redirect`. Direct `/public/img/thumb/` requests
+  return `404`.
+* `GET /api/image/tags` and `POST /api/image/tags` / `.../tags/remove` manage
+  tags. Tagging is open to every registered user; suggestions require `FELLOW`
+  and enter moderation. Tag input is capped at 2,048 characters, 20 names, and
+  100 characters per tag.
+* `GET /api/review/queue`, `POST /api/review/approve`, and
+  `POST /api/review/reject` are `MOD` routes. Rejecting permanently deletes
+  only an unqueued pending-review image; other statuses return `404`.
+* `POST /api/image/delete` queues an image for deletion; `GET /api/delete-queue`
+  lists queued images; `POST /api/delete-queue/restore` restores and
+  `POST /api/delete-queue/delete` permanently deletes. Queueing and restoring
+  are idempotent (`204`) and only state changes write audit entries. Queued
+  images keep their rows and generated variants; the worker may already have
+  removed the original. Review and delete queue responses are capped at 200
+  entries.

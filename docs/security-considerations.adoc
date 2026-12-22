@@ -1,326 +1,137 @@
 == Security considerations
 
 SmolCms is a learning project, not a production-hardened application. Review
-these limitations before deploying it:
+these controls and limitations before deploying it.
 
-* Session cookies are `HttpOnly` and `SameSite=Strict`; `Secure` is controlled by
-  `SESSION_COOKIE_SECURE` (null derives it from the request scheme, honouring
-  `X-Forwarded-Proto` only from a trusted proxy). Session IDs
-  are regenerated on login and role changes, and a server-side absolute lifetime
-  caps sessions even when they stay active (<<_session_handling>>). Session
-  writes are existence-checked, so a stale write cannot recreate an identifier
-  that logout deleted. Logout also advances a per-user generation checked on
-  resume, rotation, and new-session writes; a request that resumed before
-  logout cannot insert or resume a replacement authenticated session.
-* Protected handlers enforce a minimum `AccessLevel`, and every request with a
-  valid session refreshes the user's role from the database. User management
-  forbids self-updates, changes to users at or above the actor's level, and
-  grants of roles at or above that level. Stored `disabled` or `banned` states
-  destroy the session, so protected requests then receive `401`; API keys of
-  non-active users stop authenticating. Moderators can change a user's state
-  through `POST /api/users/update`, and the change is written to the audit log.
-  Legacy password upgrades are field-scoped and conditioned on the verified
-  hash; login re-reads the current account in the write transaction and does
-  not create a session when that account is no longer active or its security
-  identity changed concurrently.
-* Object-level image authorization is explicit in each handler, not declared
-  with an attribute. The handler loads the image once (by id, every row
-  referencing a shared sample/download filename, or random tagme selection),
-  calls the named `ImageAccessPolicy`
-  capability for that route, and reuses the loaded entity. Denied access is
-  `403`, except `GET /api/tagme/random`, which reports no eligible image as
-  `404`; unknown resources are `404`. Malformed ids or filenames are rejected
-  by request validation with `400` before the handler runs. The covered
-  non-moderation routes and capabilities are listed in
-  <<_image_route_authorization>>; MOD-only review and delete-queue routes use
-  only `#[Authenticated(AccessLevel::MOD)]`.
-* Users at `WIZARD` level or higher can generate an API key from their profile
-  via `POST /api/profile/api-key` (201); the plaintext is shown once, only its
-  SHA-256 hash is stored, and regeneration replaces the previous key. The
-  profile confirms rotation because the old key stops working immediately, and
-  keeps key actions disabled until it knows whether a key exists.
-  Authentication updates `last_used_at`. Key expiry is planned but not yet
-  enforced (SMC-16): the nullable `expires_at` column and rejection of expired
-  keys exist, but no code path sets an expiry, so keys remain valid until they
-  are replaced or deleted.
-  `#[Authenticated(..., apiEnabled: true)]` opts a handler into
-  `Authorization: Bearer <key>` authentication; it is off by default, and the
-  upload plus project/task endpoints currently opt in. API-key identities are
-  request-scoped (<<_session_handling>>): they do not create or resume a
-  session, write session data, or emit a session cookie. API-key-authenticated
-  uploads use the usual access check and add `via=api` to the
-  `IMAGE_UPLOADED` audit context.
-* State-changing requests are protected in layers. The pre-controller check
-  trusts browser `Sec-Fetch-Site`: `same-origin` is accepted and every other
-  value is rejected. Clients that only send `Origin` or `Referer` are compared
-  against the optional `ALLOWED_ORIGINS` list of exact origins; the
-  client-supplied `Host` header is never used as the reference. An unverifiable
-  `Origin`/`Referer` is rejected. Session-authenticated unsafe requests without
-  trusted same-origin metadata must present the session's `X-CSRF-Token`, and a
-  presented token must match. Missing `Sec-Fetch-Site`, `Origin`, and `Referer`
-  together is unverified rather than same-origin: anonymous unsafe requests,
-  including login and registration, need positive trusted same-origin proof or
-  a valid pre-session token issued by `GET /api/session`. Known cross-origin
-  requests remain rejected even with a token. Login and logout may recover from
-  an outdated token when the request is provably same-origin, so a stale page
-  can always end or replace its session. CORS-enabled handlers with a Bearer key and no
-  session cookie remain exempt, because a Bearer token is not ambient
-  authority. The same `ALLOWED_ORIGINS` list controls the CORS response: an
-  `Origin` that exactly matches a configured entry (after scheme/host case and
-  default-port normalization) receives that exact origin in
-  `Access-Control-Allow-Origin`, while untrusted, malformed, or missing origins
-  receive no CORS allow headers, including on preflight and framework error
-  responses. Responses whose CORS headers depend on the request carry
-  `Vary: Origin`. Wildcards are not supported and there is no
-  `Access-Control-Allow-Credentials`, so cross-origin session authentication is
-  not possible.
-* Login, registration, upload, and API-key generation apply database-backed
-  rate limits shared by all workers. Blocked requests return `429 Too Many
-  Requests` with `Retry-After`, and the block is recorded in the audit log.
-  Login failures allow five attempts per login name and per client address,
-  then cool down for 60 seconds and double on repeated lockouts up to one hour.
-  A successful login clears only that login name's counter; the shared per-client
-  counter is retained so failures across accounts keep accumulating. Login limits
-  are checked before password verification and failures are recorded after it,
-  so simultaneous requests that pass the check before the first failure commits
-  can exceed the configured threshold within a single burst; accounting is not
-  serialized across workers.
-  The client address is `REMOTE_ADDR` unless that peer is listed in
-  `TRUSTED_PROXIES`, in which case the right-most `X-Forwarded-For` entry is
-  used; forwarded values from any other peer are ignored, and missing or
-  malformed values fall back to `REMOTE_ADDR`. The same trust list gates
-  `X-Forwarded-Proto` for the request scheme. Anonymous image listing is
-  intentionally not throttled.
-* Image uploads use signature detection, GD decode validation, and limits of
-  16,384 pixels per side and 20 million total pixels. A request may contain at
-  most 10 files and 100 MiB in total. The worker re-encodes generated variants;
-  these checks are not a substitute for content moderation (<<_image_uploads>>).
-* Public user profiles are intentional: anonymous visitors may read a user's
-  display name, access level, registration date, approved-suggestion count,
-  and accepted uploads. Keeping those fields is a deliberate product decision;
-  unknown ids still return `404`.
-* Direct image tagging is intentionally open to every registered user because
-  it is core to the tagme game. Tag *suggestions*, which enter the moderation
-  queue, require `FELLOW`. The two thresholds are a documented product rule,
-  not an inconsistency to align silently.
-* Text inputs are validated as correctly typed, valid UTF-8, length-limited
-  values before reaching services; invalid input returns `400` with an empty
-  body, and `/api` routes reject non-JSON bodies with `415` while multipart
-  uploads remain accepted. Valid text is stored literally through bound SQL
-  parameters without HTML-stripping or blacklist sanitization; login and display
-  names are trim-normalized consistently, LIKE filters escape wildcard input,
-  and query filters are bounded. Passwords are hashed and never returned or
-  logged, API key plaintext appears only in the one-time `201` response, and log
-  records escape C0/C1 controls so line breaks cannot forge record prefixes.
-* JSON responses are encoded, but the API has no HTML-context escaping layer.
-  The SPA renders user-controlled values with DOM nodes and `textContent`,
-  encodes IDs and tag filters into URLs, and never uses `innerHTML`-style
-  parsing. The WYSIWYG renderer builds DOM only: raw HTML stays literal, links
-  allow only `http(s)`/`mailto` with `target="_blank"` and
-  `rel="noopener noreferrer"`, control characters are rejected in URLs, and
-  paste/drop insert `text/plain` only. Image responses do not store or expose
-  raw upload filenames; variants are content-addressed, metadata is stripped,
-  and download headers are sanitized. Other consumers must escape data for their
-  output context.
-* The shipped Nginx configuration serves `/public/` as static content, denies
-  `/private/`, marks protected image locations internal, rejects PHP paths and
-  dotfiles (including under `/public/`), and sends
-  `Cross-Origin-Resource-Policy: same-site`, a strict
-  Content Security Policy, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY` on every response
-  it delivers itself, including static files and its own error pages. It does
-  not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP
-  to HTTPS, and add HSTS there. Treat `/src/` as deployment guidance: do not
-  expose it as static content through another server configuration. The
-  shipped nginx FastCGI configuration passes nginx's normalized `$host` as
-  `HTTP_HOST`, so some malformed suffixes are normalized before PHP sees them;
-  `RequestFactory` still validates the raw `Host` value it receives and rejects
-  malformed or unlisted hosts.
-* The same five headers are defined once for nginx
-  (`docker/nginx-security-headers.conf`, included at server level and in
-  `/public/`) and once for PHP (`SetSecurityHeadersStartupAction`, which also
-  adds HSTS on HTTPS). nginx hides the PHP copies so each response carries
-  exactly one instance; deployments that do not use the shipped nginx
-  configuration rely on the PHP ones. A parity test keeps both lists identical.
-  Accepted-image details, thumbnails, and viewing samples are anonymously
-  accessible, while downloads require authentication. The named image access
-  policy separately covers detail, thumbnail, sample, download, tag mutation,
-  and suggestions; tagme only extends sample/download/tagging to pending-review
-  images carrying `tagme`, and never exposes their detail page or thumbnail to
-  non-owners. Queued, unprocessed, and rejected images remain `MOD`-only.
-* The filesystem allowlist is defense in depth; it does not replace OS
-  permissions or prevent check-then-use races and native filesystem bypasses.
+=== Sessions, identity, and CSRF
+
+* Session cookies are `HttpOnly` and `SameSite=Strict`; `Secure` follows
+  `SESSION_COOKIE_SECURE` or the request scheme, trusting `X-Forwarded-Proto`
+  only from listed proxies. Session IDs rotate on login and role changes;
+  sessions have a 30-day absolute lifetime. Logout advances a per-user
+  generation so overlapping requests cannot recreate the session.
+* Protected handlers enforce a minimum `AccessLevel`. Every request with a
+  valid session reloads the user's role from the database. Inactive users lose
+  their session and API keys stop authenticating. User management forbids
+  self-updates, changes to users at or above the actor's level, and grants of
+  roles at or above that level.
+* `#[Authenticated(..., apiEnabled: true)]` enables Bearer API-key
+  authentication. Keys are generated at `WIZARD` level, stored as SHA-256
+  hashes, shown once, and replace the previous key on regeneration. Key
+  expiry is not set by generation. API-key identities are request-scoped and
+  never create or modify sessions. API-key uploads record `via=api` in the
+  audit context.
+* Unsafe same-origin checks trust `Sec-Fetch-Site: same-origin`. Otherwise
+  `Origin` or `Referer` is compared against `ALLOWED_ORIGINS`; the client
+  `Host` header is never the reference. Unverifiable origins are rejected.
+  Session-authenticated unsafe requests without trusted same-origin metadata
+  must send the session's `X-CSRF-Token`. Login and logout accept an outdated
+  token only when the request is provably same-origin.
+* A cross-origin request is allowed only on a CORS-enabled API-key handler with
+  a Bearer header and no session cookie, and only when `Origin` exactly matches
+  `ALLOWED_ORIGINS`. The exact origin is returned in
+  `Access-Control-Allow-Origin` with `Vary: Origin`; wildcards and credentials
+  are not supported. Unknown or missing origins receive no CORS allow headers.
+
+=== Abuse limits and uploads
+
+* Login, registration, upload, and API-key generation use database-backed rate
+  limits shared by all workers. Blocked requests return `429` with
+  `Retry-After` and record an audit entry. Login failures block per login name
+  and per client address with escalating cooldowns; client addresses use
+  `REMOTE_ADDR` unless it is listed in `TRUSTED_PROXIES`. Login failure
+  accounting is not serialized across workers, so a burst can exceed the
+  configured threshold.
+* Uploads are checked by signature detection, GD decode validation, file count
+  (10), total size (100 MiB), per-side dimension (16,384 px), and total pixels
+  (20 million). See <<_image_uploads>>.
+* Public profiles expose display name, access level, registration date,
+  approved-suggestion count, and accepted uploads. Unknown ids return `404`.
+  The profile route and user-profile API are public.
+* Direct tagging is open to every registered user; tag suggestions require
+  `FELLOW` and enter moderation.
+
+=== Data and output safety
+
+* Text inputs are validated as valid UTF-8, correctly typed, and length-limited
+  before reaching services. Invalid input returns `400` with an empty body.
+  `/api` routes reject non-JSON bodies with `415`; multipart uploads remain
+  accepted. Values are stored literally via bound SQL parameters. Login and
+  display names are trimmed consistently; LIKE filters escape wildcards.
+* Passwords are hashed and never returned or logged. API key plaintext appears
+  only in the one-time `201` response. Login failures log the login name and
+  client address, not the password. Log records escape control characters and
+  truncate oversized messages.
+* JSON responses are encoded, but there is no HTML-context escaping layer.
+  The SPA renders user-controlled values with DOM nodes and `textContent` and
+  encodes URL parameters. The WYSIWYG renderer builds DOM directly, keeps raw
+  HTML as text, allows only `http`/`https`/`mailto` links with
+  `rel="noopener noreferrer"`, and rejects control characters in URLs.
+* Image responses do not expose uploaded filenames; variant names are
+  content-addressed and download headers are sanitized. Other consumers must
+  escape data for their output context.
 * Duplicate registration returns `409`, which can reveal whether a login name
-  exists. The audit log records tag additions, removals, and deletions; image
-  uploads, deletions, delete-queue entries, restores, moderation approvals and
-  rejections, and worker duplicate cleanup; tag-suggestion approvals and
-  rejections; login successes and failures, logouts, and blocked rate-limited
-  requests; user state, access-level, login-name, and display-name changes;
-  API-key generation and deletion; and successful registration. The domain
-  service that performs the row change writes the entry in the same database
-  transaction, so a failed or rolled-back row change leaves no audit row.
-  Actions without an authenticated actor (failed logins, rate limits,
-  registration, and worker maintenance) store a null user and are shown as
-  "Anonymous" in the admin audit view.
-  Filesystem cleanup is not transactional: failed-upload cleanup rechecks
-  references and unlinks inside an immediate write transaction, and permanent
-  image deletion removes files only after the row deletion and audit entry
-  commit. Stored variant filenames are validated against the content-addressed
-  `<sha-256>.<extension>` contract before a URL or deletion path is derived, so a
-  malformed legacy or imported name cannot resolve outside the variant directory.
-  Review rejection permanently deletes only an unqueued pending-review
-  image: it looks up the row, verifies the status inside the transaction,
-  collects its current files, and deletes the row in one immediate transaction,
-  so the collected list cannot miss a worker save. Every other status is left
-  untouched and removed through the recoverable delete queue. The worker
-  encodes variants outside the lock,
-  re-reads rows while moving them into place and saving their filenames under
-  it, then rechecks and removes originals in a separate immediate transaction.
-  Post-commit deletion cleanup uses the same immediate transaction for its
-  reference recheck and unlink, so it serializes with uploads and the worker;
-  it skips when an outer transaction is still open. Logout deletes the session
-  row and writes its `LOGOUT` entry in one transaction. Login failures record
-  the login name and client address, never the password. The unknown-login-name
-  path still performs a dummy bcrypt verification, so it does not short-circuit
-  on timing.
-* Deployment-specific security settings belong in the optional, git-ignored
-  `config.local.php` (loaded before the tracked defaults): for example
-  `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`,
-  `TRUSTED_PROXIES`, rate limits, narrower filesystem allowlists, and upload
-  limits. Do not edit tracked configuration for one deployment. `ALLOWED_HOSTS`
-  defaults to `localhost`, `127.0.0.1`, and `[::1]` so local development works,
-  but it accepts arbitrary `Host` values only when they are listed. A
-  deployment must add its public hostnames (a bare entry matches any port); an
-  empty or invalid list aborts startup instead of disabling Host validation.
-  `ALLOWED_ORIGINS` is separate and is both the fallback allowlist for clients
-  without Fetch Metadata and the CORS allowlist: exact entries control
-  `Access-Control-Allow-Origin` for actual and preflight responses, entries
-  never match by prefix or suffix, and no wildcard is supported. A
-  TLS-terminating proxy must forward `X-Forwarded-Proto`, and its
-  address or CIDR range must be listed in `TRUSTED_PROXIES`; the right-most
-  forwarded value is used only when `REMOTE_ADDR` is one of those proxies,
-  while untrusted, missing, or malformed values fall back to `HTTPS` /
-  `SERVER_PORT`. The same list bounds the right-most `X-Forwarded-For` value
-  used for rate limits and audit contexts. Only list a proxy that overwrites or
-  appends these headers: a trusted peer that forwards client-supplied values
-  unchanged leaves the right-most entry under client control. List the
-  external proxy as PHP sees it in `REMOTE_ADDR`, not an internal nginx or
-  PHP-FPM hop. Add only the deployment's proxy addresses, keep the list narrow,
-  and still prevent direct access to PHP-FPM; port mappings stay internal, and
-  default public ports need no configuration.
-* The shell's generated SRI hash pins its `main.js` entry script; imported
-  modules are not individually pinned. Regenerate it whenever `public/js`
-  changes; the Docker build does so automatically, while a manual deployment
-  must run the command (<<_running_the_application>>). `APP_DEBUG` defaults to
-  `false`; HTTP error responses never include stack traces. Docker development
-  is still not by itself a hardened deployment.
+  exists. The unknown-login path still performs a dummy bcrypt verification.
 
-=== Image route authorization
+=== Authorization and audit
 
-The non-moderation image routes share one pattern: load the resource once, check
-the named `ImageAccessPolicy` capability for that path, and reuse the same
-entity. Thumbnail, sample, and download filenames are content-addressed and may
-be shared by several image rows, so those routes authorize against all
-referencing rows and serve the file when any row is visible to the viewer;
-queued or hidden rows do not block a visible row, and queued-only files stay
-`MOD`-only. Path
-parameters are validated before the handler runs, so malformed input is a `400`
-regardless of whether the addressed resource exists.
+Object-level image authorization is explicit handler code: load the resource
+once, check the named `ImageAccessPolicy` capability for the route, and reuse
+the entity. Denials return `403`, unknown resources `404`, and malformed input
+fails validation with `400`. `GET /api/tagme/random` returns `404` when no image
+is eligible. `MOD`-only review and delete-queue routes rely on
+`#[Authenticated(AccessLevel::MOD)]`.
 
 .Object-level image route matrix
-[cols="2,2,1,2,1,1", options="header"]
+[cols="2,2,1,1,1", options="header"]
 |===
-| Route | Capability | Anonymous | Authenticated | Unknown | Malformed
+| Route | Capability | Anonymous | Authenticated | Unknown
 
-| `GET /api/images`
-| `canViewAllPending` (filter only)
-| `200`, accepted images
-| `200`, own pending-review and accepted; MOD+ sees all pending-review
-| n/a
-| `400`
-
-| `GET /api/image/detail`
-| `canViewDetail`
-| `200` accepted, otherwise `403`
-| `200` accepted, own pending-review, or MOD+; otherwise `403`
-| `404`
-| `400`
-
-| `GET /api/image/neighbor`
-| `canViewDetail` on the addressed image
-| `200` accepted, otherwise `403`
-| `200` accepted, own pending-review, or MOD+; otherwise `403`
-| `404`
-| `400`
-
-| `GET /api/image/thumb`
-| `canViewThumb`
-| `200` accepted, otherwise `403`
-| `200` accepted, own pending-review, or MOD+; otherwise `403`
-| `404`
-| `400`
-
-| `GET /api/image/sample`
-| `canViewSampleForTagme`
-| `200` accepted, otherwise `403`
-| `200` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
-| `404`
-| `400`
-
-| `GET /api/image/download`
-| `canDownload`
-| `401`
-| `200` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
-| `404`
-| `400`
-
-| `POST /api/image/tags`
-| `canMutateTags`
-| `401`
-| `200` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
-| `404`
-| `400`
-
-| `POST /api/image/tags/remove`
-| `canMutateTags`
-| `401`
-| `204` accepted, own pending-review, tagme-tagged pending-review, or MOD+; otherwise `403`
-| `404`
-| `400`
-
-| `POST /api/tag-suggestions`
-| `canSuggest`
-| `401`
-| `201` for FELLOW+ when visible; `403` below FELLOW or not visible
-| `404`
-| `400`
-
-| `GET /api/tagme/random`
-| `canViewSampleForTagme`
-| `401`
-| `200` for an eligible tagme image; `404` when none is eligible
-| `404`
-| n/a
+| `GET /api/images` | `canViewAllPending` (filter) | `200` accepted | `200` own pending + accepted; MOD+ all pending | n/a
+| `GET /api/image/detail` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/neighbor` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/thumb` | `canViewThumb` | accepted `200`, else `403` | accepted, own pending, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/sample` | `canViewSampleForTagme` | accepted `200`, else `403` | accepted, own pending, tagme pending, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/download` | `canDownload` | `401` | accepted, own pending, tagme pending, or MOD+ `200`; else `403` | `404`
+| `POST /api/image/tags` | `canMutateTags` | `401` | accepted, own pending, tagme pending, or MOD+ `200`; else `403` | `404`
+| `POST /api/image/tags/remove` | `canMutateTags` | `401` | accepted, own pending, tagme pending, or MOD+ `204`; else `403` | `404`
+| `POST /api/tag-suggestions` | `canSuggest` | `401` | FELLOW+ on visible image `201`; else `403` | `404`
+| `GET /api/tagme/random` | `canViewSampleForTagme` | `401` | eligible tagme image `200`, none `404` | `404`
 |===
 
-Queued-for-deletion images are MOD-only on every path. MOD-only review and
-delete-queue routes are not part of this matrix; they rely on
-`#[Authenticated(AccessLevel::MOD)]` and do not call an image access capability.
+Queued images are `MOD`-only on every path. Audit entries are written by the
+domain service in the same transaction as the row change, with the actor id
+supplied by the caller; actions without an actor store a null user and display
+as "Anonymous". See <<_database_and_persistence>>.
 
-User management keeps a single rule source, `UserManagementPolicy`.
-`UserManagementController::updateAction` calls it as a fast-fail before loading
-the login-name owner, and `UserService::updateUser` calls the same policy inside
-the write transaction so a direct service call cannot bypass it. The repeated
-check is deliberate layering, not a second rule implementation. The user
-management UI mirrors the same policy: Edit appears only for other users with a
-strictly lower access level, and the edit form offers only levels strictly below
-the current user's level while still showing the target's current level.
+=== Deployment configuration and headers
 
-`ProfileController::getUserAction` compares access levels inline only to shape
-the returned moderation actions and recent-upload fields. That comparison is
-response-field shaping outside route-resource authorization; it does not grant
-access to a route, and the profile route remains public.
+Deployment-specific security values belong in the optional, git-ignored
+`config.local.php`: `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`,
+`TRUSTED_PROXIES`, rate limits, filesystem allowlists, and upload limits. Do
+not edit tracked configuration for a deployment.
 
-When adding a feature, keep its frontend and server-side authorization and
-validation aligned; see <<_precontrolleraction_chain>> and
-<<_frontend_single_page_application>>.
+`ALLOWED_HOSTS` defaults to loopback names and must list public hostnames; an
+empty or invalid list aborts startup. A TLS-terminating proxy must forward
+`X-Forwarded-Proto`, and its address or CIDR range must be in
+`TRUSTED_PROXIES`. Only list proxies that overwrite or append forwarded
+headers; list the external proxy as PHP sees it in `REMOTE_ADDR` and keep
+PHP-FPM unreachable directly. Trusted proxies supply the right-most
+`X-Forwarded-For` client address and `X-Forwarded-Proto` scheme; untrusted
+peers cannot.
+
+The shipped Nginx configuration serves `/public/` statically, denies
+`/private/` and dotfiles/PHP paths, marks protected image locations internal,
+and sends `Cross-Origin-Resource-Policy: same-site`, a strict Content Security
+Policy, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and
+`X-Frame-Options: DENY`. PHP sends the same headers (plus HSTS on HTTPS);
+Nginx hides its own PHP copies so each response has one instance. Nginx does
+not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP to
+HTTPS, and add HSTS there. Treat `/src/` as deployment guidance and never serve
+it statically. Regenerate the SRI hash (`--generate-js-integrity`) whenever
+`public/js` changes; only `main.js` is pinned.
+
+`APP_DEBUG` defaults to `false` and only affects PHP `display_errors`; HTTP
+errors never include traces. Filesystem allowlists are defense in depth and
+do not replace OS permissions. Docker development is not a hardened
+production deployment.

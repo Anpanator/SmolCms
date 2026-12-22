@@ -1,16 +1,13 @@
 == Early startup configuration
 
-The entry point first loads `constants.php`, the optional `config.local.php`,
+The entry point loads `constants.php`, the optional `config.local.php`,
 `config.php`, and Composer's autoloader. It then builds the service container
-and resolves `ApplicationCore`. `ApplicationCore::init()` first resolves and
-validates the metadata of every registered route handler, rejecting a missing
-controller, missing or non-public method, or unreadable attributes with
-`InvalidStateException` before any traffic is served. It then resolves the
-whole configured service graph plus every route controller and freezes the
-registry; only after that do the startup actions run in order.
+and resolves `ApplicationCore`. `ApplicationCore::init()` validates route
+handler metadata, resolves every configured service and controller, freezes
+the registry, and runs the startup actions in order.
 
-To add an action, implement `StartupAction` and append its service identifier
-to the `ApplicationStartupHandler` definition in
+To add a startup action, implement `StartupAction` and append its service
+identifier to the `ApplicationStartupHandler` definition in
 `CoreServiceConfiguration`:
 
 [source,php]
@@ -27,11 +24,7 @@ new Service(
 ),
 ----
 
-The action identifiers are resolved while `getService(ApplicationCore::class)`
-builds the graph, then run by `init()`. `init()` warms up and freezes the
-container before running them, so a startup action that resolves a new service
-would fail; declare it in `CoreServiceConfiguration`. Class-typed dependencies
-use service identifiers and autowiring; builtin or untyped constructor
-arguments need an explicit service definition with raw values (see
-<<_configuring_services>>). `ApplicationStartupHandler` receives actions
-variadically, so list each action identifier as its own positional parameter.
+Startup actions run after the container is frozen and receive actions
+variadically, so list each action as its own positional parameter and declare
+its dependencies in `CoreServiceConfiguration`. See
+<<_configuring_services>>.

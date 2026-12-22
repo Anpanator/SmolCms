@@ -8,136 +8,49 @@ composer install
 vendor/bin/phpunit
 ----
 
-The dependency-free frontend suite has a matching `*.test.js` module for each
-frontend JavaScript module, including `main.js`. PHPUnit runs it in headless
-Chromium through `tests/frontend/runner.html`; Chromium is required and can be
-selected with `CHROMIUM_BINARY`. No alternate browser or skipped-test path is
-used. The runner stays on the fast `--dump-dom` path, captures Chromium stderr
-and exit status with a timeout, and records console errors as failures; crashes,
-timeouts, missing files, uncaught JavaScript errors, and console errors are
-reported with filtered diagnostics instead of noisy Chromium/dbus warnings.
+`vendor/bin/phpunit` runs the PHP tests and the dependency-free frontend suite
+in headless Chromium through `tests/frontend/runner.html`. Chromium must be
+installed or selected with `CHROMIUM_BINARY`. No tests may be skipped.
 
-Test classes extend `SimpleTestCase` (or `FunctionalTestCase`) rather than
-PHPUnit's `TestCase`. `SimpleTestCase` initializes properties marked with
-`#[Mock(...)]` and `#[Stub(...)]`; overridden `setUp()` methods must call
-`parent::setUp()`. `FunctionalTestCase` uses an in-memory SQLite database and
-`simulateRequest()` for HTTP-level tests. Its `loginUser()` helper creates a
-user at the default `NOVICE` access level; use the role-specific helper when a
-test needs a higher gate. The in-memory schema is rebuilt for every test method,
-so rows and sessions cannot leak across tests regardless of execution order.
+=== Backend tests
 
-The consolidated schema keeps the base seed (`tagme` and the tag categories),
-while the 6,086 imported reference tags live in
-`private/init/import_tags.sql`. `--init-db` imports that file by default, but
-rebuilding it for every test method made the suite roughly five times slower
-(SMC-139). The per-test reset therefore loads `init_sqlite.sql` only; a test
-that needs the imported tags calls `loadImportedTagSeed()` explicitly. Keep the
-full seed covered by the schema and tag-import tests instead of relying on every
-functional test to rebuild it, and use `--no-import-tags` only when a base-only
-database is intended.
+Extend `SimpleTestCase` or `FunctionalTestCase`, not PHPUnit's `TestCase`.
+`SimpleTestCase` initializes `#[Mock(...)]` and `#[Stub(...)]` properties;
+overridden `setUp()` methods call `parent::setUp()`. `FunctionalTestCase` uses
+an in-memory SQLite database rebuilt for every test and exposes
+`simulateRequest()`, `loginUser()` (creates a `NOVICE` user), `#[Autowire]`,
+and `registerTestServices()` (call `parent::setUpBeforeClass()` first).
+Properties are typed `Type|MockObject`.
 
-PHPUnit's `executionOrder` is `defects`; tests must not depend on execution
-order or `@depends`. The suite treats warnings, notices, output, risky tests,
-and other PHPUnit issues as failures.
+Build fixtures through entity services and shared helpers (`UserFixtureTrait`,
+`ProjectTaskFixtureTrait`, `ImageTestUtils`, `FileSystemTestUtils`,
+`IdTestUtils`). Raw SQL is limited to schema/DDL tests, CLI migration and backup
+tests, trigger fault injection, and concurrency tests that bypass services.
+Tests load `private/init/init_sqlite.sql` only; call `loadImportedTagSeed()`
+when the reference tags from `import_tags.sql` are needed. Upload tests stub
+`ImageUploadValidator` because `is_uploaded_file()` fails outside real uploads.
+Keep test-created files under `private/init`, `private/sql`, or
+`private/upload`. `TestLogFiles` manages per-run scratch logs under
+`private/init/test-logs/`; additional service graphs must override
+`LoggingService` with the same paths. Use `RequestFactory`'s
+`setBodyReader()`/`setHeaderReader()` seams instead of function shims.
 
-Use `#[Mock(...)]` and `#[Stub(...)]` properties typed as `Type|MockObject`;
-functional tests use `#[Autowire]` and call `parent::setUpBeforeClass()` before
-`registerTestServices(...)`. For test-only Chrome DevTools Protocol coverage
-(trusted input, evaluation, browser events), use
-`SmolCms\TestUtils\Chromium\ChromiumBrowser` under `tests/TestUtils/Chromium/`;
-do not add another browser automation framework. It launches headless Chromium
-over `--remote-debugging-pipe` with a unique scratch profile under `~/tmp`
-(never `/tmp`). Browser-level commands and buffered events are exposed on the
-browser, while page-scoped commands and evaluation live on its `CdpPage`. Wrap
-a launched browser in `try/finally` and call `close()`: it asks Chromium to
-exit, falls back to terminating/killing the process, closes the pipes, and
-removes the profile, so even failing tests leave no processes or profiles
-behind. A shutdown handler is only a last-resort cleanup. The default
-`FrontendTest` suite keeps using the fast `runner.html` path.
-`ChromiumEmulationTest` uses the helper on
-`tests/frontend/fixtures/chromiumEmulation.html` for targeted browser condition
-checks: `Emulation.setEmulatedMedia` (`prefers-color-scheme` and
-`prefers-reduced-motion`), `Emulation.setTimezoneOverride`, and
-`Emulation.setLocaleOverride` verify explicit theme/color-scheme behavior,
-theme-menu usability under reduced motion, verbatim SQL date display across
-extreme time zones, and locale-sensitive tag ordering. The app currently has
-no dedicated `prefers-reduced-motion` CSS branch. See
-`tests/frontend/README.md` for verified headless Chromium/CDP quirks (transport,
-clipboard, drag-and-drop, file upload, virtual time, and viewport changes).
+PHPUnit runs with `executionOrder="defects"` and strict issue handling; tests
+must not depend on order or use `@depends`.
 
-`FrontendPerformanceBudgetTest` runs separate CDP checks against
-`tests/frontend/fixtures/performanceBoard.html`, a representative production
-board with an open task panel that mounts the real stylesheet, header, sidebar,
-board, task panel, and comments with deterministic API fixtures. It does not
-change the default runner. Budgets are generous to tolerate scheduler variance
-while structural metrics catch regressions:
+=== Frontend and browser tests
 
-* Load at 1280x900 (`Performance.getMetrics`): at most 1500 DOM nodes, 20
-  layouts, 40 style recalcs, 0.5 s layout time, 2 s main-thread task time, and
-  16 MiB JS heap. Baselines are about 860 nodes, 8 layouts, 12 recalcs, 0.04 s
-  layout, 0.09 s task time, and 2 MiB heap.
-* Panel close/reopen delta: at most 10 layouts, 25 style recalcs, 0.25 s layout
-  time, and 0.5 s task time (baseline 4 layouts, 9 recalcs, 0.002 s, 0.01 s).
-* CSS coverage (`CSS.startRuleUsageTracking`/`stopRuleUsageTracking`): at least
-  20% of parsed production style rules must match on the page (baseline
-  172/615, about 28%). Chromium's stop result lists only matched rules, so the
-  denominator comes from the CSSOM including `@import` sheets.
-* JavaScript coverage (`Profiler.startPreciseCoverage`): at least 25% of
-  production functions loaded by the page must execute, every loaded production
-  script must execute at least its module body, and the core board/task render
-  functions must appear in the result (baseline 285/903, about 32%). This
-  catches adding eager, unexercised JavaScript.
+Each frontend module has a matching `tests/frontend/*.test.js` and a
+`data-test-module` block in `runner.html`; `FrontendModuleRegistrationTest`
+enforces parity. `SmolCms\TestUtils\Chromium\ChromiumBrowser` provides targeted
+CDP checks over `--remote-debugging-pipe` with a scratch profile under `~/tmp`
+(never `/tmp`). Always wrap it in `try/finally` and call `close()`. See
+`tests/frontend/README.md` for Chromium/CDP quirks.
 
-Update the constants and these documented baselines together when the
-representative page intentionally changes.
-
-`TrustedInputTest` uses the helper on
-`tests/frontend/fixtures/trustedInput.html` for targeted trusted-input checks
-(WYSIWYG typing, selection and clipboard; hotkeys and modals; board drag/drop;
-file selection; mouse, wheel, touch and focus) against the real frontend modules
-and stylesheet. Clipboard checks grant clipboard permissions for the `file://`
-origin on the browser session and keep the page target focused; drag/drop feeds
-the intercepted move DragData (mask 16) back through `Input.dispatchDragEvent`.
-`CanonicalWysiwygProbeTest` uses the same helper on
-`tests/frontend/fixtures/canonicalWysiwyg.html` to probe the canonical model
-round-trip matrix, trusted typing/live markdown, undo/redo, IME composition,
-trailing-newline and sentinel-free clipboard copy/paste, Escape/maxlength, and
-nested block commands without changing the default runner path.
-
-`NetworkFailureTest` serves the real shell and assets through the
-`FixtureAppServer` loopback fixture and uses CDP
-`Network.emulateNetworkConditions` offline and `Network.setBlockedURLs`
-failures to verify user-facing error messages and retry/reload recovery; it
-does not change the default runner.
-
-`ScreenshotSmokeTest` renders the home view in the app shell, the project
-board, the task panel, and the WYSIWYG editor through
-`tests/frontend/fixtures/screenshotSmoke.html` with mocked API responses. It
-checks key rendered content, `Page.getLayoutMetrics`, and non-blank
-`Page.captureScreenshot` PNG dimensions without pixel diffing or joining the
-fast `runner.html` module suite.
-
-Build fixtures through entity services and the shared helpers
-(`UserFixtureTrait`, `ProjectTaskFixtureTrait`, `ImageTestUtils`,
-`FileSystemTestUtils`, `IdTestUtils`). Raw SQL is limited to schema/DDL tests
-(including the consolidated `init_sqlite.sql` and `init.sql` script checks),
-CLI migration and backup tests, SQLite trigger fault injection, and concurrency
-tests that intentionally bypass the services. The schema tests load the
-consolidated init script directly, and `InitScriptsTest` checks that the MySQL
-reference script mirrors the consolidated schema and seed data. `RequestFactory`
-provides
-`setBodyReader()` and `setHeaderReader()` seams; never define process-wide
-function shims such as `getallheaders()`.
-
-Keep test-created files under `private/init`, `private/sql`, or `private/upload`;
-upload tests stub `ImageUploadValidator::getStatusForFiles()` at the upload
-service boundary because `is_uploaded_file()` cannot pass in in-process
-requests. Controller tests then exercise only request mapping and status
-mapping. `TestLogFiles` owns a per-run scratch directory
-below `private/init/test-logs/` and a `FunctionalTestCase` override points
-`LoggingService` at it, so test output never appends to the production
-`private/logs/info.log` or `error.log` files. The scratch logs are emptied
-before every functional test method and the run directory is removed when the
-test process exits; log assertions use `TestLogFiles` instead of the config
-paths. Additional service graphs created inside a test must override
-`LoggingService` with the same paths as well.
+The CDP suites cover emulated media and time zones (`ChromiumEmulationTest`),
+trusted input and clipboard (`TrustedInputTest`), canonical WYSIWYG behavior
+(`CanonicalWysiwygProbeTest`), network failures (`NetworkFailureTest`),
+screenshot smoke rendering (`ScreenshotSmokeTest`), and the performance budgets
+in `FrontendPerformanceBudgetTest`. Update its documented thresholds when the
+representative page changes; keep the default `runner.html` suite on its fast
+path.

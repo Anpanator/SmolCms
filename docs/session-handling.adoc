@@ -1,91 +1,33 @@
 == Session handling
 
-Session data is stored in the database through PHP's session handler. The
-session cookie lasts 24 hours and is `HttpOnly` and `SameSite=Strict`; its
-`Secure` flag comes from the `SESSION_COOKIE_SECURE` constant and, when that
-constant is `null`, from the request scheme. The scheme is derived from the
-actual connection (`HTTPS` or `SERVER_PORT=443`) unless `REMOTE_ADDR` is listed
-in `TRUSTED_PROXIES`, in which case the right-most `X-Forwarded-Proto` value is
-used. The identifier is regenerated on
-login and whenever the stored role changes, so a fixated identifier cannot
-survive authentication. A random 256-bit synchronizer CSRF token is stored in
-the same session and rotates when the identifier is regenerated on login. The
-identifier rotation that refreshes a changed role deliberately preserves the
-token, so an open page does not lose its synchronizer secret because an
-administrator changed its role. `GET /api/session` returns the token as
-`csrfToken` for authenticated users and issues a pre-authentication token for
-anonymous browser sessions. Login rotates that token with the session ID;
-registration retains the anonymous session binding.
+Sessions are stored in the database through PHP's session handler. The session
+cookie is `HttpOnly`, `SameSite=Strict`, and lasts 24 hours. Its `Secure` flag
+follows `SESSION_COOKIE_SECURE`; `null` derives it from the request scheme,
+using `X-Forwarded-Proto` only from a trusted proxy. A server-side absolute
+30-day lifetime caps every session.
 
-Each user also has a persistent `light`/`dark` theme (default `light`).
-`POST /login` and `GET /api/session` return it as a top-level `theme` value.
-The session endpoint reads the already cached `RequestIdentityService` user
-row, so ordinary resume adds no user query or session write; anonymous,
-legacy, and missing values use `light`. Cookie-authenticated, CSRF-protected
-`PATCH /api/profile/theme` changes only the current user's column. Logout
-clears the browser session but not this saved preference.
+The session identifier rotates on login and when the stored role changes. On
+login the CSRF token rotates with it; on role refresh the token is preserved.
+`GET /api/session` returns the session's `csrfToken` for authenticated users
+and issues a pre-authentication token for anonymous sessions. Logout destroys
+the stored session and advances the user's logout generation so an overlapping
+request cannot recreate it. Session writes are existence-checked updates; an
+unchanged session is not rewritten, and activity timestamps refresh at most
+once every five minutes. Garbage collection allows for that lag.
 
-At startup, a presented session ID is checked against stored sessions before
-it is resumed. The validated row is reused for the session read, so a valid
-resume performs one session lookup. A valid resume refreshes the cookie's
-expiry for another 24 hours. The stored activity timestamp is refreshed with a
-single targeted `UPDATE` at most once every five minutes. Garbage collection
-adds that five-minute interval as tolerance, so an idle session is not deleted
-before its cookie lifetime has elapsed even when its stored timestamp lags the
-last request. Unchanged session data is not rewritten.
+Each request with a valid session reloads the user's current role and display
+name from the database. The snapshot is written back only when the role or
+display name changed, and the loaded user row is cached for the request. A
+user whose `state` is not `active` loses the session. Deleting a user through
+`UserService::deleteById()` revokes their sessions in the same transaction.
 
-Sessions live in the same SQLite database as the rest of the application data.
-The server-side garbage-collection lifetime matches the cookie's 24 hours
-instead of PHP's 24-minute default, so an active session is not discarded by
-garbage collection. In the Docker setup the database directory is bind-mounted
-from the host and startup runs `--init-db` without `--reset`, which leaves an
-existing database untouched, so replacing the container preserves sessions.
-Removing the database directory or running `--init-db --reset` still destroys
-them.
+Quick-tags visibility is session-scoped: it defaults to off and resets on
+login. Each user also has a persistent `theme` (`light` or `dark`, default
+`light`), returned by `POST /login` and `GET /api/session` and changed through
+`PATCH /api/profile/theme`. Logout keeps the theme preference.
 
-An absolute 30-day lifetime is stored inside the session data. Once it has
-elapsed, the session is destroyed even if it was active recently; the sliding
-cookie therefore acts as an idle timeout, not as an unlimited extension.
-
-A changed session write is an existence-checked update: it writes only while
-the row still exists. A write that races a logout or an identifier rotation
-therefore discards its data instead of recreating the deleted identifier. Each
-authenticated session also carries the user's logout generation. Login binds
-the current generation, while logout advances it in the same transaction as
-the captured-row deletion and audit entry. Resume and role-refresh rotation
-recheck that generation; each authenticated new-session insert uses one
-generation-conditioned SQL statement, so logout cannot advance the generation
-between a separate check and the insert. Existing-row updates retain their
-existence checks and are validated again on the next resume. If logout wins the
-race, the stale request is destroyed or its write is discarded; it cannot insert
-or resume a fresh authenticated identifier. Normal login and
-role-refresh rotation still work, and role refresh preserves the CSRF token.
-Sessions created before generation tracking use generation zero, so the first
-subsequent logout invalidates them too. There is still no cross-request lock
-for writes to a live row; concurrent writes use last-write-wins semantics, but
-the generation guard prevents a post-logout replacement session.
-
-The session user snapshot includes `AccessLevel`, the role used for
-authorization. Every request that carries a valid session reloads the current
-user role from the database, including routes that do not require
-authentication; see <<_precontrolleraction_chain>>. The snapshot is written
-back only when that role or the display name changed, and the freshly loaded
-`UserEntity` is cached in `RequestIdentityService` for the rest of the request
-so controllers do not load the same row again. A user whose stored `state` is
-not `active` is rejected and has its session destroyed. Explicit operator or
-fixture deletion through `UserService::deleteById()` also revokes that user's
-native database sessions in the same transaction instead of leaving rows to be
-invalidated lazily.
-
-Request identity is separate from the cookie session. Authorization resolves
-the current actor from the session or from an allowed Bearer API key and stores
-it in `RequestIdentityService`, a request-scoped accessor backed by
-`ContextService`. Controllers and the upload audit path read that accessor.
-`SessionService` remains responsible only for the cookie session (`login`,
-`logout`, CSRF, quick-tags, and session-page data). An API-key request does not
-start or resume a session, write session data, or emit a session cookie; its
-identity disappears with the request. A session cookie still takes precedence
-when a request carries both kinds of credentials.
-
-Quick-tags visibility is also session-scoped: it defaults to off and is reset
-when a user logs in (see <<_frontend_single_page_application>>).
+`RequestIdentityService` holds the request actor resolved from the session or
+an allowed Bearer API key; `SessionService` owns cookie sessions (login,
+logout, CSRF, quick tags, session data). An API-key request does not start,
+resume, or write a session and emits no cookie. When both credentials are
+present, the session identity wins. See <<_security_considerations>>.

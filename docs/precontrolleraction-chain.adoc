@@ -1,74 +1,44 @@
-== PreControllerAction Chain
+[#_precontrolleraction_chain]
+== PreControllerAction chain
 
-The chain is an explicit, ordered list in `CoreServiceConfiguration`. Every
-action implements `appliesTo()` so each concern declares the requests it covers;
-the facade skips actions that return `false`. The current order is:
+`CoreServiceConfiguration` holds an ordered pre-controller action list. Each
+action implements `appliesTo()` and is skipped when it returns `false`:
 
-. Same-origin: declared unsafe methods only (`POST`, `PUT`, `PATCH`, `DELETE`).
-. Content type: API routes that carry a body.
-. Authorization: every handler, because it also refreshes the role snapshot.
+. Same-origin: declared unsafe methods (`POST`, `PUT`, `PATCH`, `DELETE`).
+. Content type: API routes carrying a body.
+. Authorization: every handler; also refreshes the role snapshot.
 . Request mapping: every handler.
-. Validation: every handler (it is a no-op for a plain `Request`).
+. Validation: every handler (`Request` objects pass through unchanged).
 
-The same-origin check trusts browser `Sec-Fetch-Site`. Without it, `Origin` or
-`Referer` is compared against the configured `ALLOWED_ORIGINS`, never the
-client-supplied `Host`; an unverifiable value is cross-origin. A cross-origin
-request is accepted only for a CORS-enabled API-key handler with a Bearer header
-and no session cookie, which is how `POST /upload-image` supports cross-origin
-browser uploads. Session-authenticated unsafe requests without trusted
-same-origin metadata must also present the session's `X-CSRF-Token`; a presented
-token must always match. The same `ALLOWED_ORIGINS` list controls CORS response
-headers: a CORS-enabled handler reflects only an exact configured origin in
-`Access-Control-Allow-Origin`, never a wildcard, and adds `Vary: Origin` for
-origin-dependent responses. An action can stop the chain with a `Response`;
-otherwise the controller handler runs. Comments next to the action list in
-`CoreServiceConfiguration` and this list must be updated together when the order
-changes.
+The same-origin check trusts `Sec-Fetch-Site: same-origin`. Without it, `Origin`
+or `Referer` is compared against `ALLOWED_ORIGINS` (never the client-supplied
+`Host`). A cross-origin request is accepted only for a CORS-enabled API-key
+handler with a Bearer header and no session cookie. Session-authenticated
+unsafe requests without trusted same-origin metadata must also send the
+session's `X-CSRF-Token`; a presented token must match. `ALLOWED_ORIGINS` also
+controls CORS response headers and adds `Vary: Origin` on origin-dependent
+responses.
 
-`#[Authenticated(...)]` declares a handler's minimum `AccessLevel`.
-`apiEnabled: true` opts a handler into Bearer API-key authentication; otherwise
-the handler uses session authentication (see <<_security_considerations>>).
-Anonymous requests receive `401`, and authenticated users below the required
-level receive `403`. Requirements vary by feature: some routes require
-`FELLOW` or `MOD`, and permitted users can manage roles through the UI.
-Handlers guarded by `#[Authenticated]` read the actor through
-`RequestIdentityService::requireUserData()`; because the pipeline rejects
-anonymous callers first, those handlers carry no handler-level anonymous
-branch. Public and optional-auth handlers keep using `getUserData()` and test
-for `null` themselves.
+`#[Authenticated(...)]` sets a handler's minimum `AccessLevel`;
+`apiEnabled: true` additionally allows Bearer API-key authentication. Anonymous
+requests receive `401`; authenticated users below the required level receive
+`403`. Protected handlers read the actor via
+`RequestIdentityService::requireUserData()`; public or optional-auth handlers
+use `getUserData()` and handle `null`. Inactive users lose their session and
+are treated as anonymous. API-key identities are request-scoped and never
+create or modify a session.
 
-The resolved actor is stored in `RequestIdentityService` for controllers and
-handlers, together with the freshly loaded user row used for the role
-check; `AUTHENTICATED_VIA_API` remains in `ContextService` for the `via=api`
-audit marker. Every request that carries a valid session reloads the user's
-role from the database, even when the handler has no `#[Authenticated]`
-attribute. A stale role therefore cannot keep access on the public image
-routes. The session snapshot is written back only when the role or display name
-changed, and an access-level change also rotates the session identifier. A user
-whose stored `state` is not `active` loses the session and is treated as
-anonymous, so protected handlers return `401`. An API-key identity is
-request-scoped: it never writes the session or emits a session cookie, and an
-orphaned key owner gets `403` without destroying a browser session.
+Object-level resource authorization is explicit handler code. Image handlers
+load the resource once and call the named `ImageAccessPolicy` capability;
+denials return `403`, unknown resources `404`, and malformed input fails
+validation with `400`. User-management rules live in `UserManagementPolicy` and
+are checked both before lookups and inside the write transaction. See
+<<_security_considerations>> and <<_error_handling_and_responses>>.
 
-Object-level resource authorization is explicit handler code, not an attribute
-or a pre-controller hook. For the non-moderation image routes the handler loads
-the image once, calls the named `ImageAccessPolicy` capability for that route,
-and reuses the loaded entity. Denial is `403`; unknown resources are `404`;
-malformed ids or filenames are rejected by validation with `400` before the
-handler runs. `GET /api/tagme/random` intentionally reports an ineligible or
-missing random image as `404`. The exact route-to-policy matrix and the
-MOD-only exclusion are in <<_security_considerations>>. User-management
-authorization is layered: `UserManagementPolicy` is the single rule source,
-`UserManagementController::updateAction` calls it as a fast-fail before related
-lookups, and `UserService::updateUser` repeats it inside the write transaction
-for direct callers.
+The content-type check rejects non-JSON API bodies with `415`. Request mapping
+prefers POST values over query values; `#[FromQuery]` restricts a parameter to
+the query string and `#[FromFiles]` maps the upload array. Mapping or
+validation failures return `400`.
 
-The content-type check rejects a non-JSON body on an API route with `415`
-before mapping runs. Request mapping supplies either the original `Request` or
-a readonly `ValidatedRequest`. Constructor parameters prefer POST values over
-query values; `#[FromQuery]` restricts a parameter to the query string and
-`#[FromFiles]` maps the parsed upload array. A parameter named `files` is not
-special on its own. Validation then checks the mapped object's property
-attributes. Mapping or validation failures become `400` responses. Error bodies
-are always empty and diagnostics stay in the log (see
-<<_error_handling_and_responses>>).
+When changing the order, update both
+`CoreServiceConfiguration` and the list above.

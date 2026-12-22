@@ -1,458 +1,153 @@
 == Project management
 
-The Projects area (`/projects`) adds projects, tasks, a per-state board, task
-search, and project administration. Every project and task endpoint requires
-`AccessLevel::NOVICE`; API keys work without a browser session.
+The Projects area (`/projects`) provides projects, tasks, per-state boards,
+task search, dependencies, comments, and project administration. Project and
+task endpoints require `AccessLevel::NOVICE` and also accept API keys. The
+generated OpenAPI reference for these endpoints is served at
+`/public/openapi/projects.json` (regenerate with `--generate-openapi`).
 
-=== Visibility and ownership
+=== Projects, membership, and visibility
 
-A project is visible to its owner and its assigned members. Members can edit
-project content, but only the owner can transfer ownership. Transferring adds
-the previous owner as a member. Ownership transfer re-reads and authorizes the
-current owner after acquiring the write transaction, then conditionally updates
-only that owner field; a stale overlapping request cannot change ownership or
-membership. A project is created with an immutable slug and task short;
-renaming changes only the display name. Renames re-read visibility and the
-current row inside the write transaction and update only that column; an
-overlapping name change returns `409 Conflict` instead of writing a stale row.
-Adding a member, state, or
-field, and adding a task to a project, check duplicates inside the write
-transaction; a unique-constraint race during the insert returns the same
-`409 Conflict` response as the normal duplicate check instead of an internal
-error.
+A project is visible to its owner and assigned members. Members can edit
+project content; only the owner can transfer ownership, which adds the previous
+owner as a member. A project has an immutable slug and task short; edits change
+only the display name. Stale or overlapping updates return `409 Conflict`.
+Member, state, field, and task membership additions detect duplicates inside
+the write transaction and return `409` on conflicts.
 
-=== Destructive-action confirmations
+Removing a member, custom state, or dynamic field asks for confirmation in the
+UI. Removing the last project membership of a task returns `409 Conflict`.
 
-Project administration uses the shared confirmation dialog before removing a
-member, a custom state (whose tasks move to the chosen replacement), or a
-dynamic field (whose stored task values are deleted). The task panel also
-confirms removal of a project membership or an existing dependency, including
-the inverse removal of a blocked task. Cancelling an unsaved dependency draft
-is local and needs no dialog. Cancel, Escape, and backdrop dismissal send no
-request. Ordinary edits, additions, and state transitions do not gain
-confirmation steps; the existing ownership transfer, task, comment, and
-conflict-draft confirmations are unchanged.
+=== Tasks, Project IDs, states, and dependencies
 
-=== Tasks and Project IDs
+A task can belong to multiple projects and has a separate state in each.
+Titles are trimmed and may be empty.
 
-A task can belong to one or more projects and has a separate state in each.
-Titles and descriptions may be empty; titles are trimmed, so a blank title is
-stored as an empty string on both creation and update.
-Each membership receives a Project ID of the form `{taskShort}-{sequence}`,
-allocated per project and shown on board cards and in search results. Project
-Shorts and displayed Project IDs are globally unique case-insensitively;
-duplicate creation or membership races return `409 Conflict`. The forward
-schema migration stops for an operator audit if it finds duplicate Shorts or
-Project IDs (including case variants), or memberships whose Project ID does not
-match the current Short and sequence. It never renames Shorts, rewrites public
-Project IDs, or chooses a surviving row; resolve the data and retry.
-
-Every task-scoped API route that takes a task ID accepts either a positive
-numeric task ID or the displayed `{taskShort}-{sequence}` Project ID, matched
-case-insensitively: task detail, update, deletion, state transitions,
-membership and dependency changes, and comment list/write/decision routes.
-Task references in request bodies (`dependsOnTaskId` and task-creation
-`dependencyIds`) accept the same two forms. The Project ID lookup is global, but
-the membership carrying that exact ID must belong to a project visible to the
-actor. Unknown, malformed, overflow, or invisible lookups return the same empty
-`404` response as numeric task lookups; syntactically invalid request-body
-identifiers fail validation with `400`. Both forms return the same filtered
-result, with memberships, fields, and related tasks limited to the actor's
-visible projects.
-
-Removing a task from a project checks and deletes the membership in one
-immediate transaction, so concurrent removals cannot drop the last membership;
-removing the only membership returns `409 Conflict`.
+Each membership has a Project ID `{taskShort}-{sequence}`, allocated per project
+and shown on cards and search results. Project Shorts and displayed Project IDs
+are globally unique case-insensitively. Every task-scoped endpoint and
+request-body task reference (`dependsOnTaskId`, creation `dependencyIds`)
+accepts either a positive numeric task ID or a Project ID matched
+case-insensitively. Project-ID lookups must resolve to a membership in a
+project visible to the actor. Unknown, malformed, overflow, or invisible
+lookups return the same empty `404`.
 
 Project states default to Refinement, TODO, WIP, QA, Done, and Rejected. TODO,
-WIP, Done, and Rejected are mandatory; removing a custom state requires a
-replacement state, and affected tasks are reassigned. Moving a task into or
-within WIP or a later state is blocked until all of its dependencies are Done in
-that project, even when the task is already in WIP or a later state; a Rejected
-dependency does not satisfy this gate. Moving a task back to a state before WIP
-remains allowed. Creating a task directly in WIP or a later state through
-`initialStates` applies the same gate. Bulk state removal checks every affected
-membership before reassignment or source deletion; a blocked task leaves all
-memberships and the source state unchanged.
+WIP, Done, and Rejected are mandatory. Removing a custom state requires a
+replacement state and reassigns affected tasks.
 
-Related tasks are filtered to the viewer's visible projects. A dependency whose
-projects are all invisible is hidden, but its existence is counted in the task
-detail and board responses as `hiddenDependencyCount`. Such a dependency has no
-membership in the transition project, so it always blocks moves into WIP or a
-later state; the task panel and board say the transition is blocked by
-dependencies the viewer cannot see. Only a viewer of both projects can resolve
-it by removing the dependency or adding the blocker to the visible project.
+Moving a task into or within WIP or a later state requires all dependencies to
+be Done in that project; a Rejected dependency does not satisfy the gate.
+Moves before WIP remain allowed, and creating a task directly in WIP or later
+through `initialStates` applies the same gate.
 
-=== Add-project and dependency suggestions
+Related tasks are filtered to visible projects. A dependency whose projects
+are all invisible is hidden but counted as `hiddenDependencyCount`; it still
+blocks moves into WIP or later until resolved.
 
-`GET /api/projects` accepts an optional trimmed `q` of 3-100 characters for a
-Unicode-case-folded partial project-name search. Omitting `q` preserves the
-original owned/assigned listing; a query returns at most five visible projects
-across that same shape in deterministic name/ID order. `GET
-/api/projects/tasks/suggest` requires a trimmed `q` of 3-255 characters and
-returns at most five tasks in title/ID order. It matches a partial task title or
-Project ID with literal wildcard handling, but only through projects visible to
-the actor. Its narrow response contains numeric task IDs, titles, and visible
-project label summaries only; hidden memberships are neither searchable nor
-disclosed. Both endpoints retain NOVICE authorization and API-key support
-without creating browser-session state.
+=== Dynamic fields
 
-The task panel's shared accessible combobox keeps the raw input as its first
-row, debounces requests for 250 ms after three characters, ignores stale
-responses, and supports keyboard, mouse, and listbox ARIA interaction. Choosing
-a suggestion or pressing Enter immediately submits its numeric internal ID
-through the existing membership/dependency mutation and refresh path. The
-dependency draft has no separate Add dependency button; Enter, a suggestion
-click, or valid raw-ID entry applies it immediately. The Projects add form keeps
-its explicit Add project submit. Raw input remains available:
-only trimmed decimal digits forming a positive safe integer are accepted, with
-leading zeros normalized; the panel does not treat displayed names or Project
-IDs as raw draft input even though API endpoints accept Project IDs.
-Current and already-linked targets are omitted from suggestions, using the
-latest memberships after every action-owned refresh. Success closes and clears
-the submitted draft and refreshes the task; failure keeps the open
-query/selection for correction or retry and shows the existing panel error.
-Projects uses a one-way green-plus disclosure with an accessible input name and
-no visible field label. Its separate local cancel aborts suggestion work and
-discards only the unsaved draft, without confirmation, content flush, mutation,
-detail read, or board refresh; activation is equally local. The dependency draft
-also supports a Depends On/Blocks relation: Blocks uses the selected task as
-the endpoint task and the current task as `dependsOnTaskId`, then re-reads the
-current task rather than applying the selected task's response. Server
-authorization, duplicate/self-link/cycle checks, the last-membership rule, and
-the panel's auto-save, draft, conflict, focus, and navigation behavior remain
-authoritative and unchanged.
+Project fields support text, number, date, select, and checkbox values. Tasks
+inherit the fields of all projects they belong to. Field values are filtered to
+visible projects and survive removal from and re-addition to a project. Field
+value keys normalize to positive integer field IDs; if keys collide after
+normalization, the last value wins.
 
-=== Task panel layout and relationship editing
+Deleting a field deletes its values. Changing a field's type or select options
+validates all stored values in the same transaction; if any value would become
+invalid, the update returns `409 Conflict` and writes nothing.
 
-The task panel body's DOM and visual reading order is the core fields table,
-Projects, Dependencies, Title, Description, and finally Comments. The header
-reads title, Close, Task actions. Task deletion is available only from the
-accessible header Task actions menu, not from a bottom danger section. Its
-shared confirmation, `DELETE /api/projects/tasks/{taskId}` endpoint, error
-feedback, and auto-save/flush/delete lifecycle are unchanged. Opening,
-dismissing, or cancelling the menu is a local interaction: it does not flush
-or render the form, and confirmed deletion retains the lifecycle below.
-Content controls use separate valid forms; project and dependency controls
-cannot submit the core edit form accidentally. Only the core field table,
-Projects, and Dependencies labels and editable controls use 0.75rem type;
-Title, Description, Comments, and every later section retain their baseline
-typography. Headings, buttons, metadata, and errors keep their existing sizes,
-except for the measured Projects corrections below. Projects name row headings
-match Fields labels, while visible Project IDs match Fields read-only values at
-1rem and wrap without narrow-screen overflow. Projects-only cells and state
-controls use the Fields padding; Dependencies sizing remains independent.
-The Projects header pairs its title with a green plus. The table has separate
-Project name and Project ID columns, one per-project state selector as the sole
-current-state display, and an accessible red minus only when more than one
-visible membership exists. State changes save on change. The add-project form
-stays directly below the table but is hidden and unfocusable until explicit
-pointer or keyboard activation; the open trigger is disabled rather than a
-toggle. The form keeps its Add project submit and adds a local red-minus cancel,
-while the input retains an accessible name without a visible label. Narrow
-layouts wrap the flexible combobox and controls without horizontal overflow. A
-failed transition restores the last applied option so the same choice can be
-retried.
+=== Revisions, auto-save, and conflicts
 
-Dependencies and blocked tasks share one five-column, heading-free table:
-relation, 🏷️-prefixed Project-ID link, title, state, and an accessible red minus.
-One neutral `<name>` badge occupies its own fourth cell, immediately
-after the title and before the action. Visible text contains only the state
-name, without a `State:` prefix; the programmatic accessible name retains its
-direction, related-task reference, Project ID, and state context. The badge
-uses the same visible membership as the displayed Project ID and link: the
-active panel project when present, otherwise the first visible project. A
-missing project/state and every unsaved draft show exactly `—`, also without a
-prefix, in that same separate state cell with an accessible unavailable
-explanation; the draft autocomplete remains in the title cell and retains its
-placeholder until a successful full-detail refresh. Hidden
-memberships are never disclosed or fetched, and fully hidden related tasks
-retain their existing count and explanation.
-Relation, Project ID, and action are content-sized and stay on one unbroken
-line at every width; the title is the main wrapping column and receives the
-remaining space. The state badge is the explicit wrapping exception. It wraps
-at word boundaries, with an anywhere fallback for unbroken tokens, inside a
-measured maximum width. Panels above 48rem use a 93px (5.8125rem) state-cell
-cap and containers up to 48rem use 73px (4.5625rem). These are the smallest
-whole-pixel caps above the measured one-line `Refinement` cells: 92.953125px
-wide and 72.171875px compact, including badge/cell padding and borders.
-`Refinement` stays on exactly one line in both themes; longer valid states wrap
-with their full visible text and never grow beyond the cap.
-The task panel and its open-board grid track have a global 430px minimum at
-every viewport. At 430px and above, root, panel, and table horizontal overflow
-and scrollbars are absent. The small-screen open board gives board content and
-the panel bounded vertical scrollports, so a root scrollbar does not widen the
-exact-430 layout; board columns retain their existing horizontal scroll. Below
-430px, the panel remains 430px and the page may scroll horizontally. Panel and
-table content is never clipped or internally scrolled horizontally. Collapsed
-Dependencies borders keep table `scrollWidth` equal to `clientWidth`.
-Compact Dependencies Project-ID links and selected-draft ID text share the
-preferred 0.75rem size throughout the 48rem container range; the global minimum
-removes the former 0.65rem ID exception. The relation select may use a readable
-0.65rem floor and slight padding compaction. At container widths up to 30rem,
-Dependencies-only section and cell spacing compacts further while state text
-remains 0.75rem and action cells remain 2.75rem at every width. Existing-row
-titles retain at least 40px and draft titles at least 24px. Wide-panel desktop
-typography above 48rem and all post-Dependencies sizes are unchanged. Draft
-autocomplete and cancel have global inline containment and stay inside the
-title cell's content box, including when no container query applies. The
-separate Projects table retains its existing Project-ID wrapping. Current dependencies
-precede blocked tasks in API order, with ⏳/Depends On and ⛔/Blocks relation
-text for assistive technology. The green
-plus opens at most one unsaved draft row with a relation selector, autocomplete,
-selected Project ID or placeholder, and a local cancel minus. Suggestion or
-valid raw-ID submission is immediate, disables that row while pending, and
-flushes pending content first. Success refreshes the current detail while
-preserving content drafts, conflicts, comments, focus, and scroll; errors retain
-the draft for retry.
-Mutations are sequenced from action start, including while content flushes are
-pending. Superseded responses join a shared reconciliation barrier that waits
-for already-sent mutations and then rereads the complete detail; a new mutation
-during that read restarts it. Late GETs, direct snapshots, and partial state
-syncs cannot cancel the barrier or restore stale relationship rows. Only a
-newer complete detail suppresses a successful action's fresh read; failed
-mutations and partial syncs do not. Board drag/drop registers one external
-mutation at action entry and settles that same token when its POST settles.
-Late syncs never receive a newer ID: superseded syncs reconcile complete detail
-instead of cancelling or overwriting newer panel actions, while isolated drags
-retain their no-GET path. An invalidated initial detail read is always replaced
-through reconciliation, so a drag during startup cannot leave the panel at
-Loading. A failed replacement read shows the same terminal error as an ordinary
-initial-load failure. Content auto-save itself never rerenders these action
-tables or comments.
+Task detail and search responses carry an integer `revision` starting at 1.
+`PATCH /api/projects/tasks/{taskId}` must send the loaded revision; a stale
+revision returns `409 Conflict` without changing the task or field values. A
+successful write of title, description, priority, or non-empty `fieldValues`
+bumps the revision once. An empty update is a no-op. Sending an empty
+`fieldValues` object does not clear values; send `null` for an individual
+field. State, dependency, membership, and comment changes do not bump the
+revision.
 
-=== Dynamic project fields
+The task panel auto-saves dirty content after 5 seconds of inactivity, with at
+least 5 seconds between starts. Select, checkbox, date, committed number, and
+form submit save immediately. At most one request is in flight per panel; newer
+edits wait and release one trailing snapshot. State, membership, and dependency
+actions flush pending content first and are sequenced with content saves so
+older responses cannot overwrite newer actions.
 
-Dynamic project fields support text, number, date, select, and checkbox values.
-A task inherits the fields of all projects it belongs to. Field value keys are
-normalized to positive integer field IDs before writing; if raw keys normalize
-to the same ID (for example `5` and `"05"`), the last value wins. Field values and
-related tasks are filtered to the viewer's visible projects; stored field values
-survive removing the task from a project and return if the project is added
-again. Deleting a field deletes its values. Changing a field's type or select
-options validates every stored task value against the new definition in the
-same transaction: if any value would become invalid (for example non-numeric
-text on a number field, an invalid date, a select value outside the remaining
-options, or a checkbox value other than `0`/`1`), the change returns
-`409 Conflict` and nothing is written. Stored values are never silently
-converted, cleared, or orphaned; update or clear the affected task values before
-changing the definition. The project edit page shows the conflict and keeps the
-previous field definition.
+Invalid input sends no request. Other failures keep the draft for retry. A
+`409` suspends auto-save and shows a conflict banner with "Load latest" and
+"Overwrite with my draft". Closing, switching tasks, searching, or navigating
+awaits a successful flush; failure keeps the panel open with a confirmed
+discard option. Delete and teardown cancel older work. `beforeunload` warns
+while content is dirty, conflicted, or saving; `pagehide` sends a best-effort
+`keepalive` PATCH. Board refreshes preserve panel drafts, focus, scroll, and
+comments.
 
-=== Task revisions and stale saves
+=== Comments and decisions
 
-Task detail and search responses carry an integer `revision` that starts at 1.
-Content changes through `PATCH /api/projects/tasks/{taskId}` must send the
-revision they loaded. The handler re-reads the task, compares the revision, and
-writes the task and its dynamic field values in one immediate transaction, so a
-stale save cannot overwrite newer content. A stale revision returns
-`409 Conflict` with the usual empty error body and writes neither the task nor
-its field values; the caller reloads the current detail and reconciles.
+Any user who can see a task can read and add comments. Comments show author
+and timestamps and are shared across the task's projects. Only the author can
+edit or delete a comment; deleting a task deletes its comments.
 
-A successful title, description, priority, or non-empty `fieldValues` write
-bumps the revision exactly once. A request with no content fields and null or
-empty `fieldValues` is a no-op: it returns the current detail without writing
-or bumping. An empty `fieldValues` object does not clear stored values; send a
-null value for an individual field instead. State, dependency, membership, and
-comment endpoints do not change the revision.
+Endpoints: `GET`/`POST /api/projects/tasks/{taskId}/comments` and
+`PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`. The `edited`
+flag is derived from the persisted `created` and `updated` timestamps.
 
-The task panel tracks the detail revision and the revision returned by each
-content PATCH. If a save returns `409`, the form keeps the user's draft and
-shows an inline conflict banner. "Load latest" asks for confirmation before
-replacing the draft with the current detail. "Overwrite with my draft" fetches
-the current revision and resubmits the draft through the same save queue; a
-repeat conflict shows the same banner without clearing the form. Panel state,
-dependency, and membership actions preserve both the draft and a visible
-conflict banner; comments remain independent of the edit-form conflict flow.
-
-=== Task auto-save and panel lifecycle
-
-The first dirty text-like input (title, description, text fields, or an
-uncommitted number/priority) starts one 5,000 ms timer. More typing updates the
-pending value without restarting that timer, and automatic request starts are
-at least 5,000 ms apart. Select, checkbox, date, and committed number/priority
-changes, form submit, and explicit flushes save immediately and cancel the
-timer. One request is in flight per panel; newer edits remain dirty and release
-exactly one trailing snapshot of the latest valid form. Explicit flushes may
-bypass the delay, never serialization. State, membership, and dependency
-mutations wait for pending content saves first and do not resume after their
-panel closes or a newer panel action starts. Unsaved project suggestion text is
-a local relationship draft, never part of the core auto-save/revision queue.
-Content auto-save and board refreshes leave that draft, its focus and
-caret, and scroll untouched. Action-owned detail refreshes and reconciliation
-restore the open query/selection and rebuild exclusions from current
-memberships; overlapping mutations defer rendering rather than replacing a
-pending form. Cancel discards only the local draft, success closes it, and
-errors retain it for retry. Task switch, close, and teardown destroy its
-combobox, listeners, and timers under the existing flush and confirmed-discard
-rules, and stale responses are ignored.
-
-Invalid input sends no request and keeps its inline errors. Network and other
-non-409 failures keep the whole draft and wait for another edit or an explicit
-flush rather than retrying tightly. A `409` suspends automatic saves until the
-user chooses "Load latest" or "Overwrite with my draft"; remote changes are
-never overwritten automatically. Edits made during a request or detail refresh
-cannot be marked clean or discarded by an older response.
-
-Close, task switches, search/reset, and SPA navigation await a successful
-flush. Failure keeps the panel open and offers a separately confirmed discard;
-cancelling a popstate also restores its previous URL. Delete and teardown
-invalidate older timers, queued content work, panel selections, pending SPA
-navigations, and mutations. Selections and navigations started after DELETE
-begins still proceed once successful deletion removes the panel; older mutations
-stay cancelled, and a failed content flush without that teardown still cancels
-navigation. Flushes wait for a pending
-DELETE, and edits made during it stay dirty and are flushed if deletion fails.
-An in-flight PATCH still reconciles its returned revision so a failed DELETE
-cannot retry a consumed revision. `beforeunload` warns while
-content is dirty, conflicted, or saving. `pagehide` makes only a best-effort `keepalive`
-PATCH for the latest valid snapshot when no request is in flight, and never
-duplicates a PATCH with the same revision. Browser termination cannot be
-guaranteed, so unload saving is not a reliability promise.
-
-Content-save success uses the returned detail without another GET or a form
-render. Its required full filtered board refresh keeps
-the last-good board visible while data is pending and after a refresh error,
-which retains the existing error feedback. The authoritative response is then
-applied without an intervening loading/blank state. Panel, board, and page
-scroll plus focus and text selection are preserved at application time; newer
-edits and every action/comment draft remain untouched. The header Task actions
-menu is not closed or rebuilt by these refreshes, and its focus is preserved.
-Comments remain explicit: content saves do not reload comments or reset an
-unsent comment, comment edit, or decision composer.
-
-=== Comments
-
-Any user who can see a task can read and add comments from the task panel.
-Comment lists recheck task visibility after loading comment and decision
-metadata, so revocation during the read returns not found instead of a stale DTO.
-Comments show their author and timestamps and are shared across every project
-the task belongs to. Only the author can edit or delete a comment; deleting the
-task deletes its comments. The API exposes
-`GET`/`POST /api/projects/tasks/{taskId}/comments` and
-`PATCH`/`DELETE /api/projects/tasks/{taskId}/comments/{commentId}`. Every
-comment route accepts either the numeric task ID or the displayed Project ID
-under the same requested-membership visibility rule.
-The `edited` flag is derived from the persisted second-resolution `created` and
-`updated` timestamps, so an immediate edit response and a later reload agree.
-An edit within the same second as creation leaves both timestamps equal and
-reports `edited: false`; an edit in a later second reports `edited: true`.
-In-memory write timestamps keep their full precision.
-
-A comment can also be created as a decision; the flag is creation-only and
-cannot be added or removed by editing. Simple decisions offer Approve/Reject.
-Options decisions accept 1-20 label/text pairs, each 1-128 characters with
-labels unique under Unicode full case folding, so `Straße` and `STRASSE` conflict.
-Any user who can see the task may resolve a
-decision exactly once by choosing an option or adding a custom explanation.
-The first successful choice is final; later attempts return `409 Conflict`. The
-decision and its options are re-read inside the write transaction, so concurrent
-custom resolutions serialize and the losing request cannot add an option row.
-The panel marks the chosen option with a checkmark, strikes through the others,
-and shows who decided and when. Resolve through
+A comment can be created as a decision; the flag cannot change after creation.
+Simple decisions offer Approve/Reject. Option decisions take 1-20 label/text
+pairs of 1-128 characters, with labels unique under Unicode full case folding.
+Any viewer can resolve a decision once through
 `POST /api/projects/tasks/{taskId}/comments/{commentId}/decision` with exactly
-one of `optionId` or `customText`; every comment response carries its
-`decision` object, or `null` for an ordinary comment.
+one of `optionId` or `customText`; later attempts return `409 Conflict`. Comment
+responses include `decision` or `null`. Task descriptions and comment bodies
+use the shared WYSIWYG markdown editor. See
+<<_frontend_single_page_application>>.
 
-Task descriptions and comment bodies use the shared canonical WYSIWYG
-markdown editor from the frontend shell. The description, comment composer,
-and comment edit fields directly show formatted text without markdown tokens,
-with formatting buttons overlaid above each field aligned to its right edge
-without shifting labels or overlapping label text, while raw markdown stays
-in the original control for saving, drafts, and revision conflicts. The
-visible field is a deterministic render of the canonical document model;
-untouched raw markdown retains its source lexemes (list markers and spacing,
-escapes, literal arrow syntax, fence lines, and newline affixes) so unchanged
-input round-trips exactly and editing one part does not rewrite unrelated
-text. The button for active formatting is highlighted and Escape disables the
-active formatting mode without altering existing formatted text or moving the
-caret/selection, so new input stays unformatted; block formatting opens a
-fresh plain paragraph after the block. Typing markdown tokens applies
-formatting live once a closing token is entered, pressing Enter after a typed
-markdown heading or list line creates that block, successive Enter presses in
-empty paragraphs preserve blank lines, arrows render as symbols while keeping
-their raw source and `---` creates horizontal rules outside code, lists
-handle Enter/Shift+Enter and Backspace at list-item boundaries as described
-in the frontend guide, and saved comment bodies render the same safe
-Discord-style markdown subset. Copy/cut/paste use explicit sentinel-free
-markdown/plain serialization with sanitized plain-text paste/drop,
-model-level undo/redo, atomic maxlength checks, model-based IME composition
-commits, and canonical selection restoration across preserved panel
-refreshes.
+=== Board, search, and suggestions
 
-=== Board and search
+The board shows one column per state. Priority runs from 1 (highest) to 10
+(lowest). Active columns list the most important tasks first (lower id on ties);
+Done and Rejected show the 10 most recently changed tasks with "Load more".
+Each column's `+` creates a blank task in that state at the lowest priority.
+Dragging cards between columns follows the dependency rules. A card or search
+row opens the task panel; cards with unresolved decisions show a "Decision
+needed" badge. The `task=<taskId>` board URL opens that task directly, and card
+selection follows browser history.
 
-The board shows one column per state. Column task lists hide their vertical
-scrollbars entirely while remaining vertically scrollable. Priority is an
-integer from `1` (highest, most important) to `10` (lowest). Active columns
-show the most important tasks first; equal priorities keep the lower task ID
-first. Done and Rejected are the
-recency exception: they load the ten most recently state-changed tasks and
-offer "Load more"; other columns show all tasks. Each column's `+` action
-creates a blank task in that state at the lowest priority and opens it for
-editing. Cards can be dragged between columns; dropping one moves the task to
-the target state under the same dependency rules as the panel. Dragging and the
-panel's own state, project-membership, and dependency actions keep the open
-task panel's edit-form draft and conflict banner in place. An unrelated drag
-leaves the panel untouched; dragging the open task or changing its state from
-the panel updates only that membership's state display, while membership and
-dependency actions refresh those sections from the returned task detail.
-Clicking a card
-or a search row opens the same closable task panel on the right for editing,
-state changes, dependencies, project memberships, comments, and deletion.
-Cards for tasks with at least one unresolved decision show a "Decision needed"
-badge, driven by the board response's `hasUnresolvedDecision` flag; the badge
-clears on the next board render after the decision is resolved.
+Task search filters by title or Project ID substring (Unicode
+case-insensitive), state, priority range, creation date, and project field
+values (`fieldValues[<fieldId>]=<value>`: text partial/case-insensitive, number
+numeric, date/select/checkbox exact). A page beyond the result set reloads the
+last valid page. The project sidebar reloads its project list only when the
+board opens; auto-refresh reloads the board every 10 seconds when enabled.
+Board refreshes retain the last good board until the new response applies.
 
-The board's task search lives in the Projects sidebar. It applies to every
-column, column counts, and Done/Rejected pagination; the search box (`q`) matches part of
-a task title or Project ID using Unicode case-insensitive matching, so `ärger`
-matches `Ärger` and `STRASSE` matches `Straße`. The sidebar loads its project
-list once when the board opens; task-panel, drag, and empty-task mutations do
-not reload it because they cannot change project summaries. The sidebar's Auto-refresh board toggle reloads the
-board every 10 seconds while enabled, so status and content changes from other
-users appear without a manual reload. A refresh keeps the columns' horizontal
-scroll position and reapplies the open task's card highlight from the current
-selection. Previously, content-save refreshes replaced every column with a
-loading placeholder before the board GET, visibly collapsing the board. They
-now retain the last-good board until the authoritative response arrives (or
-an error is shown), then synchronously apply additions, removals, filter
-membership, state moves, priority order, metadata, active highlight, counts,
-empty states, and Done/Rejected pagination; property-only card updates are not
-a substitute for that structural refresh. A response received during a drag,
-move, or page load is held until idle and rechecked against the latest request,
-so required refreshes are not dropped and stale board or page data
-cannot win. Page errors use the same render-generation check as page appends,
-so a failure from a replaced page cannot resurface as newer feedback. Error
-ordering is checked at the same boundary: fresh content does not erase a page,
-move, or sidebar error newer than its request, while a later successful retry
-clears an older error. Focus and scroll are captured when the
-response is applied, with only equivalent surviving targets restored. Initial
-load, search/reset, and structural-mutation loading feedback remain unchanged.
-The open task panel is
-deliberately left untouched to avoid interrupting edits; opening a task always
-loads its current detail from the API. A board URL with `task=<taskId>` opens
-that task in the panel directly.
-The open task's card is highlighted, and opening or linking another task
-records the selection so browser back/forward moves between tasks. Changing the
-project or the board search starts from the left edge and never carries over a
-highlight from the previous board state.
-A dependency or blocked-task link stays on the current board when its project
-matches and only loads the board page again when the project changes. The panel
-shows current dependencies and blocked tasks together in its relationship
-table, with relation icons, linkable Project IDs, titles, and direction-aware
-removal controls. The panel's field table shows the active project's Project ID
-in its own row below the numeric task ID.
+`GET /api/projects?q=...` and `GET /api/projects/tasks/suggest?q=...` support
+accessible project and task suggestions: `q` is trimmed, 3-100 characters for
+projects and 3-255 for tasks, and results are limited to visible projects.
+Task suggestions match partial titles or Project IDs and return at most five
+results. The combobox debounces queries by 250 ms after three characters,
+ignores stale responses, supports keyboard and mouse controls, and also accepts
+a raw positive numeric task ID. Current and already-linked targets are omitted.
+Selecting a suggestion or pressing Enter applies the mutation; failures keep
+the draft for retry.
 
-Task search filters by exact Project ID, partial title (`q`), state, priority
-range, and creation date; results are newest first, and priority only filters
-them. Title and text-field partial matching uses the same Unicode
-case-insensitive matching as the board. A page beyond the result set refetches the last valid page instead of
-showing a false empty state; the no-results message is only for a zero total. Selecting a project loads that project's dynamic
-fields as additional filters; "Any project" removes them. Custom field filters
-use `fieldValues[<fieldId>]=<value>` and match the stored value: text fields
-search partially and case-insensitively, number fields compare numerically, and
-date, select, and checkbox fields match exactly. The generated API reference is
-available at `/public/openapi/projects.json`, as described in
-<<_api_documentation>>; it documents `Authorization: Bearer <apiKey>`
-authentication.
+=== Task panel and administration UI
+
+The task panel orders sections as fields table, Projects, Dependencies, Title,
+Description, and Comments. Task deletion lives in the header Task actions menu
+behind a confirmation. Projects shows the active Project ID, membership rows
+with per-project state selectors, and an add-project form with a draft
+combobox; state changes save immediately. Dependencies and blocked tasks share
+one relationship table with relation icons, linkable Project IDs, titles,
+states, and direction-aware remove controls. The dependency draft supports
+Depends On and Blocks relations; Blocks submits the current task as the
+dependency.
+
+Task panel and board layouts have a 430px minimum width; above that width the
+panel and tables avoid horizontal overflow, and narrow screens wrap content.
+Changing the current project or search resets the board highlight. Dependency
+links stay on the board when the project matches. Project and task
+confirmation dialogs require explicit confirmation; cancelling sends no
+request.
