@@ -4735,3 +4735,297 @@ export function testMixedFullAndPartialListCopyMarkdownIsSelfContained() {
         );
     }
 }
+
+
+export function testListCopyMarkdownPreservesContinuationIndentation() {
+    const cases = [
+        [
+            'root soft break full item',
+            '- line1\n  line2\n- two',
+            [0, 'items', 0],
+            0,
+            [0, 'items', 0],
+            11,
+            'line1\nline2',
+            '- line1\n  line2',
+        ],
+        [
+            'root hard break full item',
+            '- line1\\\n  line2\n- two',
+            [0, 'items', 0],
+            0,
+            [0, 'items', 0],
+            11,
+            'line1\nline2',
+            '- line1\\\n  line2',
+        ],
+        [
+            'nested soft break full item',
+            '- outer\n  - line1\n    line2\n  - two',
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+            0,
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+            11,
+            'line1\nline2',
+            '  - line1\n    line2',
+        ],
+        [
+            'nested hard break full item',
+            '- outer\n  - line1\\\n    line2\n  - two',
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+            0,
+            [0, 'items', 0, 'lists', 0, 'items', 0],
+            11,
+            'line1\nline2',
+            '  - line1\\\n    line2',
+        ],
+        [
+            'partial first item with full sibling',
+            '- line1\n  line2\n- two',
+            [0, 'items', 0],
+            2,
+            [0, 'items', 1],
+            3,
+            'ne1\nline2\ntwo',
+            '- ne1\n  line2\n- two',
+        ],
+        [
+            'partial first item with full sibling reversed',
+            '- line1\n  line2\n- two',
+            [0, 'items', 1],
+            3,
+            [0, 'items', 0],
+            2,
+            'ne1\nline2\ntwo',
+            '- ne1\n  line2\n- two',
+        ],
+    ];
+    for (const [
+        label,
+        source,
+        anchorPath,
+        anchorOffset,
+        focusPath,
+        focusOffset,
+        expectedPlain,
+        expectedMarkdown,
+    ] of cases) {
+        const state = stateAt(source, anchorPath, anchorOffset, focusPath, focusOffset);
+        const copied = copySelection(state);
+        assertEqual(copied.plain, expectedPlain, `${label} copy plain`);
+        assertEqual(copied.markdown, expectedMarkdown, `${label} copy markdown`);
+        assertFalse(copied.markdown.includes('\u200b'), `${label} copy sentinel`);
+
+        const pasted = pasteMarkdown(createEditorState(''), copied.markdown);
+        assertRenderRoundTrip(pasted);
+        assertEqual(serializeDocument(pasted.document), expectedMarkdown, `${label} paste raw`);
+        assertEqual(
+            selectionToPlainTextForWholeDocument(pasted.document),
+            expectedPlain,
+            `${label} paste plain`,
+        );
+
+        const cut = cutSelection(state);
+        assertEqual(cut.plain, copied.plain, `${label} cut plain`);
+        assertEqual(cut.markdown, copied.markdown, `${label} cut markdown`);
+        assertRenderRoundTrip(cut.state);
+        const cutPasted = pasteMarkdown(createEditorState(''), cut.markdown);
+        assertRenderRoundTrip(cutPasted);
+        assertEqual(serializeDocument(cutPasted.document), expectedMarkdown, `${label} cut paste raw`);
+        assertEqual(
+            selectionToPlainTextForWholeDocument(cutPasted.document),
+            expectedPlain,
+            `${label} cut paste plain`,
+        );
+    }
+}
+
+
+export function testListMergesReconcileChildListsAcrossContainers() {
+    const quoteSource = (inner, depth) => {
+        if (depth === 0) {
+            return inner;
+        }
+        const marker = `${'> '.repeat(depth - 1)}>`;
+        return inner.split('\n').map((line) => (
+            line === '' ? marker : `${marker} ${line}`
+        )).join('\n');
+    };
+    const containerPrefix = (depth, blockIndex) => {
+        const path = [];
+        for (let level = 0; level < depth; level++) {
+            path.push(0, 'children');
+        }
+        path.push(blockIndex);
+        return path;
+    };
+    const containerBlocks = (doc, depth) => {
+        let blocks = doc.blocks;
+        for (let level = 0; level < depth; level++) {
+            blocks = blocks[0].contentDoc.blocks;
+        }
+        return blocks;
+    };
+    const assertMergedChildState = (state, depth, rootText) => {
+        const blocks = containerBlocks(state.document, depth);
+        assertEqual(blocks.length, 1);
+        assertEqual(blocks[0].type, 'list');
+        assertEqual(blocks[0].items.length, 1);
+        const item = blocks[0].items[0];
+        assertEqual(inlineVisibleText(item.inline ?? []), rootText);
+        assertEqual(item.children.length, 1);
+        assertEqual(
+            item.children[0].items.map((child) => inlineVisibleText(child.inline ?? [])).join('|'),
+            'child|child2',
+        );
+        const reparsedBlocks = containerBlocks(parseDocument(serializeDocument(state.document)), depth);
+        assertEqual(reparsedBlocks[0].items[0].children.length, 1);
+        assertEqual(
+            reparsedBlocks[0].items[0].children[0].items
+                .map((child) => inlineVisibleText(child.inline ?? [])).join('|'),
+            'child|child2',
+        );
+    };
+
+    const sourceInner = '- one\n  - child\n- a\n  - child2';
+    const mergedInner = '- onea\n  - child\n  - child2';
+    for (const depth of [0, 1, 2]) {
+        const source = quoteSource(sourceInner, depth);
+        const expected = quoteSource(mergedInner, depth);
+        for (const [operation, itemIndex, offset] of [
+            ['forward', 0, 3],
+            ['backward', 1, 0],
+        ]) {
+            const path = [...containerPrefix(depth, 0), 'items', itemIndex];
+            let state = stateAt(source, path, offset);
+            state = operation === 'forward' ? deleteForward(state) : deleteBackward(state);
+            const raw = assertRenderRoundTrip(state);
+            assertEqual(raw, expected, `${operation} list merge child lists depth ${depth}`);
+            assertMergedChildState(state, depth, 'onea');
+        }
+    }
+
+    const mixedInner = '- one\n  - child\n- a\n  1. child2';
+    const mixedExpected = '- onea\n  - child\n  1. child2';
+    for (const depth of [0, 1]) {
+        const path = [...containerPrefix(depth, 0), 'items', 0];
+        let state = stateAt(quoteSource(mixedInner, depth), path, 3);
+        state = deleteForward(state);
+        assertEqual(
+            assertRenderRoundTrip(state),
+            quoteSource(mixedExpected, depth),
+            `incompatible child lists stay distinct depth ${depth}`,
+        );
+        const item = containerBlocks(state.document, depth)[0].items[0];
+        assertEqual(item.children.length, 2);
+        assertEqual(
+            item.children.map((child) => child.items
+                .map((entry) => inlineVisibleText(entry.inline ?? [])).join('|')).join(','),
+            'child,child2',
+        );
+    }
+
+    for (const [label, sourceInner, expectedInner] of [
+        [
+            'deeper appended child list normalizes to sibling indent',
+            '- one\n  - child\n- a\n    - child2',
+            '- onea\n  - child\n  - child2',
+        ],
+        [
+            'shallower appended child list stays a distinct nested list',
+            '- one\n    - child\n- a\n  - child2',
+            '- onea\n    - child\n  - child2',
+        ],
+    ]) {
+        let state = stateAt(sourceInner, [0, 'items', 0], 3);
+        state = deleteForward(state);
+        assertEqual(
+            assertRenderRoundTrip(state),
+            expectedInner,
+            `${label} forward`,
+        );
+        state = stateAt(sourceInner, [0, 'items', 1], 0);
+        state = deleteBackward(state);
+        assertEqual(
+            assertRenderRoundTrip(state),
+            expectedInner,
+            `${label} backward`,
+        );
+    }
+}
+
+
+export function testCrossLeafNestedListDeletionReconcilesChildLists() {
+    const quoteSource = (inner, depth) => {
+        if (depth === 0) {
+            return inner;
+        }
+        const marker = `${'> '.repeat(depth - 1)}>`;
+        return inner.split('\n').map((line) => (
+            line === '' ? marker : `${marker} ${line}`
+        )).join('\n');
+    };
+    const containerPrefix = (depth, blockIndex) => {
+        const path = [];
+        for (let level = 0; level < depth; level++) {
+            path.push(0, 'children');
+        }
+        path.push(blockIndex);
+        return path;
+    };
+    const containerBlocks = (doc, depth) => {
+        let blocks = doc.blocks;
+        for (let level = 0; level < depth; level++) {
+            blocks = blocks[0].contentDoc.blocks;
+        }
+        return blocks;
+    };
+
+    const sourceInner = '- one\n  - child\n- a\n  - child2';
+    for (const depth of [0, 1, 2]) {
+        const prefix = containerPrefix(depth, 0);
+        const nestedPath = [...prefix, 'items', 0, 'lists', 0, 'items', 0];
+        const siblingPath = [...prefix, 'items', 1];
+        for (const [anchorPath, focusPath] of [
+            [nestedPath, siblingPath],
+            [siblingPath, nestedPath],
+        ]) {
+            for (const [operation, expectedChildTexts, expectedInner] of [
+                ['insert', ['Xa', 'child2'], '- one\n  - Xa\n  - child2'],
+                ['backward', ['a', 'child2'], '- one\n  - a\n  - child2'],
+                ['forward', ['a', 'child2'], '- one\n  - a\n  - child2'],
+            ]) {
+                let state = stateAt(
+                    quoteSource(sourceInner, depth),
+                    anchorPath,
+                    0,
+                    focusPath,
+                    0,
+                );
+                state = operation === 'insert'
+                    ? insertText(state, 'X')
+                    : operation === 'backward'
+                        ? deleteBackward(state)
+                        : deleteForward(state);
+                const raw = assertRenderRoundTrip(state);
+                assertEqual(
+                    raw,
+                    quoteSource(expectedInner, depth),
+                    `${operation} cross-leaf nested list depth ${depth}`,
+                );
+                const blocks = containerBlocks(state.document, depth);
+                assertEqual(blocks.length, 1);
+                assertEqual(blocks[0].type, 'list');
+                assertEqual(blocks[0].items.length, 1);
+                const item = blocks[0].items[0];
+                assertEqual(inlineVisibleText(item.inline ?? []), 'one');
+                assertEqual(item.children.length, 1);
+                assertEqual(
+                    item.children[0].items
+                        .map((child) => inlineVisibleText(child.inline ?? [])).join('|'),
+                    expectedChildTexts.join('|'),
+                );
+            }
+        }
+    }
+}

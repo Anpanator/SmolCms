@@ -312,7 +312,10 @@ and adjacent literal backticks cannot break the container, pending inline-code
 formatting inserts a code node, and active formatting reports code/link
 contexts. Nested list toolbar toggling, item merges, empty-item
 removal, outdenting, and empty-parent exits preserve child lists as valid
-standalone or reattached blocks; Delete/Backspace boundaries merge adjacent
+standalone or reattached blocks, merging compatible sibling child lists when
+they reattach to an item with existing children while keeping differently
+ordered or indented child lists distinct so state and reparsed markdown render
+equivalently; Delete/Backspace boundaries merge adjacent
 inline and code blocks symmetrically in both directions without dropping
 next-block content (including adjacent code blocks), non-text blocks remain
 intact except horizontal rules, which Delete at the end of the preceding block
@@ -374,8 +377,10 @@ Copy/cut writes sentinel-free markdown to `text/plain` and `text/markdown`;
 plain and markdown copies separate sibling blockquote children with canonical
 blank-line (`\n\n`) separators while keeping single newlines only between
 items of the same list, selected runs of sibling list items emit or omit list
-markers consistently (including nested lists) so mixed full and partial list
-item selections stay self-contained with matching pasted line spacing, partial
+markers consistently (including nested lists) and indent continuation lines of
+soft/hard-broken selected items to the item's continuation indentation so mixed
+full and partial list item selections stay self-contained with matching pasted
+line spacing and item structure, partial
 inline fragments serialize as self-contained
 paragraph snippets with line-start block markers escaped, boundary-sensitive
 underscore fragments re-escaped when reparsed visible text would otherwise

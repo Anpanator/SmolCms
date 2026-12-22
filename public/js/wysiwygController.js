@@ -2049,6 +2049,59 @@ function splitParagraphOrHeadingAt(doc, path, offset, endOffset = offset) {
     };
 }
 
+function serializedListItemIndent(item, parentItem) {
+    return String(item.indent ?? `${parentItem?.indent ?? ''}  `);
+}
+
+function serializedListChildKey(list, parentItem) {
+    const firstItem = list?.items?.[0];
+    if (firstItem === undefined) {
+        return null;
+    }
+    const indent = serializedListItemIndent(firstItem, parentItem);
+    const ordered = firstItem.ordered ?? list.ordered ?? false;
+    const marker = firstItem.marker ?? (ordered ? '1.' : '-');
+    return `${indent.length}:${marker.endsWith('.') ? 'ordered' : 'unordered'}`;
+}
+
+function mergeCompatibleChildLists(parentItem, childLists) {
+    const merged = [];
+    let previousIndent = null;
+    for (const childList of childLists ?? []) {
+        if (childList === null || childList === undefined
+            || (childList.items ?? []).length === 0) {
+            continue;
+        }
+        const currentIndent = serializedListItemIndent(childList.items[0], parentItem);
+        const loweredIndent = previousIndent !== null
+            && currentIndent.length > previousIndent.length;
+        if (loweredIndent) {
+            for (const childItem of childList.items ?? []) {
+                childItem.indent = previousIndent;
+            }
+            delete childList.source;
+        }
+        const previous = merged[merged.length - 1];
+        if (previous !== undefined
+            && serializedListChildKey(previous, parentItem)
+                === serializedListChildKey(childList, parentItem)) {
+            previous.items = [...(previous.items ?? []), ...(childList.items ?? [])];
+            delete previous.source;
+            continue;
+        }
+        merged.push(childList);
+        previousIndent = loweredIndent ? previousIndent : currentIndent;
+    }
+    return merged;
+}
+
+function appendChildListsToItem(item, childLists) {
+    item.children = mergeCompatibleChildLists(
+        item,
+        [...(item.children ?? []), ...(childLists ?? [])],
+    );
+}
+
 function leaveListModeAtEmptyListItem(doc, leaf, path) {
     const container = resolveWritableBlockContainer(doc, path);
     if (container === null) {
@@ -2074,7 +2127,7 @@ function leaveListModeAtEmptyListItem(doc, leaf, path) {
     if (childLists.length > 0) {
         if (list.items.length > 0 && leaf.itemIndex > 0) {
             const previous = list.items[leaf.itemIndex - 1];
-            previous.children = [...(previous.children ?? []), ...childLists];
+            appendChildListsToItem(previous, childLists);
         } else if (list.items.length > 0) {
             childLists.forEach((child, index) => {
                 delete child.source;
@@ -2656,7 +2709,7 @@ function deleteBackwardInListItem(doc, leaf, path) {
         if (childLists.length > 0) {
             if (itemIndex > 0) {
                 const previous = list.items[itemIndex - 1];
-                previous.children = [...(previous.children ?? []), ...childLists];
+                appendChildListsToItem(previous, childLists);
                 list.items.splice(itemIndex, 1);
                 return selectionAtLeaf(
                     [...path.slice(0, -1), itemIndex - 1],
@@ -2701,7 +2754,7 @@ function deleteBackwardInListItem(doc, leaf, path) {
             (child.items ?? []).length > 0
         ));
         if (childLists.length > 0) {
-            previous.children = [...(previous.children ?? []), ...childLists];
+            appendChildListsToItem(previous, childLists);
         }
         delete list.source;
         list.items.splice(itemIndex, 1);
@@ -3046,7 +3099,7 @@ export function deleteForward(state) {
                 (child.items ?? []).length > 0
             ));
             if (childLists.length > 0) {
-                leaf.item.children = [...(leaf.item.children ?? []), ...childLists];
+                appendChildListsToItem(leaf.item, childLists);
             }
             leaf.list.items.splice(leaf.itemIndex + 1, 1);
             delete leaf.list.source;
@@ -3518,7 +3571,7 @@ function deleteInListRange(list, startRel, endRel) {
             (child.items ?? []).length > 0
         ));
         if (remainingChildren.length > 0) {
-            startItem.children = [...(startItem.children ?? []), ...remainingChildren];
+            appendChildListsToItem(startItem, remainingChildren);
         }
         list.items.splice(startIndex + 1, 1);
         delete list.source;
@@ -3541,7 +3594,7 @@ function deleteInListRange(list, startRel, endRel) {
             if (targetList !== undefined && (targetList.items ?? []).length > 0) {
                 keptLists.push(targetList);
             }
-            item.children = [...keptLists, ...laterLists];
+            item.children = mergeCompatibleChildLists(item, [...keptLists, ...laterLists]);
             delete list.source;
             return;
         }
@@ -3575,7 +3628,10 @@ function deleteInListRange(list, startRel, endRel) {
                 if (endList !== undefined && (endList.items ?? []).length > 0) {
                     middleLists.push(endList);
                 }
-                item.children = [...beforeLists, ...middleLists, ...laterLists];
+                item.children = mergeCompatibleChildLists(
+                    item,
+                    [...beforeLists, ...middleLists, ...laterLists],
+                );
                 delete list.source;
             }
         }
@@ -5691,6 +5747,7 @@ export function selectionToMarkdown(doc, selection) {
         }
         let part;
         let listPrefix = null;
+        let listContinuationIndent = null;
         let fullLeaf = false;
         if (leaf.kind === 'code') {
             part = serializeClipboardCode(
@@ -5706,7 +5763,9 @@ export function selectionToMarkdown(doc, selection) {
             } else if (fullLeaf && leaf.item === undefined && leaf.block.type === 'subtext') {
                 part = `-# ${part}`;
             } else if (leaf.item !== undefined) {
-                listPrefix = `${leaf.item.indent ?? ''}${leaf.item.marker ?? '-'}${leaf.item.markerSpacing ?? ' '}`;
+                const itemIndent = leaf.item.indent ?? '';
+                listPrefix = `${itemIndent}${leaf.item.marker ?? '-'}${leaf.item.markerSpacing ?? ' '}`;
+                listContinuationIndent = `${itemIndent}  `;
             }
         }
         entries.push({
@@ -5715,6 +5774,7 @@ export function selectionToMarkdown(doc, selection) {
             leafItem: leaf.item !== undefined,
             fullLeaf,
             listPrefix,
+            listContinuationIndent,
         });
     }
     const listGroups = new Map();
@@ -5754,9 +5814,14 @@ export function selectionToMarkdown(doc, selection) {
             );
             output += sameContainer ? '\n' : '\n\n';
         }
-        output += useListMarkers[index] && entry.listPrefix !== null
-            ? `${entry.listPrefix}${entry.part}`
-            : entry.part;
+        if (useListMarkers[index] && entry.listPrefix !== null) {
+            const indentedPart = entry.part.split('\n').map((line, lineIndex) => (
+                lineIndex === 0 ? line : `${entry.listContinuationIndent}${line}`
+            )).join('\n');
+            output += `${entry.listPrefix}${indentedPart}`;
+        } else {
+            output += entry.part;
+        }
     }
     return output;
 }
