@@ -33,11 +33,13 @@ first read. SQLite also enables WAL, a 5-second busy timeout,
 `synchronous = NORMAL`, and foreign-key enforcement.
 
 Entity writes are full-row inserts or updates and do not re-read the row.
-`saveAsNew()` writes every mapped column and returns only the generated id;
-`update()` writes every mapped column. Mapped defaults must be supplied by the
-service rather than relying on SQLite defaults. Entities with composite keys
-(`ImageTagEntity`, `UserTagUsageEntity`) have no `#[Id]`; their services update
-by composite key. Missing or `NULL` columns hydrate as `null`.
+`saveAsNew()` writes every mapped column and sets the generated id on the
+entity; `update()` writes every mapped column and returns nothing. Mapped
+defaults must be supplied by the service rather than relying on SQLite
+defaults. `ImageTagEntity` and `UserTagUsageEntity` have no `#[Id]` and use
+composite keys; `TagAssociationService` inserts and deletes `image_tag`
+associations by composite key, while `UserTagUsageService` updates
+`user_tag_usage` by composite key. Missing or `NULL` columns hydrate as `null`.
 
 Domain services write audit entries inside the same transaction as the audited
 row change, with the actor id supplied by the caller. Filesystem effects are

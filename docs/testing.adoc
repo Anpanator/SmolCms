@@ -40,17 +40,30 @@ must not depend on order or use `@depends`.
 
 === Frontend and browser tests
 
-Each frontend module has a matching `tests/frontend/*.test.js` and a
-`data-test-module` block in `runner.html`; `FrontendModuleRegistrationTest`
-enforces parity. `SmolCms\TestUtils\Chromium\ChromiumBrowser` provides targeted
-CDP checks over `--remote-debugging-pipe` with a scratch profile under `~/tmp`
-(never `/tmp`). Always wrap it in `try/finally` and call `close()`. See
+`tests/frontend/*.test.js` files, their imports in `runner.html`, and the
+`data-test-module` blocks in `runner.html` must match;
+`FrontendModuleRegistrationTest` enforces parity.
+`SmolCms\TestUtils\Chromium\ChromiumBrowser` provides targeted CDP checks over
+`--remote-debugging-pipe` with a scratch profile under `~/tmp` (never `/tmp`).
+Always wrap it in `try/finally` and call `close()`. See
 `tests/frontend/README.md` for Chromium/CDP quirks.
 
 The CDP suites cover emulated media and time zones (`ChromiumEmulationTest`),
 trusted input and clipboard (`TrustedInputTest`), canonical WYSIWYG behavior
 (`CanonicalWysiwygProbeTest`), network failures (`NetworkFailureTest`),
 screenshot smoke rendering (`ScreenshotSmokeTest`), and the performance budgets
-in `FrontendPerformanceBudgetTest`. Update its documented thresholds when the
-representative page changes; keep the default `runner.html` suite on its fast
-path.
+in `FrontendPerformanceBudgetTest`.
+
+`FrontendPerformanceBudgetTest` checks the representative board with an open
+task panel. Budgets and baselines must be updated together when that page
+changes; keep the default `runner.html` suite on its fast path:
+
+* Load at 1280x900: at most 1500 DOM nodes, 20 layouts, 40 style recalcs,
+  0.5 s layout time, 2 s main-thread task time, and 16 MiB JS heap (baselines
+  about 858 nodes, 8 layouts, 12 recalcs, 0.04 s, 0.09 s, and 2 MiB).
+* Panel close/reopen delta: at most 10 layouts, 25 style recalcs, 0.25 s
+  layout time, and 0.5 s task time (baseline +4 layouts, +9 recalcs, +0.002 s,
+  +0.01 s).
+* CSS rule coverage at least 20% (baseline 172/615, about 28%).
+* Production JS function coverage at least 25% (baseline 285/903, about 32%),
+  with required board, task panel, and comments render functions executed.

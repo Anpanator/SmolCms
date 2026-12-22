@@ -21,9 +21,10 @@ Validation failures are logged as `field: message` entries. `APP_DEBUG`
 to responses.
 
 For `application/json` requests, `RequestFactory` reads at most
-`JSON_REQUEST_MAX_BYTES` (64 KiB by default) and rejects oversized or
-non-JSON API bodies with `413` or `415`. Malformed JSON yields no mapped
-parameters, so validation fails with `400`.
+`JSON_REQUEST_MAX_BYTES` (64 KiB by default) and rejects oversized bodies with
+`413`. `ContentTypePreControllerAction` rejects non-JSON bodies on `/api`
+routes with `415`. Malformed JSON yields no mapped parameters, so validation
+fails with `400`.
 
 Common success statuses: `200` for `POST /login` and `POST /settings`, `201`
 for `POST /register` and `POST /upload-image`, `204` for `POST /logout`.

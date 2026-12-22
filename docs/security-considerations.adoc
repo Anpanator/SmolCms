@@ -27,11 +27,13 @@ these controls and limitations before deploying it.
   Session-authenticated unsafe requests without trusted same-origin metadata
   must send the session's `X-CSRF-Token`. Login and logout accept an outdated
   token only when the request is provably same-origin.
-* A cross-origin request is allowed only on a CORS-enabled API-key handler with
-  a Bearer header and no session cookie, and only when `Origin` exactly matches
-  `ALLOWED_ORIGINS`. The exact origin is returned in
-  `Access-Control-Allow-Origin` with `Vary: Origin`; wildcards and credentials
-  are not supported. Unknown or missing origins receive no CORS allow headers.
+* A cross-origin request is accepted only on a CORS-enabled API-key handler
+  with a Bearer header and no session cookie; a matching `Origin` in
+  `ALLOWED_ORIGINS` is not required for the request to proceed.
+  `ALLOWED_ORIGINS` controls CORS response headers: an exact matching origin
+  receives `Access-Control-Allow-Origin` and responses carry `Vary: Origin`,
+  while untrusted or missing origins receive no CORS allow headers. Wildcards
+  and credentials are not supported.
 
 === Abuse limits and uploads
 
@@ -87,14 +89,14 @@ is eligible. `MOD`-only review and delete-queue routes rely on
 |===
 | Route | Capability | Anonymous | Authenticated | Unknown
 
-| `GET /api/images` | `canViewAllPending` (filter) | `200` accepted | `200` own pending + accepted; MOD+ all pending | n/a
-| `GET /api/image/detail` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending, or MOD+ `200`; else `403` | `404`
-| `GET /api/image/neighbor` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending, or MOD+ `200`; else `403` | `404`
-| `GET /api/image/thumb` | `canViewThumb` | accepted `200`, else `403` | accepted, own pending, or MOD+ `200`; else `403` | `404`
-| `GET /api/image/sample` | `canViewSampleForTagme` | accepted `200`, else `403` | accepted, own pending, tagme pending, or MOD+ `200`; else `403` | `404`
-| `GET /api/image/download` | `canDownload` | `401` | accepted, own pending, tagme pending, or MOD+ `200`; else `403` | `404`
-| `POST /api/image/tags` | `canMutateTags` | `401` | accepted, own pending, tagme pending, or MOD+ `200`; else `403` | `404`
-| `POST /api/image/tags/remove` | `canMutateTags` | `401` | accepted, own pending, tagme pending, or MOD+ `204`; else `403` | `404`
+| `GET /api/images` | `canViewAllPending` (filter) | `200` accepted | `200` own pending-review + accepted; MOD+ all pending-review | n/a
+| `GET /api/image/detail` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/neighbor` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/thumb` | `canViewThumb` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/sample` | `canViewSampleForTagme` | accepted `200`, else `403` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/download` | `canDownload` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
+| `POST /api/image/tags` | `canMutateTags` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
+| `POST /api/image/tags/remove` | `canMutateTags` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `204`; else `403` | `404`
 | `POST /api/tag-suggestions` | `canSuggest` | `401` | FELLOW+ on visible image `201`; else `403` | `404`
 | `GET /api/tagme/random` | `canViewSampleForTagme` | `401` | eligible tagme image `200`, none `404` | `404`
 |===

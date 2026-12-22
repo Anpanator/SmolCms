@@ -37,9 +37,8 @@ the identity exists only for the request.
 
 API keys are created or replaced only while signed in at `WIZARD` level through
 `POST /api/profile/api-key` (returns `201` with the plaintext once) and deleted
-through `DELETE /api/profile/api-key`. Regeneration replaces the old key
-immediately. Generating replaces the previous key, so each user has at most
-one key.
+through `DELETE /api/profile/api-key`. Regeneration replaces the previous key
+immediately, so each user has at most one key.
 
 === Authentication failures
 

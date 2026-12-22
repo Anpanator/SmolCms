@@ -68,12 +68,13 @@ bumps the revision once. An empty update is a no-op. Sending an empty
 field. State, dependency, membership, and comment changes do not bump the
 revision.
 
-The task panel auto-saves dirty content after 5 seconds of inactivity, with at
-least 5 seconds between starts. Select, checkbox, date, committed number, and
-form submit save immediately. At most one request is in flight per panel; newer
-edits wait and release one trailing snapshot. State, membership, and dependency
-actions flush pending content first and are sequenced with content saves so
-older responses cannot overwrite newer actions.
+The task panel auto-saves dirty content 5 seconds after the first unsaved edit
+(not reset by further typing), with at least 5 seconds between automatic
+starts. Select, checkbox, date, committed number, and form submit save
+immediately. At most one request is in flight per panel; newer edits wait and
+release one trailing snapshot. State, membership, and dependency actions flush
+pending content first and are sequenced with content saves so older responses
+cannot overwrite newer actions.
 
 Invalid input sends no request. Other failures keep the draft for retry. A
 `409` suspends auto-save and shows a conflict banner with "Load latest" and
@@ -115,13 +116,15 @@ row opens the task panel; cards with unresolved decisions show a "Decision
 needed" badge. The `task=<taskId>` board URL opens that task directly, and card
 selection follows browser history.
 
-Task search filters by title or Project ID substring (Unicode
-case-insensitive), state, priority range, creation date, and project field
-values (`fieldValues[<fieldId>]=<value>`: text partial/case-insensitive, number
-numeric, date/select/checkbox exact). A page beyond the result set reloads the
-last valid page. The project sidebar reloads its project list only when the
-board opens; auto-refresh reloads the board every 10 seconds when enabled.
-Board refreshes retain the last good board until the new response applies.
+Task search supports separate filters: `q` matches a title substring using
+Unicode case folding, while `projectIdValue` requires an exact Project ID
+match. Additional filters cover state, priority range, creation date, and
+project field values (`fieldValues[<fieldId>]=<value>`: text partial and
+case-insensitive, number numeric, date/select/checkbox exact). A page beyond
+the result set reloads the last valid page. The project sidebar reloads its
+project list only when the board opens; auto-refresh reloads the board every
+10 seconds when enabled. Board refreshes retain the last good board until the
+new response applies.
 
 `GET /api/projects?q=...` and `GET /api/projects/tasks/suggest?q=...` support
 accessible project and task suggestions: `q` is trimmed, 3-100 characters for

@@ -19,7 +19,10 @@ Validation, reads, hashing, type detection, duplicate checks, decoding, and
 storage are all-or-nothing for the batch. Originals are stored
 content-addressed as `<sha-256>.<extension>`, rows start in `pending` status
 with the `tagme` tag attached, and an `IMAGE_UPLOADED` audit entry is written.
-Original files, rows, tag links, and audit entries share one immediate transaction; if storage fails, rows roll back and attempted files are cleaned up after reference rechecks. API-key uploads add `via=api` to the audit context.
+Original files, rows, tag links, and audit entries share one
+immediate transaction; if storage fails, rows roll back and attempted files
+are cleaned up after reference rechecks. API-key uploads add `via=api` to the
+audit context.
 
 The SPA uploads files sequentially; failures are collected per file and do not
 stop the remaining files.
@@ -50,8 +53,10 @@ moderator delete queue, a controlled metadata reset, or offline SQLite cleanup;
 take a backup first.
 
 Worker passes also clean bounded batches of stale `.tmp-*` files, unreferenced
-final variants, completed leftovers, and originals without matching records.
-Referenced files, including those of queued rows, are never removed.
+final variants, completed rows' originals, and originals without matching
+records. Variant files referenced by any row (including queued rows) are kept.
+Originals are removed once processing completes and retained only for queued or
+unprocessed rows.
 
 === Delivery and access
 
@@ -61,9 +66,10 @@ queue according to the uploader's role. Access rules:
 * Accepted images are public for detail, thumbnail, and viewing sample;
   downloads require authentication.
 * The uploader and `MOD` or higher can view and download a pending-review image.
-* A pending-review image tagged `tagme` allows anonymous sample access; signed
-  in users may download it and add or remove tags. Its detail and thumbnail
-  remain restricted to the owner and moderators.
+* A pending-review image tagged `tagme` is available to authenticated users
+  for its sample, download, and tag mutations; anonymous users only receive
+  accepted images. Detail and thumbnail access remains restricted to the owner
+  and moderators.
 * A pending-review image without `tagme` is invisible to other users on every
   path.
 * Queued-for-deletion, unprocessed, and rejected images are `MOD`-only.
@@ -75,15 +81,16 @@ must match `<sha-256>.<extension>`.
 
 Endpoints:
 
-* `GET /api/images` lists accepted images anonymously plus the viewer's pending
-  images; `MOD`+ sees all pending images. `GET /api/image/detail` and
-  `GET /api/image/neighbor` follow detail visibility.
+* `GET /api/images` lists accepted images anonymously plus the viewer's
+  pending-review images; `MOD`+ sees all pending-review images.
+  `GET /api/image/detail` and `GET /api/image/neighbor` follow detail
+  visibility.
 * `GET /api/image/thumb` follows detail visibility; `GET /api/image/sample`
   follows sample access; `GET /api/image/download` returns an attachment and
   requires authentication. Files are delivered through internal Nginx
   locations with `X-Accel-Redirect`. Direct `/public/img/thumb/` requests
   return `404`.
-* `GET /api/image/tags` and `POST /api/image/tags` / `.../tags/remove` manage
+* `POST /api/image/tags` adds tags and `POST /api/image/tags/remove` removes
   tags. Tagging is open to every registered user; suggestions require `FELLOW`
   and enter moderation. Tag input is capped at 2,048 characters, 20 names, and
   100 characters per tag.

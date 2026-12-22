@@ -5,9 +5,9 @@
 rejects operations that leave an allowed root. Reads, hashes, writes,
 renames/deletes, no-replace hard links, and advisory locks go through it and
 surface failures as `FileAccessException`. It does not replace OS permissions
-or protect against filesystem races. Exposure of backup publishing to hard
-links means backup targets must support hard links (for example, local
-storage).
+or protect against filesystem races. Because backup publishing uses hard links
+without replacing an existing target, backup targets must support hard links
+(for example, local storage).
 
 Web requests use the `FS_APP_LEVEL_WHITELIST` instance. Privileged CLI commands
 use `FS_CLI_LEVEL_WHITELIST`, which may include `private/db` and the processing
