@@ -5205,6 +5205,70 @@ JS);
         }
     }
 
+    public function testDropFallsBackToSyncedDomSelectionWithoutCaretPoint(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser);
+            foreach (['unavailable', 'null', 'outside'] as $mode) {
+                self::mountEditor($page, 'hello world');
+                $modeJson = json_encode($mode);
+                $result = $page->evaluate(<<<JS
+((mode) => {
+    const {editor, control} = window.__canonical;
+    const {selection} = window.__canonicalModules;
+    editor.surface.focus();
+    editor.setSelection(selection.createAnchor([0], 0), selection.createAnchor([0], 0));
+    const paragraph = editor.surface.querySelector('p');
+    const textNode = [...paragraph.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
+    const domRange = document.createRange();
+    domRange.setStart(textNode, 8);
+    domRange.collapse(true);
+    const domSelection = window.getSelection();
+    domSelection.removeAllRanges();
+    domSelection.addRange(domRange);
+    const previous = document.caretRangeFromPoint;
+    if (mode === 'unavailable') {
+        document.caretRangeFromPoint = undefined;
+    } else if (mode === 'null') {
+        document.caretRangeFromPoint = () => null;
+    } else {
+        const outside = document.createElement('div');
+        outside.textContent = 'outside';
+        const outsideRange = document.createRange();
+        outsideRange.setStart(outside.firstChild, 1);
+        outsideRange.collapse(true);
+        document.caretRangeFromPoint = () => outsideRange;
+    }
+    const dropEvent = new Event('drop', {bubbles: true, cancelable: true});
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+        value: {
+            types: ['text/plain'],
+            getData(type) { return type === 'text/plain' ? 'X' : ''; },
+        },
+    });
+    editor.surface.dispatchEvent(dropEvent);
+    const result = {
+        prevented: dropEvent.defaultPrevented,
+        value: control.value,
+        path: editor.getState().selection.anchor.path.join(','),
+        offset: editor.getState().selection.anchor.offset,
+    };
+    document.caretRangeFromPoint = previous;
+    return result;
+})({$modeJson})
+JS);
+                self::assertIsArray($result);
+                self::assertTrue($result['prevented'] ?? false, $mode . ' drop must be handled');
+                self::assertSame('hello woXrld', $result['value'] ?? null, $mode . ' drop must use synced DOM selection');
+                self::assertSame('0', $result['path'] ?? null, $mode . ' drop path');
+                self::assertSame(9, $result['offset'] ?? null, $mode . ' drop caret');
+            }
+        } finally {
+            $browser->close();
+        }
+    }
+
     private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
     {
         if ($grantClipboard) {

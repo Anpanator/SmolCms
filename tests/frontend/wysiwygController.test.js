@@ -8499,3 +8499,132 @@ export function testCrossListSelectionVariantsUseGeneralizedContainerPath() {
         assertEqual(state.selection.anchor.offset, 2, `${variant.label} replacement caret`);
     }
 }
+
+export function testDomDropFallsBackToSyncedDomSelectionWithoutCaretPoint() {
+    const hadOwnCaret = Object.prototype.hasOwnProperty.call(document, 'caretRangeFromPoint');
+    const previousCaret = document.caretRangeFromPoint;
+    const restoreCaret = () => {
+        if (hadOwnCaret) {
+            document.caretRangeFromPoint = previousCaret;
+        } else {
+            delete document.caretRangeFromPoint;
+        }
+    };
+    try {
+        for (const mode of ['unavailable', 'null', 'outside']) {
+            const control = document.createElement('textarea');
+            control.value = 'hello world';
+            document.body.append(control);
+            const editor = attachCanonicalWysiwygEditor(control);
+            try {
+                editor.surface.focus();
+                editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+                const textNode = [...editor.surface.querySelector('p').childNodes]
+                    .find((node) => node.nodeType === Node.TEXT_NODE);
+                const domRange = document.createRange();
+                domRange.setStart(textNode, 8);
+                domRange.collapse(true);
+                const domSelection = window.getSelection();
+                domSelection.removeAllRanges();
+                domSelection.addRange(domRange);
+
+                if (mode === 'unavailable') {
+                    document.caretRangeFromPoint = undefined;
+                } else if (mode === 'null') {
+                    document.caretRangeFromPoint = () => null;
+                } else {
+                    const outside = document.createElement('div');
+                    outside.textContent = 'outside';
+                    const outsideRange = document.createRange();
+                    outsideRange.setStart(outside.firstChild, 1);
+                    outsideRange.collapse(true);
+                    document.caretRangeFromPoint = () => outsideRange;
+                }
+                const dropEvent = new Event('drop', {bubbles: true, cancelable: true});
+                Object.defineProperty(dropEvent, 'dataTransfer', {
+                    value: {
+                        types: ['text/plain'],
+                        getData(type) {
+                            return type === 'text/plain' ? 'X' : '';
+                        },
+                    },
+                });
+                editor.surface.dispatchEvent(dropEvent);
+                assertTrue(dropEvent.defaultPrevented, `${mode} drop must be handled`);
+                assertEqual(
+                    control.value,
+                    'hello woXrld',
+                    `${mode} drop must use the synced DOM selection`,
+                );
+                const selection = editor.getSelection();
+                assertEqual(selection.anchor.path.join(','), '0', `${mode} drop path`);
+                assertEqual(selection.anchor.offset, 9, `${mode} drop caret`);
+            } finally {
+                restoreCaret();
+                editor.destroy();
+                control.remove();
+            }
+        }
+    } finally {
+        restoreCaret();
+    }
+}
+
+export function testSyntheticInputIgnoresHistoryUndoAndRedoParity() {
+    const control = document.createElement('textarea');
+    control.value = 'abc';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 1), createAnchor([0], 1));
+        const sendInput = (inputType, data = null) => {
+            editor.surface.dispatchEvent(new InputEvent('input', {
+                bubbles: true,
+                inputType,
+                data,
+            }));
+        };
+        sendInput('insertText', 'X');
+        sendInput('deleteContentBackward');
+        sendInput('insertLineBreak');
+        assertEqual(control.value, 'a\nbc');
+        assertEqual(editor.getState().undoStack.length, 3);
+
+        sendInput('historyUndo');
+        assertEqual(control.value, 'a\nbc', 'synthetic input historyUndo must be ignored');
+        assertEqual(editor.getState().undoStack.length, 3);
+        assertEqual(editor.getState().redoStack.length, 0);
+        sendInput('historyRedo');
+        assertEqual(control.value, 'a\nbc', 'synthetic input historyRedo must be ignored');
+        assertEqual(editor.getState().undoStack.length, 3);
+        assertEqual(editor.getState().redoStack.length, 0);
+
+        const undoEvent = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'historyUndo',
+        });
+        editor.surface.dispatchEvent(undoEvent);
+        assertTrue(undoEvent.defaultPrevented);
+        assertEqual(control.value, 'abc');
+        assertEqual(editor.getState().undoStack.length, 2);
+        assertEqual(editor.getState().redoStack.length, 1);
+
+        sendInput('historyRedo');
+        assertEqual(control.value, 'abc', 'synthetic input historyRedo after undo must be ignored');
+        assertEqual(editor.getState().redoStack.length, 1);
+        const redoEvent = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'historyRedo',
+        });
+        editor.surface.dispatchEvent(redoEvent);
+        assertTrue(redoEvent.defaultPrevented);
+        assertEqual(control.value, 'a\nbc');
+        assertEqual(editor.getState().undoStack.length, 3);
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}

@@ -2192,6 +2192,65 @@ export function testWysiwygDropAcceptsOnlyPlainTextAndStaysInert(fixture) {
 }
 
 
+
+export function testWysiwygDropFallsBackToSyncedDomSelectionWithoutCaretPoint(fixture) {
+    const hadOwnCaret = Object.prototype.hasOwnProperty.call(document, 'caretRangeFromPoint');
+    const previousCaret = document.caretRangeFromPoint;
+    const restoreCaret = () => {
+        if (hadOwnCaret) {
+            document.caretRangeFromPoint = previousCaret;
+        } else {
+            delete document.caretRangeFromPoint;
+        }
+    };
+    try {
+        for (const mode of ['unavailable', 'null', 'outside']) {
+            const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello world');
+            try {
+                editor.surface.focus();
+                editor.setSelection(createAnchor([0], 0), createAnchor([0], 0));
+                const textNode = [...editor.surface.querySelector('p').childNodes]
+                    .find((node) => node.nodeType === Node.TEXT_NODE);
+                const domRange = document.createRange();
+                domRange.setStart(textNode, 8);
+                domRange.collapse(true);
+                const domSelection = window.getSelection();
+                domSelection.removeAllRanges();
+                domSelection.addRange(domRange);
+
+                if (mode === 'unavailable') {
+                    document.caretRangeFromPoint = undefined;
+                } else if (mode === 'null') {
+                    document.caretRangeFromPoint = () => null;
+                } else {
+                    const outside = document.createElement('div');
+                    outside.textContent = 'outside';
+                    const outsideRange = document.createRange();
+                    outsideRange.setStart(outside.firstChild, 1);
+                    outsideRange.collapse(true);
+                    document.caretRangeFromPoint = () => outsideRange;
+                }
+                const dropEvent = dispatchDrop(editor, {plain: 'X'});
+                assertTrue(dropEvent.defaultPrevented, `${mode} drop must be handled`);
+                assertEqual(
+                    control.value,
+                    'hello woXrld',
+                    `${mode} drop must use the synced DOM selection`,
+                );
+                const selection = editor.getSelection();
+                assertEqual(selection.anchor.path.join(','), '0', `${mode} drop path`);
+                assertEqual(selection.anchor.offset, 9, `${mode} drop caret`);
+            } finally {
+                restoreCaret();
+                editor.destroy();
+                control.remove();
+            }
+        }
+    } finally {
+        restoreCaret();
+    }
+}
+
 function dispatchDrop(editor, {plain = '', html = '', files = []} = {}) {
     const dataTransfer = new DataTransfer();
     if (plain !== '') {

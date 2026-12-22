@@ -37,7 +37,6 @@ import {
     domSelectionToModel,
     normalizeAnchor,
     orderedSelection,
-    pathKey,
     selectionIsCollapsed,
     collectModelLeaves,
 } from './wysiwygSelection.js';
@@ -5520,10 +5519,6 @@ function applyListCommand(doc, selection, ordered) {
     }
     const listKind = ordered ? 'ordered-list' : 'bullet-list';
     if (startLeaf.item !== undefined) {
-        const simpleSelection = tryExtractSimpleBlockSelection(doc, selection, listKind);
-        if (simpleSelection !== null) {
-            return simpleSelection;
-        }
         return extractListSelectionToBlock(doc, selection, startLeaf, listKind);
     }
     if (selectionIncludesInlineListItem(doc, selection)) {
@@ -8627,9 +8622,11 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
                 targetState = updateSelection(state, anchor, anchor);
             } catch {
                 syncSelectionFromDom();
+                targetState = state;
             }
         } else {
             syncSelectionFromDom();
+            targetState = state;
         }
         const nextState = pasteMarkdown(targetState, markdown);
         if (nextState === targetState) {
@@ -8694,7 +8691,10 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             runInputTransition((current) => insertText(current, event.data));
             return;
         }
-        const transition = inputTransitions.get(inputType);
+        // Synthetic input events intentionally do not reconcile history commands.
+        const transition = inputType === 'historyUndo' || inputType === 'historyRedo'
+            ? undefined
+            : inputTransitions.get(inputType);
         if (transition !== undefined) {
             runInputTransition(transition);
         }
