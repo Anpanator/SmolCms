@@ -213,6 +213,21 @@ export function testInlineCodeRangesTrackVisibleBoundariesAndNesting() {
     assertDeepEqual(inlineCodeRanges(parseInline('plain **bold**')), []);
 }
 
+export function testFlattenedInlineCodePasteSourcesRoundTripNestedContainers() {
+    for (const source of [
+        '`P Qabc`',
+        '`aP Qbc`',
+        '`abbc`',
+        '**`Zabc`**',
+        '[x `Zabc` y](https://e.com)',
+        '**[x `P Qbc` y](https://e.com)**',
+    ]) {
+        const parsed = parseDocument(source);
+        assertEqual(serializeDocument(parsed), source);
+        assertEqual(inlineCodeRanges(parsed.blocks[0].inline).length, 1);
+    }
+}
+
 export function testSourceOffsetMappingHandlesEscapesArrowsAndWrappers() {
     const nodes = parseInline('a\\*b->c **bold**');
     const source = serializeInline(nodes);

@@ -8116,6 +8116,18 @@ function parsedDocumentPlainText(documentModel) {
     return output;
 }
 
+function flattenedInlineCodePasteText(pastedDoc, sourceText) {
+    const plain = parsedDocumentPlainText(pastedDoc)
+        .replace(/[ \t]*\n+[ \t]*/g, ' ');
+    if (plain.trim() !== '') {
+        return plain;
+    }
+    return String(sourceText ?? '')
+        .replace(/\r\n?/g, '\n')
+        .replace(/[ \t]*\n+[ \t]*/g, ' ')
+        .trim();
+}
+
 function applyPastedTrailingNewline(nextDoc) {
     const suffix = String(nextDoc.suffix ?? '');
     const newlines = suffix.replace(/[^\r\n]/g, '').replace(/\r\n|\r/g, '\n');
@@ -8258,21 +8270,35 @@ export function pasteMarkdown(state, markdown) {
         return commitState(state, nextDoc, selectionAtLeaf(ordered.start.path, startOffset + plain.length));
     }
     const pastedBlocks = pastedDoc.blocks;
-    const simpleInlinePaste = pastedBlocks.length === 1
+    let simpleInlinePaste = pastedBlocks.length === 1
         && pastedBlocks[0].type === 'paragraph'
         && (pastedDoc.prefix === '')
         && (pastedLeaves.length <= 1)
         && (pastedDoc.suffix === '' || pastedDoc.suffix === '\n');
+    const pastedInline = pastedBlocks[0]?.type === 'paragraph'
+        ? (pastedBlocks[0].inline ?? [])
+        : [];
+    const initialPastedPlainText = pastedInline.length > 0
+        && pastedInline.every((node) => node.type === 'text')
+        ? inlineVisibleText(pastedInline)
+        : null;
+    const inlineCodeTarget = leaf.kind === 'inline'
+        && selectionIsCollapsed(selection)
+        && inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor);
+    let inlineCodePastedPlainText = null;
+    if (inlineCodeTarget && (!simpleInlinePaste || initialPastedPlainText === null)) {
+        const flattened = flattenedInlineCodePasteText(pastedDoc, text);
+        if (flattened !== '') {
+            inlineCodePastedPlainText = flattened;
+            simpleInlinePaste = true;
+        }
+    }
     if (simpleInlinePaste && leaf.kind === 'inline') {
         let inline = leaf.node.inline ?? [];
         let pos = ordered.start.offset;
         const insideCodeBoundary = selectionIsCollapsed(selection)
             && selection.anchor.affinity === 'inside-code';
-        const pastedInline = pastedBlocks[0].inline ?? [];
-        const pastedPlainText = pastedInline.length > 0
-            && pastedInline.every((node) => node.type === 'text')
-            ? inlineVisibleText(pastedInline)
-            : null;
+        const pastedPlainText = inlineCodePastedPlainText ?? initialPastedPlainText;
         const insertInlineNodes = (targetInline, start, end, nodes) => {
             if (pastedPlainText !== null && start === pos && end === pos) {
                 const inserted = insertInlineTextIntoLeaf(

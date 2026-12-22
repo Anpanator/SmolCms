@@ -3928,6 +3928,104 @@ export function testPasteAtWrapperNestedInlineCodePreservesContainers(fixture) {
     }
 }
 
+export function testNonPlainPasteInsideInlineCodePreservesContainers(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const assertCaretInCode = (label, text) => {
+        const range = window.getSelection().getRangeAt(0);
+        const container = range.startContainer;
+        const element = container.nodeType === Node.TEXT_NODE ? container.parentElement : container;
+        assertTrue(range.collapsed, `${label} selection must be collapsed`);
+        assertEqual(
+            element?.closest('code.wysiwyg-inline-code')?.textContent,
+            text,
+            `${label} DOM caret must stay inside inline code`,
+        );
+    };
+    const link = '[x `abc` y](https://e.com)';
+    const nestedLink = '**[x `abc` y](https://e.com)**';
+    const caretAt = (offset) => (surface) => {
+        placeCaretAtOffset(surface, 'abc', offset);
+    };
+    const selectFirstChar = (surface) => {
+        selectTextOffsets(surface, 'abc', 0, 1);
+    };
+    try {
+        for (const [
+            label,
+            source,
+            setup,
+            payload,
+            expected,
+            codeText,
+            linkText,
+            strongText,
+            typed,
+        ] of [
+            ['top code start **Z**', '`abc`', caretAt(0), '**Z**', '`Zabc`',
+                'Zabc', null, null, '`ZXabc`'],
+            ['top code mid PnQ', '`abc`', caretAt(1), 'P\n\nQ', '`aP Qbc`',
+                'aP Qbc', null, null, '`aP QXbc`'],
+            ['top code selection a*b*', '`abc`', selectFirstChar, 'a*b*', '`abbc`',
+                'abbc', null, null, '`abXbc`'],
+            ['top code selection PnQ', '`abc`', selectFirstChar, 'P\n\nQ', '`P Qbc`',
+                'P Qbc', null, null, '`P QXbc`'],
+            ['link code start **Z**', link, caretAt(0), '**Z**',
+                '[x `Zabc` y](https://e.com)', 'Zabc', 'x Zabc y', null,
+                '[x `ZXabc` y](https://e.com)'],
+            ['link code mid PnQ', link, caretAt(1), 'P\n\nQ',
+                '[x `aP Qbc` y](https://e.com)', 'aP Qbc', 'x aP Qbc y', null,
+                '[x `aP QXbc` y](https://e.com)'],
+            ['link selection **Z**', link, selectFirstChar, '**Z**',
+                '[x `Zbc` y](https://e.com)', 'Zbc', 'x Zbc y', null,
+                '[x `ZXbc` y](https://e.com)'],
+            ['link selection PnQ', link, selectFirstChar, 'P\n\nQ',
+                '[x `P Qbc` y](https://e.com)', 'P Qbc', 'x P Qbc y', null,
+                '[x `P QXbc` y](https://e.com)'],
+            ['nested link code start **Z**', nestedLink, caretAt(0), '**Z**',
+                '**[x `Zabc` y](https://e.com)**', 'Zabc', 'x Zabc y', 'x Zabc y',
+                '**[x `ZXabc` y](https://e.com)**'],
+            ['nested link selection PnQ', nestedLink, selectFirstChar, 'P\n\nQ',
+                '**[x `P Qbc` y](https://e.com)**', 'P Qbc', 'x P Qbc y',
+                'x P Qbc y', '**[x `P QXbc` y](https://e.com)**'],
+            ['strong code start **Z**', '**`abc`**', caretAt(0), '**Z**', '**`Zabc`**',
+                'Zabc', null, 'Zabc', '**`ZXabc`**'],
+            ['strong code mid PnQ', '**`abc`**', caretAt(1), 'P\n\nQ', '**`aP Qbc`**',
+                'aP Qbc', null, 'aP Qbc', '**`aP QXbc`**'],
+            ['strong code selection a*b*', '**`abc`**', selectFirstChar, 'a*b*',
+                '**`abbc`**', 'abbc', null, 'abbc', '**`abXbc`**'],
+        ]) {
+            editor.setValue(source);
+            setup(editor.surface);
+            pasteIntoEditor(editor, payload);
+            assertEqual(control.value, expected, `${label} paste`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true', `${label} toolbar`);
+            assertCaretInCode(label, codeText);
+            assertEqual(editor.surface.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+            assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, codeText);
+            if (linkText !== null) {
+                assertEqual(editor.surface.querySelectorAll('a').length, 1, `${label} link`);
+                assertEqual(editor.surface.querySelector('a')?.getAttribute('href'), 'https://e.com');
+                assertEqual(editor.surface.querySelector('a')?.textContent, linkText);
+            } else {
+                assertEqual(editor.surface.querySelectorAll('a').length, 0);
+            }
+            if (strongText !== null) {
+                assertEqual(editor.surface.querySelectorAll('strong').length, 1, `${label} strong`);
+                assertEqual(editor.surface.querySelector('strong')?.textContent, strongText);
+            } else {
+                assertEqual(editor.surface.querySelectorAll('strong').length, 0);
+            }
+            typeCharacters(editor, 'X');
+            assertEqual(control.value, typed, `${label} typing`);
+            assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+            assertEqual(editor.surface.querySelectorAll('code.wysiwyg-inline-code').length, 1);
+        }
+    } finally {
+        editor.destroy();
+    }
+}
+
 export function testEscapeSuppressedTypingAtCodeBoundaryInsideLinkPreservesLink(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '[x `ab` y](https://e.com)');
     const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
