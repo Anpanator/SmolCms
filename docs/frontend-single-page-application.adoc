@@ -317,7 +317,9 @@ paragraph, heading, subtext, code, list, and quote boundaries (including nested
 and quote-contained lists and trailing rules); rule removal invalidates only
 enclosing container sources whose child block arrays changed, preserving exact
 source lexemes on adjacent and child leaves such as quote marker spacing,
-literal fence lines, and code-block fence formatting, and Enter on an empty
+literal fence lines, and code-block fence formatting; quoted and nested-quoted
+child blocks retain their original per-line CR/CRLF/LF separators when an
+enclosing dirty quote reserializes, and Enter on an empty
 list item leaves list mode without inserting paragraphs into list children.
 Block toolbar commands honour the ordered
 selection range in either selection direction and convert every selected list

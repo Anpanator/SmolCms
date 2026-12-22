@@ -1471,6 +1471,7 @@ function splitSourceLines(source) {
             start,
             contentEnd,
             end: index,
+            lineEnding: source.slice(contentEnd, index),
         });
     }
     return lines;
@@ -1591,24 +1592,36 @@ function parseQuoteAt(lines, start, depth) {
     }
     const multiline = MULTILINE_QUOTE_PATTERN.exec(firstLine);
     if (multiline !== null) {
-        const contentLines = [multiline[2], ...lines.slice(start + 1).map((line) => line.text)];
+        let quotedContent = multiline[2];
+        for (let index = start + 1; index < lines.length; index++) {
+            quotedContent += (lines[index - 1].lineEnding || '\n')
+                + lines[index].text;
+        }
         return {
             block: {
                 type: 'blockquote',
                 kind: 'multiline',
                 leading: multiline[1],
                 markerPrefix: '>>> ',
-                contentDoc: parseDocumentInternal(contentLines.join('\n'), depth + 1),
+                contentDoc: parseDocumentInternal(quotedContent, depth + 1),
             },
             endLine: lines.length - 1,
         };
     }
 
-    const stripped = [];
+    const quoteLines = [];
     let index = start;
     while (index < lines.length && QUOTE_PATTERN.test(lines[index].text)) {
-        stripped.push(lines[index].text.replace(/^ {0,3}> ?/, ''));
+        quoteLines.push(lines[index]);
         index++;
+    }
+    let quotedContent = '';
+    for (let lineIndex = 0; lineIndex < quoteLines.length; lineIndex++) {
+        const line = quoteLines[lineIndex];
+        quotedContent += line.text.replace(/^ {0,3}> ?/, '');
+        if (lineIndex < quoteLines.length - 1) {
+            quotedContent += line.lineEnding || '\n';
+        }
     }
     return {
         block: {
@@ -1616,7 +1629,7 @@ function parseQuoteAt(lines, start, depth) {
             kind: 'single',
             leading: '',
             markerPrefix: '> ',
-            contentDoc: parseDocumentInternal(stripped.join('\n'), depth + 1),
+            contentDoc: parseDocumentInternal(quotedContent, depth + 1),
         },
         endLine: index - 1,
     };
@@ -2261,8 +2274,14 @@ function serializeBlockquote(block, options = {}) {
         const quotedInner = needsTrailingNewline ? `${inner}\n` : inner;
         return `${block.leading ?? ''}>>> ${quotedInner}`;
     }
-    const lines = inner.split('\n').map((line) => (line === '' ? '>' : `> ${line}`));
-    return `${block.leading ?? ''}${lines.join('\n')}`;
+    const segments = inner.split(/(\r\n|\r|\n)/);
+    let quoted = '';
+    for (let index = 0; index < segments.length; index += 2) {
+        const line = segments[index];
+        const lineEnding = segments[index + 1] ?? '';
+        quoted += `${line === '' ? '>' : `> ${line}`}${lineEnding}`;
+    }
+    return `${block.leading ?? ''}${quoted}`;
 }
 
 function isDirtyEmptyParagraphBlock(block) {

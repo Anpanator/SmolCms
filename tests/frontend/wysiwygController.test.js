@@ -4316,3 +4316,67 @@ export function testHorizontalRuleDeletionPreservesUntouchedSourceLexemes() {
         );
     }
 }
+
+
+export function testQuotedHorizontalRuleDeletionPreservesCRLFChildSources() {
+    const codeQuote = '> ```js\r\n> code\r\n> ```';
+    for (const [source, path, offset, operation, expected] of [
+        [
+            `${codeQuote}\r\n>\r\n> ---`,
+            [0, 'children', 0],
+            4,
+            'forward',
+            codeQuote,
+        ],
+        [
+            `> ---\r\n>\r\n${codeQuote}`,
+            [0, 'children', 1],
+            0,
+            'backward',
+            codeQuote,
+        ],
+        [
+            `> > \`\`\`js\r\n> > code\r\n> > \`\`\`\r\n> >\r\n> > ---`,
+            [0, 'children', 0, 'children', 0],
+            4,
+            'forward',
+            `> > \`\`\`js\r\n> > code\r\n> > \`\`\``,
+        ],
+        [
+            `> > ---\r\n> >\r\n> > \`\`\`js\r\n> > code\r\n> > \`\`\``,
+            [0, 'children', 0, 'children', 1],
+            0,
+            'backward',
+            `> > \`\`\`js\r\n> > code\r\n> > \`\`\``,
+        ],
+        [
+            '> first\r\n> second\r\n>\r\n> ---',
+            [0, 'children', 0],
+            12,
+            'forward',
+            '> first\r\n> second',
+        ],
+        [
+            '> > ---\r\n> >\r\n> > first\r\n> > second',
+            [0, 'children', 0, 'children', 1],
+            0,
+            'backward',
+            '> > first\r\n> > second',
+        ],
+        [
+            '> ```js\r> code\r> ```\r>\r> ---',
+            [0, 'children', 0],
+            4,
+            'forward',
+            '> ```js\r> code\r> ```',
+        ],
+    ]) {
+        let state = stateAt(source, path, offset);
+        state = operation === 'forward' ? deleteForward(state) : deleteBackward(state);
+        assertEqual(
+            assertRenderRoundTrip(state),
+            expected,
+            `${operation} quote HR deletion preserves line endings for ${JSON.stringify(source)}`,
+        );
+    }
+}
