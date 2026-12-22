@@ -210,6 +210,240 @@ export function testLiveInlineCodeContinuesUntilExit() {
     );
 }
 
+function liveCodeState(text) {
+    let state = createEditorState('');
+    for (const character of `\`${text}\``) {
+        state = insertText(state, character);
+    }
+    return state;
+}
+
+function stateWithSelection(state, path, offset, affinity = null) {
+    const anchor = createAnchor(path, offset, affinity);
+    return {
+        ...state,
+        selection: createSelection(anchor, anchor),
+    };
+}
+
+export function testInlineCodeDeletionPreservesContinuationAffinity() {
+    let state = liveCodeState('ab');
+    assertEqual(serializeDocument(state.document), '`ab`');
+    state = stateWithSelection(state, [0], 1);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), '`b`');
+    assertEqual(state.selection.anchor.offset, 0);
+    assertEqual(state.selection.anchor.affinity, 'inside-code');
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`Xb`');
+
+    state = stateWithSelection(liveCodeState('ab'), [0], 1);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), '`a`');
+    assertEqual(state.selection.anchor.offset, 1);
+    assertEqual(state.selection.anchor.affinity, 'inside-code');
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`aX`');
+
+    state = stateAt('x `ab` y', [0], 3);
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'x `b` y');
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'x `Xb` y');
+
+    state = stateAt('x `ab` y', [0], 3);
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), 'x `a` y');
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'x `aX` y');
+
+    state = liveCodeState('test more');
+    state = deleteWordBackward(state);
+    assertEqual(serializeDocument(state.document), '` test  `');
+    assertEqual(state.selection.anchor.offset, 5);
+    assertEqual(state.selection.anchor.affinity, 'inside-code');
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`test X`');
+
+    state = stateWithSelection(liveCodeState('test more'), [0], 5);
+    state = deleteWordForward(state);
+    assertEqual(serializeDocument(state.document), '` test  `');
+    assertEqual(state.selection.anchor.offset, 5);
+    assertEqual(state.selection.anchor.affinity, 'inside-code');
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`test X`');
+
+    state = stateWithSelection(
+        stateAt('`test`\n\nworld', [0], 4),
+        [0],
+        4,
+        'inside-code',
+    );
+    state = deleteForward(state);
+    assertEqual(serializeDocument(state.document), '`test`world');
+    assertEqual(state.selection.anchor.offset, 4);
+    assertEqual(state.selection.anchor.affinity, 'inside-code');
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`testX`world');
+
+    state = stateWithSelection(
+        stateAt('world\n\n`test`', [1], 0),
+        [1],
+        0,
+        'inside-code',
+    );
+    state = deleteBackward(state);
+    assertEqual(serializeDocument(state.document), 'world`test`');
+    assertEqual(state.selection.anchor.offset, 5);
+    assertEqual(state.selection.anchor.affinity, 'inside-code');
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'world`Xtest`');
+}
+
+export function testInlineCodeStartInsideLinkStaysInsideContainers() {
+    const cases = [
+        ['[`ab`](https://e.com)', 0, '[`Xab`](https://e.com)', 'Xab', 'Xab'],
+        ['x [`ab`](https://e.com)', 2, 'x [`Xab`](https://e.com)', 'Xab', 'Xab'],
+        ['[x `ab`](https://e.com)', 2, '[x `Xab`](https://e.com)', 'Xab', 'x Xab'],
+    ];
+    for (const [source, offset, expected, codeText, linkText] of cases) {
+        for (const usePaste of [false, true]) {
+            let state = stateWithSelection(
+                stateAt(source, [0], offset),
+                [0],
+                offset,
+                'inside-code',
+            );
+            state = usePaste ? pasteMarkdown(state, 'X') : insertText(state, 'X');
+            assertEqual(
+                serializeDocument(state.document),
+                expected,
+                `${usePaste ? 'paste' : 'typing'} at inline-code start in link`,
+            );
+            const rendered = document.createElement('div');
+            rendered.append(render(state.document));
+            assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, codeText);
+            assertEqual(rendered.querySelector('a')?.textContent, linkText);
+            assertEqual(rendered.querySelector('a')?.getAttribute('href'), 'https://e.com');
+            state = insertText(state, 'Y');
+            assertEqual(
+                serializeDocument(state.document),
+                expected.replace('`Xab`', '`XYab`'),
+                'following typing must continue inside the link code span',
+            );
+        }
+    }
+    for (const usePaste of [false, true]) {
+        let state = stateWithSelection(
+            stateAt('[link](https://e.com)`ab`', [0], 4),
+            [0],
+            4,
+            'inside-code',
+        );
+        state = usePaste ? pasteMarkdown(state, 'X') : insertText(state, 'X');
+        assertEqual(
+            serializeDocument(state.document),
+            '[link](https://e.com)`Xab`',
+            `${usePaste ? 'paste' : 'typing'} at inline-code start after a link must prefer the code boundary`,
+        );
+        const rendered = document.createElement('div');
+        rendered.append(render(state.document));
+        assertEqual(rendered.querySelector('a')?.textContent, 'link');
+        assertEqual(rendered.querySelector('code.wysiwyg-inline-code')?.textContent, 'Xab');
+    }
+    let nested = stateWithSelection(
+        stateAt('**[`ab`](https://e.com)**', [0], 0),
+        [0],
+        0,
+        'inside-code',
+    );
+    nested = insertText(nested, 'X');
+    assertEqual(
+        serializeDocument(nested.document),
+        '**[`Xab`](https://e.com)**',
+        'inline-code start inside a link nested in a wrapper must stay in code and link',
+    );
+}
+
+export function testInlineCodeBoundaryFormattingAndEscapeAffinity() {
+    let state = stateAt('world', [0], 0);
+    for (const character of '`test`') {
+        state = insertText(state, character);
+    }
+    assertEqual(serializeDocument(state.document), '`test`world');
+    assertEqual(state.selection.anchor.offset, 4);
+    assertEqual(state.selection.anchor.affinity, 'inside-code');
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = applyEscape(state);
+    assertTrue(state.suppressedInline.includes('inline-code'));
+    assertEqual(activeFormatting(state).inline['inline-code'], false);
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`test`Xworld');
+    assertEqual(activeFormatting(state).inline['inline-code'], false);
+
+    state = liveCodeState('test');
+    assertEqual(activeFormatting(state).inline['inline-code'], true);
+    state = stateWithSelection(state, [0], 4);
+    assertEqual(activeFormatting(state).inline['inline-code'], false,
+        'exit from code affinity at the leaf end must clear inline-code formatting');
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`test`X');
+
+    state = liveCodeState('test');
+    state = applyEscape(state);
+    assertTrue(state.suppressedInline.includes('inline-code'));
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), '`test`X');
+
+    state = stateWithSelection(
+        stateAt('world `test`', [0], 6),
+        [0],
+        6,
+        'inside-code',
+    );
+    assertEqual(activeFormatting(state).inline['inline-code'], true,
+        'mid-leaf inline-code start affinity must activate formatting');
+    state = applyEscape(state);
+    assertTrue(state.suppressedInline.includes('inline-code'));
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'world X`test`');
+
+    state = stateWithSelection(
+        stateAt('world `test`tail', [0], 10),
+        [0],
+        10,
+        'inside-code',
+    );
+    assertEqual(activeFormatting(state).inline['inline-code'], true,
+        'mid-leaf code-end affinity must activate formatting');
+    state = stateWithSelection(stateAt('world `test`tail', [0], 10), [0], 10);
+    assertEqual(activeFormatting(state).inline['inline-code'], false,
+        'mid-leaf code end without affinity must be inactive');
+    state = stateWithSelection(stateAt('world `test`', [0], 6), [0], 6);
+    assertEqual(activeFormatting(state).inline['inline-code'], false,
+        'mid-leaf code start without affinity must be inactive');
+
+    state = stateWithSelection(
+        stateAt('`test`world', [0], 0),
+        [0],
+        0,
+        'inside-code',
+    );
+    assertEqual(activeFormatting(state).inline['inline-code'], true,
+        'leaf-start inline-code boundary affinity must activate formatting');
+    state = applyEscape(state);
+    assertTrue(state.suppressedInline.includes('inline-code'));
+    state = insertText(state, 'X');
+    assertEqual(serializeDocument(state.document), 'X`test`world');
+
+    assertEqual(activeFormatting(stateAt('**bold**', [0], 4)).inline.bold, true,
+        'existing leaf-end formatting activation must be preserved');
+}
+
 export function testTypingAtEndPreservesUntouchedEscapesAndIntrawordUnderscores() {
     let state = stateAt('*italic* and __under__ and a_b_c', [0], 31);
     state = insertText(state, 'X');

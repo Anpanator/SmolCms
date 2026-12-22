@@ -3621,6 +3621,193 @@ export function testLiveInlineCodeExitsOnEnterAndLineBreak(fixture) {
     }
 }
 
+export function testInlineCodeDeletionAffinityAndWordDeletion(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    try {
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`ab`');
+        placeCaretAtOffset(editor.surface, 'ab', 1);
+        pressKey(editor.surface, 'Backspace');
+        assertEqual(control.value, '`b`');
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`Xb`',
+            'Backspace from inside code to the code start must keep typing inside code');
+
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`ab`');
+        placeCaretAtOffset(editor.surface, 'ab', 1);
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '`a`');
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`aX`',
+            'Delete from inside code to the code end must keep typing inside code');
+
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`test more`');
+        pressKey(editor.surface, 'Backspace', {ctrlKey: true});
+        assertEqual(control.value, '` test  `');
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`test X`',
+            'Ctrl+Backspace inside code must preserve continuation at the code end');
+
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`test more`');
+        setModelSelection(editor, [0], 5);
+        pressKey(editor.surface, 'Delete', {ctrlKey: true});
+        assertEqual(control.value, '` test  `');
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`test X`',
+            'Ctrl+Delete inside code must preserve continuation at the code end');
+
+        editor.setValue('`test`\n\nworld');
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 4, 'inside-code'), createAnchor([0], 4, 'inside-code'));
+        document.dispatchEvent(new Event('selectionchange'));
+        pressKey(editor.surface, 'Delete');
+        assertEqual(control.value, '`test`world');
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`testX`world',
+            'Delete at a code boundary merging the next block must keep continuation affinity');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testInlineCodeStartInsideLinkStaysInsideCodeAndLink(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '[`ab`](https://e.com)');
+    try {
+        placeCaretInText(editor.surface, 'ab', 'start');
+        assertEqual(editor.getState().selection.anchor.offset, 0);
+        assertEqual(editor.getState().selection.anchor.affinity, 'inside-code');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[`Xab`](https://e.com)');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'Xab');
+        assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href'), 'https://e.com');
+
+        editor.setValue('[`ab`](https://e.com)');
+        placeCaretInText(editor.surface, 'ab', 'start');
+        pasteIntoEditor(editor, 'X');
+        assertEqual(control.value, '[`Xab`](https://e.com)',
+            'plain-text paste at inline-code start inside a link must stay in code and link');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'Xab');
+        assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href'), 'https://e.com');
+
+        editor.setValue('[`ab`](https://e.com)');
+        placeCaretInText(editor.surface, 'ab', 'start');
+        pressKey(editor.surface, 'ArrowLeft');
+        assertEqual(editor.getState().selection.anchor.affinity ?? null, null);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, 'X[`ab`](https://e.com)',
+            'ArrowLeft at the link-start code boundary must exit the code boundary');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
+
+        editor.setValue('[x `ab`](https://e.com)');
+        placeCaretInText(editor.surface, 'ab', 'start');
+        pressKey(editor.surface, 'ArrowLeft');
+        assertEqual(editor.getState().selection.anchor.affinity ?? null, null);
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[x X`ab`](https://e.com)',
+            'ArrowLeft inside a link label must move before code but stay inside the link');
+        assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.textContent, 'x Xab');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'ab');
+
+        editor.setValue('[link](https://e.com)`ab`');
+        placeCaretInText(editor.surface, 'ab', 'start');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '[link](https://e.com)`Xab`',
+            'typing at inline-code start after a link must stay in code');
+        assertEqual(editor.surface.querySelector('a.wysiwyg-link')?.textContent, 'link');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'Xab');
+
+        editor.setValue('**[`ab`](https://e.com)**');
+        placeCaretInText(editor.surface, 'ab', 'start');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '**[`Xab`](https://e.com)**',
+            'typing at inline-code start in a link nested in a wrapper must stay in code');
+        assertEqual(editor.surface.querySelector('strong a.wysiwyg-link')?.textContent, 'Xab');
+        assertEqual(editor.surface.querySelector('strong code.wysiwyg-inline-code')?.textContent, 'Xab');
+    } finally {
+        editor.destroy();
+    }
+}
+
+export function testInlineCodeBoundaryToolbarAndEscapeAffinity(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'world');
+    const inlineCodeButton = editor.element.querySelector('[data-wysiwyg-command="inline-code"]');
+    const setInsideCodeSelection = (path, offset) => {
+        editor.surface.focus();
+        const anchor = createAnchor(path, offset, 'inside-code');
+        editor.setSelection(anchor, anchor);
+        document.dispatchEvent(new Event('selectionchange'));
+    };
+    try {
+        placeCaretInText(editor.surface, 'world', 'start');
+        typeCharacters(editor, '`test`');
+        assertEqual(control.value, '`test`world');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true',
+            'mid-leaf code-end affinity must highlight the inline-code button');
+        pressKey(editor.surface, 'Escape');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+        assertTrue(editor.getState().suppressedInline.includes('inline-code'));
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`test`Xworld',
+            'Escape at mid-leaf code end must suppress code and keep typing outside');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'test');
+
+        editor.setValue('');
+        placeCaretInBlock(editor.surface.querySelector('p'));
+        typeCharacters(editor, '`test`');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        pressKey(editor.surface, 'ArrowRight');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false',
+            'ArrowRight exit must deactivate inline-code formatting');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, '`test`X');
+
+        editor.setValue('`test`world');
+        setInsideCodeSelection([0], 0);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true',
+            'leading code-start affinity must highlight the inline-code button');
+        pressKey(editor.surface, 'Escape');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+        assertTrue(editor.getState().suppressedInline.includes('inline-code'));
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, 'X`test`world');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'test');
+
+        editor.setValue('world `test`');
+        setInsideCodeSelection([0], 6);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true',
+            'mid-leaf leading code start must highlight the inline-code button');
+        pressKey(editor.surface, 'Escape');
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, 'world X`test`');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'test');
+
+        editor.setValue('`test`world');
+        setInsideCodeSelection([0], 0);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'true');
+        pressKey(editor.surface, 'ArrowLeft');
+        assertEqual(editor.getState().selection.anchor.affinity ?? null, null);
+        assertEqual(inlineCodeButton.getAttribute('aria-pressed'), 'false',
+            'ArrowLeft exit at the leading code boundary must deactivate formatting');
+        typeCharacters(editor, 'X');
+        assertEqual(control.value, 'X`test`world');
+        assertEqual(editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent, 'test');
+    } finally {
+        editor.destroy();
+    }
+}
+
 export function testEnterMovesCaretToNewEmptyParagraph(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     const selectionInfo = () => {

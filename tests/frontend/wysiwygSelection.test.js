@@ -305,6 +305,40 @@ export function testInlineCodeBoundaryAffinityRoundTripsThroughDom() {
     }
 }
 
+export function testInlineCodeStartAffinityInsideLinkRoundTripsThroughDom() {
+    const {documentModel, surface} = renderFixture('[`ab`](https://e.com)');
+    try {
+        const inside = createAnchor([0], 0, 'inside-code');
+        const insidePoint = modelPointToDom(surface, documentModel, inside);
+        assertEqual(insidePoint.node.nodeValue, 'ab');
+        assertEqual(insidePoint.offset, 0);
+        assertTrue(surface.querySelector('a.wysiwyg-link code.wysiwyg-inline-code')?.contains(insidePoint.node));
+        const roundTrip = domPointToModel(
+            surface,
+            documentModel,
+            insidePoint.node,
+            insidePoint.offset,
+        );
+        assertTrue(anchorsEqual(roundTrip, inside));
+        assertEqual(roundTrip.affinity, 'inside-code');
+
+        const outside = createAnchor([0], 0);
+        const outsidePoint = modelPointToDom(surface, documentModel, outside);
+        assertEqual(outsidePoint.node, surface.querySelector('a.wysiwyg-link'));
+        assertEqual(outsidePoint.offset, 0);
+        const outsideRoundTrip = domPointToModel(
+            surface,
+            documentModel,
+            outsidePoint.node,
+            outsidePoint.offset,
+        );
+        assertTrue(anchorsEqual(outsideRoundTrip, outside));
+        assertEqual(outsideRoundTrip.affinity ?? null, null);
+    } finally {
+        removeSurface(surface);
+    }
+}
+
 export function testClampAndInvalidPoints() {
     const {documentModel, surface} = renderFixture('abc');
     try {

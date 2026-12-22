@@ -846,6 +846,7 @@ function activeWrappersAtSelection(nodes, start, end, collapsed, options = {}) {
     const includeLeafEndBoundary = options.includeLeafEndBoundary === true
         && collapsed
         && start === totalLength;
+    const insideCodeAffinity = options.insideCodeAffinity === true && collapsed;
     const walk = (list, base) => {
         let position = base;
         for (const node of list ?? []) {
@@ -856,15 +857,22 @@ function activeWrappersAtSelection(nodes, start, end, collapsed, options = {}) {
             if (length <= 0) {
                 continue;
             }
-            const coversAtBoundary = (includeLeafEndBoundary
+            const atBoundary = (includeLeafEndBoundary
                     && nodeEnd === totalLength
                     && nodeStart < nodeEnd)
                 || (options.includeNodeEndBoundary === true
                     && collapsed
                     && nodeStart < start
                     && start === nodeEnd);
+            const coversAtBoundary = atBoundary
+                && (node.type !== 'code' || insideCodeAffinity);
+            const codeBoundaryCovers = insideCodeAffinity
+                && node.type === 'code'
+                && nodeStart < nodeEnd
+                && (nodeStart === start || nodeEnd === start);
             const covers = inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)
-                || coversAtBoundary;
+                || coversAtBoundary
+                || codeBoundaryCovers;
             if (node.type === 'code') {
                 if (covers) {
                     wrappers.push({type: 'code', marker: '`'});
@@ -955,26 +963,36 @@ function findDirectInlineNode(
     includeTrailingBoundary = false,
     includeCodeBoundary = false,
 ) {
+    const entries = [];
     let position = 0;
     for (let index = 0; index < (nodes ?? []).length; index++) {
         const node = nodes[index];
-        const length = inlineVisibleLength([node]);
         const nodeStart = position;
-        const nodeEnd = nodeStart + length;
+        const nodeEnd = nodeStart + inlineVisibleLength([node]);
         position = nodeEnd;
-        const codeBoundary = includeCodeBoundary && collapsed
-            && node.type === 'code' && nodeStart < nodeEnd
-            && ((nodeStart < start && start === nodeEnd)
-                || (nodeStart === start && start < nodeEnd));
+        entries.push({index, node, nodeStart, nodeEnd});
+    }
+    if (includeCodeBoundary && collapsed) {
+        for (const entry of entries) {
+            const {node, nodeStart, nodeEnd} = entry;
+            const boundary = nodeStart < nodeEnd
+                && ((node.type === 'code'
+                        && ((nodeStart < start && start === nodeEnd)
+                            || (nodeStart === start && start < nodeEnd)))
+                    || (node.type === 'link'
+                        && nodeStart === start && start < nodeEnd));
+            if (boundary && predicate(node)) {
+                return entry;
+            }
+        }
+    }
+    for (const entry of entries) {
+        const {node, nodeStart, nodeEnd} = entry;
         const covers = inlineRangeCoversNode(nodeStart, nodeEnd, start, end, collapsed)
             || (collapsed && (node.type === 'link' || includeTrailingBoundary)
-                && nodeStart < start && start === nodeEnd)
-            || codeBoundary;
-        if (!covers) {
-            continue;
-        }
-        if (predicate(node)) {
-            return {index, node, nodeStart, nodeEnd};
+                && nodeStart < start && start === nodeEnd);
+        if (covers && predicate(node)) {
+            return entry;
         }
     }
     return null;
@@ -2121,6 +2139,37 @@ function inlineCodeBoundaryAffinity(inline, offset) {
         : null;
 }
 
+function inlineCodeContextAtAnchor(inline, anchor) {
+    const ranges = inlineCodeRanges(inline);
+    if (ranges.some((range) => (
+        range.start < anchor.offset && anchor.offset < range.end
+    ))) {
+        return true;
+    }
+    return anchor.affinity === 'inside-code'
+        && ranges.some((range) => (
+            range.start === anchor.offset || range.end === anchor.offset
+        ));
+}
+
+function selectionWithInlineCodeAffinity(doc, selection, preserve) {
+    if (!preserve || !selectionIsCollapsed(selection)) {
+        return selection;
+    }
+    const leaf = locateLeaf(doc, selection.anchor.path);
+    if (leaf === null || leaf.kind !== 'inline') {
+        return selection;
+    }
+    const affinity = inlineCodeBoundaryAffinity(
+        leaf.node.inline ?? [],
+        selection.anchor.offset,
+    );
+    if (affinity === null) {
+        return selection;
+    }
+    return selectionAtLeaf(selection.anchor.path, selection.anchor.offset, affinity);
+}
+
 function selectionAtLeaf(path, offset, affinity = null) {
     const anchor = createAnchor(path, offset, affinity);
     return createSelection(anchor, anchor);
@@ -2145,7 +2194,7 @@ function ensureTrailingParagraphAfter(documentModel, topIndex, targetBlocks = do
 }
 
 
-function applyLiveTypingBlockConversion(doc, path, caretOffset, value) {
+function applyLiveTypingBlockConversion(doc, path, caretOffset, value, insideCodeAffinity = false) {
     const leaf = locateLeaf(doc, path);
     if (leaf === null || leaf.kind !== 'inline' || leaf.item !== undefined
         || leaf.block.type !== 'paragraph') {
@@ -2155,7 +2204,13 @@ function applyLiveTypingBlockConversion(doc, path, caretOffset, value) {
     if (value.endsWith('-') && caretOffset >= 3) {
         const text = inlineVisibleText(inline);
         if (text.slice(caretOffset - 3, caretOffset) === '---') {
-            const wrappers = activeWrappersAtSelection(inline, caretOffset, caretOffset, true);
+            const wrappers = activeWrappersAtSelection(
+                inline,
+                caretOffset,
+                caretOffset,
+                true,
+                {insideCodeAffinity},
+            );
             if (wrappers.some((wrapper) => wrapper.type === 'code')) {
                 return null;
             }
@@ -2382,6 +2437,7 @@ export function insertText(state, text, options = {}) {
         ordered.start.path,
         result.caretOffset,
         value,
+        insideCode,
     );
     if (liveSelection !== null) {
         return commitState(state, nextDoc, liveSelection);
@@ -2916,6 +2972,8 @@ export function deleteBackward(state) {
     if (leaf === null) {
         return state;
     }
+    const insideInlineCode = leaf.kind === 'inline'
+        && inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor);
     const pending = state.pendingBreak ?? null;
     if (pending !== null && sameLeafPath(pending.path, path)) {
         const length = leaf.kind === 'code'
@@ -2940,24 +2998,25 @@ export function deleteBackward(state) {
             setCodeContent(nextDoc, path, nextContent);
             return commitState(state, nextDoc, selectionAtLeaf(path, offset - 1));
         }
-        const originalInline = leaf.node.inline ?? [];
-        const deletesInsideCode = selection.anchor.affinity === 'inside-code'
-            && inlineCodeRanges(originalInline).some((range) => (
-                range.start < offset && offset <= range.end
-            ));
-        const result = deleteInlineRange(originalInline, offset - 1, offset);
+        const result = deleteInlineRange(leaf.node.inline ?? [], offset - 1, offset);
         setLeafInline(nextDoc, path, result.inline);
-        const affinity = deletesInsideCode
-            ? inlineCodeBoundaryAffinity(result.inline, offset - 1)
-            : null;
-        return commitState(state, nextDoc, selectionAtLeaf(path, offset - 1, affinity));
+        const nextSelection = selectionWithInlineCodeAffinity(
+            nextDoc,
+            selectionAtLeaf(path, offset - 1),
+            insideInlineCode,
+        );
+        return commitState(state, nextDoc, nextSelection);
     }
     const precedingHr = precedingHrBoundary(nextDoc, path, offset, leaf);
     if (precedingHr !== null) {
         return commitState(
             state,
             nextDoc,
-            removeAdjacentHrBoundary(nextDoc, precedingHr, path, offset, 'backward'),
+            selectionWithInlineCodeAffinity(
+                nextDoc,
+                removeAdjacentHrBoundary(nextDoc, precedingHr, path, offset, 'backward'),
+                insideInlineCode,
+            ),
         );
     }
     if (leaf.item !== undefined) {
@@ -2965,7 +3024,11 @@ export function deleteBackward(state) {
         if (resolved === null) {
             return state;
         }
-        return commitState(state, nextDoc, resolved);
+        return commitState(
+            state,
+            nextDoc,
+            selectionWithInlineCodeAffinity(nextDoc, resolved, insideInlineCode),
+        );
     }
     if (leaf.kind === 'code') {
         // Merge code block back into previous inline or code block when possible.
@@ -3026,10 +3089,15 @@ export function deleteBackward(state) {
                 deleteSourcesAlongPath(nextDoc, path);
                 delete previous.source;
                 leaf.blocks.splice(leaf.blockIndex, 1);
-                return commitState(state, nextDoc, selectionAtLeaf(
-                    targetPath,
-                    previousEnd,
-                ));
+                return commitState(
+                    state,
+                    nextDoc,
+                    selectionWithInlineCodeAffinity(
+                        nextDoc,
+                        selectionAtLeaf(targetPath, previousEnd),
+                        insideInlineCode,
+                    ),
+                );
             }
         }
         if (currentEmpty) {
@@ -3071,10 +3139,15 @@ export function deleteBackward(state) {
             deleteSourcesAlongPath(nextDoc, path);
             delete previous.source;
             leaf.blocks.splice(leaf.blockIndex, 1);
-            return commitState(state, nextDoc, selectionAtLeaf(
-                [...path.slice(0, -1), leaf.blockIndex - 1],
-                previousEnd,
-            ));
+            return commitState(
+                state,
+                nextDoc,
+                selectionWithInlineCodeAffinity(
+                    nextDoc,
+                    selectionAtLeaf([...path.slice(0, -1), leaf.blockIndex - 1], previousEnd),
+                    insideInlineCode,
+                ),
+            );
         }
     }
     return state;
@@ -3554,6 +3627,8 @@ export function deleteForward(state) {
     if (leaf === null) {
         return state;
     }
+    const insideInlineCode = leaf.kind === 'inline'
+        && inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor);
     const length = leaf.kind === 'code'
         ? String(leaf.node.content ?? '').length
         : inlineVisibleLength(leaf.node.inline ?? []);
@@ -3577,24 +3652,25 @@ export function deleteForward(state) {
             setCodeContent(nextDoc, path, content.slice(0, offset) + content.slice(offset + 1));
             return commitState(state, nextDoc, selectionAtLeaf(path, offset));
         }
-        const originalInline = leaf.node.inline ?? [];
-        const deletesInsideCode = selection.anchor.affinity === 'inside-code'
-            && inlineCodeRanges(originalInline).some((range) => (
-                range.start <= offset && offset < range.end
-            ));
-        const result = deleteInlineRange(originalInline, offset, offset + 1);
+        const result = deleteInlineRange(leaf.node.inline ?? [], offset, offset + 1);
         setLeafInline(nextDoc, path, result.inline);
-        const affinity = deletesInsideCode
-            ? inlineCodeBoundaryAffinity(result.inline, offset)
-            : null;
-        return commitState(state, nextDoc, selectionAtLeaf(path, offset, affinity));
+        const nextSelection = selectionWithInlineCodeAffinity(
+            nextDoc,
+            selectionAtLeaf(path, offset),
+            insideInlineCode,
+        );
+        return commitState(state, nextDoc, nextSelection);
     }
     const followingHr = followingHrBoundary(nextDoc, path, offset, leaf, length);
     if (followingHr !== null) {
         return commitState(
             state,
             nextDoc,
-            removeAdjacentHrBoundary(nextDoc, followingHr, path, offset, 'forward'),
+            selectionWithInlineCodeAffinity(
+                nextDoc,
+                removeAdjacentHrBoundary(nextDoc, followingHr, path, offset, 'forward'),
+                insideInlineCode,
+            ),
         );
     }
     if (leaf.item !== undefined) {
@@ -3613,7 +3689,15 @@ export function deleteForward(state) {
             }
             leaf.list.items.splice(leaf.itemIndex + 1, 1);
             delete leaf.list.source;
-            return commitState(state, nextDoc, selectionAtLeaf(path, offset));
+            return commitState(
+                state,
+                nextDoc,
+                selectionWithInlineCodeAffinity(
+                    nextDoc,
+                    selectionAtLeaf(path, offset),
+                    insideInlineCode,
+                ),
+            );
         }
         return state;
     }
@@ -3649,7 +3733,15 @@ export function deleteForward(state) {
             deleteSourcesAlongPath(nextDoc, path);
             delete leaf.node.source;
             leaf.blocks.splice(leaf.blockIndex + 1, 1);
-            return commitState(state, nextDoc, selectionAtLeaf(path, offset));
+            return commitState(
+                state,
+                nextDoc,
+                selectionWithInlineCodeAffinity(
+                    nextDoc,
+                    selectionAtLeaf(path, offset),
+                    insideInlineCode,
+                ),
+            );
         }
         if (next.type === 'codeBlock') {
             const codeInline = inlineNodesFromPlainText(String(next.content ?? ''));
@@ -3660,7 +3752,15 @@ export function deleteForward(state) {
             deleteSourcesAlongPath(nextDoc, path);
             delete leaf.node.source;
             leaf.blocks.splice(leaf.blockIndex + 1, 1);
-            return commitState(state, nextDoc, selectionAtLeaf(path, offset));
+            return commitState(
+                state,
+                nextDoc,
+                selectionWithInlineCodeAffinity(
+                    nextDoc,
+                    selectionAtLeaf(path, offset),
+                    insideInlineCode,
+                ),
+            );
         }
     }
     return state;
@@ -3927,6 +4027,8 @@ function deleteWord(state, direction) {
     if (leaf === null) {
         return state;
     }
+    const insideInlineCode = leaf.kind === 'inline'
+        && inlineCodeContextAtAnchor(leaf.node.inline ?? [], selection.anchor);
     const pending = state.pendingBreak ?? null;
     if (pending !== null && sameLeafPath(pending.path, path)) {
         const length = leafWordText(leaf).length;
@@ -3951,9 +4053,16 @@ function deleteWord(state, direction) {
             if (target !== null && target < offset) {
                 const result = deleteInlineWordRange(nextDoc, path, target, offset);
                 if (result !== null) {
-                    return commitState(state, nextDoc, result.selection, {
-                        pendingBreak: result.pendingBreak,
-                    });
+                    return commitState(
+                        state,
+                        nextDoc,
+                        selectionWithInlineCodeAffinity(
+                            nextDoc,
+                            result.selection,
+                            insideInlineCode,
+                        ),
+                        {pendingBreak: result.pendingBreak},
+                    );
                 }
             }
         }
@@ -3994,10 +4103,22 @@ function deleteWord(state, direction) {
                 return commitState(
                     state,
                     nextDoc,
-                    selectionAtLeaf(prune.currentPath, offset),
+                    selectionWithInlineCodeAffinity(
+                        nextDoc,
+                        selectionAtLeaf(prune.currentPath, offset),
+                        insideInlineCode,
+                    ),
                 );
             }
-            return commitState(state, nextDoc, selectionAtLeaf(path, offset));
+            return commitState(
+                state,
+                nextDoc,
+                selectionWithInlineCodeAffinity(
+                    nextDoc,
+                    selectionAtLeaf(path, offset),
+                    insideInlineCode,
+                ),
+            );
         }
         return state;
     }
@@ -4006,9 +4127,16 @@ function deleteWord(state, direction) {
         if (target !== null && target > offset) {
             const result = deleteInlineWordRange(nextDoc, path, offset, target);
             if (result !== null) {
-                return commitState(state, nextDoc, result.selection, {
-                    pendingBreak: result.pendingBreak,
-                });
+                return commitState(
+                    state,
+                    nextDoc,
+                    selectionWithInlineCodeAffinity(
+                        nextDoc,
+                        result.selection,
+                        insideInlineCode,
+                    ),
+                    {pendingBreak: result.pendingBreak},
+                );
             }
         }
     }
@@ -4044,10 +4172,22 @@ function deleteWord(state, direction) {
             return commitState(
                 state,
                 nextDoc,
-                selectionAtLeaf(prune.currentPath, offset),
+                selectionWithInlineCodeAffinity(
+                    nextDoc,
+                    selectionAtLeaf(prune.currentPath, offset),
+                    insideInlineCode,
+                ),
             );
         }
-        return commitState(state, nextDoc, selectionAtLeaf(path, offset));
+        return commitState(
+            state,
+            nextDoc,
+            selectionWithInlineCodeAffinity(
+                nextDoc,
+                selectionAtLeaf(path, offset),
+                insideInlineCode,
+            ),
+        );
     }
     return state;
 }
@@ -4996,7 +5136,10 @@ function selectionHasInlineFormat(doc, selection, command) {
             ordered.start.offset,
             ordered.end.offset,
             true,
-            {includeLeafEndBoundary: true},
+            {
+                includeLeafEndBoundary: true,
+                insideCodeAffinity: ordered.start.affinity === 'inside-code',
+            },
         );
         return wrappers.some((wrapper) => commandTypeFor(wrapper.type) === command);
     }

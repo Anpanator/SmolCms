@@ -20,6 +20,7 @@ use function getenv;
 use function getmypid;
 use function in_array;
 use function is_dir;
+use function json_encode;
 use function microtime;
 use function mkdir;
 use function ord;
@@ -538,6 +539,302 @@ JS);
             self::assertSame('`testmore`Xworld', $beforeTextExited['value']);
             self::assertSame('testmore', $beforeTextExited['codeText']);
             self::assertNull($beforeTextExited['inCode']);
+        } finally {
+            $browser->close();
+        }
+    }
+
+    public function testWysiwygTrustedInlineCodeDeletionLinkToolbarAndEscapeAffinity(): void
+    {
+        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__edgeMount = (value) => {
+        window.__edgeEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__edgeEditor = editor;
+        window.__edgeControl = control;
+        return true;
+    };
+    window.__edgePlace = (needle, offset) => {
+        const editor = window.__edgeEditor;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const index = walker.currentNode.nodeValue.indexOf(needle);
+            if (index !== -1) {
+                node = walker.currentNode;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Text not found: ' + needle);
+        }
+        const range = document.createRange();
+        range.setStart(node, base + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const anchor = editor.getState().selection.anchor;
+        return {path: anchor.path, offset: anchor.offset, affinity: anchor.affinity ?? null};
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__edgeMount(' . json_encode($value) . ')'));
+            };
+            $place = static function (CdpPage $page, string $needle, int $offset): array {
+                $payload = json_encode([$needle, $offset]);
+                $result = $page->evaluate(
+                    'window.__edgePlace(...' . $payload . ')',
+                );
+                self::assertIsArray($result);
+                return $result;
+            };
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate(<<<'JS'
+(() => {
+    const editor = window.__edgeEditor;
+    const selection = window.getSelection();
+    const node = selection?.anchorNode ?? null;
+    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return {
+        value: window.__edgeControl.value,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
+        codePressed: editor.element.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        suppressedInline: editor.getState().suppressedInline,
+        anchor: editor.getState().selection.anchor,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+        inLink: element?.closest('a.wysiwyg-link')?.textContent ?? null,
+    };
+})()
+JS);
+                self::assertIsArray($result);
+                return $result;
+            };
+            $clickSurface = static function (CdpPage $page): void {
+                $center = self::elementCenter($page, 'window.__edgeEditor.surface');
+                self::clickAt($page, $center['x'], $center['y']);
+            };
+
+            // Backspace/Delete from inside inline code keep continuation
+            // affinity after trusted arrow movement to a code boundary.
+            $mount($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`ab`');
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::assertSame(1, $snapshot($page)['anchor']['offset']);
+            self::pressKey($page, 'Backspace', 'Backspace', 8);
+            $backspaced = $snapshot($page);
+            self::assertSame('`b`', $backspaced['value']);
+            self::assertSame(0, $backspaced['anchor']['offset']);
+            self::assertSame('inside-code', $backspaced['anchor']['affinity'] ?? null);
+            self::assertSame('true', $backspaced['codePressed']);
+            self::typeText($page, 'X');
+            self::assertSame('`Xb`', $snapshot($page)['value']);
+
+            $mount($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`ab`');
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::pressKey($page, 'Delete', 'Delete', 46);
+            $deleted = $snapshot($page);
+            self::assertSame('`a`', $deleted['value']);
+            self::assertSame(1, $deleted['anchor']['offset']);
+            self::assertSame('inside-code', $deleted['anchor']['affinity'] ?? null);
+            self::assertSame('true', $deleted['codePressed']);
+            self::typeText($page, 'X');
+            self::assertSame('`aX`', $snapshot($page)['value']);
+
+            // Word deletion inside inline code keeps continuation affinity.
+            $mount($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`test more`');
+            self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
+            $wordBackward = $snapshot($page);
+            self::assertSame('` test  `', $wordBackward['value']);
+            self::assertSame('test ', $wordBackward['codeText']);
+            self::assertSame(5, $wordBackward['anchor']['offset']);
+            self::assertSame('inside-code', $wordBackward['anchor']['affinity'] ?? null);
+            self::typeText($page, 'X');
+            self::assertSame('`test X`', $snapshot($page)['value']);
+
+            $mount($page, '`test more`');
+            $placed = $place($page, 'test more', 5);
+            self::assertSame(5, $placed['offset']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::pressKey($page, 'Delete', 'Delete', 46, 2);
+            $wordForward = $snapshot($page);
+            self::assertSame('` test  `', $wordForward['value']);
+            self::assertSame('test ', $wordForward['codeText']);
+            self::assertSame(5, $wordForward['anchor']['offset']);
+            self::assertSame('inside-code', $wordForward['anchor']['affinity'] ?? null);
+            self::typeText($page, 'X');
+            self::assertSame('`test X`', $snapshot($page)['value']);
+
+            $mount($page, "`test`\n\nworld");
+            $placed = $place($page, 'test', 4);
+            self::assertSame('inside-code', $placed['affinity']);
+            self::pressKey($page, 'Delete', 'Delete', 46);
+            $boundaryDelete = $snapshot($page);
+            self::assertSame('`test`world', $boundaryDelete['value']);
+            self::assertSame(4, $boundaryDelete['anchor']['offset']);
+            self::assertSame('inside-code', $boundaryDelete['anchor']['affinity'] ?? null);
+            self::assertSame('true', $boundaryDelete['codePressed']);
+            self::typeText($page, 'X');
+            self::assertSame('`testX`world', $snapshot($page)['value']);
+
+            // Typing and trusted plain-text paste at inline-code start in a
+            // link stay inside code and link.
+            $mount($page, '[`ab`](https://e.com)');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::typeText($page, 'X');
+            $linkTyped = $snapshot($page);
+            self::assertSame('[`Xab`](https://e.com)', $linkTyped['value']);
+            self::assertSame('Xab', $linkTyped['codeText']);
+            self::assertSame('Xab', $linkTyped['linkText']);
+            self::assertSame('https://e.com', $linkTyped['linkHref']);
+            self::assertSame('Xab', $linkTyped['inCode']);
+            self::assertSame('Xab', $linkTyped['inLink']);
+
+            $mount($page, '[`ab`](https://e.com)');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
+            self::assertTrue($page->evaluate(
+                'navigator.clipboard.writeText("Y").then(() => true)',
+            ));
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::waitForCondition(
+                $page,
+                'window.__edgeControl.value === "[`Yab`](https://e.com)"',
+                'plain-text paste at inline-code start inside link',
+            );
+            $linkPasted = $snapshot($page);
+            self::assertSame('Yab', $linkPasted['codeText']);
+            self::assertSame('Yab', $linkPasted['linkText']);
+            self::assertSame('Yab', $linkPasted['inCode']);
+            self::assertSame('Yab', $linkPasted['inLink']);
+
+            // Arrow boundary transitions around inline code inside links.
+            $mount($page, '[`ab`](https://e.com)');
+            $place($page, 'ab', 0);
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::assertSame('false', $snapshot($page)['codePressed']);
+            self::typeText($page, 'X');
+            $leftExit = $snapshot($page);
+            self::assertSame('X[`ab`](https://e.com)', $leftExit['value']);
+            self::assertSame('ab', $leftExit['codeText']);
+            self::assertSame('ab', $leftExit['linkText']);
+
+            $mount($page, '[x `ab`](https://e.com)');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::assertSame('false', $snapshot($page)['codePressed']);
+            self::typeText($page, 'X');
+            $labelExit = $snapshot($page);
+            self::assertSame('[x X`ab`](https://e.com)', $labelExit['value']);
+            self::assertSame('x Xab', $labelExit['linkText']);
+            self::assertSame('ab', $labelExit['codeText']);
+            self::assertSame('x Xab', $labelExit['inLink']);
+
+            $mount($page, '[`ab`](https://e.com)');
+            $place($page, 'ab', 0);
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::typeText($page, 'X');
+            $reentered = $snapshot($page);
+            self::assertSame('[`aXb`](https://e.com)', $reentered['value']);
+            self::assertSame('aXb', $reentered['codeText']);
+            self::assertSame('aXb', $reentered['linkText']);
+
+            $mount($page, '[link](https://e.com)`ab`');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
+            self::typeText($page, 'X');
+            $afterLink = $snapshot($page);
+            self::assertSame('[link](https://e.com)`Xab`', $afterLink['value']);
+            self::assertSame('link', $afterLink['linkText']);
+            self::assertSame('Xab', $afterLink['codeText']);
+
+            // Mid-leaf and leading boundaries activate toolbar/Escape only
+            // with inside-code affinity and deactivate after Arrow exit.
+            $mount($page, 'world');
+            $clickSurface($page);
+            self::pressKey($page, 'Home', 'Home', 36);
+            self::typeText($page, '`test`');
+            $midLeaf = $snapshot($page);
+            self::assertSame('`test`world', $midLeaf['value']);
+            self::assertSame(4, $midLeaf['anchor']['offset']);
+            self::assertSame('inside-code', $midLeaf['anchor']['affinity'] ?? null);
+            self::assertSame('true', $midLeaf['codePressed']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $midLeafEscaped = $snapshot($page);
+            self::assertSame('false', $midLeafEscaped['codePressed']);
+            self::assertContains('inline-code', $midLeafEscaped['suppressedInline']);
+            self::typeText($page, 'X');
+            $midLeafTyped = $snapshot($page);
+            self::assertSame('`test`Xworld', $midLeafTyped['value']);
+            self::assertSame('test', $midLeafTyped['codeText']);
+
+            $mount($page, 'world `test`');
+            self::assertSame('inside-code', $place($page, 'test', 0)['affinity']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $leadingEscaped = $snapshot($page);
+            self::assertSame('false', $leadingEscaped['codePressed']);
+            self::assertContains('inline-code', $leadingEscaped['suppressedInline']);
+            self::typeText($page, 'X');
+            self::assertSame('world X`test`', $snapshot($page)['value']);
+
+            $mount($page, '`test`world');
+            self::assertSame('inside-code', $place($page, 'test', 0)['affinity']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $leafStartEscaped = $snapshot($page);
+            self::assertSame('false', $leafStartEscaped['codePressed']);
+            self::assertContains('inline-code', $leafStartEscaped['suppressedInline']);
+            self::typeText($page, 'X');
+            self::assertSame('X`test`world', $snapshot($page)['value']);
+
+            $mount($page, '`test`world');
+            self::assertSame('inside-code', $place($page, 'test', 0)['affinity']);
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            $leadingExit = $snapshot($page);
+            self::assertNull($leadingExit['anchor']['affinity'] ?? null);
+            self::assertSame('false', $leadingExit['codePressed']);
+            self::typeText($page, 'X');
+            $leadingTyped = $snapshot($page);
+            self::assertSame('X`test`world', $leadingTyped['value']);
+            self::assertSame('test', $leadingTyped['codeText']);
+
+            $mount($page, '');
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            $leafEndExit = $snapshot($page);
+            self::assertSame('false', $leafEndExit['codePressed']);
+            self::assertNull($leafEndExit['anchor']['affinity'] ?? null);
+            self::typeText($page, 'X');
+            $leafEndTyped = $snapshot($page);
+            self::assertSame('`test`X', $leafEndTyped['value']);
+            self::assertSame('test', $leafEndTyped['codeText']);
+            self::assertNull($leafEndTyped['inCode']);
         } finally {
             $browser->close();
         }
