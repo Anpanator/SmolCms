@@ -14,6 +14,7 @@
    with an `Allow` header. Domain exceptions map to their `HttpException` status
    (`400`, `403`, `404`, `409`, and so on); other handler failures return `500`.
 . `GET /healthz` probes the database and returns `200` or `503`.
+. `GET /client-ip` returns the resolved client IP address as plain text.
 
 Image variants are generated asynchronously by `--worker`, or in batches with
 `--process-images`. See <<_image_uploads>> and

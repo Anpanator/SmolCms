@@ -40,6 +40,10 @@ export function testThemeEndpointUsesTheSharedRouteConstant() {
     assertEqual(RoutePath.API_PROFILE_THEME, '/api/profile/theme');
 }
 
+export function testClientIpEndpointUsesTheSharedRouteConstant() {
+    assertEqual(RoutePath.CLIENT_IP, '/client-ip');
+}
+
 export function testThumbnailsUseStaticPathsWithoutAnApiRoute() {
     assertTrue(!('API_IMAGE_THUMB' in RoutePath), 'thumbnails must not have a protected API route');
     assertTrue(

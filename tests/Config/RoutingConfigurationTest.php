@@ -6,6 +6,7 @@ namespace SmolCms\Test\Config;
 
 use ReflectionMethod;
 use SmolCms\Config\RoutingConfiguration;
+use SmolCms\Controller\ClientIpController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\UserProfileController;
 use SmolCms\Data\Constant\AccessLevel;
@@ -155,6 +156,29 @@ class RoutingConfigurationTest extends SimpleTestCase
             $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
         );
         self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+    }
+
+    public function testClientIpRouteIsPublicAndHandledByTheClientIpController(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        self::assertArrayHasKey(RouteEnum::CLIENT_IP->name, $routes);
+        $route = $routes[RouteEnum::CLIENT_IP->name];
+
+        self::assertSame('/client-ip', $route->path);
+        self::assertSame(HttpMethod::GET, $route->method);
+        self::assertSame(ClientIpController::class, $route->controller);
+        $handler = $route->getHandlerOrDefault();
+        self::assertSame('getAction', $handler);
+
+        $controller = new ClientIpController();
+        $metadata = new HandlerMetadata();
+        self::assertNull(
+            $metadata->getAuthenticated($controller, $handler),
+            'The client IP endpoint must stay reachable without a session or API key.',
+        );
+        self::assertNull($metadata->getRequiredAccessLevel($controller, $handler));
+        self::assertFalse($metadata->isApiEnabled($controller, $handler));
+        self::assertFalse($metadata->isCorsEnabled($controller, $handler));
     }
 
     public function testHealthRouteIsPublicAndHandledByTheHealthController(): void

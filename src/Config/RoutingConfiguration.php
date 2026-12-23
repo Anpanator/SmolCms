@@ -7,6 +7,7 @@ namespace SmolCms\Config;
 
 use SmolCms\Controller\AuditLogController;
 use SmolCms\Controller\AuthController;
+use SmolCms\Controller\ClientIpController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\ImageApiController;
 use SmolCms\Controller\ImageDeleteQueueController;
@@ -48,6 +49,11 @@ class RoutingConfiguration
                 path: RouteEnum::HEALTHZ->path(),
                 method: HttpMethod::GET,
                 controller: HealthController::class,
+            ),
+            RouteEnum::CLIENT_IP->name => new Route(
+                path: RouteEnum::CLIENT_IP->path(),
+                method: HttpMethod::GET,
+                controller: ClientIpController::class,
             ),
             RouteEnum::LOGIN->name => new Route(
                 path: RouteEnum::LOGIN->path(),

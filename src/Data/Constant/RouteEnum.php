@@ -14,6 +14,7 @@ enum RouteEnum
 {
     case START_PAGE;
     case HEALTHZ;
+    case CLIENT_IP;
     case LOGIN;
     case LOGIN_POST;
     case LOGOUT;
@@ -110,6 +111,7 @@ enum RouteEnum
         return match ($this) {
             self::START_PAGE => '/',
             self::HEALTHZ => '/healthz',
+            self::CLIENT_IP => '/client-ip',
             self::LOGIN,
             self::LOGIN_POST => '/login',
             self::LOGOUT => '/logout',

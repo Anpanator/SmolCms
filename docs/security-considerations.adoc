@@ -41,9 +41,10 @@ these controls and limitations before deploying it.
   limits shared by all workers. Blocked requests return `429` with
   `Retry-After` and record an audit entry. Login failures block per login name
   and per client address with escalating cooldowns; client addresses use
-  `REMOTE_ADDR` unless it is listed in `TRUSTED_PROXIES`. Login failure
-  accounting is not serialized across workers, so a burst can exceed the
-  configured threshold.
+  `REMOTE_ADDR` unless it is listed in `TRUSTED_PROXIES`. The same resolved
+  address is returned by the public `GET /client-ip` endpoint as plain text.
+  Login failure accounting is not serialized across workers, so a burst can
+  exceed the configured threshold.
 * Uploads are checked by signature detection, GD decode validation, file count
   (10), total size (100 MiB), per-side dimension (16,384 px), and total pixels
   (20 million). See <<_image_uploads>>.

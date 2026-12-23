@@ -5,6 +5,7 @@ export const PROJECT_API_SPEC_HREF = '/public/openapi/projects.json';
 export const RoutePath = Object.freeze({
     START_PAGE: '/',
     HEALTHZ: '/healthz',
+    CLIENT_IP: '/client-ip',
     LOGIN: '/login',
     LOGIN_POST: '/login',
     LOGOUT: '/logout',

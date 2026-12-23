@@ -34,6 +34,8 @@ otherwise `{id, displayName, accessLevel}`), `quickTagsEnabled` (boolean;
 `false` for anonymous sessions), `csrfToken` (the session CSRF token when
 authenticated, or a pre-authentication token issued for anonymous sessions),
 and `theme` (`light` or `dark`, defaulting to `light` without a user).
-`GET /healthz` returns `200` or `503`. Rate-limited requests return `429` with
+`GET /healthz` returns `200` or `503`. `GET /client-ip` returns `200` with the
+raw client IP address as `text/plain` or `500` without a valid address.
+Rate-limited requests return `429` with
 `Retry-After`. `JsonResponse` sets the JSON content type; a `null` payload
 leaves the body empty.
