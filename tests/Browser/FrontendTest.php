@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Frontend;
+namespace SmolCms\Test\Browser;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\TestUtils\SimpleTestCase;

@@ -13,10 +13,10 @@ names disagree. Add both lines in filename order when adding a module.
 The runner writes structured results into `#test-results`, including totals and
 failures for every module. Uncaught errors, unhandled rejections, navigation
 leaks, and `console.error`/`console.assert` failures are recorded in the same
-results format. `tests/Frontend/FrontendTest.php` runs the page through
+results format. `tests/Browser/FrontendTest.php` runs the page through
 `FrontendRunner`, which keeps the fast `--dump-dom` path but captures Chromium
 stderr, exit status, timeout, and runtime diagnostics; it filters noisy
-Chromium/dbus warnings. `tests/Frontend/FrontendTest.php` exposes one PHPUnit
+Chromium/dbus warnings. `tests/Browser/FrontendTest.php` exposes one PHPUnit
 test per module (`testFrontendModule` with the module name as data set), so a
 failure names the module and can be selected:
 
@@ -50,7 +50,7 @@ fixture test classes share one browser per class with
 `SharedChromiumBrowserTrait` and close created pages after each test with
 `closePages()`. Targeted suites load dedicated fixture pages from `fixtures/`;
 for example `fixtures/trustedInput.html` backs
-`tests/Frontend/TrustedInputTest.php` (trusted WYSIWYG typing, selection and
+`tests/Browser/TrustedInputTest.php` (trusted WYSIWYG typing, selection and
 clipboard; hotkeys and modals; board drag/drop; file selection; and
 mouse/wheel/touch/focus interactions) without joining the `runner.html` module
 list.

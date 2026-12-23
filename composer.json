@@ -22,7 +22,7 @@
     "phpunit/phpunit": "^13"
   },
   "suggest": {
-    "chromium": "Required by the frontend test suite (tests/Frontend/FrontendTest.php). Install it so \"command -v chromium\" finds it, or point the CHROMIUM_BINARY environment variable at the binary."
+    "chromium": "Required by the frontend test suite (tests/Browser/FrontendTest.php). Install it so \"command -v chromium\" finds it, or point the CHROMIUM_BINARY environment variable at the binary."
   },
   "scripts": {
     "post-install-cmd": [
@@ -31,6 +31,6 @@
     "post-update-cmd": [
       "@check-chromium"
     ],
-    "check-chromium": "php tests/Frontend/check-chromium.php"
+    "check-chromium": "php tests/Browser/check-chromium.php"
   }
 }

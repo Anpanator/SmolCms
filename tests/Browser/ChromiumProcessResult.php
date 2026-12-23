@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Frontend;
+namespace SmolCms\Test\Browser;
 
 final readonly class ChromiumProcessResult
 {

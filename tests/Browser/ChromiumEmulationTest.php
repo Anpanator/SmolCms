@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Frontend;
+namespace SmolCms\Test\Browser;
 
 use SmolCms\TestUtils\Chromium\CdpPage;
 use SmolCms\TestUtils\Chromium\ChromiumBrowser;

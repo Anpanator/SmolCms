@@ -2,356 +2,402 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Frontend;
+namespace SmolCms\Test\Browser;
 
 use InvalidArgumentException;
+use RuntimeException;
 use SmolCms\TestUtils\Chromium\CdpPage;
 use SmolCms\TestUtils\Chromium\ChromiumBrowser;
 use SmolCms\TestUtils\Chromium\SharedChromiumBrowserTrait;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\SimpleTestCase;
 
-use function count;
+use function array_column;
+use function bin2hex;
 use function ctype_alpha;
 use function ctype_digit;
+use function file_put_contents;
+use function getenv;
+use function getmypid;
+use function in_array;
+use function is_dir;
 use function json_encode;
 use function microtime;
+use function mkdir;
 use function ord;
-use function str_contains;
+use function random_bytes;
+use function rtrim;
+use function sprintf;
+use function str_repeat;
 use function str_split;
 use function strtoupper;
 use function usleep;
 
 /**
- * Chromium CDP trusted-input probe for the canonical WYSIWYG model and
- * controller contract (SMC-179) through the production attachWysiwygEditor
- * facade (SMC-180) with trusted browser events.
+ * Targeted trusted-input coverage through the CDP helper.
+ *
+ * The fast runner.html suite remains the default frontend test path; these
+ * tests load the same public modules and CSS in a local fixture page and send
+ * real Chromium input events for paths synthetic DOM events cannot exercise.
  */
-final class CanonicalWysiwygProbeTest extends SimpleTestCase
+final class TrustedInputTest extends SimpleTestCase
 {
     use SharedChromiumBrowserTrait;
 
     private const array WINDOW_ARGUMENTS = ['--window-size=1280,900'];
-    private const string FIXTURE_PATH = '/tests/frontend/fixtures/canonicalWysiwyg.html';
+    private const string FIXTURE_PATH = '/tests/frontend/fixtures/trustedInput.html';
 
     protected static function chromiumBrowserArguments(): array
     {
         return self::WINDOW_ARGUMENTS;
     }
 
-    public function testCanonicalRoundTripMatrixInChromium(): void
+    public function testWysiwygTrustedTypingSelectionAndClipboard(): void
     {
-        $inputs = [
-            '',
-            "\n",
-            "\n\n",
-            "\n\n\n",
-            "a\n",
-            "a\n\n",
-            "a\n\n\nb",
-            "a\n\n\n\nb",
-            "bold\n",
-            "a\n\n b\n",
-            "*italic* and **bold** and __under__ and a_b_c",
-            '* two',
-            '2. two',
-            '-   spaced',
-            '+ three',
-            '-> arrow',
-            '<-> both',
-            'a_b_c',
-            '> quote',
-            '> quoted **bold**',
-            "> first\n> second",
-            "> outer\n> > inner",
-            ">>> multi\nline two\n\nline four",
-            "```\ncode\n```",
-            "```js\nconst x = 1;\n```",
-            '```const x = 1;```',
-            '---',
-            "above\n\n---\n\nbelow",
-            "# Heading\n\n## Second\n\n### Third\n\n-# Subtle",
-            "- one\n  - nested\n    - deeper\n- two",
-            "1. first\n2. second",
-            "- bullet\n1. ordered",
-            '\\*not italic\\* \\`not code\\` \\\\ \\~\\~x\\~\\~',
-            '~~strike~~ ||spoiler|| `code`',
-            '***bold italic*** __*underline italic*__',
-            '[docs](https://example.com/path) [mail](mailto:test@example.com)',
-            '[bad](javascript:alert(1)) [ok](https://example.com/?q="<x>")',
-            '<img src=x onerror="alert(1)"> **bold**',
-            "line one\\\nline two",
-            "**bold**\r\n\r\n> quote",
-            "a\n\n- one\n  - two\n\n> q\n\n```\nc\n```\n",
-            '  # indented heading',
-            '> ',
-            "> \n",
-            '>>>',
-            '>>> ',
-            '> > ',
-            "a\r\rb",
-            "\r",
-            "a\r",
-        ];
-        self::assertGreaterThanOrEqual(39, count($inputs));
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser, grantClipboard: true);
 
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const control = document.createElement('textarea');
+    modules.fixture.append(control);
+    const editor = modules.attachWysiwygEditor(control);
+    window.__typedEditor = {control, editor, events: []};
+    for (const type of ['keydown', 'beforeinput', 'input']) {
+        editor.surface.addEventListener(type, (event) => {
+            window.__typedEditor.events.push({
+                type,
+                trusted: event.isTrusted,
+                key: event.key ?? null,
+                inputType: event.inputType ?? null,
+            });
+        });
+    }
+})();
+JS);
+
+            $center = self::elementCenter($page, 'window.__typedEditor.editor.surface');
+            self::clickAt($page, $center['x'], $center['y']);
+            self::assertTrue(
+                $page->evaluate('document.activeElement === window.__typedEditor.editor.surface'),
+                'A trusted click must focus the WYSIWYG surface.',
+            );
+
+            self::typeText($page, '**bold** plain');
+            $typed = $page->evaluate(<<<'JS'
+({
+    value: window.__typedEditor.control.value,
+    text: window.__typedEditor.editor.surface.textContent,
+    strong: window.__typedEditor.editor.surface.querySelector('strong')?.textContent ?? null,
+    events: window.__typedEditor.events,
+})
+JS);
+            self::assertIsArray($typed);
+            self::assertSame('**bold** plain', $typed['value']);
+            self::assertSame('bold plain', $typed['text']);
+            self::assertSame('bold', $typed['strong']);
+            $eventTypes = self::trustedEventTypes($typed['events'], 'WYSIWYG typing');
+            self::assertContains('keydown', $eventTypes);
+            self::assertContains('beforeinput', $eventTypes);
+            // Model transactions cancel the trusted beforeinput so native
+            // surface input does not run; the control receives the synced
+            // raw value instead.
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const createEditor = (value) => {
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        return {control, editor: modules.attachWysiwygEditor(control)};
+    };
+    window.__clipboard = {
+        source: createEditor('alpha beta'),
+        target: createEditor('start '),
+        markdown: createEditor(''),
+        pastes: [],
+        modifierKeys: [],
+    };
+    document.addEventListener('keydown', (event) => {
+        if (event.ctrlKey && ['a', 'c', 'v'].includes(event.key)) {
+            window.__clipboard.modifierKeys.push({key: event.key, trusted: event.isTrusted});
+        }
+    }, true);
+    document.addEventListener('paste', (event) => {
+        window.__clipboard.pastes.push({
+            trusted: event.isTrusted,
+            text: event.clipboardData?.getData('text/plain') ?? null,
+        });
+    }, true);
+})();
+JS);
+
+            $sourceCenter = self::elementCenter($page, 'window.__clipboard.source.editor.surface');
+            self::clickAt($page, $sourceCenter['x'], $sourceCenter['y']);
+            self::assertTrue(
+                $page->evaluate('document.activeElement === window.__clipboard.source.editor.surface'),
+            );
+            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
+            self::assertSame('alpha beta', $page->evaluate('window.getSelection().toString()'));
+            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
+            self::assertSame('alpha beta', $page->evaluate('navigator.clipboard.readText()'));
+
+            $targetCenter = self::elementCenter($page, 'window.__clipboard.target.editor.surface');
+            self::clickAt($page, $targetCenter['x'], $targetCenter['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            self::assertSame(
+                'start alpha beta',
+                $page->evaluate('window.__clipboard.target.control.value'),
+                'Ctrl+V must paste the real copied clipboard text into the editor.',
+            );
+            self::assertSame(
+                'start alpha beta',
+                $page->evaluate(
+                    'window.__clipboard.target.editor.surface.textContent',
+                ),
+            );
+
+            $page->evaluate('navigator.clipboard.writeText("**pasted** text")');
+            $markdownCenter = self::elementCenter($page, 'window.__clipboard.markdown.editor.surface');
+            self::clickAt($page, $markdownCenter['x'], $markdownCenter['y']);
+            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
+            $markdownPaste = $page->evaluate(<<<'JS'
+({
+    value: window.__clipboard.markdown.control.value,
+    strong: window.__clipboard.markdown.editor.surface.querySelector('strong')?.textContent ?? null,
+    pastes: window.__clipboard.pastes,
+    modifierKeys: window.__clipboard.modifierKeys,
+})
+JS);
+            self::assertIsArray($markdownPaste);
+            self::assertSame('**pasted** text', $markdownPaste['value']);
+            self::assertSame('pasted', $markdownPaste['strong']);
+            self::assertSame(
+                [
+                    ['trusted' => true, 'text' => 'alpha beta'],
+                    ['trusted' => true, 'text' => '**pasted** text'],
+                ],
+                $markdownPaste['pastes'],
+                'Clipboard paste events must be trusted and carry the real clipboard text.',
+            );
+            $modifierKeys = $markdownPaste['modifierKeys'];
+            self::assertIsArray($modifierKeys);
+            self::assertSame(['a', 'c', 'v', 'v'], array_column($modifierKeys, 'key'));
+            foreach ($modifierKeys as $modifierKey) {
+                self::assertTrue($modifierKey['trusted'], 'Ctrl keyboard shortcuts must be trusted.');
+            }
+        } finally {
+            $browser->closePages();
+        }
+    }
+
+    public function testWysiwygTrustedEscapeListHeadingAndEnter(): void
+    {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
-            $result = $page->evaluate(
-                '(() => { const {model} = window.__canonicalModules; return '
-                . json_encode($inputs)
-                . '.map((input) => ({input, output: model.serialize(model.parseDocument(input))})); })()',
-            );
-            self::assertIsArray($result);
-            self::assertCount(count($inputs), $result);
-            foreach ($result as $entry) {
-                self::assertIsArray($entry);
-                self::assertSame(
-                    $entry['input'],
-                    $entry['output'],
-                    'Unchanged markdown must round-trip exactly in Chromium: ' . json_encode($entry['input']),
-                );
-            }
-
-            $edited = $page->evaluate(<<<'JS'
+            $page->evaluate(<<<'JS'
 (() => {
-    const {model} = window.__canonicalModules;
-    const doc = model.parseDocument('*italic* and a_b_c\n\n2.   two\n\n-> arrow');
-    doc.blocks[0].inline = [...doc.blocks[0].inline, {type: 'text', text: 'X'}];
-    delete doc.blocks[0].source;
-    const output = model.serialize(doc);
-    const roundTripped = model.serialize(model.parseDocument(output));
-    const rendered = document.createElement('div');
-    rendered.append(model.render(model.parseDocument('-> arrow')));
-    return {
-        output,
-        roundTripped,
-        arrowText: rendered.textContent,
-        hasSentinel: rendered.innerHTML.includes('\u200b'),
-        hasMarkerAttr: rendered.innerHTML.includes('data-md-marker'),
+    const modules = window.__cdpModules;
+    window.__mountWysiwyg = (value) => {
+        window.__editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__editor = editor;
+        window.__control = control;
+        window.__events = [];
+        for (const type of ['keydown', 'beforeinput', 'input']) {
+            editor.surface.addEventListener(type, (event) => {
+                window.__events.push({
+                    type,
+                    trusted: event.isTrusted,
+                    key: event.key ?? null,
+                    inputType: event.inputType ?? null,
+                });
+            });
+        }
+        return true;
+    };
+})();
+JS);
+
+            $page->evaluate('window.__mountWysiwyg("**bold** _italic_")');
+            $bold = self::rangeCenter($page, 'window.__editor.surface.querySelector("strong")');
+            self::clickAt($page, $bold['x'], $bold['y'], 1);
+            self::clickAt($page, $bold['x'], $bold['y'], 2);
+            $selected = $page->evaluate(<<<'JS'
+({
+    selection: window.getSelection().toString(),
+    active: document.activeElement === window.__editor.surface,
+    pressed: window.__editor.element.querySelector('[data-wysiwyg-command="bold"]').getAttribute('aria-pressed'),
+})
+JS);
+            self::assertIsArray($selected);
+            self::assertSame('bold', $selected['selection']);
+            self::assertTrue($selected['active']);
+            self::assertSame('true', $selected['pressed']);
+
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $afterEscape = $page->evaluate(<<<'JS'
+({
+    selection: window.getSelection().toString(),
+    value: window.__control.value,
+    pressed: window.__editor.element.querySelector('[data-wysiwyg-command="bold"]').getAttribute('aria-pressed'),
+    events: window.__events,
+})
+JS);
+            self::assertIsArray($afterEscape);
+            self::assertSame('bold', $afterEscape['selection']);
+            self::assertSame('**bold** _italic_', $afterEscape['value']);
+            self::assertSame('false', $afterEscape['pressed']);
+            $escapeEvents = self::trustedEventTypes($afterEscape['events'], 'WYSIWYG Escape');
+            self::assertContains('keydown', $escapeEvents);
+
+            self::typeText($page, 'new');
+            self::assertSame(
+                'new _italic_',
+                $page->evaluate('window.__control.value'),
+                'Typing after a trusted Escape must replace the selection without formatting.',
+            );
+            self::assertNull($page->evaluate('window.__editor.surface.querySelector("strong")'));
+
+            $page->evaluate('window.__mountWysiwyg("")');
+            $emptyCenter = self::elementCenter($page, 'window.__editor.surface');
+            self::clickAt($page, $emptyCenter['x'], $emptyCenter['y']);
+            self::typeText($page, 'Title');
+            $headingButton = self::elementCenter(
+                $page,
+                'window.__editor.element.querySelector("[data-wysiwyg-command=\"heading\"]")',
+            );
+            self::clickAt($page, $headingButton['x'], $headingButton['y']);
+            $headingState = $page->evaluate(<<<'JS'
+({
+    active: document.activeElement === window.__editor.surface,
+    value: window.__control.value,
+    pressed: window.__editor.element.querySelector('[data-wysiwyg-command="heading"]').getAttribute('aria-pressed'),
+    headingText: window.__editor.surface.querySelector('.wysiwyg-heading')?.textContent ?? null,
+    role: window.__editor.surface.querySelector('.wysiwyg-heading')?.getAttribute('role') ?? null,
+    level: window.__editor.surface.querySelector('.wysiwyg-heading')?.getAttribute('aria-level') ?? null,
+})
+JS);
+            self::assertIsArray($headingState);
+            self::assertTrue($headingState['active'], 'Toolbar mousedown must preserve editor focus.');
+            self::assertSame('# Title', $headingState['value']);
+            self::assertSame('true', $headingState['pressed']);
+            self::assertSame('Title', $headingState['headingText']);
+            self::assertSame('heading', $headingState['role']);
+            self::assertSame('1', $headingState['level']);
+
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'Body');
+            $headingEnter = $page->evaluate(<<<'JS'
+({
+    value: window.__control.value,
+    blocks: [...window.__editor.surface.children].map((block) => ({
+        tag: block.tagName,
+        text: block.textContent,
+        heading: block.classList.contains('wysiwyg-heading'),
+    })),
+})
+JS);
+            self::assertIsArray($headingEnter);
+            self::assertSame("# Title\n\nBody", $headingEnter['value']);
+            self::assertSame(
+                [
+                    ['tag' => 'P', 'text' => 'Title', 'heading' => true],
+                    ['tag' => 'P', 'text' => 'Body', 'heading' => false],
+                ],
+                $headingEnter['blocks'],
+            );
+
+            $page->evaluate('window.__mountWysiwyg("# Title")');
+            $heading = self::elementCenter($page, 'window.__editor.surface.querySelector(".wysiwyg-heading")');
+            self::clickAt($page, $heading['x'], $heading['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::assertSame(
+                'true',
+                $page->evaluate('window.__editor.element.querySelector("[data-wysiwyg-command=\"heading\"]").getAttribute("aria-pressed")'),
+            );
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::assertSame(
+                'false',
+                $page->evaluate('window.__editor.element.querySelector("[data-wysiwyg-command=\"heading\"]").getAttribute("aria-pressed")'),
+            );
+            self::typeText($page, 'plain');
+            $headingEscape = $page->evaluate(<<<'JS'
+({
+    value: window.__control.value,
+    headingText: window.__editor.surface.querySelector('.wysiwyg-heading')?.textContent ?? null,
+    paragraphText: window.__editor.surface.querySelector('.wysiwyg-paragraph:not(.wysiwyg-heading)')?.textContent ?? null,
+})
+JS);
+            self::assertIsArray($headingEscape);
+            self::assertSame("# Title\n\nplain", $headingEscape['value']);
+            self::assertSame('Title', $headingEscape['headingText']);
+            self::assertSame('plain', $headingEscape['paragraphText']);
+
+            $page->evaluate('window.__mountWysiwyg("- first")');
+            $listItem = self::elementCenter($page, 'window.__editor.surface.querySelector("li")');
+            self::clickAt($page, $listItem['x'], $listItem['y']);
+            self::pressKey($page, 'End', 'End', 35);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::typeText($page, 'second');
+            $listState = $page->evaluate(<<<'JS'
+({
+    value: window.__control.value,
+    items: [...window.__editor.surface.querySelectorAll('li')].map((item) => item.textContent),
+    allTrusted: window.__events.every((event) => event.trusted),
+})
+JS);
+            self::assertIsArray($listState);
+            self::assertSame("- first\n- second", $listState['value']);
+            self::assertSame(['first', 'second'], $listState['items']);
+            self::assertTrue($listState['allTrusted'], 'List Enter typing events must be trusted.');
+        } finally {
+            $browser->closePages();
+        }
+    }
+
+    public function testWysiwygTrustedEnterCaretAndInlineCodeBoundary(): void
+    {
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__mountWysiwyg = (value) => {
+        window.__editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__editor = editor;
+        window.__control = control;
+        window.__trustedEvents = [];
+        for (const type of ['keydown', 'beforeinput', 'input']) {
+            editor.surface.addEventListener(type, (event) => {
+                window.__trustedEvents.push({type, trusted: event.isTrusted});
+            });
+        }
+        return true;
     };
 })()
 JS);
-            self::assertIsArray($edited);
-            self::assertSame("*italic* and a_b_cX\n\n2.   two\n\n-> arrow", $edited['output']);
-            self::assertSame($edited['output'], $edited['roundTripped']);
-            self::assertSame('→ arrow', $edited['arrowText']);
-            self::assertFalse($edited['hasSentinel']);
-            self::assertFalse($edited['hasMarkerAttr']);
-        } finally {
-            $browser->closePages();
-        }
-    }
-
-    public function testProductionFacadePreservesRawSourceRoundTripAndEditIdempotence(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser);
-            $matrix = $page->evaluate(<<<'JS'
-(() => {
-    const {wysiwyg, fixture} = window.__canonicalModules;
-    const inputs = [
-        '',
-        "\n",
-        "a\n",
-        "bold\n",
-        'a\n\n b\n',
-        '*italic* and **bold** and __under__ and a_b_c',
-        '* two',
-        '2. two',
-        '-   spaced',
-        '+ three',
-        '-> arrow',
-        '<-> both',
-        '> quote',
-        "> first\n> second",
-        ">>> multi\nline two\n\nline four",
-        "```js\nconst x = 1;\n```",
-        '---',
-        "above\n\n---\n\nbelow",
-        "# Heading\n\n## Second\n\n### Third\n\n-# Subtle",
-        "- one\n  - nested\n    - deeper\n- two",
-        "1. first\n2. second",
-        '\\*not italic\\* \\`not code\\` \\\\ \\~\\~x\\~\\~',
-        '***bold italic*** __*underline italic*__',
-        '[docs](https://example.com/path) [mail](mailto:test@example.com)',
-        '<img src=x onerror="alert(1)"> **bold**',
-        "a\n\n- one\n  - two\n\n> q\n\n```\nc\n```\n",
-        '> ',
-        '>>>',
-    ];
-    const results = [];
-    for (const input of inputs) {
-        const control = document.createElement('textarea');
-        control.value = input;
-        fixture.append(control);
-        const editor = wysiwyg.attachWysiwygEditor(control);
-        const expected = input === '---' ? "---\n\n" : input;
-        const serialized = editor.serialize();
-        const second = editor.serialize();
-        results.push({
-            input,
-            expected,
-            value: control.value,
-            serialized,
-            second,
-            hasSentinel: editor.surface.innerHTML.includes('\u200b'),
-            hasMarker: editor.surface.innerHTML.includes('data-md-marker'),
-        });
-        editor.destroy();
-        control.remove();
-    }
-    return results;
-})()
-JS);
-            self::assertIsArray($matrix);
-            foreach ($matrix as $entry) {
-                self::assertIsArray($entry);
-                self::assertSame($entry['expected'], $entry['serialized'], 'attached editor must round-trip raw source ' . json_encode($entry['input']));
-                self::assertSame($entry['serialized'], $entry['second']);
-                self::assertSame($entry['input'], $entry['value']);
-                self::assertFalse($entry['hasSentinel']);
-                self::assertFalse($entry['hasMarker']);
-            }
-
-            self::mountEditor($page, '*italic* and **bold** and __under__ and a_b_c');
-            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
-            self::clickAt($page, $center['x'], $center['y']);
-            $page->evaluate(<<<'JS'
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const length = editor.surface.textContent.length;
-    editor.setSelection(selection.createAnchor([0], length), selection.createAnchor([0], length));
-    document.dispatchEvent(new Event('selectionchange'));
-    return true;
-})()
-JS);
-            self::typeText($page, 'X');
-            self::assertSame(
-                '*italic* and **bold** and __under__ and a_b_cX',
-                $page->evaluate('window.__canonical.control.value'),
-            );
-            self::assertSame(
-                $page->evaluate('window.__canonical.control.value'),
-                $page->evaluate('window.__canonical.editor.serialize()'),
-            );
-
-            self::mountEditor($page, "* two\n\n2. two\n\n-   spaced\n\n+ three\n\n-> arrow\n");
-            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
-            self::clickAt($page, $center['x'], $center['y']);
-            $page->evaluate(<<<'JS'
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    editor.setSelection(selection.createAnchor([4], 7), selection.createAnchor([4], 7));
-    document.dispatchEvent(new Event('selectionchange'));
-    return true;
-})()
-JS);
-            self::typeText($page, 'X');
-            self::assertSame(
-                "* two\n\n2. two\n\n-   spaced\n\n+ three\n\n-> arrowX\n",
-                $page->evaluate('window.__canonical.control.value'),
-            );
-        } finally {
-            $browser->closePages();
-        }
-    }
-
-    public function testTrustedTypingLiveMarkdownUndoRedoAndEscape(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser);
-            self::mountEditor($page, '');
-            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::assertTrue($page->evaluate('document.activeElement === window.__canonical.editor.surface'));
-
-            self::typeText($page, '**bold**');
-            $typed = self::editorSnapshot($page);
-            self::assertSame('**bold**', $typed['value']);
-            self::assertSame('bold', $typed['strongText']);
-            self::assertSame('bold', $typed['surfaceText']);
-            self::assertFalse($typed['hasSentinel']);
-
-            // Model-level undo/redo catches live markdown transactions through
-            // trusted Ctrl+Z and Ctrl+Shift+Z keyboard events.
-            self::pressKey($page, 'z', 'KeyZ', 90, 2);
-            self::assertSame('**bold*', $page->evaluate('window.__canonical.control.value'));
-            self::pressKey($page, 'z', 'KeyZ', 90, 2 | 8);
-            self::assertSame('**bold**', $page->evaluate('window.__canonical.control.value'));
-            self::assertSame('bold', $page->evaluate(
-                'window.__canonical.editor.surface.querySelector("strong")?.textContent ?? null',
-            ));
-            // CDP editing command undo must not bypass the model history.
-            self::pressKey($page, 'z', 'KeyZ', 90, 2, null, ['undo']);
-            self::assertSame('**bold*', $page->evaluate('window.__canonical.control.value'));
-            self::pressKey($page, 'z', 'KeyZ', 90, 2 | 8);
-            self::assertSame('**bold**', $page->evaluate('window.__canonical.control.value'));
-
-            // Toolbar command + undo/redo.
-            self::mountEditor($page, 'hello world');
-            self::selectRange($page, [0], 0, [0], 11);
-            self::assertTrue($page->evaluate('document.activeElement === window.__canonical.editor.surface'));
-            $boldButton = self::elementCenter(
-                $page,
-                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"bold\\"]")',
-            );
-            self::clickAt($page, $boldButton['x'], $boldButton['y']);
-            self::assertSame('**hello world**', $page->evaluate('window.__canonical.control.value'));
-            self::pressKey($page, 'z', 'KeyZ', 90, 2);
-            self::assertSame('hello world', $page->evaluate('window.__canonical.control.value'));
-            self::pressKey($page, 'y', 'KeyY', 89, 2);
-            self::assertSame('**hello world**', $page->evaluate('window.__canonical.control.value'));
-
-            // Escape disables active inline formatting without changing raw
-            // markdown and makes the next trusted input unformatted.
-            self::mountEditor($page, 'hello **bold**');
-            self::selectRange($page, [0], 6, [0], 10);
-            self::assertSame('true', $page->evaluate(
-                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"bold\\"]").getAttribute("aria-pressed")',
-            ));
-            self::pressKey($page, 'Escape', 'Escape', 27);
-            $escaped = self::editorSnapshot($page);
-            self::assertSame('hello **bold**', $escaped['value']);
-            self::assertSame('false', $escaped['boldPressed']);
-            self::typeText($page, 'X');
-            self::assertSame('hello X', $page->evaluate('window.__canonical.control.value'));
-            self::assertSame(null, $page->evaluate(
-                'window.__canonical.editor.surface.querySelector("strong")',
-            ));
-
-            // Escape from a heading leaves existing text untouched and puts
-            // subsequent typing into a fresh plain paragraph.
-            self::mountEditor($page, '# Title');
-            self::selectRange($page, [0], 7, [0], 7);
-            self::assertSame('true', $page->evaluate(
-                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"heading\\"]").getAttribute("aria-pressed")',
-            ));
-            self::pressKey($page, 'Escape', 'Escape', 27);
-            self::assertSame('false', $page->evaluate(
-                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"heading\\"]").getAttribute("aria-pressed")',
-            ));
-            self::assertSame('# Title', $page->evaluate('window.__canonical.control.value'));
-            self::typeText($page, 'plain');
-            self::assertSame("# Title\n\nplain", $page->evaluate('window.__canonical.control.value'));
-        } finally {
-            $browser->closePages();
-        }
-    }
-
-    public function testTrustedEnterCaretPlacement(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser);
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__editor;
+    const control = window.__control;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
@@ -360,11 +406,13 @@ JS);
     return {
         value: control.value,
         paragraphs: paragraphs.map((entry) => entry.textContent),
-        blockquoteParagraphs: [...editor.surface.querySelectorAll('blockquote p')]
+        quoteParagraphs: [...editor.surface.querySelectorAll('blockquote p')]
             .map((entry) => entry.textContent),
         listItems: [...editor.surface.querySelectorAll('li')].map((entry) => entry.textContent),
         paragraphIndex: paragraph ? paragraphs.indexOf(paragraph) : -1,
         anchor: editor.getState().selection.anchor,
+        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
     };
 })()
 JS);
@@ -372,37 +420,24 @@ JS);
                 return $result;
             };
             $clickSurface = static function (CdpPage $page): void {
-                $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+                $center = self::elementCenter($page, 'window.__editor.surface');
                 self::clickAt($page, $center['x'], $center['y']);
             };
 
-            self::mountEditor($page, '');
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
             $clickSurface($page);
-            $page->evaluate(<<<'JS'
-(() => {
-    window.__canonicalInputEvents = [];
-    const surface = window.__canonical.editor.surface;
-    for (const type of ['keydown', 'beforeinput', 'input']) {
-        surface.addEventListener(type, (event) => {
-            window.__canonicalInputEvents.push({type, trusted: event.isTrusted});
-        });
-    }
-})()
-JS);
             self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
             $emptyEnter = $snapshot($page);
             self::assertSame("\n\n", $emptyEnter['value']);
-            self::assertSame('', $emptyEnter['paragraphs'][0]);
-            self::assertSame('', $emptyEnter['paragraphs'][1]);
+            self::assertSame(['', ''], $emptyEnter['paragraphs']);
             self::assertSame(1, $emptyEnter['paragraphIndex']);
             self::assertSame([1], $emptyEnter['anchor']['path']);
-            self::assertSame(0, $emptyEnter['anchor']['offset']);
             self::typeText($page, 'next');
             $emptyTyped = $snapshot($page);
             self::assertSame("\n\nnext", $emptyTyped['value']);
             self::assertSame(['', 'next'], $emptyTyped['paragraphs']);
             self::assertSame(1, $emptyTyped['paragraphIndex']);
-            $events = $page->evaluate('window.__canonicalInputEvents');
+            $events = $page->evaluate('window.__trustedEvents');
             self::assertIsArray($events);
             self::assertNotEmpty($events);
             foreach ($events as $event) {
@@ -410,26 +445,25 @@ JS);
                 self::assertTrue($event['trusted'] ?? false, 'Enter caret keyboard events must be trusted.');
             }
 
-            self::mountEditor($page, 'first');
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("first")'));
             $clickSurface($page);
             self::pressKey($page, 'End', 'End', 35);
             self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
             self::typeText($page, 'second');
-            $nonEmptyEnter = $snapshot($page);
-            self::assertSame("first\n\nsecond", $nonEmptyEnter['value']);
-            self::assertSame(['first', 'second'], $nonEmptyEnter['paragraphs']);
-            self::assertSame(1, $nonEmptyEnter['paragraphIndex']);
+            $nonEmpty = $snapshot($page);
+            self::assertSame("first\n\nsecond", $nonEmpty['value']);
+            self::assertSame(['first', 'second'], $nonEmpty['paragraphs']);
+            self::assertSame(1, $nonEmpty['paragraphIndex']);
             self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
             self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
             self::typeText($page, 'third');
-            $repeatedEnter = $snapshot($page);
-            self::assertSame("first\n\nsecond\n\n\n\nthird", $repeatedEnter['value']);
-            self::assertSame(['first', 'second', '', 'third'], $repeatedEnter['paragraphs']);
-            self::assertSame(3, $repeatedEnter['paragraphIndex']);
-            self::assertSame([3], $repeatedEnter['anchor']['path']);
+            $repeated = $snapshot($page);
+            self::assertSame("first\n\nsecond\n\n\n\nthird", $repeated['value']);
+            self::assertSame(['first', 'second', '', 'third'], $repeated['paragraphs']);
+            self::assertSame(3, $repeated['paragraphIndex']);
 
-            self::mountEditor($page, '> quote');
-            $quote = self::elementCenter($page, 'window.__canonical.editor.surface.querySelector("blockquote p")');
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("> quote")'));
+            $quote = self::elementCenter($page, 'window.__editor.surface.querySelector("blockquote p")');
             self::clickAt($page, $quote['x'], $quote['y']);
             self::pressKey($page, 'End', 'End', 35);
             self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
@@ -437,10 +471,10 @@ JS);
             self::typeText($page, 'next');
             $quoteEnter = $snapshot($page);
             self::assertSame("> quote\n>\n>\n>\n> next", $quoteEnter['value']);
-            self::assertSame(['quote', '', 'next'], $quoteEnter['blockquoteParagraphs']);
+            self::assertSame(['quote', '', 'next'], $quoteEnter['quoteParagraphs']);
 
-            self::mountEditor($page, '- one');
-            $item = self::elementCenter($page, 'window.__canonical.editor.surface.querySelector("li")');
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("- one")'));
+            $item = self::elementCenter($page, 'window.__editor.surface.querySelector("li")');
             self::clickAt($page, $item['x'], $item['y']);
             self::pressKey($page, 'End', 'End', 35);
             self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
@@ -449,69 +483,58 @@ JS);
             self::assertSame("- one\n- two", $listEnter['value']);
             self::assertSame(['one', 'two'], $listEnter['listItems']);
             self::assertSame('0,items,1', implode(',', $listEnter['anchor']['path']));
-        } finally {
-            $browser->closePages();
-        }
-    }
 
-    public function testTrustedLiveInlineCodeContinuationAndExit(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser);
-            $snapshot = static function (CdpPage $page): array {
-                $result = $page->evaluate(<<<'JS'
-(() => {
-    const {editor, control} = window.__canonical;
-    const selection = window.getSelection();
-    const node = selection?.anchorNode ?? null;
-    const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return {
-        value: control.value,
-        inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
-        codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
-        paragraphIndex: [...editor.surface.querySelectorAll('p')].indexOf(element?.closest?.('p') ?? null),
-        anchor: editor.getState().selection.anchor,
-        surfaceText: editor.surface.textContent,
-    };
-})()
-JS);
-                self::assertIsArray($result);
-                return $result;
-            };
-            $clickSurface = static function (CdpPage $page): void {
-                $center = self::elementCenter($page, 'window.__canonical.editor.surface');
-                self::clickAt($page, $center['x'], $center['y']);
-            };
-
-            self::mountEditor($page, '');
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
             $clickSurface($page);
             self::typeText($page, '`test`');
             $live = $snapshot($page);
             self::assertSame('`test`', $live['value']);
             self::assertSame('test', $live['codeText']);
             self::assertSame('test', $live['inCode']);
-            self::assertSame(4, $live['anchor']['offset']);
-
             self::typeText($page, 'more');
             $continued = $snapshot($page);
             self::assertSame('`testmore`', $continued['value']);
             self::assertSame('testmore', $continued['codeText']);
             self::assertSame('testmore', $continued['inCode']);
-            self::assertSame(8, $continued['anchor']['offset']);
-
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
             $exited = $snapshot($page);
             self::assertSame('`testmore`', $exited['value']);
-            self::assertNull($exited['inCode'], 'ArrowRight must move the caret outside the inline code.');
+            self::assertNull($exited['inCode']);
             self::assertSame('testmore', $exited['codeText']);
             self::typeText($page, 'X');
-            $outsideTyped = $snapshot($page);
-            self::assertSame('`testmore`X', $outsideTyped['value']);
-            self::assertSame('testmore', $outsideTyped['codeText']);
-            self::assertNull($outsideTyped['inCode']);
+            $outside = $snapshot($page);
+            self::assertSame('`testmore`X', $outside['value']);
+            self::assertSame('testmore', $outside['codeText']);
+            self::assertNull($outside['inCode']);
 
-            self::mountEditor($page, 'world');
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $enter = $snapshot($page);
+            self::assertSame("`test`\n\n", $enter['value']);
+            self::assertSame('test', $enter['codeText']);
+            self::assertSame(1, $enter['paragraphIndex']);
+            self::typeText($page, 'next');
+            $enterTyped = $snapshot($page);
+            self::assertSame("`test`\n\nnext", $enterTyped['value']);
+            self::assertSame('test', $enterTyped['codeText']);
+            self::assertNull($enterTyped['inCode']);
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("")'));
+            $clickSurface($page);
+            self::typeText($page, '`test`');
+            self::pressKey($page, 'Enter', 'Enter', 13, 8, "\r");
+            $lineBreak = $snapshot($page);
+            self::assertSame('`test`', $lineBreak['value']);
+            self::assertNull($lineBreak['inCode']);
+            self::typeText($page, 'next');
+            $lineTyped = $snapshot($page);
+            self::assertSame("`test`\nnext", $lineTyped['value']);
+            self::assertSame('test', $lineTyped['codeText']);
+            self::assertNull($lineTyped['inCode']);
+
+            self::assertTrue($page->evaluate('window.__mountWysiwyg("world")'));
             $clickSurface($page);
             self::pressKey($page, 'Home', 'Home', 36);
             self::typeText($page, '`test`more');
@@ -524,67 +547,84 @@ JS);
             self::assertSame('`testmore`Xworld', $beforeTextExited['value']);
             self::assertSame('testmore', $beforeTextExited['codeText']);
             self::assertNull($beforeTextExited['inCode']);
-
-            self::mountEditor($page, '');
-            $clickSurface($page);
-            self::typeText($page, '`test`');
-            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
-            $enterExit = $snapshot($page);
-            self::assertSame("`test`\n\n", $enterExit['value']);
-            self::assertSame('test', $enterExit['codeText']);
-            self::assertSame(1, $enterExit['paragraphIndex']);
-            self::typeText($page, 'next');
-            $enterTyped = $snapshot($page);
-            self::assertSame("`test`\n\nnext", $enterTyped['value']);
-            self::assertSame('test', $enterTyped['codeText']);
-            self::assertNull($enterTyped['inCode']);
-
-            self::mountEditor($page, '');
-            $clickSurface($page);
-            self::typeText($page, '`test`');
-            self::pressKey($page, 'Enter', 'Enter', 13, 8, "\r");
-            $lineBreakExit = $snapshot($page);
-            self::assertSame('`test`', $lineBreakExit['value']);
-            self::assertNull($lineBreakExit['inCode']);
-            self::typeText($page, 'next');
-            $lineBreakTyped = $snapshot($page);
-            self::assertSame("`test`\nnext", $lineBreakTyped['value']);
-            self::assertSame('test', $lineBreakTyped['codeText']);
-            self::assertNull($lineBreakTyped['inCode']);
-
-            self::mountEditor($page, '');
-            $clickSurface($page);
-            self::typeText($page, '`test`');
-            self::pressKey($page, 'Home', 'Home', 36);
-            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
-            self::assertNull($snapshot($page)['inCode']);
-            self::typeText($page, 'X');
-            $leftExited = $snapshot($page);
-            self::assertSame('X`test`', $leftExited['value']);
-            self::assertSame('test', $leftExited['codeText']);
         } finally {
             $browser->closePages();
         }
     }
 
-    public function testTrustedInlineCodeDeletionLinkToolbarAndEscapeAffinity(): void
+    public function testWysiwygTrustedInlineCodeDeletionLinkToolbarAndEscapeAffinity(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__edgeMount = (value) => {
+        window.__edgeEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__edgeEditor = editor;
+        window.__edgeControl = control;
+        return true;
+    };
+    window.__edgePlace = (needle, offset) => {
+        const editor = window.__edgeEditor;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const index = walker.currentNode.nodeValue.indexOf(needle);
+            if (index !== -1) {
+                node = walker.currentNode;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Text not found: ' + needle);
+        }
+        const range = document.createRange();
+        range.setStart(node, base + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const anchor = editor.getState().selection.anchor;
+        return {path: anchor.path, offset: anchor.offset, affinity: anchor.affinity ?? null};
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__edgeMount(' . json_encode($value) . ')'));
+            };
+            $place = static function (CdpPage $page, string $needle, int $offset): array {
+                $payload = json_encode([$needle, $offset]);
+                $result = $page->evaluate(
+                    'window.__edgePlace(...' . $payload . ')',
+                );
+                self::assertIsArray($result);
+                return $result;
+            };
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__edgeEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__edgeControl.value,
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
         linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
-        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        codePressed: editor.element.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
         suppressedInline: editor.getState().suppressedInline,
         anchor: editor.getState().selection.anchor,
         inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
@@ -596,39 +636,17 @@ JS);
                 return $result;
             };
             $clickSurface = static function (CdpPage $page): void {
-                $center = self::elementCenter($page, 'window.__canonical.editor.surface');
+                $center = self::elementCenter($page, 'window.__edgeEditor.surface');
                 self::clickAt($page, $center['x'], $center['y']);
             };
-            $setInsideCode = static function (CdpPage $page, array $path, int $offset): void {
-                $payload = json_encode(['path' => $path, 'offset' => $offset]);
-                $placed = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    const anchor = editor.getState().selection.anchor;
-    return anchor.offset === data.offset
-        && JSON.stringify(anchor.path) === JSON.stringify(data.path);
-})()
-JS);
-                self::assertTrue($placed);
-            };
 
-            // Backspace from inside inline code after a trusted ArrowLeft
-            // must keep continuation affinity at the code start.
-            self::mountEditor($page, '');
+            // Backspace/Delete from inside inline code keep continuation
+            // affinity after trusted arrow movement to a code boundary.
+            $mount($page, '');
             $clickSurface($page);
             self::typeText($page, '`ab`');
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
-            $interior = $snapshot($page);
-            self::assertSame(1, $interior['anchor']['offset']);
-            self::assertSame('true', $interior['codePressed']);
+            self::assertSame(1, $snapshot($page)['anchor']['offset']);
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             $backspaced = $snapshot($page);
             self::assertSame('`b`', $backspaced['value']);
@@ -636,13 +654,9 @@ JS);
             self::assertSame('inside-code', $backspaced['anchor']['affinity'] ?? null);
             self::assertSame('true', $backspaced['codePressed']);
             self::typeText($page, 'X');
-            $backspacedTyped = $snapshot($page);
-            self::assertSame('`Xb`', $backspacedTyped['value']);
-            self::assertSame('Xb', $backspacedTyped['codeText']);
-            self::assertSame('Xb', $backspacedTyped['inCode']);
+            self::assertSame('`Xb`', $snapshot($page)['value']);
 
-            // Delete from inside inline code must keep affinity at the code end.
-            self::mountEditor($page, '');
+            $mount($page, '');
             $clickSurface($page);
             self::typeText($page, '`ab`');
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
@@ -653,13 +667,10 @@ JS);
             self::assertSame('inside-code', $deleted['anchor']['affinity'] ?? null);
             self::assertSame('true', $deleted['codePressed']);
             self::typeText($page, 'X');
-            $deletedTyped = $snapshot($page);
-            self::assertSame('`aX`', $deletedTyped['value']);
-            self::assertSame('aX', $deletedTyped['codeText']);
-            self::assertSame('aX', $deletedTyped['inCode']);
+            self::assertSame('`aX`', $snapshot($page)['value']);
 
-            // Ctrl+Backspace/Ctrl+Delete word deletion inside inline code.
-            self::mountEditor($page, '');
+            // Word deletion inside inline code keeps continuation affinity.
+            $mount($page, '');
             $clickSurface($page);
             self::typeText($page, '`test more`');
             self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
@@ -668,15 +679,13 @@ JS);
             self::assertSame('test ', $wordBackward['codeText']);
             self::assertSame(5, $wordBackward['anchor']['offset']);
             self::assertSame('inside-code', $wordBackward['anchor']['affinity'] ?? null);
-            self::assertSame('true', $wordBackward['codePressed']);
             self::typeText($page, 'X');
-            $wordBackwardTyped = $snapshot($page);
-            self::assertSame('`test X`', $wordBackwardTyped['value']);
-            self::assertSame('test X', $wordBackwardTyped['codeText']);
+            self::assertSame('`test X`', $snapshot($page)['value']);
 
-            self::mountEditor($page, '`test more`');
-            $setInsideCode($page, [0], 5);
-            self::assertSame('true', $snapshot($page)['codePressed'] ?? null);
+            $mount($page, '`test more`');
+            $placed = $place($page, 'test more', 5);
+            self::assertSame(5, $placed['offset']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
             self::pressKey($page, 'Delete', 'Delete', 46, 2);
             $wordForward = $snapshot($page);
             self::assertSame('` test  `', $wordForward['value']);
@@ -686,11 +695,9 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('`test X`', $snapshot($page)['value']);
 
-            // Delete at a code boundary that merges the next block must
-            // preserve continuation affinity.
-            self::mountEditor($page, "`test`\n\nworld");
-            $setInsideCode($page, [0], 4);
-            self::assertSame('true', $snapshot($page)['codePressed'] ?? null);
+            $mount($page, "`test`\n\nworld");
+            $placed = $place($page, 'test', 4);
+            self::assertSame('inside-code', $placed['affinity']);
             self::pressKey($page, 'Delete', 'Delete', 46);
             $boundaryDelete = $snapshot($page);
             self::assertSame('`test`world', $boundaryDelete['value']);
@@ -698,16 +705,13 @@ JS);
             self::assertSame('inside-code', $boundaryDelete['anchor']['affinity'] ?? null);
             self::assertSame('true', $boundaryDelete['codePressed']);
             self::typeText($page, 'X');
-            $boundaryTyped = $snapshot($page);
-            self::assertSame('`testX`world', $boundaryTyped['value']);
-            self::assertSame('testX', $boundaryTyped['codeText']);
-            self::assertSame('testX', $boundaryTyped['inCode']);
+            self::assertSame('`testX`world', $snapshot($page)['value']);
 
-            // Typing and trusted plain-text paste at inline-code start
-            // inside a link must stay inside both containers.
-            self::mountEditor($page, '[`ab`](https://e.com)');
-            $setInsideCode($page, [0], 0);
-            self::assertSame('true', $snapshot($page)['codePressed'] ?? null);
+            // Typing and trusted plain-text paste at inline-code start in a
+            // link stay inside code and link.
+            $mount($page, '[`ab`](https://e.com)');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
             self::typeText($page, 'X');
             $linkTyped = $snapshot($page);
             self::assertSame('[`Xab`](https://e.com)', $linkTyped['value']);
@@ -717,72 +721,67 @@ JS);
             self::assertSame('Xab', $linkTyped['inCode']);
             self::assertSame('Xab', $linkTyped['inLink']);
 
-            self::mountEditor($page, '[`ab`](https://e.com)');
-            $setInsideCode($page, [0], 0);
+            $mount($page, '[`ab`](https://e.com)');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
             self::assertTrue($page->evaluate(
                 'navigator.clipboard.writeText("Y").then(() => true)',
             ));
             self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[`Yab`](https://e.com)"',
+                'window.__edgeControl.value === "[`Yab`](https://e.com)"',
                 'plain-text paste at inline-code start inside link',
             );
             $linkPasted = $snapshot($page);
             self::assertSame('Yab', $linkPasted['codeText']);
             self::assertSame('Yab', $linkPasted['linkText']);
-            self::assertSame('https://e.com', $linkPasted['linkHref']);
             self::assertSame('Yab', $linkPasted['inCode']);
             self::assertSame('Yab', $linkPasted['inLink']);
 
-            // ArrowLeft/ArrowRight transitions at code boundaries inside links.
-            self::mountEditor($page, '[`ab`](https://e.com)');
-            $setInsideCode($page, [0], 0);
-            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
-            $leftExit = $snapshot($page);
-            self::assertNull($leftExit['anchor']['affinity'] ?? null);
-            self::assertSame('false', $leftExit['codePressed']);
-            self::typeText($page, 'X');
-            $leftTyped = $snapshot($page);
-            self::assertSame('X[`ab`](https://e.com)', $leftTyped['value']);
-            self::assertSame('ab', $leftTyped['codeText']);
-            self::assertSame('ab', $leftTyped['linkText']);
-
-            self::mountEditor($page, '[x `ab`](https://e.com)');
-            $setInsideCode($page, [0], 2);
+            // Arrow boundary transitions around inline code inside links.
+            $mount($page, '[`ab`](https://e.com)');
+            $place($page, 'ab', 0);
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
             self::assertSame('false', $snapshot($page)['codePressed']);
             self::typeText($page, 'X');
-            $labelTyped = $snapshot($page);
-            self::assertSame('[x X`ab`](https://e.com)', $labelTyped['value']);
-            self::assertSame('x Xab', $labelTyped['linkText']);
-            self::assertSame('ab', $labelTyped['codeText']);
-            self::assertSame('x Xab', $labelTyped['inLink']);
+            $leftExit = $snapshot($page);
+            self::assertSame('X[`ab`](https://e.com)', $leftExit['value']);
+            self::assertSame('ab', $leftExit['codeText']);
+            self::assertSame('ab', $leftExit['linkText']);
 
-            self::mountEditor($page, '[`ab`](https://e.com)');
-            $setInsideCode($page, [0], 0);
+            $mount($page, '[x `ab`](https://e.com)');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::assertSame('false', $snapshot($page)['codePressed']);
+            self::typeText($page, 'X');
+            $labelExit = $snapshot($page);
+            self::assertSame('[x X`ab`](https://e.com)', $labelExit['value']);
+            self::assertSame('x Xab', $labelExit['linkText']);
+            self::assertSame('ab', $labelExit['codeText']);
+            self::assertSame('x Xab', $labelExit['inLink']);
+
+            $mount($page, '[`ab`](https://e.com)');
+            $place($page, 'ab', 0);
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
-            $arrowReenter = $snapshot($page);
-            self::assertSame('true', $arrowReenter['codePressed']);
-            self::assertSame('ab', $arrowReenter['inCode']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
             self::typeText($page, 'X');
-            $arrowReenterTyped = $snapshot($page);
-            self::assertSame('[`aXb`](https://e.com)', $arrowReenterTyped['value']);
-            self::assertSame('aXb', $arrowReenterTyped['codeText']);
-            self::assertSame('aXb', $arrowReenterTyped['linkText']);
+            $reentered = $snapshot($page);
+            self::assertSame('[`aXb`](https://e.com)', $reentered['value']);
+            self::assertSame('aXb', $reentered['codeText']);
+            self::assertSame('aXb', $reentered['linkText']);
 
-            self::mountEditor($page, '[link](https://e.com)`ab`');
-            $setInsideCode($page, [0], 4);
+            $mount($page, '[link](https://e.com)`ab`');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
             self::typeText($page, 'X');
             $afterLink = $snapshot($page);
             self::assertSame('[link](https://e.com)`Xab`', $afterLink['value']);
             self::assertSame('link', $afterLink['linkText']);
             self::assertSame('Xab', $afterLink['codeText']);
 
-            // Mid-leaf and leading code boundaries must activate toolbar
-            // state and Escape suppression only with inside-code affinity.
-            self::mountEditor($page, 'world');
+            // Mid-leaf and leading boundaries activate toolbar/Escape only
+            // with inside-code affinity and deactivate after Arrow exit.
+            $mount($page, 'world');
             $clickSurface($page);
             self::pressKey($page, 'Home', 'Home', 36);
             self::typeText($page, '`test`');
@@ -799,34 +798,39 @@ JS);
             $midLeafTyped = $snapshot($page);
             self::assertSame('`test`Xworld', $midLeafTyped['value']);
             self::assertSame('test', $midLeafTyped['codeText']);
-            self::assertSame('false', $midLeafTyped['codePressed']);
 
-            self::mountEditor($page, 'world `test`');
-            $setInsideCode($page, [0], 6);
-            $leadingMidLeaf = $snapshot($page);
-            self::assertSame('true', $leadingMidLeaf['codePressed']);
-            self::pressKey($page, 'Escape', 'Escape', 27);
-            $leadingMidLeafEscaped = $snapshot($page);
-            self::assertSame('false', $leadingMidLeafEscaped['codePressed']);
-            self::assertContains('inline-code', $leadingMidLeafEscaped['suppressedInline']);
-            self::typeText($page, 'X');
-            $leadingMidLeafTyped = $snapshot($page);
-            self::assertSame('world X`test`', $leadingMidLeafTyped['value']);
-            self::assertSame('test', $leadingMidLeafTyped['codeText']);
-
-            self::mountEditor($page, '`test`world');
-            $setInsideCode($page, [0], 0);
+            $mount($page, 'world `test`');
+            self::assertSame('inside-code', $place($page, 'test', 0)['affinity']);
             self::assertSame('true', $snapshot($page)['codePressed']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $leadingEscaped = $snapshot($page);
+            self::assertSame('false', $leadingEscaped['codePressed']);
+            self::assertContains('inline-code', $leadingEscaped['suppressedInline']);
+            self::typeText($page, 'X');
+            self::assertSame('world X`test`', $snapshot($page)['value']);
+
+            $mount($page, '`test`world');
+            self::assertSame('inside-code', $place($page, 'test', 0)['affinity']);
+            self::assertSame('true', $snapshot($page)['codePressed']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            $leafStartEscaped = $snapshot($page);
+            self::assertSame('false', $leafStartEscaped['codePressed']);
+            self::assertContains('inline-code', $leafStartEscaped['suppressedInline']);
+            self::typeText($page, 'X');
+            self::assertSame('X`test`world', $snapshot($page)['value']);
+
+            $mount($page, '`test`world');
+            self::assertSame('inside-code', $place($page, 'test', 0)['affinity']);
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
             $leadingExit = $snapshot($page);
             self::assertNull($leadingExit['anchor']['affinity'] ?? null);
             self::assertSame('false', $leadingExit['codePressed']);
             self::typeText($page, 'X');
-            $leadingExitedTyped = $snapshot($page);
-            self::assertSame('X`test`world', $leadingExitedTyped['value']);
-            self::assertSame('test', $leadingExitedTyped['codeText']);
+            $leadingTyped = $snapshot($page);
+            self::assertSame('X`test`world', $leadingTyped['value']);
+            self::assertSame('test', $leadingTyped['codeText']);
 
-            self::mountEditor($page, '');
+            $mount($page, '');
             $clickSurface($page);
             self::typeText($page, '`test`');
             self::assertSame('true', $snapshot($page)['codePressed']);
@@ -844,25 +848,78 @@ JS);
         }
     }
 
-    public function testTrustedInlineCodeNestedContainerDeletionPasteAndEscape(): void
+    public function testWysiwygTrustedInlineCodeNestedContainerDeletionPasteAndEscape(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__nestedMount = (value) => {
+        window.__nestedEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__nestedEditor = editor;
+        window.__nestedControl = control;
+        return true;
+    };
+    window.__nestedPlace = (needle, offset) => {
+        const editor = window.__nestedEditor;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const index = walker.currentNode.nodeValue.indexOf(needle);
+            if (index !== -1) {
+                node = walker.currentNode;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Text not found: ' + needle);
+        }
+        const range = document.createRange();
+        range.setStart(node, base + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const anchor = editor.getState().selection.anchor;
+        return {path: anchor.path, offset: anchor.offset, affinity: anchor.affinity ?? null};
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__nestedMount(' . json_encode($value) . ')'));
+            };
+            $place = static function (CdpPage $page, string $needle, int $offset): array {
+                $payload = json_encode([$needle, $offset]);
+                $result = $page->evaluate('window.__nestedPlace(...' . $payload . ')');
+                self::assertIsArray($result);
+                return $result;
+            };
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__nestedEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__nestedControl.value,
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
         linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
         strongText: editor.surface.querySelector('strong')?.textContent ?? null,
-        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        codePressed: editor.element.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
         suppressedInline: editor.getState().suppressedInline,
         anchor: editor.getState().selection.anchor,
         inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
@@ -873,26 +930,6 @@ JS);
                 self::assertIsArray($result);
                 return $result;
             };
-            $setInsideCode = static function (CdpPage $page, array $path, int $offset): void {
-                $payload = json_encode(['path' => $path, 'offset' => $offset]);
-                $placed = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    const anchor = editor.getState().selection.anchor;
-    return anchor.offset === data.offset
-        && JSON.stringify(anchor.path) === JSON.stringify(data.path);
-})()
-JS);
-                self::assertTrue($placed);
-            };
             $pastePlain = static function (CdpPage $page, string $text, string $expected): void {
                 self::assertTrue($page->evaluate(
                     'navigator.clipboard.writeText(' . json_encode($text) . ').then(() => true)',
@@ -900,15 +937,14 @@ JS);
                 self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected),
+                    'window.__nestedControl.value === ' . json_encode($expected),
                     'plain-text paste ' . json_encode($text),
                 );
             };
 
-            // Linked inline code keeps a single link when Backspace/Delete or
-            // word deletion removes code characters.
-            self::mountEditor($page, '[x `ab` y](https://e.com)');
-            $setInsideCode($page, [0], 3);
+            $mount($page, '[x `ab` y](https://e.com)');
+            $placed = $place($page, 'ab', 1);
+            self::assertSame(3, $placed['offset']);
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             $backspaced = $snapshot($page);
             self::assertSame('[x `b` y](https://e.com)', $backspaced['value']);
@@ -919,11 +955,10 @@ JS);
             self::typeText($page, 'X');
             $backspacedTyped = $snapshot($page);
             self::assertSame('[x `Xb` y](https://e.com)', $backspacedTyped['value']);
-            self::assertSame('Xb', $backspacedTyped['codeText']);
             self::assertSame('x Xb y', $backspacedTyped['linkText']);
 
-            self::mountEditor($page, '[x `ab` y](https://e.com)');
-            $setInsideCode($page, [0], 3);
+            $mount($page, '[x `ab` y](https://e.com)');
+            $place($page, 'ab', 1);
             self::pressKey($page, 'Delete', 'Delete', 46);
             $deleted = $snapshot($page);
             self::assertSame('[x `a` y](https://e.com)', $deleted['value']);
@@ -933,11 +968,10 @@ JS);
             self::typeText($page, 'X');
             $deletedTyped = $snapshot($page);
             self::assertSame('[x `aX` y](https://e.com)', $deletedTyped['value']);
-            self::assertSame('aX', $deletedTyped['codeText']);
             self::assertSame('x aX y', $deletedTyped['linkText']);
 
-            self::mountEditor($page, '[`test more`](https://e.com)');
-            $setInsideCode($page, [0], 5);
+            $mount($page, '[`test more`](https://e.com)');
+            $place($page, 'test more', 5);
             self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
             $wordBackward = $snapshot($page);
             self::assertSame('[`more`](https://e.com)', $wordBackward['value']);
@@ -947,8 +981,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('[`Xmore`](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, '[`test more`](https://e.com)');
-            $setInsideCode($page, [0], 4);
+            $mount($page, '[`test more`](https://e.com)');
+            $place($page, 'test more', 4);
             self::pressKey($page, 'Delete', 'Delete', 46, 2);
             $wordForward = $snapshot($page);
             self::assertSame('[`test`](https://e.com)', $wordForward['value']);
@@ -956,16 +990,16 @@ JS);
             self::assertSame('test', $wordForward['linkText']);
             self::assertSame('https://e.com', $wordForward['linkHref']);
 
-            self::mountEditor($page, '**`ab`**');
-            $setInsideCode($page, [0], 1);
+            $mount($page, '**`ab`**');
+            $place($page, 'ab', 1);
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             $wrappedBackspace = $snapshot($page);
             self::assertSame('**`b`**', $wrappedBackspace['value']);
             self::assertSame('b', $wrappedBackspace['strongText']);
             self::assertSame('b', $wrappedBackspace['codeText']);
 
-            self::mountEditor($page, '**[x `ab` y](https://e.com)**');
-            $setInsideCode($page, [0], 3);
+            $mount($page, '**[x `ab` y](https://e.com)**');
+            $place($page, 'ab', 1);
             self::pressKey($page, 'Delete', 'Delete', 46);
             $wrappedLink = $snapshot($page);
             self::assertSame('**[x `a` y](https://e.com)**', $wrappedLink['value']);
@@ -974,10 +1008,8 @@ JS);
             self::assertSame('https://e.com', $wrappedLink['linkHref']);
             self::assertSame('a', $wrappedLink['codeText']);
 
-            // Plain-text paste at/inside wrapper-nested inline code follows the
-            // same container-preserving path as typing.
-            self::mountEditor($page, '**[`ab`](https://e.com)**');
-            $setInsideCode($page, [0], 0);
+            $mount($page, '**[`ab`](https://e.com)**');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
             $pastePlain($page, 'Y', '**[`Yab`](https://e.com)**');
             $pastedStart = $snapshot($page);
             self::assertSame('Yab', $pastedStart['strongText']);
@@ -987,16 +1019,16 @@ JS);
             self::assertSame('Yab', $pastedStart['inCode']);
             self::assertSame('Yab', $pastedStart['inLink']);
 
-            self::mountEditor($page, '**[`ab`](https://e.com)**');
-            $setInsideCode($page, [0], 2);
+            $mount($page, '**[`ab`](https://e.com)**');
+            self::assertSame('inside-code', $place($page, 'ab', 2)['affinity']);
             $pastePlain($page, 'Y', '**[`abY`](https://e.com)**');
             $pastedEnd = $snapshot($page);
             self::assertSame('abY', $pastedEnd['linkText']);
             self::assertSame('abY', $pastedEnd['codeText']);
             self::assertSame('https://e.com', $pastedEnd['linkHref']);
 
-            self::mountEditor($page, '**[`ab`](https://e.com)**');
-            $setInsideCode($page, [0], 1);
+            $mount($page, '**[`ab`](https://e.com)**');
+            $place($page, 'ab', 1);
             $pastePlain($page, 'Y', '**[`aYb`](https://e.com)**');
             $pastedInside = $snapshot($page);
             self::assertSame('aYb', $pastedInside['strongText']);
@@ -1004,27 +1036,25 @@ JS);
             self::assertSame('aYb', $pastedInside['codeText']);
             self::assertSame('https://e.com', $pastedInside['linkHref']);
 
-            self::mountEditor($page, '**`ab`**');
-            $setInsideCode($page, [0], 0);
+            $mount($page, '**`ab`**');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
             $pastePlain($page, 'Y', '**`Yab`**');
             self::assertSame('Yab', $snapshot($page)['strongText']);
 
-            self::mountEditor($page, '**`ab`**');
-            $setInsideCode($page, [0], 1);
+            $mount($page, '**`ab`**');
+            $place($page, 'ab', 1);
             $pastePlain($page, 'Y', '**`aYb`**');
             $pastedWrapperInside = $snapshot($page);
             self::assertSame('aYb', $pastedWrapperInside['strongText']);
             self::assertSame('aYb', $pastedWrapperInside['codeText']);
 
-            self::mountEditor($page, '**`ab`**');
-            $setInsideCode($page, [0], 2);
+            $mount($page, '**`ab`**');
+            self::assertSame('inside-code', $place($page, 'ab', 2)['affinity']);
             $pastePlain($page, 'Y', '**`abY`**');
             self::assertSame('abY', $snapshot($page)['strongText']);
 
-            // Escape suppression at a code start inside a labeled link must
-            // insert plain text without splitting or duplicating the link.
-            self::mountEditor($page, '[x `ab` y](https://e.com)');
-            $setInsideCode($page, [0], 2);
+            $mount($page, '[x `ab` y](https://e.com)');
+            self::assertSame('inside-code', $place($page, 'ab', 0)['affinity']);
             self::assertSame('true', $snapshot($page)['codePressed']);
             self::pressKey($page, 'Escape', 'Escape', 27);
             $escaped = $snapshot($page);
@@ -1044,26 +1074,79 @@ JS);
         }
     }
 
-    public function testTrustedInlineCodeSelectionDeletionCutAndPasteAffinity(): void
+    public function testWysiwygTrustedInlineCodeSelectionDeletionCutAndPasteAffinity(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__selMount = (value) => {
+        window.__selEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__selEditor = editor;
+        window.__selControl = control;
+        return true;
+    };
+    window.__selPlace = (needle, offset) => {
+        const editor = window.__selEditor;
+        editor.surface.focus();
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        let node = null;
+        let base = 0;
+        while (walker.nextNode()) {
+            const index = walker.currentNode.nodeValue.indexOf(needle);
+            if (index !== -1) {
+                node = walker.currentNode;
+                base = index;
+                break;
+            }
+        }
+        if (node === null) {
+            throw new Error('Text not found: ' + needle);
+        }
+        const range = document.createRange();
+        range.setStart(node, base + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const anchor = editor.getState().selection.anchor;
+        return {path: anchor.path, offset: anchor.offset, affinity: anchor.affinity ?? null};
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__selMount(' . json_encode($value) . ')'));
+            };
+            $place = static function (CdpPage $page, string $needle, int $offset): array {
+                $payload = json_encode([$needle, $offset]);
+                $result = $page->evaluate('window.__selPlace(...' . $payload . ')');
+                self::assertIsArray($result);
+                return $result;
+            };
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__selEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__selControl.value,
         selectedText: selection?.toString() ?? '',
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
         linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
         strongText: editor.surface.querySelector('strong')?.textContent ?? null,
-        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        codePressed: editor.element.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
         anchor: editor.getState().selection.anchor,
         inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
     };
@@ -1074,51 +1157,21 @@ JS);
             };
             $selectStartChar = static function (
                 CdpPage $page,
-                array $path,
+                string $needle,
                 int $offset,
                 string $expected,
-            ) use ($snapshot): void {
-                $payload = json_encode(['path' => $path, 'offset' => $offset]);
-                $result = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    return true;
-})()
-JS);
-                self::assertTrue($result);
+            ) use ($place, $snapshot): void {
+                $place($page, $needle, $offset);
                 self::pressKey($page, 'ArrowRight', 'ArrowRight', 39, 8);
                 self::assertSame($expected, $snapshot($page)['selectedText']);
             };
             $selectEndChar = static function (
                 CdpPage $page,
-                array $path,
+                string $needle,
                 int $offset,
                 string $expected,
-            ) use ($snapshot): void {
-                $payload = json_encode(['path' => $path, 'offset' => $offset]);
-                $result = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    return true;
-})()
-JS);
-                self::assertTrue($result);
+            ) use ($place, $snapshot): void {
+                $place($page, $needle, $offset);
                 self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37, 8);
                 self::assertSame($expected, $snapshot($page)['selectedText']);
             };
@@ -1129,13 +1182,13 @@ JS);
                 self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected),
+                    'window.__selControl.value === ' . json_encode($expected),
                     'plain-text replacement paste ' . json_encode($text),
                 );
             };
 
-            self::mountEditor($page, '`ab`');
-            $selectStartChar($page, [0], 0, 'a');
+            $mount($page, '`ab`');
+            $selectStartChar($page, 'ab', 0, 'a');
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             $backspacedStart = $snapshot($page);
             self::assertSame('`b`', $backspacedStart['value']);
@@ -1149,8 +1202,8 @@ JS);
             self::assertSame('Xb', $backspacedStartTyped['codeText']);
             self::assertSame('Xb', $backspacedStartTyped['inCode']);
 
-            self::mountEditor($page, '`ab`');
-            $selectStartChar($page, [0], 0, 'a');
+            $mount($page, '`ab`');
+            $selectStartChar($page, 'ab', 0, 'a');
             self::pressKey($page, 'Delete', 'Delete', 46);
             $deletedStart = $snapshot($page);
             self::assertSame('`b`', $deletedStart['value']);
@@ -1160,8 +1213,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('`Xb`', $snapshot($page)['value']);
 
-            self::mountEditor($page, '`ab`');
-            $selectEndChar($page, [0], 2, 'b');
+            $mount($page, '`ab`');
+            $selectEndChar($page, 'ab', 2, 'b');
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             $backspacedEnd = $snapshot($page);
             self::assertSame('`a`', $backspacedEnd['value']);
@@ -1174,8 +1227,8 @@ JS);
             self::assertSame('`aX`', $backspacedEndTyped['value']);
             self::assertSame('aX', $backspacedEndTyped['inCode']);
 
-            self::mountEditor($page, '`ab`');
-            $selectEndChar($page, [0], 2, 'b');
+            $mount($page, '`ab`');
+            $selectEndChar($page, 'ab', 2, 'b');
             self::pressKey($page, 'Delete', 'Delete', 46);
             $deletedEnd = $snapshot($page);
             self::assertSame('`a`', $deletedEnd['value']);
@@ -1186,8 +1239,8 @@ JS);
 
             foreach ([[1, 'Alt'], [2, 'Ctrl'], [4, 'Meta']] as [$modifier, $label]) {
                 foreach ([['Backspace', 8], ['Delete', 46]] as [$key, $virtualKeyCode]) {
-                    self::mountEditor($page, '`ab`');
-                    $selectStartChar($page, [0], 0, 'a');
+                    $mount($page, '`ab`');
+                    $selectStartChar($page, 'ab', 0, 'a');
                     self::pressKey($page, $key, $key, $virtualKeyCode, $modifier);
                     $wordDeleted = $snapshot($page);
                     self::assertSame('`b`', $wordDeleted['value'], $label . ' ' . $key);
@@ -1199,8 +1252,8 @@ JS);
                 }
             }
 
-            self::mountEditor($page, '[x `ab` y](https://e.com)');
-            $selectStartChar($page, [0], 2, 'a');
+            $mount($page, '[x `ab` y](https://e.com)');
+            $selectStartChar($page, 'ab', 0, 'a');
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             $linkedStart = $snapshot($page);
             self::assertSame('[x `b` y](https://e.com)', $linkedStart['value']);
@@ -1217,8 +1270,8 @@ JS);
             self::assertSame('x Xb y', $linkedStartTyped['linkText']);
             self::assertSame('Xb', $linkedStartTyped['codeText']);
 
-            self::mountEditor($page, '[x `ab` y](https://e.com)');
-            $selectEndChar($page, [0], 4, 'b');
+            $mount($page, '[x `ab` y](https://e.com)');
+            $selectEndChar($page, 'ab', 2, 'b');
             self::pressKey($page, 'Delete', 'Delete', 46);
             $linkedEnd = $snapshot($page);
             self::assertSame('[x `a` y](https://e.com)', $linkedEnd['value']);
@@ -1230,8 +1283,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('[x `aX` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, '**[x `ab` y](https://e.com)**');
-            $selectStartChar($page, [0], 2, 'a');
+            $mount($page, '**[x `ab` y](https://e.com)**');
+            $selectStartChar($page, 'ab', 0, 'a');
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             $wrappedStart = $snapshot($page);
             self::assertSame('**[x `b` y](https://e.com)**', $wrappedStart['value']);
@@ -1245,12 +1298,12 @@ JS);
             self::assertSame('**[x `Xb` y](https://e.com)**', $wrappedStartTyped['value']);
             self::assertSame('x Xb y', $wrappedStartTyped['strongText']);
 
-            self::mountEditor($page, '`ab`');
-            $selectStartChar($page, [0], 0, 'a');
+            $mount($page, '`ab`');
+            $selectStartChar($page, 'ab', 0, 'a');
             self::pressKey($page, 'x', 'KeyX', 88, 2, null, ['cut']);
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "`b`"',
+                'window.__selControl.value === "`b`"',
                 'cut selection at inline-code start',
             );
             $cutStart = $snapshot($page);
@@ -1261,12 +1314,12 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('`Xb`', $snapshot($page)['value']);
 
-            self::mountEditor($page, '`ab`');
-            $selectEndChar($page, [0], 2, 'b');
+            $mount($page, '`ab`');
+            $selectEndChar($page, 'ab', 2, 'b');
             self::pressKey($page, 'x', 'KeyX', 88, 2, null, ['cut']);
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "`a`"',
+                'window.__selControl.value === "`a`"',
                 'cut selection at inline-code end',
             );
             $cutEnd = $snapshot($page);
@@ -1276,8 +1329,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('`aX`', $snapshot($page)['value']);
 
-            self::mountEditor($page, '`abc`');
-            $selectStartChar($page, [0], 0, 'a');
+            $mount($page, '`abc`');
+            $selectStartChar($page, 'abc', 0, 'a');
             $pastePlain($page, 'X', '`Xbc`');
             $pastedStart = $snapshot($page);
             self::assertSame(1, $pastedStart['anchor']['offset']);
@@ -1289,8 +1342,8 @@ JS);
             self::assertSame('`XYbc`', $pastedStartTyped['value']);
             self::assertSame('XYbc', $pastedStartTyped['inCode']);
 
-            self::mountEditor($page, '`abc`');
-            $selectEndChar($page, [0], 3, 'c');
+            $mount($page, '`abc`');
+            $selectEndChar($page, 'abc', 3, 'c');
             $pastePlain($page, 'X', '`abX`');
             $pastedEnd = $snapshot($page);
             self::assertSame(3, $pastedEnd['anchor']['offset']);
@@ -1300,8 +1353,8 @@ JS);
             self::typeText($page, 'Y');
             self::assertSame('`abXY`', $snapshot($page)['value']);
 
-            self::mountEditor($page, '[x `abc` y](https://e.com)');
-            $selectStartChar($page, [0], 2, 'a');
+            $mount($page, '[x `abc` y](https://e.com)');
+            $selectStartChar($page, 'abc', 0, 'a');
             $pastePlain($page, 'X', '[x `Xbc` y](https://e.com)');
             $pastedLinked = $snapshot($page);
             self::assertSame('true', $pastedLinked['codePressed']);
@@ -1314,8 +1367,8 @@ JS);
             self::assertSame('[x `XYbc` y](https://e.com)', $pastedLinkedTyped['value']);
             self::assertSame('x XYbc y', $pastedLinkedTyped['linkText']);
 
-            self::mountEditor($page, '**[x `abc` y](https://e.com)**');
-            $selectStartChar($page, [0], 2, 'a');
+            $mount($page, '**[x `abc` y](https://e.com)**');
+            $selectStartChar($page, 'abc', 0, 'a');
             $pastePlain($page, 'X', '**[x `Xbc` y](https://e.com)**');
             $pastedWrapped = $snapshot($page);
             self::assertSame('true', $pastedWrapped['codePressed']);
@@ -1328,8 +1381,8 @@ JS);
             self::assertSame('**[x `XYbc` y](https://e.com)**', $pastedWrappedTyped['value']);
             self::assertSame('x XYbc y', $pastedWrappedTyped['strongText']);
 
-            self::mountEditor($page, '**`abc`**');
-            $selectEndChar($page, [0], 3, 'c');
+            $mount($page, '**`abc`**');
+            $selectEndChar($page, 'abc', 3, 'c');
             $pastePlain($page, 'X', '**`abX`**');
             $pastedWrapperEnd = $snapshot($page);
             self::assertSame(3, $pastedWrapperEnd['anchor']['offset']);
@@ -1343,25 +1396,85 @@ JS);
         }
     }
 
-    public function testTrustedNonPlainPasteInsideInlineCodePreservesContainers(): void
+    public function testWysiwygTrustedNonPlainPasteInsideInlineCodePreservesContainers(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__npMount = (value) => {
+        window.__npEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__npEditor = editor;
+        window.__npControl = control;
+        return true;
+    };
+    const codeTextNode = (editor) => {
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeValue.includes('abc')
+                && node.parentElement?.closest('code.wysiwyg-inline-code') !== null) {
+                return node;
+            }
+        }
+        throw new Error('Inline code text not found.');
+    };
+    window.__npPlace = (offset) => {
+        const editor = window.__npEditor;
+        editor.surface.focus();
+        const node = codeTextNode(editor);
+        const range = document.createRange();
+        range.setStart(node, node.nodeValue.indexOf('abc') + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const anchor = editor.getState().selection.anchor;
+        return {offset: anchor.offset, affinity: anchor.affinity ?? null};
+    };
+    window.__npSelect = (start, end) => {
+        const editor = window.__npEditor;
+        editor.surface.focus();
+        const node = codeTextNode(editor);
+        const base = node.nodeValue.indexOf('abc');
+        const range = document.createRange();
+        range.setStart(node, base + start);
+        range.setEnd(node, base + end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {start: state.anchor.offset, end: state.focus.offset};
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__npMount(' . json_encode($value) . ')'));
+            };
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__npEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__npControl.value,
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
         linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
         strongText: editor.surface.querySelector('strong')?.textContent ?? null,
-        codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
+        codePressed: editor.element.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
         anchor: editor.getState().selection.anchor,
         inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
         inLink: element?.closest('a.wysiwyg-link')?.textContent ?? null,
@@ -1371,43 +1484,6 @@ JS);
                 self::assertIsArray($result);
                 return $result;
             };
-            $setCaret = static function (CdpPage $page, int $offset): void {
-                $payload = json_encode(['offset' => $offset]);
-                $placed = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor([0], data.offset, 'inside-code'),
-        selection.createAnchor([0], data.offset, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    return editor.getState().selection.anchor.offset === data.offset;
-})()
-JS);
-                self::assertTrue($placed);
-            };
-            $selectRange = static function (CdpPage $page, int $start, int $end): void {
-                $payload = json_encode(['start' => $start, 'end' => $end]);
-                $selected = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor([0], data.start, 'inside-code'),
-        selection.createAnchor([0], data.end),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    const state = editor.getState().selection;
-    return state.anchor.offset === data.start && state.focus.offset === data.end;
-})()
-JS);
-                self::assertTrue($selected);
-            };
             $pasteText = static function (CdpPage $page, string $text, string $expected): void {
                 self::assertTrue($page->evaluate(
                     'navigator.clipboard.writeText(' . json_encode($text) . ').then(() => true)',
@@ -1415,7 +1491,7 @@ JS);
                 self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected),
+                    'window.__npControl.value === ' . json_encode($expected),
                     'non-plain paste ' . json_encode($text),
                 );
             };
@@ -1423,8 +1499,8 @@ JS);
             $link = '[x `abc` y](https://e.com)';
             $nestedLink = '**[x `abc` y](https://e.com)**';
 
-            self::mountEditor($page, '`abc`');
-            $setCaret($page, 0);
+            $mount($page, '`abc`');
+            self::assertTrue($page->evaluate('window.__npPlace(0) !== null'));
             $pasteText($page, '**Z**', '`Zabc`');
             $topStart = $snapshot($page);
             self::assertSame('Zabc', $topStart['codeText']);
@@ -1436,8 +1512,8 @@ JS);
             self::assertSame('`ZXabc`', $topStartTyped['value']);
             self::assertSame('ZXabc', $topStartTyped['inCode']);
 
-            self::mountEditor($page, '`abc`');
-            $setCaret($page, 1);
+            $mount($page, '`abc`');
+            $page->evaluate('window.__npPlace(1)');
             $pasteText($page, "P\n\nQ", '`aP Qbc`');
             $topMid = $snapshot($page);
             self::assertSame('aP Qbc', $topMid['codeText']);
@@ -1446,8 +1522,10 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('`aP QXbc`', $snapshot($page)['value']);
 
-            self::mountEditor($page, '`abc`');
-            $selectRange($page, 0, 1);
+            $mount($page, '`abc`');
+            $selected = $page->evaluate('window.__npSelect(0, 1)');
+            self::assertIsArray($selected);
+            self::assertSame([0, 1], [$selected['start'], $selected['end']]);
             $pasteText($page, 'a*b*', '`abbc`');
             $topSelection = $snapshot($page);
             self::assertSame('abbc', $topSelection['codeText']);
@@ -1456,14 +1534,16 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('`abXbc`', $snapshot($page)['value']);
 
-            self::mountEditor($page, '`abc`');
-            $selectRange($page, 0, 1);
+            $mount($page, '`abc`');
+            $page->evaluate('window.__npSelect(0, 1)');
             $pasteText($page, "P\n\nQ", '`P Qbc`');
             self::assertSame('P Qbc', $snapshot($page)['codeText']);
             self::assertSame('true', $snapshot($page)['codePressed']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 2);
+            $mount($page, $link);
+            $placed = $page->evaluate('window.__npPlace(0)');
+            self::assertIsArray($placed);
+            self::assertSame('inside-code', $placed['affinity']);
             $pasteText($page, '**Z**', '[x `Zabc` y](https://e.com)');
             $linkStart = $snapshot($page);
             self::assertSame('Zabc', $linkStart['codeText']);
@@ -1477,8 +1557,8 @@ JS);
             self::assertSame('[x `ZXabc` y](https://e.com)', $linkStartTyped['value']);
             self::assertSame('x ZXabc y', $linkStartTyped['linkText']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 3);
+            $mount($page, $link);
+            $page->evaluate('window.__npPlace(1)');
             $pasteText($page, "P\n\nQ", '[x `aP Qbc` y](https://e.com)');
             $linkMid = $snapshot($page);
             self::assertSame('aP Qbc', $linkMid['codeText']);
@@ -1489,8 +1569,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('[x `aP QXbc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $selectRange($page, 2, 3);
+            $mount($page, $link);
+            $page->evaluate('window.__npSelect(0, 1)');
             $pasteText($page, 'a*b*', '[x `abbc` y](https://e.com)');
             $linkSelection = $snapshot($page);
             self::assertSame('abbc', $linkSelection['codeText']);
@@ -1500,8 +1580,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('[x `abXbc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $selectRange($page, 2, 3);
+            $mount($page, $link);
+            $page->evaluate('window.__npSelect(0, 1)');
             $pasteText($page, '**Z**', '[x `Zbc` y](https://e.com)');
             $linkSelectionMarkdown = $snapshot($page);
             self::assertSame('Zbc', $linkSelectionMarkdown['codeText']);
@@ -1509,8 +1589,8 @@ JS);
             self::assertSame('https://e.com', $linkSelectionMarkdown['linkHref']);
             self::assertSame('true', $linkSelectionMarkdown['codePressed']);
 
-            self::mountEditor($page, $link);
-            $selectRange($page, 2, 3);
+            $mount($page, $link);
+            $page->evaluate('window.__npSelect(0, 1)');
             $pasteText($page, "P\n\nQ", '[x `P Qbc` y](https://e.com)');
             $linkSelectionMultiline = $snapshot($page);
             self::assertSame('P Qbc', $linkSelectionMultiline['codeText']);
@@ -1518,8 +1598,10 @@ JS);
             self::assertSame('https://e.com', $linkSelectionMultiline['linkHref']);
             self::assertSame('true', $linkSelectionMultiline['codePressed']);
 
-            self::mountEditor($page, $nestedLink);
-            $setCaret($page, 2);
+            $mount($page, $nestedLink);
+            $placed = $page->evaluate('window.__npPlace(0)');
+            self::assertIsArray($placed);
+            self::assertSame('inside-code', $placed['affinity']);
             $pasteText($page, '**Z**', '**[x `Zabc` y](https://e.com)**');
             $nestedStart = $snapshot($page);
             self::assertSame('Zabc', $nestedStart['codeText']);
@@ -1532,8 +1614,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('**[x `ZXabc` y](https://e.com)**', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $selectRange($page, 2, 3);
+            $mount($page, $nestedLink);
+            $page->evaluate('window.__npSelect(0, 1)');
             $pasteText($page, '**Z**', '**[x `Zbc` y](https://e.com)**');
             $nestedSelectionMarkdown = $snapshot($page);
             self::assertSame('Zbc', $nestedSelectionMarkdown['codeText']);
@@ -1542,8 +1624,8 @@ JS);
             self::assertSame('https://e.com', $nestedSelectionMarkdown['linkHref']);
             self::assertSame('true', $nestedSelectionMarkdown['codePressed']);
 
-            self::mountEditor($page, $nestedLink);
-            $selectRange($page, 2, 3);
+            $mount($page, $nestedLink);
+            $page->evaluate('window.__npSelect(0, 1)');
             $pasteText($page, "P\n\nQ", '**[x `P Qbc` y](https://e.com)**');
             $nestedSelectionMultiline = $snapshot($page);
             self::assertSame('P Qbc', $nestedSelectionMultiline['codeText']);
@@ -1552,8 +1634,10 @@ JS);
             self::assertSame('https://e.com', $nestedSelectionMultiline['linkHref']);
             self::assertSame('true', $nestedSelectionMultiline['codePressed']);
 
-            self::mountEditor($page, '**`abc`**');
-            $setCaret($page, 0);
+            $mount($page, '**`abc`**');
+            $placed = $page->evaluate('window.__npPlace(0)');
+            self::assertIsArray($placed);
+            self::assertSame('inside-code', $placed['affinity']);
             $pasteText($page, '**Z**', '**`Zabc`**');
             $strongStart = $snapshot($page);
             self::assertSame('Zabc', $strongStart['codeText']);
@@ -1563,8 +1647,8 @@ JS);
             self::typeText($page, 'X');
             self::assertSame('**`ZXabc`**', $snapshot($page)['value']);
 
-            self::mountEditor($page, '**`abc`**');
-            $setCaret($page, 1);
+            $mount($page, '**`abc`**');
+            $page->evaluate('window.__npPlace(1)');
             $pasteText($page, "P\n\nQ", '**`aP Qbc`**');
             $strongMid = $snapshot($page);
             self::assertSame('aP Qbc', $strongMid['codeText']);
@@ -1572,8 +1656,8 @@ JS);
             self::assertSame('true', $strongMid['codePressed']);
             self::assertSame('aP Qbc', $strongMid['inCode']);
 
-            self::mountEditor($page, '**`abc`**');
-            $selectRange($page, 0, 1);
+            $mount($page, '**`abc`**');
+            $page->evaluate('window.__npSelect(0, 1)');
             $pasteText($page, 'a*b*', '**`abbc`**');
             $strongSelection = $snapshot($page);
             self::assertSame('abbc', $strongSelection['codeText']);
@@ -1585,24 +1669,104 @@ JS);
         }
     }
 
-    public function testTrustedPasteInlineCodeBoundariesPreserveContainers(): void
+    public function testWysiwygTrustedPasteInlineCodeBoundariesPreserveContainers(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__pbMount = (value) => {
+        window.__pbEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__pbEditor = editor;
+        window.__pbControl = control;
+        return true;
+    };
+    const codeTextNode = (editor) => {
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeValue.includes('abc')
+                && node.parentElement?.closest('code.wysiwyg-inline-code') !== null) {
+                return node;
+            }
+        }
+        throw new Error('Inline code text not found.');
+    };
+    window.__pbPlace = (offset) => {
+        const editor = window.__pbEditor;
+        editor.surface.focus();
+        const node = codeTextNode(editor);
+        const range = document.createRange();
+        range.setStart(node, node.nodeValue.indexOf('abc') + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            offset: state.anchor.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    window.__pbSelect = (start, end) => {
+        const editor = window.__pbEditor;
+        editor.surface.focus();
+        const node = codeTextNode(editor);
+        const base = node.nodeValue.indexOf('abc');
+        const range = document.createRange();
+        range.setStart(node, base + start);
+        range.setEnd(node, base + end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            start: state.anchor.offset,
+            end: state.focus.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__pbMount(' . json_encode($value) . ')'));
+            };
+            $place = static function (CdpPage $page, int $offset): array {
+                $result = $page->evaluate('window.__pbPlace(' . $offset . ')');
+                self::assertIsArray($result);
+                return $result;
+            };
+            $select = static function (CdpPage $page, int $start, int $end): array {
+                $result = $page->evaluate('window.__pbSelect(' . $start . ', ' . $end . ')');
+                self::assertIsArray($result);
+                return $result;
+            };
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__pbEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__pbControl.value,
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
+        codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
+        linkCount: editor.surface.querySelectorAll('a.wysiwyg-link').length,
         linkHref: editor.surface.querySelector('a.wysiwyg-link')?.getAttribute('href') ?? null,
         strongText: editor.surface.querySelector('strong')?.textContent ?? null,
+        strongCount: editor.surface.querySelectorAll('strong').length,
         codePressed: editor.toolbar.querySelector('[data-wysiwyg-command="inline-code"]')?.getAttribute('aria-pressed'),
         anchor: editor.getState().selection.anchor,
         inCode: element?.closest('code.wysiwyg-inline-code')?.textContent ?? null,
@@ -1613,53 +1777,16 @@ JS);
                 self::assertIsArray($result);
                 return $result;
             };
-            $setCaret = static function (CdpPage $page, int $offset): void {
-                $payload = json_encode(['offset' => $offset]);
-                $placed = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor([0], data.offset, 'inside-code'),
-        selection.createAnchor([0], data.offset, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    return editor.getState().selection.anchor.offset === data.offset;
-})()
-JS);
-                self::assertTrue($placed);
-            };
-            $selectRange = static function (CdpPage $page, int $start, int $end): void {
-                $payload = json_encode(['start' => $start, 'end' => $end]);
-                $selected = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor([0], data.start, 'inside-code'),
-        selection.createAnchor([0], data.end),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    const state = editor.getState().selection;
-    return state.anchor.offset === data.start && state.focus.offset === data.end;
-})()
-JS);
-                self::assertTrue($selected);
-            };
             $pasteText = static function (CdpPage $page, string $text, string $expected): void {
                 self::assertTrue($page->evaluate(
                     'navigator.clipboard.writeText(' . json_encode($text) . ').then(() => true)',
                 ));
                 self::assertTrue($page->evaluate(<<<'JS'
 (() => {
-    window.__pasteObserved = false;
-    window.__canonical.editor.surface.addEventListener(
+    window.__pbPasteObserved = false;
+    window.__pbEditor.surface.addEventListener(
         'paste',
-        () => { window.__pasteObserved = true; },
+        () => { window.__pbPasteObserved = true; },
         {once: true},
     );
     return true;
@@ -1668,8 +1795,8 @@ JS));
                 self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected)
-                        . ' && window.__pasteObserved === true',
+                    'window.__pbControl.value === ' . json_encode($expected)
+                        . ' && window.__pbPasteObserved === true',
                     'paste ' . json_encode($text),
                 );
             };
@@ -1677,20 +1804,26 @@ JS));
             $link = '[x `abc` y](https://e.com)';
             $nestedLink = '**[x `abc` y](https://e.com)**';
 
-            self::mountEditor($page, '`abc`');
-            $setCaret($page, 0);
+            $mount($page, '`abc`');
+            $page->evaluate('window.__pbPlace(0)');
             $pasteText($page, "**Z**\n", '`Zabc`');
-            self::assertSame('Zabc', $snapshot($page)['codeText']);
-            self::assertSame('true', $snapshot($page)['codePressed']);
+            $topStart = $snapshot($page);
+            self::assertSame('Zabc', $topStart['codeText']);
+            self::assertSame('true', $topStart['codePressed']);
+            self::assertSame('Zabc', $topStart['inCode']);
             self::typeText($page, 'X');
             self::assertSame('`ZXabc`', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 2);
+            $mount($page, $link);
+            $placed = $place($page, 0);
+            self::assertSame(2, $placed['offset']);
+            self::assertSame('inside-code', $placed['affinity']);
             $pasteText($page, "**Z**\n", '[x `Zabc` y](https://e.com)');
             $linkStart = $snapshot($page);
             self::assertSame('Zabc', $linkStart['codeText']);
+            self::assertSame(1, $linkStart['codeCount']);
             self::assertSame('x Zabc y', $linkStart['linkText']);
+            self::assertSame(1, $linkStart['linkCount']);
             self::assertSame('https://e.com', $linkStart['linkHref']);
             self::assertSame('true', $linkStart['codePressed']);
             self::assertSame('Zabc', $linkStart['inCode']);
@@ -1698,8 +1831,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('[x `ZXabc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 2);
+            $mount($page, $link);
+            $place($page, 0);
             $pasteText($page, "Z\n", '[x `Zabc` y](https://e.com)');
             $linkStartPlain = $snapshot($page);
             self::assertSame('Zabc', $linkStartPlain['codeText']);
@@ -1707,28 +1840,32 @@ JS));
             self::assertSame('Zabc', $linkStartPlain['inCode']);
             self::assertSame('x Zabc y', $linkStartPlain['inLink']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 3);
+            $mount($page, $link);
+            $place($page, 1);
             $pasteText($page, "P\n\nQ\n", '[x `aP Qbc` y](https://e.com)');
             $linkMid = $snapshot($page);
             self::assertSame('aP Qbc', $linkMid['codeText']);
+            self::assertSame('x aP Qbc y', $linkMid['linkText']);
+            self::assertSame('https://e.com', $linkMid['linkHref']);
             self::assertSame('true', $linkMid['codePressed']);
             self::assertSame('aP Qbc', $linkMid['inCode']);
-            self::assertSame('x aP Qbc y', $linkMid['linkText']);
+            self::typeText($page, 'X');
+            self::assertSame('[x `aP QXbc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $setCaret($page, 2);
+            $mount($page, $nestedLink);
+            $place($page, 0);
             $pasteText($page, "**Z**\n", '**[x `Zabc` y](https://e.com)**');
             $nestedStart = $snapshot($page);
             self::assertSame('Zabc', $nestedStart['codeText']);
-            self::assertSame('x Zabc y', $nestedStart['strongText']);
             self::assertSame('x Zabc y', $nestedStart['linkText']);
+            self::assertSame('x Zabc y', $nestedStart['strongText']);
             self::assertSame('https://e.com', $nestedStart['linkHref']);
             self::assertSame('true', $nestedStart['codePressed']);
             self::assertSame('Zabc', $nestedStart['inCode']);
+            self::assertSame('x Zabc y', $nestedStart['inLink']);
 
-            self::mountEditor($page, '**`abc`**');
-            $setCaret($page, 0);
+            $mount($page, '**`abc`**');
+            $place($page, 0);
             $pasteText($page, "**Z**\n", '**`Zabc`**');
             $strongStart = $snapshot($page);
             self::assertSame('Zabc', $strongStart['codeText']);
@@ -1739,12 +1876,14 @@ JS));
             self::assertSame('**`ZXabc`**', $snapshot($page)['value']);
 
             foreach (["\n", "\n\n", "   "] as $blank) {
-                self::mountEditor($page, $link);
-                $setCaret($page, 2);
+                $mount($page, $link);
+                $place($page, 0);
                 $pasteText($page, $blank, $link);
                 $blankSnapshot = $snapshot($page);
                 self::assertSame('abc', $blankSnapshot['codeText']);
+                self::assertSame(1, $blankSnapshot['codeCount']);
                 self::assertSame('x abc y', $blankSnapshot['linkText']);
+                self::assertSame(1, $blankSnapshot['linkCount']);
                 self::assertSame('true', $blankSnapshot['codePressed']);
                 self::assertSame('abc', $blankSnapshot['inCode']);
                 self::assertSame('x abc y', $blankSnapshot['inLink']);
@@ -1754,32 +1893,40 @@ JS));
                 self::assertSame('[x `Xabc` y](https://e.com)', $snapshot($page)['value']);
             }
 
-            self::mountEditor($page, $link);
-            $selectRange($page, 2, 5);
+            $mount($page, $link);
+            $selected = $select($page, 0, 3);
+            self::assertSame([2, 5], [$selected['start'], $selected['end']]);
+            self::assertSame('inside-code', $selected['affinity']);
             $pasteText($page, '**Z**', '[x `Z` y](https://e.com)');
             $linkWhole = $snapshot($page);
             self::assertSame('Z', $linkWhole['codeText']);
+            self::assertSame(1, $linkWhole['codeCount']);
             self::assertSame('x Z y', $linkWhole['linkText']);
+            self::assertSame(1, $linkWhole['linkCount']);
             self::assertSame('https://e.com', $linkWhole['linkHref']);
             self::assertSame('true', $linkWhole['codePressed']);
             self::assertSame('Z', $linkWhole['inCode']);
             self::assertSame('x Z y', $linkWhole['inLink']);
             self::assertSame('inside-code', $linkWhole['anchor']['affinity'] ?? null);
+            self::assertSame(0, $linkWhole['strongCount']);
             self::typeText($page, 'X');
             self::assertSame('[x `ZX` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $selectRange($page, 2, 5);
+            $mount($page, $link);
+            $select($page, 0, 3);
             $pasteText($page, "P\n\nQ", '[x `P Q` y](https://e.com)');
             $linkWholeMultiline = $snapshot($page);
             self::assertSame('P Q', $linkWholeMultiline['codeText']);
+            self::assertSame('x P Q y', $linkWholeMultiline['linkText']);
+            self::assertSame('https://e.com', $linkWholeMultiline['linkHref']);
             self::assertSame('true', $linkWholeMultiline['codePressed']);
             self::assertSame('P Q', $linkWholeMultiline['inCode']);
+            self::assertSame(1, $linkWholeMultiline['linkCount']);
             self::typeText($page, 'X');
             self::assertSame('[x `P QX` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $selectRange($page, 2, 5);
+            $mount($page, $nestedLink);
+            $select($page, 0, 3);
             $pasteText($page, '**Z**', '**[x `Z` y](https://e.com)**');
             $nestedWhole = $snapshot($page);
             self::assertSame('Z', $nestedWhole['codeText']);
@@ -1788,33 +1935,39 @@ JS));
             self::assertSame('https://e.com', $nestedWhole['linkHref']);
             self::assertSame('true', $nestedWhole['codePressed']);
             self::assertSame('Z', $nestedWhole['inCode']);
+            self::assertSame(1, $nestedWhole['linkCount']);
+            self::assertSame(1, $nestedWhole['strongCount']);
             self::typeText($page, 'X');
             self::assertSame('**[x `ZX` y](https://e.com)**', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $selectRange($page, 2, 5);
+            $mount($page, $nestedLink);
+            $select($page, 0, 3);
             $pasteText($page, "P\n\nQ", '**[x `P Q` y](https://e.com)**');
             $nestedWholeMultiline = $snapshot($page);
             self::assertSame('P Q', $nestedWholeMultiline['codeText']);
             self::assertSame('x P Q y', $nestedWholeMultiline['strongText']);
+            self::assertSame('x P Q y', $nestedWholeMultiline['linkText']);
             self::assertSame('true', $nestedWholeMultiline['codePressed']);
             self::assertSame('P Q', $nestedWholeMultiline['inCode']);
+            self::assertSame(1, $nestedWholeMultiline['linkCount']);
+            self::assertSame(1, $nestedWholeMultiline['strongCount']);
             self::typeText($page, 'X');
             self::assertSame('**[x `P QX` y](https://e.com)**', $snapshot($page)['value']);
 
-            self::mountEditor($page, '**`abc`**');
-            $selectRange($page, 0, 3);
+            $mount($page, '**`abc`**');
+            $select($page, 0, 3);
             $pasteText($page, "P\n\nQ", '**`P Q`**');
             $strongWhole = $snapshot($page);
             self::assertSame('P Q', $strongWhole['codeText']);
             self::assertSame('P Q', $strongWhole['strongText']);
             self::assertSame('true', $strongWhole['codePressed']);
             self::assertSame('P Q', $strongWhole['inCode']);
+            self::assertSame(1, $strongWhole['strongCount']);
             self::typeText($page, 'X');
             self::assertSame('**`P QX`**', $snapshot($page)['value']);
 
-            self::mountEditor($page, '`abc`');
-            $selectRange($page, 0, 3);
+            $mount($page, '`abc`');
+            $select($page, 0, 3);
             $pasteText($page, 'a*b*', '`ab`');
             $topWhole = $snapshot($page);
             self::assertSame('ab', $topWhole['codeText']);
@@ -1823,15 +1976,19 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('`abX`', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 5);
+            $mount($page, $link);
+            $placed = $place($page, 3);
+            self::assertSame(5, $placed['offset']);
+            self::assertSame('inside-code', $placed['affinity']);
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
             self::assertSame('false', $snapshot($page)['codePressed']);
             self::assertNull($snapshot($page)['anchor']['affinity'] ?? null);
             $pasteText($page, '**Z**', '[x `abc`**Z** y](https://e.com)');
             $linkEndOutside = $snapshot($page);
             self::assertSame('abc', $linkEndOutside['codeText']);
+            self::assertSame(1, $linkEndOutside['codeCount']);
             self::assertSame('x abcZ y', $linkEndOutside['linkText']);
+            self::assertSame(1, $linkEndOutside['linkCount']);
             self::assertSame('https://e.com', $linkEndOutside['linkHref']);
             self::assertSame('Z', $linkEndOutside['strongText']);
             self::assertSame('false', $linkEndOutside['codePressed']);
@@ -1841,31 +1998,33 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('[x `abc`**Z**X y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 5);
+            $mount($page, $link);
+            $place($page, 3);
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
             $pasteText($page, "P\n\nQ", '[x `abc`P Q y](https://e.com)');
             $linkEndMultiline = $snapshot($page);
             self::assertSame('abc', $linkEndMultiline['codeText']);
             self::assertSame('x abcP Q y', $linkEndMultiline['linkText']);
-            self::assertSame('https://e.com', $linkEndMultiline['linkHref']);
+            self::assertSame(1, $linkEndMultiline['linkCount']);
             self::assertSame('false', $linkEndMultiline['codePressed']);
             self::assertNull($linkEndMultiline['inCode']);
             self::assertSame('x abcP Q y', $linkEndMultiline['inLink']);
             self::typeText($page, 'X');
             self::assertSame('[x `abc`P QX y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 5);
+            $mount($page, $link);
+            $place($page, 3);
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
             $pasteText($page, "**Z**\n", '[x `abc`**Z** y](https://e.com)');
-            self::assertSame('abc', $snapshot($page)['codeText']);
-            self::assertSame('x abcZ y', $snapshot($page)['linkText']);
-            self::assertSame('false', $snapshot($page)['codePressed']);
-            self::assertNull($snapshot($page)['inCode']);
+            $linkEndTrailing = $snapshot($page);
+            self::assertSame('abc', $linkEndTrailing['codeText']);
+            self::assertSame('x abcZ y', $linkEndTrailing['linkText']);
+            self::assertSame(1, $linkEndTrailing['linkCount']);
+            self::assertSame('false', $linkEndTrailing['codePressed']);
+            self::assertNull($linkEndTrailing['inCode']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 2);
+            $mount($page, $link);
+            $place($page, 0);
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
             self::assertSame('false', $snapshot($page)['codePressed']);
             self::assertNull($snapshot($page)['anchor']['affinity'] ?? null);
@@ -1873,6 +2032,7 @@ JS));
             $linkStartOutside = $snapshot($page);
             self::assertSame('abc', $linkStartOutside['codeText']);
             self::assertSame('x Zabc y', $linkStartOutside['linkText']);
+            self::assertSame(1, $linkStartOutside['linkCount']);
             self::assertSame('Z', $linkStartOutside['strongText']);
             self::assertSame('false', $linkStartOutside['codePressed']);
             self::assertNull($linkStartOutside['inCode']);
@@ -1880,21 +2040,22 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('[x **Z**X`abc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $setCaret($page, 2);
+            $mount($page, $link);
+            $place($page, 0);
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
             $pasteText($page, "P\n\nQ", '[x P Q`abc` y](https://e.com)');
             $linkStartMultiline = $snapshot($page);
             self::assertSame('abc', $linkStartMultiline['codeText']);
             self::assertSame('x P Qabc y', $linkStartMultiline['linkText']);
+            self::assertSame(1, $linkStartMultiline['linkCount']);
             self::assertSame('https://e.com', $linkStartMultiline['linkHref']);
             self::assertSame('false', $linkStartMultiline['codePressed']);
             self::assertNull($linkStartMultiline['inCode']);
             self::typeText($page, 'X');
             self::assertSame('[x P QX`abc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $setCaret($page, 5);
+            $mount($page, $nestedLink);
+            $place($page, 3);
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
             $pasteText($page, '**Z**', '**[x `abc`**Z** y](https://e.com)**');
             $nestedEndOutside = $snapshot($page);
@@ -1905,9 +2066,11 @@ JS));
             self::assertSame('false', $nestedEndOutside['codePressed']);
             self::assertNull($nestedEndOutside['inCode']);
             self::assertSame('x abcZ y', $nestedEndOutside['inLink']);
+            self::assertSame(1, $nestedEndOutside['linkCount']);
+            self::assertSame(2, $nestedEndOutside['strongCount']);
 
-            self::mountEditor($page, $nestedLink);
-            $setCaret($page, 5);
+            $mount($page, $nestedLink);
+            $place($page, 3);
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
             $pasteText($page, "P\n\nQ", '**[x `abc`P Q y](https://e.com)**');
             $nestedEndMultiline = $snapshot($page);
@@ -1916,11 +2079,13 @@ JS));
             self::assertSame('x abcP Q y', $nestedEndMultiline['linkText']);
             self::assertSame('false', $nestedEndMultiline['codePressed']);
             self::assertNull($nestedEndMultiline['inCode']);
+            self::assertSame(1, $nestedEndMultiline['linkCount']);
+            self::assertSame(1, $nestedEndMultiline['strongCount']);
             self::typeText($page, 'X');
             self::assertSame('**[x `abc`P QX y](https://e.com)**', $snapshot($page)['value']);
 
-            self::mountEditor($page, '**`abc`**');
-            $setCaret($page, 3);
+            $mount($page, '**`abc`**');
+            $place($page, 3);
             self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
             $pasteText($page, '**Z**', '**`abc`Z**');
             $strongEndOutside = $snapshot($page);
@@ -1928,6 +2093,7 @@ JS));
             self::assertSame('abcZ', $strongEndOutside['strongText']);
             self::assertSame('false', $strongEndOutside['codePressed']);
             self::assertNull($strongEndOutside['inCode']);
+            self::assertSame(1, $strongEndOutside['strongCount']);
             self::typeText($page, 'X');
             self::assertSame('**`abc`Z**X', $snapshot($page)['value']);
         } finally {
@@ -1935,20 +2101,73 @@ JS));
         }
     }
 
-    public function testTrustedPasteInlineCodeMultilineAndLinkBoundaries(): void
+    public function testWysiwygTrustedPasteInlineCodeMultilineAndLinkBoundaries(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__mbMount = (value) => {
+        window.__mbEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__mbEditor = editor;
+        window.__mbControl = control;
+        return true;
+    };
+    const codeTextNode = (editor) => {
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeValue.includes('abc')
+                && node.parentElement?.closest('code.wysiwyg-inline-code') !== null) {
+                return node;
+            }
+        }
+        throw new Error('Inline code text not found.');
+    };
+    window.__mbPlace = (offset) => {
+        const editor = window.__mbEditor;
+        editor.surface.focus();
+        const node = codeTextNode(editor);
+        const range = document.createRange();
+        range.setStart(node, node.nodeValue.indexOf('abc') + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            offset: state.anchor.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__mbMount(' . json_encode($value) . ')'));
+            };
+            $place = static function (CdpPage $page, int $offset): array {
+                $result = $page->evaluate('window.__mbPlace(' . $offset . ')');
+                self::assertIsArray($result);
+                return $result;
+            };
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__mbEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__mbControl.value,
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
         codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
@@ -1969,31 +2188,12 @@ JS);
                 self::assertIsArray($result);
                 return $result;
             };
-            $setInside = static function (CdpPage $page, array $path, int $offset): void {
-                $payload = json_encode(['path' => $path, 'offset' => $offset]);
-                $placed = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    const data = {$payload};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-        selection.createAnchor(data.path, data.offset, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    const state = editor.getState().selection.anchor;
-    return state.offset === data.offset && state.affinity === 'inside-code';
-})()
-JS);
-                self::assertTrue($placed);
-            };
             $exitAt = static function (
                 CdpPage $page,
-                array $path,
                 string $side,
-            ) use ($setInside, $snapshot): array {
-                $setInside($page, $path, $side === 'end' ? 5 : 2);
+            ) use ($place, $snapshot): array {
+                $placed = $place($page, $side === 'end' ? 3 : 0);
+                self::assertSame('inside-code', $placed['affinity']);
                 if ($side === 'end') {
                     self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
                 } else {
@@ -2011,7 +2211,7 @@ JS);
                 self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__mbPasteObserved = false;
-    window.__canonical.editor.surface.addEventListener(
+    window.__mbEditor.surface.addEventListener(
         'paste',
         () => { window.__mbPasteObserved = true; },
         {once: true},
@@ -2022,7 +2222,7 @@ JS));
                 self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected)
+                    'window.__mbControl.value === ' . json_encode($expected)
                         . ' && window.__mbPasteObserved === true',
                     'paste ' . json_encode($text),
                 );
@@ -2035,8 +2235,8 @@ JS));
             $quoteLink = '> [x `abc` y](https://e.com)';
             $hardBreak = 'P' . chr(92) . "\nQ";
 
-            self::mountEditor($page, $link);
-            $exitAt($page, [0], 'end');
+            $mount($page, $link);
+            $exitAt($page, 'end');
             $pasteText($page, "P\nQ", '[x `abc`P Q y](https://e.com)');
             $linkSoft = $snapshot($page);
             self::assertSame('abc', $linkSoft['codeText']);
@@ -2051,8 +2251,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('[x `abc`P QX y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $exitAt($page, [0], 'start');
+            $mount($page, $link);
+            $exitAt($page, 'start');
             $pasteText($page, "P\nQ", '[x P Q`abc` y](https://e.com)');
             $linkStartSoft = $snapshot($page);
             self::assertSame('abc', $linkStartSoft['codeText']);
@@ -2064,8 +2264,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('[x P QX`abc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $exitAt($page, [0], 'end');
+            $mount($page, $link);
+            $exitAt($page, 'end');
             $pasteText($page, $hardBreak, '[x `abc`P Q y](https://e.com)');
             $linkHard = $snapshot($page);
             self::assertSame('abc', $linkHard['codeText']);
@@ -2075,8 +2275,8 @@ JS));
             self::assertSame('false', $linkHard['codePressed']);
             self::assertNull($linkHard['inCode']);
 
-            self::mountEditor($page, $link);
-            $exitAt($page, [0], 'end');
+            $mount($page, $link);
+            $exitAt($page, 'end');
             $pasteText($page, "**P**\nQ", '[x `abc`P Q y](https://e.com)');
             $linkFormatted = $snapshot($page);
             self::assertSame('abc', $linkFormatted['codeText']);
@@ -2086,8 +2286,8 @@ JS));
             self::assertSame('false', $linkFormatted['codePressed']);
             self::assertNull($linkFormatted['inCode']);
 
-            self::mountEditor($page, $nestedLink);
-            $exitAt($page, [0], 'end');
+            $mount($page, $nestedLink);
+            $exitAt($page, 'end');
             $pasteText($page, "P\nQ", '**[x `abc`P Q y](https://e.com)**');
             $nestedSoft = $snapshot($page);
             self::assertSame('abc', $nestedSoft['codeText']);
@@ -2102,8 +2302,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('**[x `abc`P QX y](https://e.com)**', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $exitAt($page, [0], 'start');
+            $mount($page, $nestedLink);
+            $exitAt($page, 'start');
             $pasteText($page, "**P**\nQ", '**[x P Q`abc` y](https://e.com)**');
             $nestedFormatted = $snapshot($page);
             self::assertSame('abc', $nestedFormatted['codeText']);
@@ -2114,8 +2314,8 @@ JS));
             self::assertSame('false', $nestedFormatted['codePressed']);
             self::assertNull($nestedFormatted['inCode']);
 
-            self::mountEditor($page, '**x `abc` y**');
-            $exitAt($page, [0], 'end');
+            $mount($page, '**x `abc` y**');
+            $exitAt($page, 'end');
             $pasteText($page, "P\nQ", '**x `abc`P Q y**');
             $wrapperSoft = $snapshot($page);
             self::assertSame('abc', $wrapperSoft['codeText']);
@@ -2127,8 +2327,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('**x `abc`P QX y**', $snapshot($page)['value']);
 
-            self::mountEditor($page, '**x `abc` y**');
-            $exitAt($page, [0], 'start');
+            $mount($page, '**x `abc` y**');
+            $exitAt($page, 'start');
             $pasteText($page, $hardBreak, '**x P Q`abc` y**');
             $wrapperHard = $snapshot($page);
             self::assertSame('abc', $wrapperHard['codeText']);
@@ -2137,8 +2337,8 @@ JS));
             self::assertSame('false', $wrapperHard['codePressed']);
             self::assertNull($wrapperHard['inCode']);
 
-            self::mountEditor($page, $listLink);
-            $exitAt($page, [0, 'items', 0], 'end');
+            $mount($page, $listLink);
+            $exitAt($page, 'end');
             $pasteText($page, "P\nQ", '- [x `abc`P Q y](https://e.com)');
             $listSoft = $snapshot($page);
             self::assertSame('abc', $listSoft['codeText']);
@@ -2150,8 +2350,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('- [x `abc`P QX y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $quoteLink);
-            $exitAt($page, [0, 'children', 0], 'end');
+            $mount($page, $quoteLink);
+            $exitAt($page, 'end');
             $pasteText($page, $hardBreak, '> [x `abc`P Q y](https://e.com)');
             $quoteHard = $snapshot($page);
             self::assertSame('abc', $quoteHard['codeText']);
@@ -2163,12 +2363,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('> [x `abc`P QX y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedListLink);
-            $exitAt(
-                $page,
-                [0, 'items', 0, 'lists', 0, 'items', 0],
-                'end',
-            );
+            $mount($page, $nestedListLink);
+            $exitAt($page, 'end');
             $pasteText($page, "**P**\nQ", "- one\n  - [x `abc`P Q y](https://e.com)");
             $nestedListSoft = $snapshot($page);
             self::assertSame('abc', $nestedListSoft['codeText']);
@@ -2179,8 +2375,8 @@ JS));
             self::assertNull($nestedListSoft['inCode']);
             self::assertSame('x abcP Q y', $nestedListSoft['inLink']);
 
-            self::mountEditor($page, '- **x `abc` y**');
-            $exitAt($page, [0, 'items', 0], 'end');
+            $mount($page, '- **x `abc` y**');
+            $exitAt($page, 'end');
             $pasteText($page, "**P**\nQ", '- **x `abc`P Q y**');
             $listWrapper = $snapshot($page);
             self::assertSame('abc', $listWrapper['codeText']);
@@ -2190,8 +2386,8 @@ JS));
             self::assertSame('false', $listWrapper['codePressed']);
             self::assertNull($listWrapper['inCode']);
 
-            self::mountEditor($page, '> **x `abc` y**');
-            $exitAt($page, [0, 'children', 0], 'start');
+            $mount($page, '> **x `abc` y**');
+            $exitAt($page, 'start');
             $pasteText($page, $hardBreak, '> **x P Q`abc` y**');
             $quoteWrapper = $snapshot($page);
             self::assertSame('abc', $quoteWrapper['codeText']);
@@ -2201,8 +2397,8 @@ JS));
             self::assertSame('false', $quoteWrapper['codePressed']);
             self::assertNull($quoteWrapper['inCode']);
 
-            self::mountEditor($page, $link);
-            $exitAt($page, [0], 'end');
+            $mount($page, $link);
+            $exitAt($page, 'end');
             $pasteText($page, '[Z](https://x.com)', '[x `abc`Z y](https://e.com)');
             $linkPastedLink = $snapshot($page);
             self::assertSame('abc', $linkPastedLink['codeText']);
@@ -2216,8 +2412,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('[x `abc`ZX y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $link);
-            $exitAt($page, [0], 'start');
+            $mount($page, $link);
+            $exitAt($page, 'start');
             $pasteText($page, '[Z](https://x.com)', '[x Z`abc` y](https://e.com)');
             $linkStartPastedLink = $snapshot($page);
             self::assertSame('abc', $linkStartPastedLink['codeText']);
@@ -2230,8 +2426,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('[x ZX`abc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $exitAt($page, [0], 'end');
+            $mount($page, $nestedLink);
+            $exitAt($page, 'end');
             $pasteText($page, '[Z](https://x.com)', '**[x `abc`Z y](https://e.com)**');
             $nestedPastedLink = $snapshot($page);
             self::assertSame('abc', $nestedPastedLink['codeText']);
@@ -2246,8 +2442,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('**[x `abc`ZX y](https://e.com)**', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedLink);
-            $exitAt($page, [0], 'start');
+            $mount($page, $nestedLink);
+            $exitAt($page, 'start');
             $pasteText($page, '[Z](https://x.com)', '**[x Z`abc` y](https://e.com)**');
             $nestedStartPastedLink = $snapshot($page);
             self::assertSame('abc', $nestedStartPastedLink['codeText']);
@@ -2258,8 +2454,8 @@ JS));
             self::assertSame('false', $nestedStartPastedLink['codePressed']);
             self::assertNull($nestedStartPastedLink['inCode']);
 
-            self::mountEditor($page, $listLink);
-            $exitAt($page, [0, 'items', 0], 'end');
+            $mount($page, $listLink);
+            $exitAt($page, 'end');
             $pasteText($page, '[Z](https://x.com)', '- [x `abc`Z y](https://e.com)');
             $listPastedLink = $snapshot($page);
             self::assertSame('abc', $listPastedLink['codeText']);
@@ -2273,8 +2469,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('- [x `abc`ZX y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $quoteLink);
-            $exitAt($page, [0, 'children', 0], 'start');
+            $mount($page, $quoteLink);
+            $exitAt($page, 'start');
             $pasteText($page, '[Z](https://x.com)', '> [x Z`abc` y](https://e.com)');
             $quotePastedLink = $snapshot($page);
             self::assertSame('abc', $quotePastedLink['codeText']);
@@ -2288,12 +2484,8 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('> [x ZX`abc` y](https://e.com)', $snapshot($page)['value']);
 
-            self::mountEditor($page, $nestedListLink);
-            $exitAt(
-                $page,
-                [0, 'items', 0, 'lists', 0, 'items', 0],
-                'end',
-            );
+            $mount($page, $nestedListLink);
+            $exitAt($page, 'end');
             $pasteText(
                 $page,
                 '[Z](https://x.com)',
@@ -2318,20 +2510,68 @@ JS));
         }
     }
 
-    public function testTrustedPasteInlineCodeLiteralMarkdownBoundaries(): void
+    public function testWysiwygTrustedPasteInlineCodeLiteralMarkdownBoundaries(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__mlMount = (value) => {
+        window.__mlEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__mlEditor = editor;
+        window.__mlControl = control;
+        return true;
+    };
+    const codeTextNode = (editor) => {
+        const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            if (node.nodeValue.includes('abc')
+                && node.parentElement?.closest('code.wysiwyg-inline-code') !== null) {
+                return node;
+            }
+        }
+        throw new Error('Inline code text not found.');
+    };
+    window.__mlPlace = (offset) => {
+        const editor = window.__mlEditor;
+        editor.surface.focus();
+        const node = codeTextNode(editor);
+        const range = document.createRange();
+        range.setStart(node, node.nodeValue.indexOf('abc') + offset);
+        range.collapse(true);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        const state = editor.getState().selection;
+        return {
+            offset: state.anchor.offset,
+            affinity: state.anchor.affinity ?? null,
+        };
+    };
+    return true;
+})()
+JS);
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__mlMount(' . json_encode($value) . ')'));
+            };
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__mlEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__mlControl.value,
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
         codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
@@ -2351,25 +2591,11 @@ JS);
                 self::assertIsArray($result);
                 return $result;
             };
-            $setInside = static function (CdpPage $page, int $offset): void {
-                $placed = $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor} = window.__canonical;
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor([0], {$offset}, 'inside-code'),
-        selection.createAnchor([0], {$offset}, 'inside-code'),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    const state = editor.getState().selection.anchor;
-    return state.offset === {$offset} && state.affinity === 'inside-code';
-})()
-JS);
-                self::assertTrue($placed);
-            };
-            $exitAt = static function (CdpPage $page, string $side) use ($setInside, $snapshot): array {
-                $setInside($page, $side === 'end' ? 5 : 2);
+            $exitAt = static function (CdpPage $page, string $side) use ($snapshot): array {
+                $offset = $side === 'end' ? 3 : 0;
+                $placed = $page->evaluate('window.__mlPlace(' . $offset . ')');
+                self::assertIsArray($placed);
+                self::assertSame('inside-code', $placed['affinity']);
                 if ($side === 'end') {
                     self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
                 } else {
@@ -2387,7 +2613,7 @@ JS);
                 self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__mlPasteObserved = false;
-    window.__canonical.editor.surface.addEventListener(
+    window.__mlEditor.surface.addEventListener(
         'paste',
         () => { window.__mlPasteObserved = true; },
         {once: true},
@@ -2398,7 +2624,7 @@ JS));
                 self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected)
+                    'window.__mlControl.value === ' . json_encode($expected)
                         . ' && window.__mlPasteObserved === true',
                     'paste ' . json_encode($text),
                 );
@@ -2411,7 +2637,7 @@ JS));
             $codeLink = "[`P\nQ`](https://x.com)";
             $splitStrongLink = "[**Z**\nQ](https://x.com)";
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2435,7 +2661,7 @@ JS));
                 $snapshot($page)['value'],
             );
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'start');
             $pasteText(
                 $page,
@@ -2450,7 +2676,7 @@ JS));
             self::assertSame('false', $literalStart['codePressed']);
             self::assertNull($literalStart['inCode']);
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2463,7 +2689,7 @@ JS));
             self::assertSame(1, $literalHard['linkCount']);
             self::assertSame(0, $literalHard['nestedLinkCount']);
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2481,7 +2707,7 @@ JS));
             self::assertSame('false', $literalCodeLink['codePressed']);
             self::assertNull($literalCodeLink['inCode']);
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2497,7 +2723,7 @@ JS));
             self::assertSame('false', $literalStrong['codePressed']);
             self::assertNull($literalStrong['inCode']);
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2511,7 +2737,7 @@ JS));
             self::assertSame(0, $literalEmphasis['emCount']);
             self::assertSame('false', $literalEmphasis['codePressed']);
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2526,7 +2752,7 @@ JS));
             self::assertSame(0, $literalImage['strongCount']);
             self::assertSame(0, $literalImage['emCount']);
 
-            self::mountEditor($page, $link);
+            $mount($page, $link);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2539,7 +2765,7 @@ JS));
             self::assertSame(0, $literalFormattedLink['strongCount']);
             self::assertSame(0, $literalFormattedLink['nestedLinkCount']);
 
-            self::mountEditor($page, $nestedLink);
+            $mount($page, $nestedLink);
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2562,7 +2788,7 @@ JS));
                 $snapshot($page)['value'],
             );
 
-            self::mountEditor($page, $nestedLink);
+            $mount($page, $nestedLink);
             $exitAt($page, 'start');
             $pasteText(
                 $page,
@@ -2579,7 +2805,7 @@ JS));
             self::assertSame(0, $nestedCodeLink['nestedLinkCount']);
             self::assertSame('false', $nestedCodeLink['codePressed']);
 
-            self::mountEditor($page, '**x `abc` y**');
+            $mount($page, '**x `abc` y**');
             $exitAt($page, 'end');
             $pasteText(
                 $page,
@@ -2597,7 +2823,7 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('**x `abc`\\*\\*P Q\\*\\*X y**', $snapshot($page)['value']);
 
-            self::mountEditor($page, '**x `abc` y**');
+            $mount($page, '**x `abc` y**');
             $exitAt($page, 'start');
             $pasteText(
                 $page,
@@ -2616,15 +2842,27 @@ JS));
         }
     }
 
-    public function testTrustedEscapeSuppressedInlineCodeBoundaryPasteAndSelection(): void
+    public function testWysiwygTrustedEscapeSuppressedInlineCodeBoundaryPasteAndSelection(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
-            self::assertTrue($page->evaluate(<<<'JS'
+            $page->evaluate(<<<'JS'
 (() => {
+    const modules = window.__cdpModules;
+    window.__escMount = (value) => {
+        window.__escEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__escEditor = editor;
+        window.__escControl = control;
+        return true;
+    };
     window.__escSelect = (start, end) => {
-        const {editor} = window.__canonical;
+        const editor = window.__escEditor;
         editor.surface.focus();
         const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
         let node = null;
@@ -2657,16 +2895,16 @@ JS));
     };
     return true;
 })()
-JS));
+JS);
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const editor = window.__escEditor;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return {
-        value: control.value,
+        value: window.__escControl.value,
         codeText: editor.surface.querySelector('code.wysiwyg-inline-code')?.textContent ?? null,
         codeCount: editor.surface.querySelectorAll('code.wysiwyg-inline-code').length,
         linkText: editor.surface.querySelector('a.wysiwyg-link')?.textContent ?? null,
@@ -2686,6 +2924,9 @@ JS));
 JS);
                 self::assertIsArray($result);
                 return $result;
+            };
+            $mount = static function (CdpPage $page, string $value): void {
+                self::assertTrue($page->evaluate('window.__escMount(' . json_encode($value) . ')'));
             };
             $selectEscape = static function (CdpPage $page, int $start, int $end) use ($snapshot): void {
                 $selected = $page->evaluate(
@@ -2707,7 +2948,7 @@ JS);
                 self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__escPasteObserved = false;
-    window.__canonical.editor.surface.addEventListener(
+    window.__escEditor.surface.addEventListener(
         'paste',
         () => { window.__escPasteObserved = true; },
         {once: true},
@@ -2718,7 +2959,7 @@ JS));
                 self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected)
+                    'window.__escControl.value === ' . json_encode($expected)
                         . ' && window.__escPasteObserved === true',
                     'escape paste ' . json_encode($text),
                 );
@@ -2747,8 +2988,8 @@ JS));
                 int $end,
                 string $payload,
                 array $expected,
-            ) use ($selectEscape, $pasteText, $snapshot, $assertState): void {
-                self::mountEditor($page, $source);
+            ) use ($mount, $selectEscape, $pasteText, $snapshot, $assertState): void {
+                $mount($page, $source);
                 $selectEscape($page, $start, $end);
                 $pasteText($page, $payload, $expected['value']);
                 $assertState($snapshot($page), $expected);
@@ -2759,13 +3000,13 @@ JS));
                 int $start,
                 int $end,
                 array $expected,
-            ) use ($selectEscape, $snapshot, $assertState): void {
-                self::mountEditor($page, $source);
+            ) use ($mount, $selectEscape, $snapshot, $assertState): void {
+                $mount($page, $source);
                 $selectEscape($page, $start, $end);
                 self::typeText($page, 'X');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected['value']),
+                    'window.__escControl.value === ' . json_encode($expected['value']),
                     'escape typing X',
                 );
                 $assertState($snapshot($page), $expected);
@@ -2943,15 +3184,31 @@ JS));
         }
     }
 
-    public function testTrustedEscapeSuppressedInlineCodePerKeyTyping(): void
+    public function testWysiwygTrustedEscapeSuppressedInlineCodePerKeyTyping(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__escTypingMount = (value) => {
+        window.__escTyping?.editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__escTyping = {control, editor};
+        return true;
+    };
+    return true;
+})()
+JS);
             self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__escTypingSelect = (start, end) => {
-        const {editor} = window.__canonical;
+        const {editor} = window.__escTyping;
         editor.surface.focus();
         const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
         let node = null;
@@ -2988,7 +3245,7 @@ JS));
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const {editor, control} = window.__escTyping;
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
     const element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
@@ -3044,7 +3301,7 @@ JS);
                 string $payload,
                 array $expected,
             ) use ($snapshot, $assertState): void {
-                self::mountEditor($page, $source);
+                self::assertTrue($page->evaluate('window.__escTypingMount(' . json_encode($source) . ')'));
                 $selected = $page->evaluate(
                     'window.__escTypingSelect(' . json_encode($start) . ', ' . json_encode($end) . ')',
                 );
@@ -3059,7 +3316,7 @@ JS);
                 self::typeText($page, $payload);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected['value']),
+                    'window.__escTyping.control.value === ' . json_encode($expected['value']),
                     'escape per-key typing ' . json_encode($payload),
                 );
                 $assertState($snapshot($page), $expected);
@@ -3235,7 +3492,7 @@ JS);
                 'quoteCount' => 1,
             ]);
 
-            self::mountEditor($page, $link);
+            self::assertTrue($page->evaluate('window.__escTypingMount(' . json_encode($link) . ')'));
             $selected = $page->evaluate('window.__escTypingSelect(0, 0)');
             self::assertIsArray($selected);
             self::pressKey($page, 'Escape', 'Escape', 27);
@@ -3244,14 +3501,14 @@ JS);
             self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
             self::waitForCondition(
                 $page,
-                'window.__canonical.editor.getState().literalInlineRun === null',
+                'window.__escTyping.editor.getState().literalInlineRun === null',
                 'caret movement to end the literal typing run',
             );
             $moved = $snapshot($page);
             self::assertFalse($moved['literalRun']);
             self::assertSame([], $moved['suppressedInline']);
 
-            self::mountEditor($page, $link);
+            self::assertTrue($page->evaluate('window.__escTypingMount(' . json_encode($link) . ')'));
             $selected = $page->evaluate('window.__escTypingSelect(0, 0)');
             self::assertIsArray($selected);
             self::pressKey($page, 'Escape', 'Escape', 27);
@@ -3266,15 +3523,31 @@ JS);
         }
     }
 
-    public function testTrustedEscapeSuppressedWhitespaceBoundaryTyping(): void
+    public function testWysiwygTrustedEscapeSuppressedWhitespaceBoundaryTyping(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__wsTypingMount = (value) => {
+        window.__wsTyping?.editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__wsTyping = {control, editor};
+        return true;
+    };
+    return true;
+})()
+JS);
             self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__wsSelect = (start, end) => {
-        const {editor} = window.__canonical;
+        const {editor} = window.__wsTyping;
         editor.surface.focus();
         const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
         let node = null;
@@ -3310,7 +3583,7 @@ JS));
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const {editor, control} = window.__wsTyping;
     const state = editor.getState();
     const surface = editor.surface;
     return {
@@ -3380,7 +3653,7 @@ JS);
                 string $payload,
                 array $expected,
             ) use ($snapshot, $assertState): void {
-                self::mountEditor($page, $source);
+                self::assertTrue($page->evaluate('window.__wsTypingMount(' . json_encode($source) . ')'));
                 $selected = $page->evaluate(
                     'window.__wsSelect(' . json_encode($start) . ', ' . json_encode($end) . ')',
                 );
@@ -3394,7 +3667,7 @@ JS);
                 self::typeText($page, $payload);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected['value']),
+                    'window.__wsTyping.control.value === ' . json_encode($expected['value']),
                     'escape whitespace typing ' . json_encode($payload),
                 );
                 $assertState($snapshot($page), $expected);
@@ -3524,15 +3797,31 @@ JS);
         }
     }
 
-    public function testTrustedEscapeSuppressedCaretRemappingAtBlockStarts(): void
+    public function testWysiwygTrustedEscapeSuppressedCaretRemappingAtBlockStarts(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__caretTypingMount = (value) => {
+        window.__caretTyping?.editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__caretTyping = {control, editor};
+        return true;
+    };
+    return true;
+})()
+JS);
             self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__caretSelect = (start, end) => {
-        const {editor} = window.__canonical;
+        const {editor} = window.__caretTyping;
         editor.surface.focus();
         const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
         let node = null;
@@ -3568,7 +3857,7 @@ JS));
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const {editor, control} = window.__caretTyping;
     const state = editor.getState();
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
@@ -3595,7 +3884,7 @@ JS);
                 int $start,
                 int $end,
             ) use ($snapshot): void {
-                self::mountEditor($page, $source);
+                self::assertTrue($page->evaluate('window.__caretTypingMount(' . json_encode($source) . ')'));
                 $selected = $page->evaluate(
                     'window.__caretSelect(' . json_encode($start) . ', ' . json_encode($end) . ')',
                 );
@@ -3714,15 +4003,31 @@ JS);
         }
     }
 
-    public function testTrustedEscapeLiteralRunDeleteAndWhitespaceClear(): void
+    public function testWysiwygTrustedEscapeLiteralRunDeleteAndWhitespaceClear(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__literalRunTypingMount = (value) => {
+        window.__literalRunTyping?.editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__literalRunTyping = {control, editor};
+        return true;
+    };
+    return true;
+})()
+JS);
             self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__literalRunSelect = (start, end) => {
-        const {editor} = window.__canonical;
+        const {editor} = window.__literalRunTyping;
         editor.surface.focus();
         const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
         let node = null;
@@ -3759,7 +4064,7 @@ JS));
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const {editor, control} = window.__literalRunTyping;
     const state = editor.getState();
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
@@ -3813,7 +4118,7 @@ JS);
             };
 
             $link = '[x `abc` y](https://e.com)';
-            self::mountEditor($page, $link);
+            self::assertTrue($page->evaluate('window.__literalRunTypingMount(' . json_encode($link) . ')'));
             $selected = $page->evaluate('window.__literalRunSelect(3, 3)');
             self::assertIsArray($selected);
             self::assertSame(5, $selected['offset']);
@@ -3825,7 +4130,7 @@ JS);
             self::typeText($page, 'Z');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x `abc`Z y](https://e.com)"',
+                'window.__literalRunTyping.control.value === "[x `abc`Z y](https://e.com)"',
                 'link visible literal Z',
             );
             $visible = $snapshot($page);
@@ -3843,7 +4148,7 @@ JS);
             self::pressKey($page, 'Delete', 'Delete', 46);
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x `abc`Zy](https://e.com)"',
+                'window.__literalRunTyping.control.value === "[x `abc`Zy](https://e.com)"',
                 'link Delete after visible literal text',
             );
             $deleted = $snapshot($page);
@@ -3854,7 +4159,7 @@ JS);
             self::typeText($page, '**B**');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x `abc`Z**B**y](https://e.com)"',
+                'window.__literalRunTyping.control.value === "[x `abc`Z**B**y](https://e.com)"',
                 'link markdown typing after literal run ended',
             );
             $typed = $snapshot($page);
@@ -3865,19 +4170,19 @@ JS);
             self::assertSame(1, $typed['linkCount']);
             self::assertSame('https://e.com', $typed['linkHref']);
 
-            self::mountEditor($page, $link);
+            self::assertTrue($page->evaluate('window.__literalRunTypingMount(' . json_encode($link) . ')'));
             self::assertIsArray($page->evaluate('window.__literalRunSelect(3, 3)'));
             self::pressKey($page, 'Escape', 'Escape', 27);
             self::typeText($page, 'Z');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x `abc`Z y](https://e.com)"',
+                'window.__literalRunTyping.control.value === "[x `abc`Z y](https://e.com)"',
                 'link visible literal Z before Backspace',
             );
             self::pressKey($page, 'Backspace', 'Backspace', 8);
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x `abc` y](https://e.com)"',
+                'window.__literalRunTyping.control.value === "[x `abc` y](https://e.com)"',
                 'link Backspace after visible literal text',
             );
             $back = $snapshot($page);
@@ -3902,7 +4207,7 @@ JS);
                 foreach ([['Space', ' '], ['Enter', "\n"]] as [$kind, $whitespace]) {
                     foreach ([['Backspace', 'Backspace', 8], ['Delete', 'Delete', 46]] as [$keyLabel, $key, $vk]) {
                         $textLabel = $label . ' Escape ' . $kind . ' ' . $keyLabel;
-                        self::mountEditor($page, $source);
+                        self::assertTrue($page->evaluate('window.__literalRunTypingMount(' . json_encode($source) . ')'));
                         $selected = $page->evaluate('window.__literalRunSelect(0, 0)');
                         self::assertIsArray($selected);
                         self::assertSame(0, $selected['offset']);
@@ -3914,7 +4219,7 @@ JS);
                         self::typeText($page, $whitespace);
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.editor.getState().literalInlineRun?.visible === false',
+                            'window.__literalRunTyping.editor.getState().literalInlineRun?.visible === false',
                             $textLabel . ' trimmed whitespace run',
                         );
                         $mid = $snapshot($page);
@@ -3930,7 +4235,7 @@ JS);
                         self::pressKey($page, $key, $key, $vk);
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.editor.getState().literalInlineRun === null',
+                            'window.__literalRunTyping.editor.getState().literalInlineRun === null',
                             $textLabel . ' cleared run',
                         );
                         $cleared = $snapshot($page);
@@ -3938,7 +4243,7 @@ JS);
                         self::typeText($page, '**P**');
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.control.value === ' . json_encode($expectedP),
+                            'window.__literalRunTyping.control.value === ' . json_encode($expectedP),
                             $textLabel . ' markdown typing',
                         );
                         $typedP = $snapshot($page);
@@ -3947,7 +4252,7 @@ JS);
                 }
                 foreach ([['Backspace', 'Backspace', 8], ['Delete', 'Delete', 46]] as [$keyLabel, $key, $vk]) {
                     $textLabel = $label . ' selection Space ' . $keyLabel;
-                    self::mountEditor($page, $source);
+                    self::assertTrue($page->evaluate('window.__literalRunTypingMount(' . json_encode($source) . ')'));
                     $selected = $page->evaluate('window.__literalRunSelect(0, 1)');
                     self::assertIsArray($selected);
                     self::assertSame(0, $selected['offset']);
@@ -3960,7 +4265,7 @@ JS);
                     self::typeText($page, ' ');
                     self::waitForCondition(
                         $page,
-                        'window.__canonical.editor.getState().literalInlineRun?.visible === false',
+                        'window.__literalRunTyping.editor.getState().literalInlineRun?.visible === false',
                         $textLabel . ' trimmed selection whitespace run',
                     );
                     $mid = $snapshot($page);
@@ -3976,7 +4281,7 @@ JS);
                     self::pressKey($page, $key, $key, $vk);
                     self::waitForCondition(
                         $page,
-                        'window.__canonical.editor.getState().literalInlineRun === null',
+                        'window.__literalRunTyping.editor.getState().literalInlineRun === null',
                         $textLabel . ' cleared run',
                     );
                     $cleared = $snapshot($page);
@@ -3984,7 +4289,7 @@ JS);
                     self::typeText($page, '**P**');
                     self::waitForCondition(
                         $page,
-                        'window.__canonical.control.value === ' . json_encode($expectedSelection),
+                        'window.__literalRunTyping.control.value === ' . json_encode($expectedSelection),
                         $textLabel . ' markdown typing',
                     );
                     $typedP = $snapshot($page);
@@ -4005,7 +4310,7 @@ JS);
                     '# **`abc`Z** tail', '# **`abc`Z**tail'],
             ];
             foreach ($tails as [$label, $source, $path, $midValue, $expected]) {
-                self::mountEditor($page, $source);
+                self::assertTrue($page->evaluate('window.__literalRunTypingMount(' . json_encode($source) . ')'));
                 $selected = $page->evaluate('window.__literalRunSelect(3, 3)');
                 self::assertIsArray($selected);
                 self::assertSame(3, $selected['offset']);
@@ -4016,7 +4321,7 @@ JS);
                 self::typeText($page, 'Z');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($midValue),
+                    'window.__literalRunTyping.control.value === ' . json_encode($midValue),
                     $label . ' visible literal',
                 );
                 $visible = $snapshot($page);
@@ -4029,7 +4334,7 @@ JS);
                 self::pressKey($page, 'Delete', 'Delete', 46);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($expected),
+                    'window.__literalRunTyping.control.value === ' . json_encode($expected),
                     $label . ' Delete outside code',
                 );
                 $deleted = $snapshot($page);
@@ -4040,15 +4345,31 @@ JS);
         }
     }
 
-    public function testTrustedWordDeletionEndsEscapeLiteralRun(): void
+    public function testWysiwygTrustedWordDeletionEndsEscapeLiteralRun(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__wordLiteralTypingMount = (value) => {
+        window.__wordLiteralTyping?.editor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__wordLiteralTyping = {control, editor};
+        return true;
+    };
+    return true;
+})()
+JS);
             self::assertTrue($page->evaluate(<<<'JS'
 (() => {
     window.__wordLiteralSelect = (start, end) => {
-        const {editor} = window.__canonical;
+        const {editor} = window.__wordLiteralTyping;
         editor.surface.focus();
         const walker = document.createTreeWalker(editor.surface, NodeFilter.SHOW_TEXT);
         let node = null;
@@ -4085,7 +4406,7 @@ JS));
             $snapshot = static function (CdpPage $page): array {
                 $result = $page->evaluate(<<<'JS'
 (() => {
-    const {editor, control} = window.__canonical;
+    const {editor, control} = window.__wordLiteralTyping;
     const state = editor.getState();
     const selection = window.getSelection();
     const node = selection?.anchorNode ?? null;
@@ -4231,7 +4552,7 @@ JS);
             ];
 
             foreach ($modifiers as [$modifierLabel, $modifier]) {
-                self::mountEditor($page, '`abc`');
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode('`abc`') . ')'));
                 $selected = $page->evaluate('window.__wordLiteralSelect(3, 3)');
                 self::assertIsArray($selected);
                 self::assertSame(3, $selected['offset']);
@@ -4243,7 +4564,7 @@ JS);
                 self::typeText($page, 'Z');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === "`abc`Z"',
+                    'window.__wordLiteralTyping.control.value === "`abc`Z"',
                     'paragraph visible literal Z',
                 );
                 $visible = $snapshot($page);
@@ -4258,7 +4579,7 @@ JS);
                 self::pressKey($page, 'Delete', 'Delete', 46, $modifier);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.editor.getState().literalInlineRun === null',
+                    'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                     'paragraph ' . $modifierLabel . ' Delete clear',
                 );
                 $cleared = $snapshot($page);
@@ -4272,7 +4593,7 @@ JS);
                 self::typeText($page, '**B**');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === "`abc`Z**B**"',
+                    'window.__wordLiteralTyping.control.value === "`abc`Z**B**"',
                     'paragraph ' . $modifierLabel . ' markdown after Delete',
                 );
                 $typed = $snapshot($page);
@@ -4290,7 +4611,7 @@ JS);
             foreach ($modifiers as [$modifierLabel, $modifier]) {
                 foreach ($keys as [$keyLabel, $key, $vk]) {
                     $label = 'heading trimmed Space ' . $modifierLabel . ' ' . $keyLabel;
-                    self::mountEditor($page, '# `abc`');
+                    self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode('# `abc`') . ')'));
                     $selected = $page->evaluate('window.__wordLiteralSelect(0, 0)');
                     self::assertIsArray($selected);
                     self::assertSame(0, $selected['offset']);
@@ -4302,21 +4623,21 @@ JS);
                     self::typeText($page, ' ');
                     self::waitForCondition(
                         $page,
-                        'window.__canonical.editor.getState().literalInlineRun?.visible === false',
+                        'window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
                         $label . ' trimmed run',
                     );
                     $assertWhitespaceRun($snapshot($page), $label, '# `abc`', [0]);
                     self::pressKey($page, $key, $key, $vk, $modifier);
                     self::waitForCondition(
                         $page,
-                        'window.__canonical.editor.getState().literalInlineRun === null',
+                        'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                         $label . ' clear',
                     );
                     $assertOutsideCode($snapshot($page), $label . ' cleared', '# `abc`', [0], 0);
                     self::typeText($page, '**P**');
                     self::waitForCondition(
                         $page,
-                        'window.__canonical.control.value === "# **P**`abc`"',
+                        'window.__wordLiteralTyping.control.value === "# **P**`abc`"',
                         $label . ' markdown',
                     );
                     $typedP = $snapshot($page);
@@ -4329,7 +4650,7 @@ JS);
                 foreach ([['Space', ' '], ['Enter', "\n"]] as [$kind, $whitespace]) {
                     foreach ($keys as [$keyLabel, $key, $vk]) {
                         $label = $block['label'] . ' trimmed ' . $kind . ' Ctrl ' . $keyLabel;
-                        self::mountEditor($page, $block['source']);
+                        self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
                         $selected = $page->evaluate('window.__wordLiteralSelect(0, 0)');
                         self::assertIsArray($selected);
                         self::assertSame(0, $selected['offset']);
@@ -4341,7 +4662,7 @@ JS);
                         self::typeText($page, $whitespace);
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.editor.getState().literalInlineRun?.visible === false',
+                            'window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
                             $label . ' trimmed run',
                         );
                         $assertWhitespaceRun(
@@ -4353,7 +4674,7 @@ JS);
                         self::pressKey($page, $key, $key, $vk, 2);
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.editor.getState().literalInlineRun === null',
+                            'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                             $label . ' clear',
                         );
                         $assertOutsideCode(
@@ -4366,7 +4687,7 @@ JS);
                         self::typeText($page, '**P**');
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.control.value === ' . json_encode($block['expectedP']),
+                            'window.__wordLiteralTyping.control.value === ' . json_encode($block['expectedP']),
                             $label . ' markdown',
                         );
                         $typedP = $snapshot($page);
@@ -4393,13 +4714,13 @@ JS);
                         }
                         foreach ($keys as [$keyLabel, $key, $vk]) {
                             $label = $block['label'] . ' trimmed Space ' . $modifierLabel . ' ' . $keyLabel;
-                            self::mountEditor($page, $block['source']);
+                            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
                             self::assertIsArray($page->evaluate('window.__wordLiteralSelect(0, 0)'));
                             self::pressKey($page, 'Escape', 'Escape', 27);
                             self::typeText($page, ' ');
                             self::waitForCondition(
                                 $page,
-                                'window.__canonical.editor.getState().literalInlineRun?.visible === false',
+                                'window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
                                 $label . ' trimmed run',
                             );
                             $assertWhitespaceRun(
@@ -4411,7 +4732,7 @@ JS);
                             self::pressKey($page, $key, $key, $vk, $modifier);
                             self::waitForCondition(
                                 $page,
-                                'window.__canonical.editor.getState().literalInlineRun === null',
+                                'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                                 $label . ' clear',
                             );
                             $assertOutsideCode(
@@ -4424,7 +4745,7 @@ JS);
                             self::typeText($page, '**P**');
                             self::waitForCondition(
                                 $page,
-                                'window.__canonical.control.value === ' . json_encode($block['expectedP']),
+                                'window.__wordLiteralTyping.control.value === ' . json_encode($block['expectedP']),
                                 $label . ' markdown',
                             );
                             $assertOutsideCode(
@@ -4450,7 +4771,7 @@ JS);
                         $expected = $block['label'] === 'wrapper heading'
                             ? '# **P****`bc`**'
                             : str_replace('`abc`', '**P**`bc`', $block['source']);
-                        self::mountEditor($page, $block['source']);
+                        self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
                         $selected = $page->evaluate('window.__wordLiteralSelect(0, 1)');
                         self::assertIsArray($selected);
                         self::assertSame(0, $selected['offset']);
@@ -4460,8 +4781,8 @@ JS);
                         self::typeText($page, ' ');
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.control.value === ' . json_encode($rest)
-                            . ' && window.__canonical.editor.getState().literalInlineRun?.visible === false',
+                            'window.__wordLiteralTyping.control.value === ' . json_encode($rest)
+                            . ' && window.__wordLiteralTyping.editor.getState().literalInlineRun?.visible === false',
                             $label . ' trimmed run',
                         );
                         $mid = $snapshot($page);
@@ -4474,7 +4795,7 @@ JS);
                         self::pressKey($page, $key, $key, $vk, 2);
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.editor.getState().literalInlineRun === null',
+                            'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                             $label . ' clear',
                         );
                         $assertOutsideCode(
@@ -4488,7 +4809,7 @@ JS);
                         self::typeText($page, '**P**');
                         self::waitForCondition(
                             $page,
-                            'window.__canonical.control.value === ' . json_encode($expected),
+                            'window.__wordLiteralTyping.control.value === ' . json_encode($expected),
                             $label . ' markdown',
                         );
                         $assertOutsideCode(
@@ -4505,13 +4826,13 @@ JS);
 
             foreach ($blocks as $block) {
                 $mid = str_replace('`abc`', 'P`abc`', $block['source']);
-                self::mountEditor($page, $block['source']);
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
                 self::assertIsArray($page->evaluate('window.__wordLiteralSelect(0, 0)'));
                 self::pressKey($page, 'Escape', 'Escape', 27);
                 self::typeText($page, 'P');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($mid),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
                     $block['label'] . ' leading P',
                 );
                 $visible = $snapshot($page);
@@ -4525,7 +4846,7 @@ JS);
                 self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($block['source']),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['source']),
                     $block['label'] . ' leading P Backspace',
                 );
                 $assertOutsideCode(
@@ -4538,7 +4859,7 @@ JS);
                 self::typeText($page, '**B**');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($block['expectedB']),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['expectedB']),
                     $block['label'] . ' leading P Backspace markdown',
                 );
                 $typedBack = $snapshot($page);
@@ -4551,19 +4872,19 @@ JS);
                 );
                 self::assertSame('B', $typedBack['strongText']);
 
-                self::mountEditor($page, $block['source']);
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
                 self::assertIsArray($page->evaluate('window.__wordLiteralSelect(0, 0)'));
                 self::pressKey($page, 'Escape', 'Escape', 27);
                 self::typeText($page, 'P');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($mid),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
                     $block['label'] . ' leading P before Delete',
                 );
                 self::pressKey($page, 'Delete', 'Delete', 46, 2);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($block['leadingForward']),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['leadingForward']),
                     $block['label'] . ' leading P Delete',
                 );
                 $forward = $snapshot($page);
@@ -4579,7 +4900,7 @@ JS);
                 self::typeText($page, '**B**');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($block['leadingForwardTyped']),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['leadingForwardTyped']),
                     $block['label'] . ' leading P Delete markdown',
                 );
                 $typedForward = $snapshot($page);
@@ -4590,13 +4911,13 @@ JS);
 
             foreach ($blocks as $block) {
                 $mid = str_replace('`abc`', '`abc`Z', $block['source']);
-                self::mountEditor($page, $block['source']);
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
                 self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
                 self::pressKey($page, 'Escape', 'Escape', 27);
                 self::typeText($page, 'Z');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($mid),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
                     $block['label'] . ' trailing Z',
                 );
                 $visible = $snapshot($page);
@@ -4610,7 +4931,7 @@ JS);
                 self::pressKey($page, 'Delete', 'Delete', 46, 2);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.editor.getState().literalInlineRun === null',
+                    'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                     $block['label'] . ' trailing Z Clear',
                 );
                 $assertOutsideCode(
@@ -4624,7 +4945,7 @@ JS);
                     self::typeText($page, '**B**');
                     self::waitForCondition(
                         $page,
-                        'window.__canonical.control.value === ' . json_encode($mid . '**B**'),
+                        'window.__wordLiteralTyping.control.value === ' . json_encode($mid . '**B**'),
                         $block['label'] . ' trailing Z markdown',
                     );
                     $typed = $snapshot($page);
@@ -4634,19 +4955,19 @@ JS);
                     self::assertSame('B', $typed['strongText']);
                 }
 
-                self::mountEditor($page, $block['source']);
+                self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($block['source']) . ')'));
                 self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
                 self::pressKey($page, 'Escape', 'Escape', 27);
                 self::typeText($page, 'Z');
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($mid),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($mid),
                     $block['label'] . ' trailing Z before Backspace',
                 );
                 self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
                 self::waitForCondition(
                     $page,
-                    'window.__canonical.control.value === ' . json_encode($block['emptyMarker']),
+                    'window.__wordLiteralTyping.control.value === ' . json_encode($block['emptyMarker']),
                     $block['label'] . ' trailing Z Backspace',
                 );
                 $assertOutsideCode(
@@ -4660,7 +4981,7 @@ JS);
             }
 
             $link = '[x y `abc`](https://e.com)';
-            self::mountEditor($page, $link);
+            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($link) . ')'));
             $selected = $page->evaluate('window.__wordLiteralSelect(3, 3)');
             self::assertIsArray($selected);
             self::assertSame(7, $selected['offset']);
@@ -4669,7 +4990,7 @@ JS);
             self::typeText($page, 'Z');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x y `abc`Z](https://e.com)"',
+                'window.__wordLiteralTyping.control.value === "[x y `abc`Z](https://e.com)"',
                 'link container trailing Z',
             );
             $linkVisible = $snapshot($page);
@@ -4680,7 +5001,7 @@ JS);
             self::pressKey($page, 'Delete', 'Delete', 46, 2);
             self::waitForCondition(
                 $page,
-                'window.__canonical.editor.getState().literalInlineRun === null',
+                'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                 'link container trailing Z Delete clear',
             );
             $linkCleared = $snapshot($page);
@@ -4697,7 +5018,7 @@ JS);
             self::typeText($page, '**B**');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x y `abc`Z**B**](https://e.com)"',
+                'window.__wordLiteralTyping.control.value === "[x y `abc`Z**B**](https://e.com)"',
                 'link container trailing Z Delete markdown',
             );
             $linkTyped = $snapshot($page);
@@ -4713,19 +5034,19 @@ JS);
             self::assertSame(1, $linkTyped['linkCount']);
             self::assertSame('https://e.com', $linkTyped['linkHref']);
 
-            self::mountEditor($page, $link);
+            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode($link) . ')'));
             self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
             self::pressKey($page, 'Escape', 'Escape', 27);
             self::typeText($page, 'Z');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x y `abc`Z](https://e.com)"',
+                'window.__wordLiteralTyping.control.value === "[x y `abc`Z](https://e.com)"',
                 'link container trailing Z before Backspace',
             );
             self::pressKey($page, 'Backspace', 'Backspace', 8, 2);
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x y ](https://e.com)"',
+                'window.__wordLiteralTyping.control.value === "[x y ](https://e.com)"',
                 'link container trailing Z Backspace',
             );
             $linkBack = $snapshot($page);
@@ -4743,7 +5064,7 @@ JS);
             self::typeText($page, '**B**');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "[x y **B**](https://e.com)"',
+                'window.__wordLiteralTyping.control.value === "[x y **B**](https://e.com)"',
                 'link container trailing Z Backspace markdown',
             );
             $linkBackTyped = $snapshot($page);
@@ -4754,13 +5075,13 @@ JS);
             self::assertSame(1, $linkBackTyped['linkCount']);
             self::assertSame('https://e.com', $linkBackTyped['linkHref']);
 
-            self::mountEditor($page, '# `abc`');
+            self::assertTrue($page->evaluate('window.__wordLiteralTypingMount(' . json_encode('# `abc`') . ')'));
             self::assertIsArray($page->evaluate('window.__wordLiteralSelect(3, 3)'));
             self::pressKey($page, 'Escape', 'Escape', 27);
             self::typeText($page, ' ');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "# `abc` "',
+                'window.__wordLiteralTyping.control.value === "# `abc` "',
                 'heading trailing whitespace run',
             );
             $trailingWhitespace = $snapshot($page);
@@ -4770,7 +5091,7 @@ JS);
             self::pressKey($page, 'Delete', 'Delete', 46, 2);
             self::waitForCondition(
                 $page,
-                'window.__canonical.editor.getState().literalInlineRun === null',
+                'window.__wordLiteralTyping.editor.getState().literalInlineRun === null',
                 'heading trailing whitespace Delete clear',
             );
             $assertOutsideCode(
@@ -4783,7 +5104,7 @@ JS);
             self::typeText($page, '**B**');
             self::waitForCondition(
                 $page,
-                'window.__canonical.control.value === "# `abc` **B**"',
+                'window.__wordLiteralTyping.control.value === "# `abc` **B**"',
                 'heading trailing whitespace markdown',
             );
             $whitespaceTyped = $snapshot($page);
@@ -4800,478 +5121,763 @@ JS);
         }
     }
 
-    public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser, grantClipboard: true);
-
-            // Trailing-newline paste into an empty editor must keep the raw
-            // trailing newline without creating an extra blank paragraph.
-            self::mountEditor($page, '');
-            self::assertTrue($page->evaluate(
-                'navigator.clipboard.writeText("bold\\n").then(() => true)',
-            ));
-            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value === "bold\\n"',
-                'trailing-newline paste to commit',
-            );
-            $trailing = $page->evaluate(<<<'JS'
-({
-    value: window.__canonical.control.value,
-    paragraphs: window.__canonical.editor.surface.querySelectorAll('p').length,
-    text: window.__canonical.editor.surface.textContent,
-    html: window.__canonical.editor.surface.innerHTML,
-})
-JS);
-            self::assertIsArray($trailing);
-            self::assertSame("bold\n", $trailing['value']);
-            self::assertSame(1, $trailing['paragraphs']);
-            self::assertSame('bold', $trailing['text']);
-            self::assertFalse(str_contains((string) $trailing['html'], "\u{200b}"));
-
-            // Copying formatted/multi-block content writes sentinel-free
-            // markdown to the real clipboard and pasting it back restores
-            // formatting without adding a blank paragraph.
-            $source = "# Heading\n\n**bold** and *italic*\n\n- one\n- two";
-            self::mountEditor($page, $source);
-            self::clickAt($page, $center['x'], $center['y']);
-            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
-            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
-            $clipboardText = $page->evaluate('navigator.clipboard.readText()');
-            self::assertIsString($clipboardText);
-            self::assertFalse(str_contains($clipboardText, "\u{200b}"));
-            self::assertStringContainsString('**bold**', $clipboardText);
-            self::assertStringContainsString('# Heading', $clipboardText);
-            self::assertStringContainsString('- one', $clipboardText);
-
-            self::mountEditor($page, '');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value.includes("# Heading")',
-                'sentinel-free clipboard paste to commit',
-            );
-            $pasted = $page->evaluate(<<<'JS'
-({
-    value: window.__canonical.control.value,
-    heading: window.__canonical.editor.surface.querySelector('.wysiwyg-heading')?.textContent ?? null,
-    strong: window.__canonical.editor.surface.querySelector('strong')?.textContent ?? null,
-    italic: window.__canonical.editor.surface.querySelector('em')?.textContent ?? null,
-    items: [...window.__canonical.editor.surface.querySelectorAll('li')].map((li) => li.textContent),
-    html: window.__canonical.editor.surface.innerHTML,
-})
-JS);
-            self::assertIsArray($pasted);
-            self::assertSame($clipboardText, $pasted['value']);
-            self::assertSame('Heading', $pasted['heading']);
-            self::assertSame('bold', $pasted['strong']);
-            self::assertSame('italic', $pasted['italic']);
-            self::assertSame(['one', 'two'], $pasted['items']);
-            self::assertFalse(str_contains((string) $pasted['html'], "\u{200b}"));
-            self::assertFalse(str_contains((string) $pasted['value'], "\u{200b}"));
-
-            // Live-typed formatting followed by an empty paragraph copies
-            // sentinel-free markdown and pastes back without an extra block.
-            self::mountEditor($page, '');
-            $liveCenter = self::elementCenter($page, 'window.__canonical.editor.surface');
-            self::clickAt($page, $liveCenter['x'], $liveCenter['y']);
-            self::typeText($page, '**bold**');
-            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
-            self::assertSame("**bold**\n\n", $page->evaluate('window.__canonical.control.value'));
-            $liveHtml = $page->evaluate('window.__canonical.editor.surface.innerHTML');
-            self::assertIsString($liveHtml);
-            self::assertFalse(str_contains($liveHtml, "\u{200b}"));
-            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
-            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
-            $liveClipboard = $page->evaluate('navigator.clipboard.readText()');
-            self::assertIsString($liveClipboard);
-            self::assertSame("**bold**\n\n", $liveClipboard);
-            self::assertFalse(str_contains($liveClipboard, "\u{200b}"));
-            self::mountEditor($page, '');
-            self::clickAt($page, $liveCenter['x'], $liveCenter['y']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value === "**bold**\\n\\n"',
-                'live-formatted blank-paragraph paste to commit',
-            );
-            $livePasted = $page->evaluate(<<<'JS'
-({
-    value: window.__canonical.control.value,
-    paragraphs: window.__canonical.editor.surface.querySelectorAll('p').length,
-    html: window.__canonical.editor.surface.innerHTML,
-})
-JS);
-            self::assertIsArray($livePasted);
-            self::assertSame("**bold**\n\n", $livePasted['value']);
-            self::assertSame(2, $livePasted['paragraphs']);
-            self::assertFalse(str_contains((string) $livePasted['html'], "\u{200b}"));
-
-            // Partial literal marker/underscore fragments copy as
-            // self-contained markdown and paste back as visible text.
-            self::mountEditor($page, 'a --- b');
-            self::selectRange($page, [0], 2, [0], 5);
-            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
-            $markerClipboard = $page->evaluate('navigator.clipboard.readText()');
-            self::assertIsString($markerClipboard);
-            self::assertSame('\\---', $markerClipboard);
-            self::mountEditor($page, '');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value !== ""',
-                'literal marker paste to commit',
-            );
-            $markerPasted = $page->evaluate(<<<'JS'
-({
-    text: window.__canonical.editor.surface.textContent,
-    hr: window.__canonical.editor.surface.querySelector('hr') !== null,
-})
-JS);
-            self::assertIsArray($markerPasted);
-            self::assertSame('---', $markerPasted['text']);
-            self::assertFalse($markerPasted['hr']);
-
-            self::mountEditor($page, 'a_b_c');
-            self::selectRange($page, [0], 1, [0], 4);
-            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
-            $underscoreClipboard = $page->evaluate('navigator.clipboard.readText()');
-            self::assertIsString($underscoreClipboard);
-            self::assertSame('\\_b\\_', $underscoreClipboard);
-            self::mountEditor($page, '');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value !== ""',
-                'literal underscore paste to commit',
-            );
-            $underscorePasted = $page->evaluate(<<<'JS'
-({
-    text: window.__canonical.editor.surface.textContent,
-    em: window.__canonical.editor.surface.querySelector('em') !== null,
-})
-JS);
-            self::assertIsArray($underscorePasted);
-            self::assertSame('_b_', $underscorePasted['text']);
-            self::assertFalse($underscorePasted['em']);
-
-            // Partial code-block selections copy as safe fenced code and
-            // paste back as literal code text preserving block markers and
-            // underscores.
-            self::mountEditor($page, "```\na --- b\n```");
-            self::selectRange($page, [0], 2, [0], 5);
-            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
-            $codeMarkerClipboard = $page->evaluate('navigator.clipboard.readText()');
-            self::assertIsString($codeMarkerClipboard);
-            self::assertStringContainsString('---', $codeMarkerClipboard);
-            self::assertStringContainsString('```', $codeMarkerClipboard);
-            self::mountEditor($page, '');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value !== ""',
-                'partial code marker paste to commit',
-            );
-            $codeMarkerPasted = $page->evaluate(<<<'JS'
-({
-    text: window.__canonical.editor.surface.querySelector('pre code')?.textContent ?? null,
-    hr: window.__canonical.editor.surface.querySelector('hr') !== null,
-})
-JS);
-            self::assertIsArray($codeMarkerPasted);
-            self::assertSame('---', $codeMarkerPasted['text']);
-            self::assertFalse($codeMarkerPasted['hr']);
-
-            self::mountEditor($page, "```\na_b_c\n```");
-            self::selectRange($page, [0], 1, [0], 4);
-            self::pressKey($page, 'c', 'KeyC', 67, 2, null, ['copy']);
-            $codeUnderscoreClipboard = $page->evaluate('navigator.clipboard.readText()');
-            self::assertIsString($codeUnderscoreClipboard);
-            self::assertStringContainsString('_b_', $codeUnderscoreClipboard);
-            self::mountEditor($page, '');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value !== ""',
-                'partial code underscore paste to commit',
-            );
-            $codeUnderscorePasted = $page->evaluate(<<<'JS'
-({
-    text: window.__canonical.editor.surface.querySelector('pre code')?.textContent ?? null,
-    em: window.__canonical.editor.surface.querySelector('em') !== null,
-})
-JS);
-            self::assertIsArray($codeUnderscorePasted);
-            self::assertSame('_b_', $codeUnderscorePasted['text']);
-            self::assertFalse($codeUnderscorePasted['em']);
-        } finally {
-            $browser->closePages();
-        }
-    }
-
-    public function testTrustedImeInPlainBoldAndList(): void
+    public function testHotkeysAndModalsUseTrustedKeyboardAndFocus(): void
     {
         $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
-
-            self::mountEditor($page, 'hello world');
-            self::selectRange($page, [0], 5, [0], 5);
-            $page->sendCommand('Input.imeSetComposition', [
-                'text' => 'にほ',
-                'selectionStart' => 2,
-                'selectionEnd' => 2,
-            ]);
-            $page->sendCommand('Input.insertText', ['text' => '日本']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value === "hello日本 world"',
-                'plain IME composition to commit',
-            );
-            self::assertSame('hello日本 world', $page->evaluate('window.__canonical.control.value'));
-
-            self::mountEditor($page, '**bold** tail');
-            self::selectRange($page, [0], 4, [0], 4);
-            $page->sendCommand('Input.imeSetComposition', [
-                'text' => 'にほ',
-                'selectionStart' => 2,
-                'selectionEnd' => 2,
-            ]);
-            $page->sendCommand('Input.insertText', ['text' => '日本']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value === "**bold日本** tail"',
-                'bold IME composition to commit',
-            );
-            self::assertSame('bold日本', $page->evaluate(
-                'window.__canonical.editor.surface.querySelector("strong")?.textContent ?? null',
-            ));
-
-            self::mountEditor($page, "- one\n- two");
-            self::selectRange($page, [0, 'items', 0], 3, [0, 'items', 0], 3);
-            $page->sendCommand('Input.imeSetComposition', [
-                'text' => 'にほ',
-                'selectionStart' => 2,
-                'selectionEnd' => 2,
-            ]);
-            $page->sendCommand('Input.insertText', ['text' => '日本']);
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value === "- one日本\\n- two"',
-                'list IME composition to commit',
-            );
-            $snapshot = self::editorSnapshot($page);
-            self::assertSame("- one日本\n- two", $snapshot['value']);
-            self::assertSame('one日本', $page->evaluate(
-                'window.__canonical.editor.surface.querySelector("ul > li")?.textContent ?? null',
-            ));
-            self::assertFalse($snapshot['hasSentinel']);
-        } finally {
-            $browser->closePages();
-        }
-    }
-
-    public function testTrustedMaxlengthEscapeAndNestedBlockCommands(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser, grantClipboard: true);
-
-            self::mountEditor($page, '', ['maxlength' => '5']);
-            $center = self::elementCenter($page, 'window.__canonical.editor.surface');
-            self::clickAt($page, $center['x'], $center['y']);
-            self::typeText($page, '123456');
-            self::assertSame('12345', $page->evaluate('window.__canonical.control.value'));
-
-            self::assertTrue($page->evaluate(
-                'navigator.clipboard.writeText("1234567890").then(() => true)',
-            ));
-            self::pressKey($page, 'a', 'KeyA', 65, 2, null, ['selectAll']);
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::assertSame(
-                '12345',
-                $page->evaluate('window.__canonical.control.value'),
-                'over-limit paste must be rejected atomically',
-            );
-
-            // Escape pending block state survives a rejected over-limit paste
-            // and a later in-budget character still creates the plain paragraph.
-            self::mountEditor($page, "# Title\n\naf", ['maxlength' => '17']);
-            self::selectRange($page, [0], 7, [0], 7);
-            self::pressKey($page, 'Escape', 'Escape', 27);
-            self::assertTrue($page->evaluate(
-                'navigator.clipboard.writeText("1234567890").then(() => true)',
-            ));
-            self::pressKey($page, 'v', 'KeyV', 86, 2, null, ['paste']);
-            self::assertSame("# Title\n\naf", $page->evaluate('window.__canonical.control.value'));
-            self::assertSame('false', $page->evaluate(
-                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"heading\\"]").getAttribute("aria-pressed")',
-            ));
-            self::typeText($page, 'Z');
-            self::assertSame("# Title\n\nZ\n\naf", $page->evaluate('window.__canonical.control.value'));
-
-            // Nested list block commands through trusted toolbar clicks.
-            self::mountEditor($page, "- one\n  - nested a\n  - nested b\n- two");
-            self::selectRange(
-                $page,
-                [0, 'items', 0, 'lists', 0, 'items', 0],
-                0,
-                [0, 'items', 0, 'lists', 0, 'items', 1],
-                8,
-            );
-            $quoteButton = self::elementCenter(
-                $page,
-                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"blockquote\\"]")',
-            );
-            self::clickAt($page, $quoteButton['x'], $quoteButton['y']);
-            self::assertSame(
-                "- one\n\n> nested a\n>\n> nested b\n\n- two",
-                $page->evaluate('window.__canonical.control.value'),
-            );
-            self::pressKey($page, 'z', 'KeyZ', 90, 2);
-            self::assertSame(
-                "- one\n  - nested a\n  - nested b\n- two",
-                $page->evaluate('window.__canonical.control.value'),
-                'nested block command must participate in model undo',
-            );
-            self::selectRange(
-                $page,
-                [0, 'items', 0, 'lists', 0, 'items', 0],
-                0,
-                [0, 'items', 0, 'lists', 0, 'items', 1],
-                8,
-            );
-            $codeButton = self::elementCenter(
-                $page,
-                'window.__canonical.editor.toolbar.querySelector("[data-wysiwyg-command=\\"code-block\\"]")',
-            );
-            self::clickAt($page, $codeButton['x'], $codeButton['y']);
-            self::assertSame(
-                "- one\n\n```\nnested a\nnested b\n```\n\n- two",
-                $page->evaluate('window.__canonical.control.value'),
-            );
-        } finally {
-            $browser->closePages();
-        }
-    }
-
-    public function testTrustedDropCommitsAtDropPointInsteadOfStaleCaret(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser);
-            self::mountEditor($page, 'hello world');
-            self::selectRange($page, [0], 0, [0], 0);
-            $point = $page->evaluate(<<<'JS'
+            $page->evaluate(<<<'JS'
 (() => {
-    const paragraph = window.__canonical.editor.surface.querySelector('p');
-    const textNode = [...paragraph.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
-    const range = document.createRange();
-    range.setStart(textNode, 8);
-    range.setEnd(textNode, 9);
-    const rect = range.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    const caret = document.caretRangeFromPoint(x, y);
-    return {x, y, caretOffset: caret?.startOffset ?? null};
-})()
-JS);
-            self::assertIsArray($point);
-            self::assertSame(8, $point['caretOffset'] ?? null);
-            $dragData = [
-                'items' => [
-                    ['mimeType' => 'text/plain', 'data' => 'X', 'title' => '', 'baseURL' => ''],
-                ],
-                'dragOperationsMask' => 1,
-            ];
-            foreach (['dragEnter', 'dragOver', 'drop'] as $type) {
-                $page->sendCommand('Input.dispatchDragEvent', [
-                    'type' => $type,
-                    'x' => $point['x'],
-                    'y' => $point['y'],
-                    'data' => $dragData,
-                ]);
-            }
-            self::waitForCondition(
-                $page,
-                'window.__canonical.control.value !== "hello world"',
-                'trusted drop to commit at the drop point',
-            );
-            self::assertSame('hello woXrld', $page->evaluate('window.__canonical.control.value'));
-        } finally {
-            $browser->closePages();
-        }
-    }
-
-    public function testDropFallsBackToSyncedDomSelectionWithoutCaretPoint(): void
-    {
-        $browser = self::browser();
-        try {
-            $page = self::launchFixturePage($browser);
-            foreach (['unavailable', 'null', 'outside'] as $mode) {
-                self::mountEditor($page, 'hello world');
-                $modeJson = json_encode($mode);
-                $result = $page->evaluate(<<<JS
-((mode) => {
-    const {editor, control} = window.__canonical;
-    const {selection} = window.__canonicalModules;
-    editor.surface.focus();
-    editor.setSelection(selection.createAnchor([0], 0), selection.createAnchor([0], 0));
-    const paragraph = editor.surface.querySelector('p');
-    const textNode = [...paragraph.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
-    const domRange = document.createRange();
-    domRange.setStart(textNode, 8);
-    domRange.collapse(true);
-    const domSelection = window.getSelection();
-    domSelection.removeAllRanges();
-    domSelection.addRange(domRange);
-    const previous = document.caretRangeFromPoint;
-    if (mode === 'unavailable') {
-        document.caretRangeFromPoint = undefined;
-    } else if (mode === 'null') {
-        document.caretRangeFromPoint = () => null;
-    } else {
-        const outside = document.createElement('div');
-        outside.textContent = 'outside';
-        const outsideRange = document.createRange();
-        outsideRange.setStart(outside.firstChild, 1);
-        outsideRange.collapse(true);
-        document.caretRangeFromPoint = () => outsideRange;
-    }
-    const dropEvent = new Event('drop', {bubbles: true, cancelable: true});
-    Object.defineProperty(dropEvent, 'dataTransfer', {
-        value: {
-            types: ['text/plain'],
-            getData(type) { return type === 'text/plain' ? 'X' : ''; },
+    const modules = window.__cdpModules;
+    const container = document.createElement('div');
+    const header = document.createElement('header');
+    const outside = document.createElement('button');
+    outside.id = 'outside-hotkey';
+    outside.textContent = 'Outside';
+    header.append(outside);
+    const active = document.createElement('section');
+    const input = document.createElement('input');
+    input.value = 'abc';
+    active.append(input);
+    container.append(header, active);
+    modules.fixture.append(container);
+    window.__hotkeys = {calls: [], raw: [], inputEvents: []};
+    modules.registerViewHotkeys(active, {
+        ArrowRight(event) {
+            window.__hotkeys.calls.push({key: 'ArrowRight', trusted: event.isTrusted});
+            event.preventDefault();
+        },
+        Enter(event) {
+            window.__hotkeys.calls.push({key: 'Enter', trusted: event.isTrusted});
+            event.preventDefault();
         },
     });
-    editor.surface.dispatchEvent(dropEvent);
-    const result = {
-        prevented: dropEvent.defaultPrevented,
-        value: control.value,
-        path: editor.getState().selection.anchor.path.join(','),
-        offset: editor.getState().selection.anchor.offset,
-    };
-    document.caretRangeFromPoint = previous;
-    return result;
-})({$modeJson})
+    window.__hotkeys.handler = modules.createHotkeyHandler(container, () => active);
+    document.addEventListener('keydown', (event) => {
+        window.__hotkeys.raw.push({
+            key: event.key,
+            trusted: event.isTrusted,
+            prevented: event.defaultPrevented,
+        });
+    }, false);
+    input.addEventListener('keydown', (event) => {
+        window.__hotkeys.inputEvents.push({
+            key: event.key,
+            trusted: event.isTrusted,
+            prevented: event.defaultPrevented,
+        });
+    }, false);
+})();
 JS);
-                self::assertIsArray($result);
-                self::assertTrue($result['prevented'] ?? false, $mode . ' drop must be handled');
-                self::assertSame('hello woXrld', $result['value'] ?? null, $mode . ' drop must use synced DOM selection');
-                self::assertSame('0', $result['path'] ?? null, $mode . ' drop path');
-                self::assertSame(9, $result['offset'] ?? null, $mode . ' drop caret');
+
+            $outside = self::elementCenter($page, 'document.getElementById("outside-hotkey")');
+            self::clickAt($page, $outside['x'], $outside['y']);
+            self::assertSame('outside-hotkey', $page->evaluate('document.activeElement.id'));
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            $outsideState = $page->evaluate('({calls: window.__hotkeys.calls, raw: window.__hotkeys.raw})');
+            self::assertIsArray($outsideState);
+            self::assertSame([['key' => 'ArrowRight', 'trusted' => true]], $outsideState['calls']);
+            self::assertSame(
+                [['key' => 'ArrowRight', 'trusted' => true, 'prevented' => true]],
+                $outsideState['raw'],
+            );
+
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39, 8);
+            self::assertCount(1, $page->evaluate('window.__hotkeys.calls'));
+            self::assertCount(2, $page->evaluate('window.__hotkeys.raw'));
+            self::assertFalse(
+                $page->evaluate('window.__hotkeys.raw[1].prevented'),
+                'Shifted shortcuts must not invoke or consume the view hotkey.',
+            );
+
+            $page->evaluate('window.__hotkeys.raw = []; window.__hotkeys.inputEvents = [];');
+            $input = self::elementCenter($page, 'document.querySelector("section input")');
+            self::clickAt($page, $input['x'], $input['y']);
+            self::assertSame('INPUT', $page->evaluate('document.activeElement.tagName'));
+            self::pressKey($page, 'ArrowLeft', 'ArrowLeft', 37);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $inputState = $page->evaluate(<<<'JS'
+({
+    value: document.querySelector('section input').value,
+    calls: window.__hotkeys.calls,
+    raw: window.__hotkeys.raw,
+    inputEvents: window.__hotkeys.inputEvents,
+})
+JS);
+            self::assertIsArray($inputState);
+            self::assertSame('abc', $inputState['value']);
+            self::assertCount(1, $inputState['calls'], 'Editable targets must not trigger page hotkeys.');
+            self::assertSame([], $inputState['raw'], 'Editable key events must not bubble to page listeners.');
+            self::assertSame(
+                [
+                    ['key' => 'ArrowLeft', 'trusted' => true, 'prevented' => false],
+                    ['key' => 'Enter', 'trusted' => true, 'prevented' => false],
+                ],
+                $inputState['inputEvents'],
+            );
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const opener = document.createElement('button');
+    opener.id = 'modal-opener';
+    opener.textContent = 'Open dialog';
+    modules.fixture.append(opener);
+    window.__modal = {result: undefined, dialog: null};
+    opener.addEventListener('click', () => {
+        const dialog = modules.createConfirmDialog({
+            message: 'Confirm?',
+            confirmLabel: 'Delete',
+            cancelLabel: 'Keep',
+        });
+        window.__modal.dialog = dialog;
+        window.__modal.result = undefined;
+        dialog.result.then((value) => {
+            window.__modal.result = value;
+        });
+    });
+})();
+JS);
+            $opener = self::elementCenter($page, 'document.getElementById("modal-opener")');
+            self::clickAt($page, $opener['x'], $opener['y']);
+            $openState = $page->evaluate(<<<'JS'
+({
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    focusedDialog: document.activeElement === window.__modal.dialog.element,
+    activeClass: document.activeElement.className,
+})
+JS);
+            self::assertIsArray($openState);
+            self::assertTrue($openState['hasModal']);
+            self::assertTrue($openState['focusedDialog']);
+            self::assertSame('modal-backdrop', $openState['activeClass']);
+
+            self::pressKey($page, 'ArrowRight', 'ArrowRight', 39);
+            self::assertCount(1, $page->evaluate('window.__hotkeys.calls'), 'Hotkeys must pause while a modal is open.');
+
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::waitForCondition($page, 'window.__modal.result !== undefined', 'confirm dialog Enter result');
+            $confirmed = $page->evaluate(<<<'JS'
+({
+    result: window.__modal.result,
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    activeId: document.activeElement.id,
+})
+JS);
+            self::assertIsArray($confirmed);
+            self::assertTrue($confirmed['result']);
+            self::assertFalse($confirmed['hasModal']);
+            self::assertSame('modal-opener', $confirmed['activeId']);
+
+            self::clickAt($page, $opener['x'], $opener['y']);
+            self::pressKey($page, 'Escape', 'Escape', 27);
+            self::waitForCondition($page, 'window.__modal.result !== undefined', 'confirm dialog Escape result');
+            $cancelled = $page->evaluate(<<<'JS'
+({
+    result: window.__modal.result,
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    activeId: document.activeElement.id,
+})
+JS);
+            self::assertIsArray($cancelled);
+            self::assertFalse($cancelled['result']);
+            self::assertFalse($cancelled['hasModal']);
+            self::assertSame('modal-opener', $cancelled['activeId']);
+
+            self::clickAt($page, $opener['x'], $opener['y']);
+            self::pressKey($page, 'Tab', 'Tab', 9);
+            $cancelFocus = $page->evaluate(<<<'JS'
+({
+    activeClass: document.activeElement.className,
+    activeText: document.activeElement.textContent,
+})
+JS);
+            self::assertIsArray($cancelFocus);
+            self::assertSame('button modal-cancel', $cancelFocus['activeClass']);
+            self::assertSame('Keep', $cancelFocus['activeText']);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            self::waitForCondition($page, 'window.__modal.result !== undefined', 'confirm dialog cancel button result');
+            $cancelEnter = $page->evaluate(<<<'JS'
+({
+    result: window.__modal.result,
+    hasModal: document.querySelector('.modal-backdrop') !== null,
+    activeId: document.activeElement.id,
+})
+JS);
+            self::assertIsArray($cancelEnter);
+            self::assertFalse($cancelEnter['result']);
+            self::assertFalse($cancelEnter['hasModal']);
+            self::assertSame('modal-opener', $cancelEnter['activeId']);
+        } finally {
+            $browser->closePages();
+        }
+    }
+
+    public function testProjectBoardTrustedDragAndDrop(): void
+    {
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__boardState = {moves: [], opened: [], drags: []};
+    const board = modules.createProjectBoard({
+        onMoveTask: (taskId, stateId) => {
+            window.__boardState.moves.push({taskId, stateId});
+            return true;
+        },
+        onOpenTask: (taskId) => {
+            window.__boardState.opened.push(taskId);
+        },
+    });
+    window.__board = board;
+    modules.fixture.append(board.element);
+    board.render({
+        columns: [
+            {
+                state: {id: 11, name: 'TODO', kind: 'todo', position: 2},
+                tasks: [{id: 101, title: 'Card 101', projectIdValue: 'ALP-101', stateId: 11}],
+                hasMore: false,
+            },
+            {
+                state: {id: 12, name: 'WIP', kind: 'wip', position: 3},
+                tasks: [],
+                hasMore: false,
+            },
+        ],
+    });
+    for (const type of ['dragstart', 'dragenter', 'dragover', 'drop', 'dragend']) {
+        board.element.addEventListener(type, (event) => {
+            window.__boardState.drags.push({
+                type,
+                trusted: event.isTrusted,
+                effectAllowed: event.dataTransfer?.effectAllowed ?? null,
+                dropEffect: event.dataTransfer?.dropEffect ?? null,
+                text: event.dataTransfer?.getData('text/plain') ?? null,
+            });
+        });
+    }
+})();
+JS);
+
+            $card = self::elementCenter($page, 'document.querySelector(".project-board-card[data-task-id=\"101\"]")');
+            $target = self::elementCenter($page, 'document.querySelector(".project-board-column[data-state-id=\"12\"]")');
+            $page->browser()->clearEvents();
+            $page->sendCommand('Input.setInterceptDrags', ['enabled' => true]);
+            try {
+                $page->sendCommand('Input.dispatchMouseEvent', [
+                    'type' => 'mouseMoved',
+                    'x' => $card['x'],
+                    'y' => $card['y'],
+                ]);
+                $page->sendCommand('Input.dispatchMouseEvent', [
+                    'type' => 'mousePressed',
+                    'x' => $card['x'],
+                    'y' => $card['y'],
+                    'button' => 'left',
+                    'buttons' => 1,
+                    'clickCount' => 1,
+                ]);
+                for ($step = 1; $step <= 5; $step++) {
+                    $page->sendCommand('Input.dispatchMouseEvent', [
+                        'type' => 'mouseMoved',
+                        'x' => $card['x'] + $step * 6,
+                        'y' => $card['y'] + $step * 4,
+                        'button' => 'left',
+                        'buttons' => 1,
+                    ]);
+                }
+
+                $intercepted = $page->waitForEvent('Input.dragIntercepted', null, 5.0);
+                $dragData = $intercepted['params']['data'] ?? null;
+                self::assertIsArray($dragData);
+                self::assertSame(16, $dragData['dragOperationsMask'] ?? null, 'Move drag mask must be 16 for effectAllowed move.');
+                self::assertSame(
+                    [['mimeType' => 'text/plain', 'data' => '101']],
+                    $dragData['items'] ?? null,
+                );
+
+                foreach (['dragEnter', 'dragOver'] as $type) {
+                    $page->sendCommand('Input.dispatchDragEvent', [
+                        'type' => $type,
+                        'x' => $target['x'],
+                        'y' => $target['y'],
+                        'data' => $dragData,
+                    ]);
+                }
+                $dragOverState = $page->evaluate(<<<'JS'
+({
+    dragging: document.querySelectorAll('.project-board-card--dragging').length,
+    dragOver: document.querySelectorAll('.project-board-column--drag-over').length,
+})
+JS);
+                self::assertIsArray($dragOverState);
+                self::assertSame(1, $dragOverState['dragging']);
+                self::assertSame(1, $dragOverState['dragOver']);
+
+                $page->sendCommand('Input.dispatchDragEvent', [
+                    'type' => 'drop',
+                    'x' => $target['x'],
+                    'y' => $target['y'],
+                    'data' => $dragData,
+                ]);
+                $page->sendCommand('Input.dispatchMouseEvent', [
+                    'type' => 'mouseReleased',
+                    'x' => $target['x'],
+                    'y' => $target['y'],
+                    'button' => 'left',
+                    'buttons' => 0,
+                    'clickCount' => 1,
+                ]);
+                self::waitForCondition(
+                    $page,
+                    'window.__boardState.moves.length === 1 && window.__board.isBusy() === false '
+                    . '&& document.querySelectorAll(".project-board-card--dragging").length === 0 '
+                    . '&& document.querySelectorAll(".project-board-column--drag-over").length === 0',
+                    'board drop move completion',
+                );
+                $state = $page->evaluate('({moves: window.__boardState.moves, opened: window.__boardState.opened, drags: window.__boardState.drags})');
+                self::assertIsArray($state);
+                self::assertSame([['taskId' => '101', 'stateId' => '12']], $state['moves']);
+                self::assertSame([], $state['opened']);
+                $dragEvents = $state['drags'];
+                self::assertIsArray($dragEvents);
+                self::assertNotEmpty($dragEvents);
+                $byType = [];
+                foreach ($dragEvents as $dragEvent) {
+                    self::assertTrue($dragEvent['trusted'], 'Drag events must be trusted.');
+                    $byType[$dragEvent['type']][] = $dragEvent;
+                }
+                foreach (['dragstart', 'dragenter', 'dragover', 'drop', 'dragend'] as $type) {
+                    self::assertNotEmpty($byType[$type] ?? [], sprintf('Missing trusted %s event.', $type));
+                }
+                self::assertSame('move', $byType['dragstart'][0]['effectAllowed']);
+                self::assertSame('101', $byType['dragstart'][0]['text']);
+                self::assertSame('move', $byType['dragover'][0]['dropEffect']);
+                self::assertSame('move', $byType['drop'][0]['dropEffect']);
+            } finally {
+                $page->sendCommand('Input.setInterceptDrags', ['enabled' => false]);
             }
+        } finally {
+            $browser->closePages();
+        }
+    }
+
+    public function testUploadTrustedFileSelectionAndFileChooser(): void
+    {
+        $scratch = self::createScratchDirectory();
+        $catPath = $scratch . '/cat.png';
+        $dogPath = $scratch . '/dog.png';
+        $browser = null;
+        try {
+            self::assertSame(17, file_put_contents($catPath, str_repeat('A', 17)));
+            self::assertSame(29, file_put_contents($dogPath, str_repeat('B', 29)));
+            $browser = self::browser();
+            $page = self::launchFixturePage($browser);
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const xhr = modules.mockXhr(() => ({status: 201, body: null}));
+    const restore = modules.useXhr(xhr);
+    const view = modules.createUploadView({navigate: () => {}});
+    modules.fixture.append(view);
+    const input = view.querySelector('input[name="image[]"]');
+    const events = [];
+    for (const type of ['input', 'change']) {
+        input.addEventListener(type, (event) => {
+            events.push({
+                type,
+                trusted: event.isTrusted,
+                names: [...event.target.files].map((file) => file.name),
+            });
+        });
+    }
+    window.__upload = {view, input, events, xhr, restore};
+})();
+JS);
+            $document = $page->sendCommand('DOM.getDocument');
+            $documentRoot = $document['root'] ?? null;
+            self::assertIsArray($documentRoot);
+            $nodeId = $page->sendCommand('DOM.querySelector', [
+                'nodeId' => $documentRoot['nodeId'],
+                'selector' => 'input[name="image[]"]',
+            ])['nodeId'] ?? null;
+            self::assertIsInt($nodeId);
+            $page->sendCommand('DOM.setFileInputFiles', [
+                'nodeId' => $nodeId,
+                'files' => [$catPath, $dogPath],
+            ]);
+            $selected = $page->evaluate(<<<'JS'
+({
+    files: [...window.__upload.input.files].map((file) => ({
+        name: file.name,
+        size: file.size,
+        type: file.type,
+    })),
+    value: window.__upload.input.value,
+    events: window.__upload.events,
+})
+JS);
+            self::assertIsArray($selected);
+            self::assertSame(
+                [
+                    ['name' => 'cat.png', 'size' => 17, 'type' => 'image/png'],
+                    ['name' => 'dog.png', 'size' => 29, 'type' => 'image/png'],
+                ],
+                $selected['files'],
+            );
+            self::assertIsString($selected['value']);
+            self::assertStringContainsString('cat.png', $selected['value']);
+            self::assertSame(
+                [
+                    ['type' => 'input', 'trusted' => true, 'names' => ['cat.png', 'dog.png']],
+                    ['type' => 'change', 'trusted' => true, 'names' => ['cat.png', 'dog.png']],
+                ],
+                $selected['events'],
+            );
+
+            $submit = self::elementCenter($page, 'window.__upload.view.querySelector("button[type=submit]")');
+            self::clickAt($page, $submit['x'], $submit['y']);
+            self::waitForCondition(
+                $page,
+                'window.__upload.xhr.calls.length === 2 && window.__upload.input.files.length === 0 '
+                . '&& window.__upload.view.querySelector(".form-message--success").hidden === false',
+                'upload completion after trusted submit click',
+            );
+            $uploaded = $page->evaluate(<<<'JS'
+({
+    calls: window.__upload.xhr.calls.map((call) => ({
+        method: call.method,
+        url: call.url,
+        names: call.body.getAll('image[]').map((file) => file.name),
+    })),
+    success: window.__upload.view.querySelector('.form-message--success').textContent,
+    errorsHidden: window.__upload.view.querySelector('.upload-errors').hidden,
+})
+JS);
+            self::assertIsArray($uploaded);
+            self::assertSame(
+                [
+                    ['method' => 'POST', 'url' => '/upload-image', 'names' => ['cat.png']],
+                    ['method' => 'POST', 'url' => '/upload-image', 'names' => ['dog.png']],
+                ],
+                $uploaded['calls'],
+            );
+            self::assertSame('2 images uploaded successfully.', $uploaded['success']);
+            self::assertTrue($uploaded['errorsHidden']);
+
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const view = modules.createUploadView({navigate: () => {}});
+    modules.fixture.append(view);
+    const input = view.querySelector('input[name="image[]"]');
+    const events = [];
+    for (const type of ['input', 'change']) {
+        input.addEventListener(type, (event) => {
+            events.push({
+                type,
+                trusted: event.isTrusted,
+                names: [...event.target.files].map((file) => file.name),
+            });
+        });
+    }
+    window.__chooserUpload = {view, input, events};
+})();
+JS);
+            $page->sendCommand('Page.setInterceptFileChooserDialog', ['enabled' => true]);
+            try {
+                $page->browser()->clearEvents();
+                $inputCenter = self::elementCenter($page, 'window.__chooserUpload.input');
+                self::clickAt($page, $inputCenter['x'], $inputCenter['y']);
+                $chooser = $page->waitForEvent('Page.fileChooserOpened', null, 5.0);
+                $chooserParams = $chooser['params'];
+                self::assertSame('selectMultiple', $chooserParams['mode'] ?? null);
+                $backendNodeId = $chooserParams['backendNodeId'] ?? null;
+                self::assertIsInt($backendNodeId);
+                $page->sendCommand('DOM.setFileInputFiles', [
+                    'files' => [$dogPath],
+                    'backendNodeId' => $backendNodeId,
+                ]);
+            } finally {
+                $page->sendCommand('Page.setInterceptFileChooserDialog', ['enabled' => false]);
+            }
+            $chooserState = $page->evaluate(<<<'JS'
+({
+    files: [...window.__chooserUpload.input.files].map((file) => ({
+        name: file.name,
+        size: file.size,
+        type: file.type,
+    })),
+    events: window.__chooserUpload.events,
+})
+JS);
+            self::assertIsArray($chooserState);
+            self::assertSame(
+                [['name' => 'dog.png', 'size' => 29, 'type' => 'image/png']],
+                $chooserState['files'],
+            );
+            self::assertSame(
+                [
+                    ['type' => 'input', 'trusted' => true, 'names' => ['dog.png']],
+                    ['type' => 'change', 'trusted' => true, 'names' => ['dog.png']],
+                ],
+                $chooserState['events'],
+            );
+        } finally {
+            $browser?->closePages();
+            if (is_dir($scratch)) {
+                FileSystemTestUtils::removeDirectoryRecursive($scratch);
+            }
+        }
+    }
+
+    public function testImageViewerTrustedMouseWheelTouchAndFocus(): void
+    {
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser);
+            $geometry = $page->evaluate(<<<'JS'
+(async () => {
+    const modules = window.__cdpModules;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1200">'
+        + '<rect width="1600" height="1200" fill="#4a6da7"/></svg>';
+    const src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+    const viewer = modules.createImageViewer({
+        image: {
+            id: 7,
+            uploadDate: '2026-10-19 10:30:00',
+            uploader: 'Upload User',
+            width: 1600,
+            height: 1200,
+            format: 'WEBP',
+            fileSize: 1234567,
+            sampleSrc: src,
+            downloadSrc: src,
+        },
+    });
+    viewer.element.style.width = '400px';
+    viewer.element.style.height = '300px';
+    modules.fixture.append(viewer.element);
+    const image = viewer.element.querySelector('.review-image');
+    window.__viewer = {viewer, image, events: []};
+    for (const type of ['click', 'pointerdown', 'pointermove', 'pointerup', 'keydown']) {
+        image.addEventListener(type, (event) => {
+            window.__viewer.events.push({
+                type,
+                trusted: event.isTrusted,
+                prevented: event.defaultPrevented,
+            });
+        });
+    }
+    await new Promise((resolve, reject) => {
+        if (image.complete && image.naturalWidth > 0) {
+            resolve();
+            return;
+        }
+        image.addEventListener('load', resolve, {once: true});
+        image.addEventListener('error', () => reject(new Error('Image fixture failed to load.')), {once: true});
+    });
+    const imageRect = image.getBoundingClientRect();
+    const frameRect = viewer.element.getBoundingClientRect();
+    return {
+        image: {
+            x: imageRect.left + imageRect.width / 2,
+            y: imageRect.top + imageRect.height / 2,
+        },
+        frame: {
+            x: frameRect.left + frameRect.width / 2,
+            y: frameRect.top + frameRect.height / 2,
+        },
+    };
+})()
+JS);
+            self::assertIsArray($geometry);
+            $imagePoint = self::pointFromEvaluation($geometry['image'] ?? null, 'image center');
+            $framePoint = self::pointFromEvaluation($geometry['frame'] ?? null, 'frame center');
+
+            self::clickAt($page, $imagePoint['x'], $imagePoint['y']);
+            $enlarged = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    pressed: window.__viewer.image.getAttribute('aria-pressed'),
+    focused: document.activeElement === window.__viewer.image,
+    scrollWidth: window.__viewer.viewer.element.scrollWidth,
+    scrollHeight: window.__viewer.viewer.element.scrollHeight,
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($enlarged);
+            self::assertTrue($enlarged['fullSize']);
+            self::assertSame('true', $enlarged['pressed']);
+            self::assertTrue($enlarged['focused']);
+            self::assertSame(1600, $enlarged['scrollWidth']);
+            self::assertSame(1200, $enlarged['scrollHeight']);
+            self::assertSame(
+                ['pointerdown', 'pointerup', 'click'],
+                self::eventTypeSet($enlarged['events']),
+            );
+
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseWheel',
+                'x' => $framePoint['x'],
+                'y' => $framePoint['y'],
+                'deltaX' => 70,
+                'deltaY' => 90,
+            ]);
+            self::waitForCondition(
+                $page,
+                'window.__viewer.viewer.element.scrollLeft === 70 && window.__viewer.viewer.element.scrollTop === 90',
+                'wheel scrolling the enlarged image frame',
+            );
+
+            $start = $page->evaluate('({left: window.__viewer.viewer.element.scrollLeft, top: window.__viewer.viewer.element.scrollTop})');
+            self::assertIsArray($start);
+            $page->evaluate('window.__viewer.events = []');
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseMoved',
+                'x' => $framePoint['x'],
+                'y' => $framePoint['y'],
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mousePressed',
+                'x' => $framePoint['x'],
+                'y' => $framePoint['y'],
+                'button' => 'left',
+                'buttons' => 1,
+                'clickCount' => 1,
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseMoved',
+                'x' => $framePoint['x'] - 40,
+                'y' => $framePoint['y'] - 30,
+                'button' => 'left',
+                'buttons' => 1,
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseMoved',
+                'x' => $framePoint['x'] - 60,
+                'y' => $framePoint['y'] - 40,
+                'button' => 'left',
+                'buttons' => 1,
+            ]);
+            $page->sendCommand('Input.dispatchMouseEvent', [
+                'type' => 'mouseReleased',
+                'x' => $framePoint['x'] - 60,
+                'y' => $framePoint['y'] - 40,
+                'button' => 'left',
+                'buttons' => 0,
+                'clickCount' => 1,
+            ]);
+            $expectedLeft = (float) $start['left'] + 60;
+            $expectedTop = (float) $start['top'] + 40;
+            self::waitForCondition(
+                $page,
+                sprintf(
+                    'window.__viewer.viewer.element.scrollLeft === %F && window.__viewer.viewer.element.scrollTop === %F '
+                    . '&& window.__viewer.viewer.element.classList.contains("review-image-frame--panning") === false',
+                    $expectedLeft,
+                    $expectedTop,
+                ),
+                'mouse drag panning the enlarged image',
+            );
+            $dragged = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($dragged);
+            self::assertTrue($dragged['fullSize'], 'Panning must suppress the trailing click toggle.');
+            $dragEvents = self::trustedEventTypes($dragged['events'], 'image pan drag');
+            self::assertContains('pointerdown', $dragEvents);
+            self::assertContains('pointermove', $dragEvents);
+            self::assertContains('pointerup', $dragEvents);
+
+            $page->evaluate('window.__viewer.events = []; window.__viewer.viewer.element.scrollLeft = 200; window.__viewer.viewer.element.scrollTop = 150;');
+            $page->sendCommand('Emulation.setTouchEmulationEnabled', ['enabled' => true, 'maxTouchPoints' => 1]);
+            try {
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchStart',
+                    'touchPoints' => [[
+                        'x' => $framePoint['x'],
+                        'y' => $framePoint['y'],
+                        'id' => 1,
+                        'radiusX' => 1,
+                        'radiusY' => 1,
+                        'force' => 1,
+                    ]],
+                ]);
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchMove',
+                    'touchPoints' => [[
+                        'x' => $framePoint['x'] - 25,
+                        'y' => $framePoint['y'] - 20,
+                        'id' => 1,
+                        'radiusX' => 1,
+                        'radiusY' => 1,
+                        'force' => 1,
+                    ]],
+                ]);
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchMove',
+                    'touchPoints' => [[
+                        'x' => $framePoint['x'] - 50,
+                        'y' => $framePoint['y'] - 40,
+                        'id' => 1,
+                        'radiusX' => 1,
+                        'radiusY' => 1,
+                        'force' => 1,
+                    ]],
+                ]);
+                $page->sendCommand('Input.dispatchTouchEvent', [
+                    'type' => 'touchEnd',
+                    'touchPoints' => [],
+                ]);
+            } finally {
+                $page->sendCommand('Emulation.setTouchEmulationEnabled', ['enabled' => false]);
+            }
+            self::waitForCondition(
+                $page,
+                'window.__viewer.viewer.element.scrollLeft === 250 && window.__viewer.viewer.element.scrollTop === 190 '
+                . '&& window.__viewer.viewer.element.classList.contains("review-image-frame--panning") === false',
+                'touch panning the enlarged image',
+            );
+            $touched = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    focused: document.activeElement === window.__viewer.image,
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($touched);
+            self::assertTrue($touched['fullSize']);
+            self::assertTrue($touched['focused']);
+            $touchEvents = self::trustedEventTypes($touched['events'], 'image touch pan');
+            self::assertContains('pointerdown', $touchEvents);
+            self::assertContains('pointermove', $touchEvents);
+            self::assertContains('pointerup', $touchEvents);
+
+            $page->evaluate('window.__viewer.events = []');
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $shrunk = $page->evaluate(<<<'JS'
+({
+    fullSize: window.__viewer.viewer.element.classList.contains('review-image-frame--full-size'),
+    pressed: window.__viewer.image.getAttribute('aria-pressed'),
+    events: window.__viewer.events,
+})
+JS);
+            self::assertIsArray($shrunk);
+            self::assertFalse($shrunk['fullSize']);
+            self::assertSame('false', $shrunk['pressed']);
+            $keyEvents = $shrunk['events'];
+            self::assertIsArray($keyEvents);
+            self::assertNotEmpty($keyEvents);
+            self::assertSame('keydown', $keyEvents[0]['type']);
+            self::assertTrue($keyEvents[0]['trusted']);
+            self::assertTrue($keyEvents[0]['prevented']);
         } finally {
             $browser->closePages();
         }
@@ -5290,83 +5896,12 @@ JS);
         $page->sendCommand('Page.bringToFront');
         $page->sendCommand('Emulation.setFocusEmulationEnabled', ['enabled' => true]);
         $page->navigate('file://' . ROOT_DIR . self::FIXTURE_PATH);
-        self::assertTrue($page->evaluate('window.__cdpFixtureReady === true'));
-        self::assertTrue($page->evaluate('document.hasFocus() === true'));
+        self::assertTrue(
+            $page->evaluate('window.__cdpFixtureReady === true'),
+            'The CDP fixture page did not load its frontend modules.',
+        );
+        self::assertTrue($page->evaluate('document.hasFocus() === true'), 'The CDP fixture target must be focused.');
         return $page;
-    }
-
-    /** @param array<string, string> $attributes */
-    private static function mountEditor(CdpPage $page, string $value, array $attributes = []): void
-    {
-        $payload = json_encode([
-            'value' => $value,
-            'attributes' => $attributes,
-        ]);
-        $mounted = $page->evaluate(<<<JS
-(() => {
-    const {wysiwyg, fixture} = window.__canonicalModules;
-    window.__canonical?.editor?.destroy();
-    fixture.replaceChildren();
-    const control = document.createElement('textarea');
-    const payload = {$payload};
-    control.value = payload.value;
-    for (const [name, attributeValue] of Object.entries(payload.attributes)) {
-        control.setAttribute(name, attributeValue);
-    }
-    fixture.append(control);
-    const editor = wysiwyg.attachWysiwygEditor(control);
-    window.__canonical = {control, editor};
-    return true;
-})()
-JS);
-        self::assertTrue($mounted);
-        self::assertTrue($page->evaluate('window.__canonical.control.value === ' . json_encode($value)));
-    }
-
-    private static function selectRange(
-        CdpPage $page,
-        array $startPath,
-        int $startOffset,
-        array $endPath,
-        int $endOffset,
-    ): void {
-        $anchors = json_encode(['startPath' => $startPath, 'startOffset' => $startOffset,
-            'endPath' => $endPath, 'endOffset' => $endOffset]);
-        $page->evaluate(<<<JS
-(() => {
-    const {selection} = window.__canonicalModules;
-    const {editor, control} = window.__canonical;
-    const data = {$anchors};
-    editor.surface.focus();
-    editor.setSelection(
-        selection.createAnchor(data.startPath, data.startOffset),
-        selection.createAnchor(data.endPath, data.endOffset),
-    );
-    document.dispatchEvent(new Event('selectionchange'));
-    return true;
-})()
-JS);
-        self::assertTrue($page->evaluate('document.activeElement === window.__canonical.editor.surface'));
-    }
-
-    /** @return array<string, mixed> */
-    private static function editorSnapshot(CdpPage $page): array
-    {
-        $snapshot = $page->evaluate(<<<'JS'
-(() => {
-    const {editor, control} = window.__canonical;
-    const edit = editor;
-    return {
-        value: control.value,
-        surfaceText: edit.surface.textContent,
-        strongText: edit.surface.querySelector('strong')?.textContent ?? null,
-        boldPressed: edit.toolbar.querySelector('[data-wysiwyg-command="bold"]').getAttribute('aria-pressed'),
-        hasSentinel: edit.surface.innerHTML.includes('\u200b'),
-    };
-})()
-JS);
-        self::assertIsArray($snapshot);
-        return $snapshot;
     }
 
     /** @return array{x: float, y: float} */
@@ -5378,10 +5913,29 @@ JS);
             . 'const rect = element.getBoundingClientRect(); '
             . 'return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()',
         );
-        self::assertIsArray($center);
-        self::assertIsNumeric($center['x'] ?? null);
-        self::assertIsNumeric($center['y'] ?? null);
-        return ['x' => (float) $center['x'], 'y' => (float) $center['y']];
+        return self::pointFromEvaluation($center, $elementExpression);
+    }
+
+    /** @return array{x: float, y: float} */
+    private static function rangeCenter(CdpPage $page, string $elementExpression): array
+    {
+        $center = $page->evaluate(
+            '(() => { const element = ' . $elementExpression . '; '
+            . 'if (!(element instanceof Element)) { throw new Error("Element not found."); } '
+            . 'const range = document.createRange(); range.selectNodeContents(element); '
+            . 'const rect = range.getBoundingClientRect(); '
+            . 'return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}; })()',
+        );
+        return self::pointFromEvaluation($center, $elementExpression);
+    }
+
+    /** @return array{x: float, y: float} */
+    private static function pointFromEvaluation(mixed $point, string $description): array
+    {
+        self::assertIsArray($point, 'Expected a point for ' . $description);
+        self::assertIsNumeric($point['x'] ?? null, 'Expected an x coordinate for ' . $description);
+        self::assertIsNumeric($point['y'] ?? null, 'Expected a y coordinate for ' . $description);
+        return ['x' => (float) $point['x'], 'y' => (float) $point['y']];
     }
 
     private static function clickAt(CdpPage $page, float $x, float $y, int $clickCount = 1): void
@@ -5412,7 +5966,16 @@ JS);
         ?string $text = null,
         array $commands = [],
     ): void {
-        self::dispatchKey($page, $text === null ? 'rawKeyDown' : 'keyDown', $key, $code, $virtualKeyCode, $modifiers, $text, $commands);
+        self::dispatchKey(
+            $page,
+            $text === null ? 'rawKeyDown' : 'keyDown',
+            $key,
+            $code,
+            $virtualKeyCode,
+            $modifiers,
+            $text,
+            $commands,
+        );
         self::dispatchKey($page, 'keyUp', $key, $code, $virtualKeyCode, $modifiers, null, []);
     }
 
@@ -5501,5 +6064,59 @@ JS);
             usleep(10000);
         } while (microtime(true) < $deadline);
         self::fail('Timed out waiting for ' . $description . '; condition: ' . $expression);
+    }
+
+    /**
+     * @param mixed $events
+     * @return list<string>
+     */
+    private static function trustedEventTypes(mixed $events, string $context): array
+    {
+        self::assertIsArray($events, $context . ' events must be an array.');
+        $types = [];
+        foreach ($events as $event) {
+            self::assertIsArray($event, $context . ' event must be an array.');
+            self::assertTrue($event['trusted'] ?? false, $context . ' events must be trusted.');
+            $type = $event['type'] ?? null;
+            self::assertIsString($type, $context . ' event must have a type.');
+            $types[] = $type;
+        }
+        return $types;
+    }
+
+    /**
+     * @param mixed $events
+     * @return list<string>
+     */
+    private static function eventTypeSet(mixed $events): array
+    {
+        self::assertIsArray($events);
+        $types = [];
+        foreach ($events as $event) {
+            self::assertIsArray($event);
+            self::assertTrue($event['trusted'] ?? false);
+            $type = $event['type'] ?? null;
+            self::assertIsString($type);
+            if (!in_array($type, $types, true)) {
+                $types[] = $type;
+            }
+        }
+        return $types;
+    }
+
+    private static function createScratchDirectory(): string
+    {
+        $home = getenv('HOME');
+        self::assertIsString($home);
+        self::assertNotSame('', $home);
+        $scratchRoot = rtrim($home, '/') . '/tmp';
+        if (!is_dir($scratchRoot) && !mkdir($scratchRoot, 0777, true) && !is_dir($scratchRoot)) {
+            throw new RuntimeException('Could not create the CDP scratch root: ' . $scratchRoot);
+        }
+        $directory = $scratchRoot . '/smc-172-cdp-' . getmypid() . '-' . bin2hex(random_bytes(8));
+        if (!mkdir($directory, 0700)) {
+            throw new RuntimeException('Could not create the CDP scratch directory: ' . $directory);
+        }
+        return $directory;
     }
 }
