@@ -335,6 +335,140 @@ JS,
         self::assertStringContainsString('fixture console error 7', $diagnostics);
     }
 
+    public function testRunManyExecutesProcessesConcurrentlyAndPreservesOrder(): void
+    {
+        $directory = TestLogFiles::getRunDirectory() . '/runmany-' . bin2hex(random_bytes(8));
+        self::assertTrue(mkdir($directory, 0700));
+        $firstMarker = $directory . '/first';
+        $secondMarker = $directory . '/second';
+        $script = <<<'PHP'
+file_put_contents($argv[1], 'ready');
+$deadline = microtime(true) + 2.0;
+while (!file_exists($argv[2]) && microtime(true) < $deadline) {
+    usleep(5000);
+}
+if (!file_exists($argv[2])) {
+    exit(3);
+}
+echo basename($argv[1]);
+PHP;
+
+        $results = ChromiumProcess::runMany([
+            [PHP_BINARY, '-r', $script, $firstMarker, $secondMarker],
+            [PHP_BINARY, '-r', $script, $secondMarker, $firstMarker],
+        ], 5.0);
+
+        self::assertCount(2, $results);
+        foreach ($results as $result) {
+            self::assertNull($result->startError);
+            self::assertFalse($result->timedOut);
+            self::assertSame(0, $result->exitCode);
+        }
+        self::assertSame(['first', 'second'], array_column($results, 'stdout'));
+    }
+
+    public function testRunManyIsolatesTimeoutsAndStartErrors(): void
+    {
+        $results = ChromiumProcess::runMany([
+            [PHP_BINARY, '-r', 'usleep(5000000); echo "slow";'],
+            ['/nonexistent/smolcms-chromium-binary'],
+            [PHP_BINARY, '-r', 'echo "fast";'],
+        ], 0.25);
+
+        self::assertCount(3, $results);
+        self::assertTrue($results[0]->timedOut);
+        self::assertNull($results[0]->startError);
+        self::assertNotNull($results[1]->startError);
+        self::assertFalse($results[2]->timedOut);
+        self::assertNull($results[2]->startError);
+        self::assertSame(0, $results[2]->exitCode);
+        self::assertSame('fast', $results[2]->stdout);
+    }
+
+    public function testRunShardedMergesResultsAndDiagnostics(): void
+    {
+        $firstResults = [
+            'total' => 2,
+            'passed' => 2,
+            'failed' => 0,
+            'failures' => [],
+            'modules' => [
+                'alpha' => ['total' => 1, 'passed' => 1, 'failed' => 0, 'failures' => []],
+                'beta' => ['total' => 1, 'passed' => 1, 'failed' => 0, 'failures' => []],
+            ],
+        ];
+        $failure = ['module' => 'gamma', 'name' => 'testBroken', 'message' => 'gamma failed'];
+        $secondResults = [
+            'total' => 1,
+            'passed' => 0,
+            'failed' => 1,
+            'failures' => [$failure],
+            'modules' => [
+                'gamma' => ['total' => 1, 'passed' => 0, 'failed' => 1, 'failures' => [$failure]],
+            ],
+        ];
+        $captured = [];
+        $outcome = FrontendRunner::runSharded(
+            '/usr/bin/chromium-test',
+            ROOT_DIR . '/tests/frontend/runner.html',
+            [['alpha', 'beta'], ['gamma']],
+            12.5,
+            static function (array $commands, float $timeout) use (&$captured, $firstResults, $secondResults): array {
+                $captured = ['commands' => $commands, 'timeout' => $timeout];
+                return [
+                    new ChromiumProcessResult(self::completeOutput($firstResults), '', 0),
+                    new ChromiumProcessResult(
+                        self::completeOutput($secondResults),
+                        "[1:1:1221/000000.000000:INFO:CONSOLE:1] \"gamma console\"\n",
+                        0,
+                    ),
+                ];
+            },
+        );
+
+        self::assertSame(12.5, $captured['timeout']);
+        self::assertCount(2, $captured['commands']);
+        self::assertStringContainsString(
+            'runner.html?module=alpha%2Cbeta',
+            $captured['commands'][0][count($captured['commands'][0]) - 1],
+        );
+        self::assertStringContainsString(
+            'runner.html?module=gamma',
+            $captured['commands'][1][count($captured['commands'][1]) - 1],
+        );
+        self::assertNull($outcome['problem']);
+        self::assertNotNull($outcome['results']);
+        self::assertSame(3, $outcome['results']['total']);
+        self::assertSame(2, $outcome['results']['passed']);
+        self::assertSame(1, $outcome['results']['failed']);
+        self::assertSame([$failure], $outcome['results']['failures']);
+        self::assertSame(1, $outcome['results']['modules']['gamma']['failed']);
+        self::assertSame(1, $outcome['results']['modules']['alpha']['passed']);
+        self::assertSame(1, $outcome['results']['modules']['beta']['passed']);
+        self::assertSame(['"gamma console"'], $outcome['diagnostics']['console']);
+    }
+
+    public function testRunShardedPrefixesShardProblemsAndKeepsOtherResults(): void
+    {
+        $outcome = FrontendRunner::runSharded(
+            '/usr/bin/chromium-test',
+            ROOT_DIR . '/tests/frontend/runner.html',
+            [['alpha', 'beta'], ['gamma']],
+            5.0,
+            static fn (array $commands, float $timeout): array => [
+                new ChromiumProcessResult('', '', 0, startError: 'cannot start'),
+                new ChromiumProcessResult(self::completeOutput(self::PASSING_RESULTS), '', 0),
+            ],
+        );
+
+        self::assertNotNull($outcome['problem']);
+        self::assertStringContainsString('Frontend module shard [alpha, beta]', $outcome['problem']);
+        self::assertStringContainsString('Could not start Chromium: cannot start', $outcome['problem']);
+        self::assertNotNull($outcome['results']);
+        self::assertSame(1, $outcome['results']['total']);
+        self::assertArrayHasKey('sample', $outcome['results']['modules']);
+    }
+
     /** @return array{results: array<string, mixed>|null, problem: string|null, diagnostics: array{stderr:list<string>,uncaught:list<string>,console:list<string>}} */
     private static function runWithResult(ChromiumProcessResult $process, float $timeout = 5.0): array
     {

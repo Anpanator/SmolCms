@@ -10,11 +10,13 @@ use function array_column;
 use function getenv;
 use function getmypid;
 use function glob;
+use function in_array;
 use function is_array;
 use function is_dir;
 use function microtime;
 use function rawurlencode;
 use function rtrim;
+use function usleep;
 
 final class ChromiumBrowserTest extends SimpleTestCase
 {
@@ -126,6 +128,22 @@ HTML;
             ]);
             self::assertSame(1, $page->evaluate('window.clicks'));
             self::assertTrue($page->evaluate('window.clickTrusted'));
+
+            $browser->closePages();
+            self::assertTrue($browser->isRunning());
+            $extraPage = $browser->createPage();
+            $extraTargetId = $extraPage->targetId();
+            $browser->closePages();
+            self::assertTrue($browser->isRunning());
+            $deadline = microtime(true) + 2.0;
+            do {
+                $targetIds = array_column($browser->getTargets(), 'targetId');
+                if (!in_array($extraTargetId, $targetIds, true)) {
+                    break;
+                }
+                usleep(10000);
+            } while (microtime(true) < $deadline);
+            self::assertNotContains($extraTargetId, $targetIds);
         } finally {
             $browser->close();
         }

@@ -358,6 +358,17 @@ final class ChromiumBrowser
         }
     }
 
+    /** Closes every attached page target while keeping the browser process alive. */
+    public function closePages(): void
+    {
+        if ($this->closed) {
+            return;
+        }
+        foreach (array_values($this->pages) as $page) {
+            $page->close();
+        }
+    }
+
     /** @return list<array{method: string, params: array<string, mixed>, sessionId: ?string}> */
     public function takeEvents(): array
     {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Frontend;
 
 use Closure;
+use InvalidArgumentException;
 use Throwable;
 
 use function array_key_exists;
@@ -94,6 +95,87 @@ final class FrontendRunner
             return self::outcome(null, 'Could not run Chromium: ' . $error->getMessage());
         }
 
+        return self::processOutcome($process, $url, $timeout);
+    }
+
+    /**
+     * Runs disjoint module shards concurrently and merges their runner results.
+     *
+     * @param list<list<string>> $moduleGroups
+     * @param (Closure(list<list<string>>, float): list<ChromiumProcessResult>)|null $processRunner
+     * @return array{
+     *   results: array{total:int,passed:int,failed:int,failures:array<int,array<string,string>>,modules:array<string,array<string,mixed>>}|null,
+     *   problem: string|null,
+     *   diagnostics: array{stderr:list<string>,uncaught:list<string>,console:list<string>}
+     * }
+     */
+    public static function runSharded(
+        string $binary,
+        string $runnerPath,
+        array $moduleGroups,
+        float $timeout = self::DEFAULT_TIMEOUT_SECONDS,
+        ?Closure $processRunner = null,
+    ): array {
+        if (!is_file($runnerPath)) {
+            return self::outcome(null, sprintf('The frontend runner is missing: %s', $runnerPath));
+        }
+        if ($moduleGroups === []) {
+            throw new InvalidArgumentException('At least one frontend module shard is required.');
+        }
+        $moduleGroups = array_values($moduleGroups);
+        $urls = [];
+        $commands = [];
+        foreach ($moduleGroups as $modules) {
+            if ($modules === []) {
+                throw new InvalidArgumentException('A frontend module shard must contain at least one module.');
+            }
+            $url = 'file://' . $runnerPath . '?module=' . rawurlencode(implode(',', $modules));
+            $urls[] = $url;
+            $commands[] = [$binary, ...self::CHROMIUM_FLAGS, $url];
+        }
+
+        $execute = $processRunner ?? ChromiumProcess::runMany(...);
+        try {
+            $processes = $execute($commands, $timeout);
+        } catch (Throwable $error) {
+            return self::outcome(null, 'Could not run Chromium: ' . $error->getMessage());
+        }
+        if (count($processes) !== count($commands)) {
+            return self::outcome(null, 'The Chromium batch runner must return one result per module shard.');
+        }
+        $processes = array_values($processes);
+
+        $outcomes = [];
+        foreach ($processes as $index => $process) {
+            if (!$process instanceof ChromiumProcessResult) {
+                return self::outcome(null, 'The Chromium batch runner returned an invalid process result.');
+            }
+            $outcome = self::processOutcome($process, $urls[$index], $timeout);
+            if ($outcome['problem'] !== null) {
+                $outcome['problem'] = sprintf(
+                    'Frontend module shard [%s]: %s',
+                    implode(', ', $moduleGroups[$index]),
+                    $outcome['problem'],
+                );
+            }
+            $outcomes[] = $outcome;
+        }
+
+        return self::mergeOutcomes($outcomes);
+    }
+
+    /**
+     * @return array{
+     *   results: array{total:int,passed:int,failed:int,failures:array<int,array<string,string>>,modules:array<string,array<string,mixed>>}|null,
+     *   problem: string|null,
+     *   diagnostics: array{stderr:list<string>,uncaught:list<string>,console:list<string>}
+     * }
+     */
+    private static function processOutcome(
+        ChromiumProcessResult $process,
+        string $url,
+        float $timeout,
+    ): array {
         $diagnostics = self::parseDiagnostics($process->stderr);
         $diagnosticsText = self::formatDiagnostics($diagnostics);
 
@@ -187,6 +269,83 @@ final class FrontendRunner
         }
 
         return self::outcome($results, null, $diagnostics);
+    }
+
+    /**
+     * @param list<array{
+     *   results: array{total:int,passed:int,failed:int,failures:array<int,array<string,string>>,modules:array<string,array<string,mixed>>}|null,
+     *   problem: string|null,
+     *   diagnostics: array{stderr:list<string>,uncaught:list<string>,console:list<string>}
+     * }> $outcomes
+     * @return array{
+     *   results: array{total:int,passed:int,failed:int,failures:array<int,array<string,string>>,modules:array<string,array<string,mixed>>}|null,
+     *   problem: string|null,
+     *   diagnostics: array{stderr:list<string>,uncaught:list<string>,console:list<string>}
+     * }
+     */
+    private static function mergeOutcomes(array $outcomes): array
+    {
+        $merged = [
+            'total' => 0,
+            'passed' => 0,
+            'failed' => 0,
+            'failures' => [],
+            'modules' => [],
+        ];
+        $diagnostics = self::emptyDiagnostics();
+        $problems = [];
+        $hasResults = false;
+        foreach ($outcomes as $outcome) {
+            if ($outcome['problem'] !== null) {
+                $problems[] = $outcome['problem'];
+            }
+            foreach (['stderr', 'uncaught', 'console'] as $kind) {
+                $diagnostics[$kind] = [...$diagnostics[$kind], ...$outcome['diagnostics'][$kind]];
+            }
+            $results = $outcome['results'];
+            if ($results === null) {
+                continue;
+            }
+            $hasResults = true;
+            foreach (['total', 'passed', 'failed'] as $key) {
+                $merged[$key] += (int) ($results[$key] ?? 0);
+            }
+            foreach ($results['failures'] as $failure) {
+                $merged['failures'][] = $failure;
+            }
+            foreach ($results['modules'] as $moduleName => $report) {
+                if (!is_array($report)) {
+                    continue;
+                }
+                $name = (string) $moduleName;
+                $reportFailures = is_array($report['failures'] ?? null)
+                    ? array_values($report['failures'])
+                    : [];
+                if (!isset($merged['modules'][$name])) {
+                    $merged['modules'][$name] = $report;
+                    $merged['modules'][$name]['total'] = (int) ($report['total'] ?? 0);
+                    $merged['modules'][$name]['passed'] = (int) ($report['passed'] ?? 0);
+                    $merged['modules'][$name]['failed'] = (int) ($report['failed'] ?? 0);
+                    $merged['modules'][$name]['failures'] = $reportFailures;
+                    continue;
+                }
+                $merged['modules'][$name]['total'] = (int) ($merged['modules'][$name]['total'] ?? 0)
+                    + (int) ($report['total'] ?? 0);
+                $merged['modules'][$name]['passed'] = (int) ($merged['modules'][$name]['passed'] ?? 0)
+                    + (int) ($report['passed'] ?? 0);
+                $merged['modules'][$name]['failed'] = (int) ($merged['modules'][$name]['failed'] ?? 0)
+                    + (int) ($report['failed'] ?? 0);
+                $existingFailures = is_array($merged['modules'][$name]['failures'] ?? null)
+                    ? $merged['modules'][$name]['failures']
+                    : [];
+                $merged['modules'][$name]['failures'] = [...$existingFailures, ...$reportFailures];
+            }
+        }
+        foreach (['stderr', 'uncaught', 'console'] as $kind) {
+            $diagnostics[$kind] = self::limitDiagnostics($diagnostics[$kind]);
+        }
+        $problem = $problems === [] ? null : implode("\n", $problems);
+        return self::outcome($hasResults ? $merged : null, $problem, $diagnostics);
     }
 
     public static function locateChromiumBinary(): ?string

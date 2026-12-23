@@ -8,23 +8,28 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\TestUtils\SimpleTestCase;
 
 use function array_diff;
+use function array_fill;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_sum;
 use function array_values;
 use function basename;
+use function filesize;
 use function getenv;
 use function glob;
 use function implode;
 use function is_array;
+use function is_file;
 use function sort;
 use function sprintf;
 use function trim;
+use function usort;
 
 final class FrontendTest extends SimpleTestCase
 {
     private const MODULE_ENV = 'FRONTEND_MODULE';
+    private const int PARALLEL_SHARDS = 4;
 
     /** @var array{total: int, passed: int, failed: int, failures: array<int, array<string, string>>, modules: array<string, array<string, mixed>>}|null */
     private static ?array $results = null;
@@ -49,14 +54,67 @@ final class FrontendTest extends SimpleTestCase
             return;
         }
 
-        $outcome = FrontendRunner::run(
-            $binary,
-            ROOT_DIR . '/tests/frontend/runner.html',
-            self::$selectedModule,
-        );
+        $outcome = self::$selectedModule !== ''
+            ? FrontendRunner::run(
+                $binary,
+                ROOT_DIR . '/tests/frontend/runner.html',
+                self::$selectedModule,
+            )
+            : FrontendRunner::runSharded(
+                $binary,
+                ROOT_DIR . '/tests/frontend/runner.html',
+                self::shardModules(self::discoverTestModules()),
+            );
         self::$results = $outcome['results'];
         self::$runnerProblem = $outcome['problem'];
         self::$diagnostics = $outcome['diagnostics'];
+    }
+
+    /**
+     * Distributes modules across Chromium shards by test file size so larger
+     * suites do not share one browser process.
+     *
+     * @param list<string> $modules
+     * @return list<list<string>>
+     */
+    private static function shardModules(array $modules): array
+    {
+        $entries = [];
+        foreach ($modules as $module) {
+            $path = ROOT_DIR . '/tests/frontend/' . $module . '.test.js';
+            $entries[] = [
+                'module' => $module,
+                'weight' => is_file($path) ? (int) filesize($path) : 1,
+            ];
+        }
+        usort(
+            $entries,
+            static fn (array $left, array $right): int => ($right['weight'] <=> $left['weight'])
+                ?: ($left['module'] <=> $right['module']),
+        );
+
+        $shards = array_fill(0, self::PARALLEL_SHARDS, []);
+        $loads = array_fill(0, self::PARALLEL_SHARDS, 0);
+        foreach ($entries as $entry) {
+            $target = 0;
+            for ($index = 1; $index < self::PARALLEL_SHARDS; $index++) {
+                if ($loads[$index] < $loads[$target]) {
+                    $target = $index;
+                }
+            }
+            $shards[$target][] = $entry['module'];
+            $loads[$target] += $entry['weight'];
+        }
+
+        $groups = [];
+        foreach ($shards as $shard) {
+            if ($shard === []) {
+                continue;
+            }
+            sort($shard);
+            $groups[] = $shard;
+        }
+        return $groups;
     }
 
     /** @return array<string, array{string}> */

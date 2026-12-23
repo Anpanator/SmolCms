@@ -24,12 +24,17 @@ failure names the module and can be selected:
 vendor/bin/phpunit --filter 'FrontendTest::testFrontendModule.*tagList'
 ```
 
-That selection still executes the whole browser run. To run only one module in
-Chromium, set `FRONTEND_MODULE`:
+That selection still executes the whole default browser run. The default
+`FrontendTest` run splits modules into four parallel Chromium shards by test file
+size and merges their totals, failures, and diagnostics; results remain
+order-independent because each module owns its fixture teardown. To run only one
+module in Chromium, set `FRONTEND_MODULE`:
 
 ```bash
 FRONTEND_MODULE=tagList vendor/bin/phpunit --filter FrontendTest
 ```
+
+`FRONTEND_MODULE` uses one browser process for the selected module.
 
 The runner closes any open modals and clears the fixture, body children and
 document attributes between tests, so tests stay order-independent.
@@ -40,8 +45,11 @@ The fast `runner.html` path covers synthetic events only. For trusted input,
 evaluation, console/runtime events, or browser automation from PHPUnit, use the
 test-only `ChromiumBrowser` helper in `tests/TestUtils/Chromium/` (see
 `docs/testing.adoc` for usage and cleanup); do not add another browser
-automation framework. Targeted suites load dedicated fixture pages from
-`fixtures/`; for example `fixtures/trustedInput.html` backs
+automation framework. Standalone helpers close the browser in `finally`;
+fixture test classes share one browser per class with
+`SharedChromiumBrowserTrait` and close created pages after each test with
+`closePages()`. Targeted suites load dedicated fixture pages from `fixtures/`;
+for example `fixtures/trustedInput.html` backs
 `tests/Frontend/TrustedInputTest.php` (trusted WYSIWYG typing, selection and
 clipboard; hotkeys and modals; board drag/drop; file selection; and
 mouse/wheel/touch/focus interactions) without joining the `runner.html` module

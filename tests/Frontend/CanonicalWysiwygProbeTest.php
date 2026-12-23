@@ -7,6 +7,7 @@ namespace SmolCms\Test\Frontend;
 use InvalidArgumentException;
 use SmolCms\TestUtils\Chromium\CdpPage;
 use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\Chromium\SharedChromiumBrowserTrait;
 use SmolCms\TestUtils\SimpleTestCase;
 
 use function count;
@@ -27,8 +28,15 @@ use function usleep;
  */
 final class CanonicalWysiwygProbeTest extends SimpleTestCase
 {
+    use SharedChromiumBrowserTrait;
+
     private const array WINDOW_ARGUMENTS = ['--window-size=1280,900'];
     private const string FIXTURE_PATH = '/tests/frontend/fixtures/canonicalWysiwyg.html';
+
+    protected static function chromiumBrowserArguments(): array
+    {
+        return self::WINDOW_ARGUMENTS;
+    }
 
     public function testCanonicalRoundTripMatrixInChromium(): void
     {
@@ -86,7 +94,7 @@ final class CanonicalWysiwygProbeTest extends SimpleTestCase
         ];
         self::assertGreaterThanOrEqual(39, count($inputs));
 
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $result = $page->evaluate(
@@ -131,13 +139,13 @@ JS);
             self::assertFalse($edited['hasSentinel']);
             self::assertFalse($edited['hasMarkerAttr']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testProductionFacadePreservesRawSourceRoundTripAndEditIdempotence(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $matrix = $page->evaluate(<<<'JS'
@@ -248,13 +256,13 @@ JS);
                 $page->evaluate('window.__canonical.control.value'),
             );
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedTypingLiveMarkdownUndoRedoAndEscape(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             self::mountEditor($page, '');
@@ -331,13 +339,13 @@ JS);
             self::typeText($page, 'plain');
             self::assertSame("# Title\n\nplain", $page->evaluate('window.__canonical.control.value'));
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedEnterCaretPlacement(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $snapshot = static function (CdpPage $page): array {
@@ -442,13 +450,13 @@ JS);
             self::assertSame(['one', 'two'], $listEnter['listItems']);
             self::assertSame('0,items,1', implode(',', $listEnter['anchor']['path']));
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedLiveInlineCodeContinuationAndExit(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $snapshot = static function (CdpPage $page): array {
@@ -555,13 +563,13 @@ JS);
             self::assertSame('X`test`', $leftExited['value']);
             self::assertSame('test', $leftExited['codeText']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedInlineCodeDeletionLinkToolbarAndEscapeAffinity(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $snapshot = static function (CdpPage $page): array {
@@ -832,13 +840,13 @@ JS);
             self::assertSame('test', $leafEndTyped['codeText']);
             self::assertNull($leafEndTyped['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedInlineCodeNestedContainerDeletionPasteAndEscape(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $snapshot = static function (CdpPage $page): array {
@@ -1032,13 +1040,13 @@ JS);
             self::assertSame('x Xab y', $escapedTyped['inLink']);
             self::assertNull($escapedTyped['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedInlineCodeSelectionDeletionCutAndPasteAffinity(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $snapshot = static function (CdpPage $page): array {
@@ -1331,13 +1339,13 @@ JS);
             self::typeText($page, 'Y');
             self::assertSame('**`abXY`**', $snapshot($page)['value']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedNonPlainPasteInsideInlineCodePreservesContainers(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $snapshot = static function (CdpPage $page): array {
@@ -1573,13 +1581,13 @@ JS);
             self::assertSame('true', $strongSelection['codePressed']);
             self::assertSame('abbc', $strongSelection['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedPasteInlineCodeBoundariesPreserveContainers(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $snapshot = static function (CdpPage $page): array {
@@ -1923,13 +1931,13 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('**`abc`Z**X', $snapshot($page)['value']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedPasteInlineCodeMultilineAndLinkBoundaries(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $snapshot = static function (CdpPage $page): array {
@@ -2306,13 +2314,13 @@ JS));
                 $snapshot($page)['value'],
             );
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedPasteInlineCodeLiteralMarkdownBoundaries(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $snapshot = static function (CdpPage $page): array {
@@ -2604,13 +2612,13 @@ JS));
             self::assertSame('false', $wrapperEmphasis['codePressed']);
             self::assertNull($wrapperEmphasis['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedEscapeSuppressedInlineCodeBoundaryPasteAndSelection(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             self::assertTrue($page->evaluate(<<<'JS'
@@ -2931,13 +2939,13 @@ JS));
                 'strongCount' => 1,
             ]);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedEscapeSuppressedInlineCodePerKeyTyping(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             self::assertTrue($page->evaluate(<<<'JS'
@@ -3254,13 +3262,13 @@ JS);
             self::assertFalse($exited['literalRun']);
             self::assertSame([], $exited['suppressedInline']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedEscapeSuppressedWhitespaceBoundaryTyping(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             self::assertTrue($page->evaluate(<<<'JS'
@@ -3512,13 +3520,13 @@ JS);
                 'linkText' => 'x  Pbc y',
             ]);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedEscapeSuppressedCaretRemappingAtBlockStarts(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             self::assertTrue($page->evaluate(<<<'JS'
@@ -3702,13 +3710,13 @@ JS);
                 }
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedEscapeLiteralRunDeleteAndWhitespaceClear(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             self::assertTrue($page->evaluate(<<<'JS'
@@ -4028,13 +4036,13 @@ JS);
                 $assertOutsideCode($deleted, $label, $expected, $path, 4);
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedWordDeletionEndsEscapeLiteralRun(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             self::assertTrue($page->evaluate(<<<'JS'
@@ -4788,13 +4796,13 @@ JS);
             );
             self::assertSame('B', $whitespaceTyped['strongText']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedClipboardTrailingNewlineAndSentinelFreeCopyPaste(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
 
@@ -5007,13 +5015,13 @@ JS);
             self::assertSame('_b_', $codeUnderscorePasted['text']);
             self::assertFalse($codeUnderscorePasted['em']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedImeInPlainBoldAndList(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
 
@@ -5069,13 +5077,13 @@ JS);
             ));
             self::assertFalse($snapshot['hasSentinel']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedMaxlengthEscapeAndNestedBlockCommands(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
 
@@ -5153,13 +5161,13 @@ JS);
                 $page->evaluate('window.__canonical.control.value'),
             );
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testTrustedDropCommitsAtDropPointInsteadOfStaleCaret(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             self::mountEditor($page, 'hello world');
@@ -5201,13 +5209,13 @@ JS);
             );
             self::assertSame('hello woXrld', $page->evaluate('window.__canonical.control.value'));
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testDropFallsBackToSyncedDomSelectionWithoutCaretPoint(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             foreach (['unavailable', 'null', 'outside'] as $mode) {
@@ -5265,12 +5273,13 @@ JS);
                 self::assertSame(9, $result['offset'] ?? null, $mode . ' drop caret');
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
     {
+        $browser->sendCommand('Browser.resetPermissions');
         if ($grantClipboard) {
             $browser->sendCommand('Browser.grantPermissions', [
                 'permissions' => ['clipboardReadWrite', 'clipboardSanitizedWrite'],

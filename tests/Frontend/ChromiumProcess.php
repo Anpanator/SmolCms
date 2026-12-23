@@ -14,6 +14,7 @@ use function floor;
 use function fread;
 use function is_int;
 use function is_resource;
+use function ksort;
 use function max;
 use function microtime;
 use function min;
@@ -52,7 +53,111 @@ final class ChromiumProcess
         if ($timeout <= 0.0) {
             throw new InvalidArgumentException('The Chromium timeout must be greater than zero.');
         }
+        return self::runMany([$command], $timeout)[0];
+    }
 
+    /**
+     * Runs commands concurrently and returns captures in input order.
+     *
+     * @param list<list<string>> $commands
+     * @return list<ChromiumProcessResult>
+     */
+    public static function runMany(array $commands, float $timeout): array
+    {
+        if ($commands === []) {
+            throw new InvalidArgumentException('A Chromium command is required.');
+        }
+        if ($timeout <= 0.0) {
+            throw new InvalidArgumentException('The Chromium timeout must be greater than zero.');
+        }
+        foreach ($commands as $command) {
+            if ($command === []) {
+                throw new InvalidArgumentException('A Chromium command is required.');
+            }
+        }
+
+        $results = [];
+        /** @var array<int, array{process:resource, openPipes:array<int,resource>, stdout:string, stderr:string, status:array{running:bool, exitcode:int, termsig:int, stopsig:int}}> $active */
+        $active = [];
+        foreach ($commands as $index => $command) {
+            $started = self::startProcess($command);
+            if ($started instanceof ChromiumProcessResult) {
+                $results[$index] = $started;
+            } else {
+                $active[$index] = $started;
+            }
+        }
+
+        $deadline = microtime(true) + $timeout;
+        while ($active !== []) {
+            $progress = false;
+            foreach ($active as $index => &$state) {
+                if ($state['openPipes'] !== []) {
+                    if (self::readAvailable($state['openPipes'], $state['stdout'], $state['stderr'], 0.0)) {
+                        $progress = true;
+                    }
+                }
+                $status = proc_get_status($state['process']);
+                $state['status'] = $status;
+                if ($status['running']) {
+                    continue;
+                }
+                if ($state['openPipes'] !== []) {
+                    self::drainAvailable($state['openPipes'], $state['stdout'], $state['stderr']);
+                    self::closePipes($state['openPipes']);
+                }
+                $results[$index] = self::completeProcess(
+                    $state['process'],
+                    $state['stdout'],
+                    $state['stderr'],
+                    $status,
+                    false,
+                );
+                unset($active[$index]);
+                $progress = true;
+            }
+            unset($state);
+            if ($active === []) {
+                break;
+            }
+
+            $remaining = $deadline - microtime(true);
+            if ($remaining <= 0.0) {
+                foreach ($active as $index => &$state) {
+                    self::terminateProcess(
+                        $state['process'],
+                        $state['openPipes'],
+                        $state['stdout'],
+                        $state['stderr'],
+                        $state['status'],
+                    );
+                    $results[$index] = self::completeProcess(
+                        $state['process'],
+                        $state['stdout'],
+                        $state['stderr'],
+                        $state['status'],
+                        true,
+                    );
+                    unset($active[$index]);
+                }
+                unset($state);
+                break;
+            }
+            if (!$progress) {
+                usleep((int) min(1000, max(1, (int) round($remaining * 1_000_000))));
+            }
+        }
+
+        ksort($results);
+        return array_values($results);
+    }
+
+    /**
+     * @param list<string> $command
+     * @return array{process:resource, openPipes:array<int,resource>, stdout:string, stderr:string, status:array{running:bool, exitcode:int, termsig:int, stopsig:int}}|ChromiumProcessResult
+     */
+    private static function startProcess(array $command): array|ChromiumProcessResult
+    {
         $descriptorSpec = [
             0 => ['file', '/dev/null', 'r'],
             1 => ['pipe', 'w'],
@@ -83,6 +188,7 @@ final class ChromiumProcess
             );
         }
 
+        $openPipes = [];
         foreach ([1, 2] as $fd) {
             if (!isset($pipes[$fd]) || !is_resource($pipes[$fd])) {
                 foreach ($pipes as $pipe) {
@@ -100,32 +206,30 @@ final class ChromiumProcess
                 );
             }
             stream_set_blocking($pipes[$fd], false);
+            $openPipes[$fd] = $pipes[$fd];
         }
 
-        $stdout = '';
-        $stderr = '';
-        /** @var array<int, resource> $openPipes */
-        $openPipes = [1 => $pipes[1], 2 => $pipes[2]];
-        $deadline = microtime(true) + $timeout;
-        $timedOut = false;
-        $status = proc_get_status($process);
-        while ($status['running']) {
-            $remaining = $deadline - microtime(true);
-            if ($remaining <= 0.0) {
-                $timedOut = true;
-                break;
-            }
-            self::readAvailable($openPipes, $stdout, $stderr, min($remaining, self::POLL_INTERVAL_SECONDS));
-            $status = proc_get_status($process);
-        }
+        return [
+            'process' => $process,
+            'openPipes' => $openPipes,
+            'stdout' => '',
+            'stderr' => '',
+            'status' => proc_get_status($process),
+        ];
+    }
 
-        if ($timedOut) {
-            self::terminateProcess($process, $openPipes, $stdout, $stderr, $status);
-        } else {
-            self::drainAvailable($openPipes, $stdout, $stderr);
-            self::closePipes($openPipes);
-        }
-
+    /**
+     * @param resource $process
+     * @param array{running:bool, exitcode:int, termsig:int, stopsig:int} $status
+     */
+    private static function completeProcess(
+        $process,
+        string $stdout,
+        string $stderr,
+        array $status,
+        bool $timedOut,
+    ): ChromiumProcessResult
+    {
         $exitCode = null;
         $termSignal = 0;
         if (!$status['running']) {
@@ -137,7 +241,6 @@ final class ChromiumProcess
         if ($exitCode === null && $closeExitCode >= 0) {
             $exitCode = $closeExitCode;
         }
-
         return new ChromiumProcessResult($stdout, $stderr, $exitCode, $timedOut, $termSignal);
     }
 

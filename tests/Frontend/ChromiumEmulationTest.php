@@ -6,6 +6,7 @@ namespace SmolCms\Test\Frontend;
 
 use SmolCms\TestUtils\Chromium\CdpPage;
 use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\Chromium\SharedChromiumBrowserTrait;
 use SmolCms\TestUtils\SimpleTestCase;
 
 use function json_encode;
@@ -17,10 +18,12 @@ use function strtr;
  */
 final class ChromiumEmulationTest extends SimpleTestCase
 {
+    use SharedChromiumBrowserTrait;
+
     public function testExplicitThemeAndReducedMotionUnderEmulatedMedia(): void
     {
         $themeModule = self::jsString(self::moduleUrl('theme.js'));
-        $browser = ChromiumBrowser::launch();
+        $browser = self::browser();
         try {
             $page = self::openFixture($browser);
             $page->sendCommand('Emulation.setEmulatedMedia', [
@@ -158,7 +161,7 @@ JS);
             self::assertSame(self::themeSnapshot('dark', '#1b1e23', 'rgb(27, 30, 35)'), $opposite['dark']);
             self::assertSame(self::themeSnapshot('light', '#f4f1ea', 'rgb(244, 241, 234)'), $opposite['light']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
@@ -243,7 +246,7 @@ JS;
             ], JSON_THROW_ON_ERROR),
         ]);
 
-        $browser = ChromiumBrowser::launch();
+        $browser = self::browser();
         try {
             $page = self::openFixture($browser);
             foreach ([
@@ -263,7 +266,7 @@ JS;
                 self::assertSame('2026-10-12 23:45:00', $result['uploaded']);
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
@@ -291,7 +294,7 @@ JS, [
             '__TAG_LIST__' => self::jsString(self::moduleUrl('tagList.js')),
         ]);
 
-        $browser = ChromiumBrowser::launch();
+        $browser = self::browser();
         try {
             $page = self::openFixture($browser);
             $page->sendCommand('Emulation.setTimezoneOverride', ['timezoneId' => 'UTC']);
@@ -309,7 +312,7 @@ JS, [
                 self::assertSame($expected['order'], $result['order']);
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 

@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use RuntimeException;
 use SmolCms\TestUtils\Chromium\CdpPage;
 use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\Chromium\SharedChromiumBrowserTrait;
 use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -41,12 +42,19 @@ use function usleep;
  */
 final class TrustedInputTest extends SimpleTestCase
 {
+    use SharedChromiumBrowserTrait;
+
     private const array WINDOW_ARGUMENTS = ['--window-size=1280,900'];
     private const string FIXTURE_PATH = '/tests/frontend/fixtures/trustedInput.html';
 
+    protected static function chromiumBrowserArguments(): array
+    {
+        return self::WINDOW_ARGUMENTS;
+    }
+
     public function testWysiwygTrustedTypingSelectionAndClipboard(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
 
@@ -183,13 +191,13 @@ JS);
                 self::assertTrue($modifierKey['trusted'], 'Ctrl keyboard shortcuts must be trusted.');
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedEscapeListHeadingAndEnter(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -354,13 +362,13 @@ JS);
             self::assertSame(['first', 'second'], $listState['items']);
             self::assertTrue($listState['allTrusted'], 'List Enter typing events must be trusted.');
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedEnterCaretAndInlineCodeBoundary(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -540,13 +548,13 @@ JS);
             self::assertSame('testmore', $beforeTextExited['codeText']);
             self::assertNull($beforeTextExited['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedInlineCodeDeletionLinkToolbarAndEscapeAffinity(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -836,13 +844,13 @@ JS);
             self::assertSame('test', $leafEndTyped['codeText']);
             self::assertNull($leafEndTyped['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedInlineCodeNestedContainerDeletionPasteAndEscape(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -1062,13 +1070,13 @@ JS);
             self::assertSame('x Xab y', $escapedTyped['inLink']);
             self::assertNull($escapedTyped['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedInlineCodeSelectionDeletionCutAndPasteAffinity(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -1384,13 +1392,13 @@ JS);
             self::typeText($page, 'Y');
             self::assertSame('**`abXY`**', $snapshot($page)['value']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedNonPlainPasteInsideInlineCodePreservesContainers(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -1657,13 +1665,13 @@ JS);
             self::assertSame('true', $strongSelection['codePressed']);
             self::assertSame('abbc', $strongSelection['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedPasteInlineCodeBoundariesPreserveContainers(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -2089,13 +2097,13 @@ JS));
             self::typeText($page, 'X');
             self::assertSame('**`abc`Z**X', $snapshot($page)['value']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedPasteInlineCodeMultilineAndLinkBoundaries(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -2498,13 +2506,13 @@ JS));
                 $snapshot($page)['value'],
             );
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedPasteInlineCodeLiteralMarkdownBoundaries(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -2830,13 +2838,13 @@ JS));
             self::assertSame('false', $wrapperEmphasis['codePressed']);
             self::assertNull($wrapperEmphasis['inCode']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedEscapeSuppressedInlineCodeBoundaryPasteAndSelection(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser, grantClipboard: true);
             $page->evaluate(<<<'JS'
@@ -3172,13 +3180,13 @@ JS));
                 'strongCount' => 1,
             ]);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedEscapeSuppressedInlineCodePerKeyTyping(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -3511,13 +3519,13 @@ JS);
             self::assertFalse($exited['literalRun']);
             self::assertSame([], $exited['suppressedInline']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedEscapeSuppressedWhitespaceBoundaryTyping(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -3785,13 +3793,13 @@ JS);
                 'linkText' => 'x  Pbc y',
             ]);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedEscapeSuppressedCaretRemappingAtBlockStarts(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -3991,13 +3999,13 @@ JS);
                 }
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedEscapeLiteralRunDeleteAndWhitespaceClear(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -4333,13 +4341,13 @@ JS);
                 $assertOutsideCode($deleted, $label, $expected, $path, 4);
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testWysiwygTrustedWordDeletionEndsEscapeLiteralRun(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -5109,13 +5117,13 @@ JS);
             );
             self::assertSame('B', $whitespaceTyped['strongText']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testHotkeysAndModalsUseTrustedKeyboardAndFocus(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -5301,13 +5309,13 @@ JS);
             self::assertFalse($cancelEnter['hasModal']);
             self::assertSame('modal-opener', $cancelEnter['activeId']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     public function testProjectBoardTrustedDragAndDrop(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $page->evaluate(<<<'JS'
@@ -5452,7 +5460,7 @@ JS);
                 $page->sendCommand('Input.setInterceptDrags', ['enabled' => false]);
             }
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
@@ -5465,7 +5473,7 @@ JS);
         try {
             self::assertSame(17, file_put_contents($catPath, str_repeat('A', 17)));
             self::assertSame(29, file_put_contents($dogPath, str_repeat('B', 29)));
-            $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+            $browser = self::browser();
             $page = self::launchFixturePage($browser);
 
             $page->evaluate(<<<'JS'
@@ -5619,7 +5627,7 @@ JS);
                 $chooserState['events'],
             );
         } finally {
-            $browser?->close();
+            $browser?->closePages();
             if (is_dir($scratch)) {
                 FileSystemTestUtils::removeDirectoryRecursive($scratch);
             }
@@ -5628,7 +5636,7 @@ JS);
 
     public function testImageViewerTrustedMouseWheelTouchAndFocus(): void
     {
-        $browser = ChromiumBrowser::launch(self::WINDOW_ARGUMENTS);
+        $browser = self::browser();
         try {
             $page = self::launchFixturePage($browser);
             $geometry = $page->evaluate(<<<'JS'
@@ -5871,12 +5879,13 @@ JS);
             self::assertTrue($keyEvents[0]['trusted']);
             self::assertTrue($keyEvents[0]['prevented']);
         } finally {
-            $browser->close();
+            $browser->closePages();
         }
     }
 
     private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
     {
+        $browser->sendCommand('Browser.resetPermissions');
         if ($grantClipboard) {
             $browser->sendCommand('Browser.grantPermissions', [
                 'permissions' => ['clipboardReadWrite', 'clipboardSanitizedWrite'],
