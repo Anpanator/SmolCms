@@ -44,13 +44,7 @@ final class TrustedInputTest extends SimpleTestCase
 {
     use SharedChromiumBrowserTrait;
 
-    private const array WINDOW_ARGUMENTS = ['--window-size=1280,900'];
     private const string FIXTURE_PATH = '/tests/frontend/fixtures/trustedInput.html';
-
-    protected static function chromiumBrowserArguments(): array
-    {
-        return self::WINDOW_ARGUMENTS;
-    }
 
     public function testWysiwygTrustedTypingSelectionAndClipboard(): void
     {

@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace SmolCms\Test\Browser;
 
 use SmolCms\TestUtils\Chromium\CdpPage;
-use SmolCms\TestUtils\Chromium\ChromiumBrowser;
 use SmolCms\TestUtils\Chromium\FixtureAppServer;
+use SmolCms\TestUtils\Chromium\SharedChromiumBrowser;
 use SmolCms\TestUtils\SimpleTestCase;
 
 use function is_dir;
@@ -132,30 +132,22 @@ final class NetworkFailureTest extends SimpleTestCase
     {
         $server = FixtureAppServer::start();
         $serverPid = $server->processId();
-        $browser = null;
-        $profile = null;
-        $pid = null;
         try {
             try {
-                $browser = ChromiumBrowser::launch();
-                $profile = $browser->userDataDir();
-                $pid = $browser->processId();
-                $test($server, $browser->createPage());
-            } finally {
-                if ($browser !== null) {
-                    $browser->close();
+                $browser = SharedChromiumBrowser::browser();
+                $page = $browser->createPage();
+                try {
+                    $test($server, $page);
+                } finally {
+                    $page->close();
                 }
+            } finally {
+                SharedChromiumBrowser::cleanupPages();
             }
         } finally {
             $server->close();
         }
 
-        self::assertNotNull($browser);
-        self::assertFalse($browser->isRunning());
-        self::assertIsString($profile);
-        self::assertDirectoryDoesNotExist($profile);
-        self::assertIsInt($pid);
-        self::assertFalse(is_dir('/proc/' . $pid));
         self::assertFalse(is_dir('/proc/' . $serverPid));
         self::assertFalse($server->isRunning());
     }

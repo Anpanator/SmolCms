@@ -6,21 +6,18 @@ namespace SmolCms\Test\Browser;
 
 use SmolCms\TestUtils\Chromium\CdpPage;
 use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\Chromium\SharedChromiumBrowser;
 use SmolCms\TestUtils\SimpleTestCase;
 
 use function base64_decode;
 use function count;
 use function explode;
-use function getenv;
-use function getmypid;
-use function glob;
 use function imagecolorat;
 use function imagecreatefromstring;
 use function imagesx;
 use function imagesy;
 use function implode;
 use function is_array;
-use function is_dir;
 use function is_int;
 use function is_scalar;
 use function is_string;
@@ -28,7 +25,6 @@ use function json_encode;
 use function max;
 use function rawurlencode;
 use function round;
-use function rtrim;
 use function strlen;
 use function substr;
 use function trim;
@@ -245,18 +241,10 @@ JS;
 
     public function testKeyViewsRenderValidScreenshotsMatchingLayoutMetrics(): void
     {
-        $home = getenv('HOME');
-        self::assertIsString($home, 'HOME must be set to create the Chromium scratch profile.');
-        self::assertNotSame('', $home, 'HOME must not be empty.');
-        $profilePattern = rtrim($home, '/') . '/tmp/smolcms-chromium-' . getmypid() . '-*';
-        $profilesBefore = glob($profilePattern) ?: [];
-
         $fixturePath = ROOT_DIR . '/tests/frontend/fixtures/screenshotSmoke.html';
         self::assertFileExists($fixturePath);
 
-        $browser = ChromiumBrowser::launch();
-        $profile = $browser->userDataDir();
-        $pid = $browser->processId();
+        $browser = SharedChromiumBrowser::browser();
         try {
             foreach (self::viewDefinitions() as $view => $definition) {
                 $page = $browser->createPage();
@@ -292,13 +280,8 @@ JS;
                 }
             }
         } finally {
-            $browser->close();
+            SharedChromiumBrowser::cleanupPages();
         }
-
-        self::assertFalse($browser->isRunning());
-        self::assertDirectoryDoesNotExist($profile);
-        self::assertFalse(is_dir('/proc/' . $pid));
-        self::assertSame($profilesBefore, glob($profilePattern) ?: [], 'Chromium profiles must be cleaned up.');
     }
 
     /**

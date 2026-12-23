@@ -6,11 +6,11 @@ namespace SmolCms\Test\Browser;
 
 use SmolCms\TestUtils\Chromium\CdpPage;
 use SmolCms\TestUtils\Chromium\ChromiumBrowser;
+use SmolCms\TestUtils\Chromium\SharedChromiumBrowser;
 use SmolCms\TestUtils\SimpleTestCase;
 
 use function array_unique;
 use function is_array;
-use function is_dir;
 use function is_float;
 use function is_int;
 use function is_string;
@@ -20,12 +20,12 @@ use function str_starts_with;
 /**
  * Browser performance and coverage budgets measured through the CDP helper on
  * a representative production board with an open task panel. The default
- * FrontendTest runner stays untouched and fast; these checks launch Chromium
- * separately with generous, documented thresholds (see docs/testing.adoc).
+ * FrontendTest runner stays untouched and fast; these checks use the shared
+ * Chromium fixture browser with generous, documented thresholds (see
+ * docs/testing.adoc).
  */
 final class FrontendPerformanceBudgetTest extends SimpleTestCase
 {
-    private const array CHROMIUM_ARGUMENTS = ['--window-size=1280,900'];
     private const string FIXTURE_FILE = ROOT_DIR . '/tests/frontend/fixtures/performanceBoard.html';
     private const float FIXTURE_TIMEOUT = 20.0;
 
@@ -381,18 +381,12 @@ final class FrontendPerformanceBudgetTest extends SimpleTestCase
     /** @param callable(ChromiumBrowser): void $test */
     private static function runWithBrowser(callable $test): void
     {
-        $browser = ChromiumBrowser::launch(self::CHROMIUM_ARGUMENTS);
-        $profile = $browser->userDataDir();
-        $pid = $browser->processId();
+        $browser = SharedChromiumBrowser::browser();
         try {
             $test($browser);
         } finally {
-            $browser->close();
+            SharedChromiumBrowser::cleanupPages();
         }
-
-        self::assertFalse($browser->isRunning());
-        self::assertDirectoryDoesNotExist($profile);
-        self::assertFalse(is_dir('/proc/' . $pid), 'The Chromium process must be gone after cleanup.');
     }
 
     private static function awaitFixtureReady(CdpPage $page): void

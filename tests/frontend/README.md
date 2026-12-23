@@ -45,11 +45,14 @@ The fast `runner.html` path covers synthetic events only. For trusted input,
 evaluation, console/runtime events, or browser automation from PHPUnit, use the
 test-only `ChromiumBrowser` helper in `tests/TestUtils/Chromium/` (see
 `docs/testing.adoc` for usage and cleanup); do not add another browser
-automation framework. Standalone helpers close the browser in `finally`;
-fixture test classes share one browser per class with
+automation framework. The `frontend` PHPUnit test suite (`tests/Browser`) shares
+one `SharedChromiumBrowser` opened by `FrontendBrowserExtension` at the start of
+the group and closed after it; fixture test classes use
 `SharedChromiumBrowserTrait` and close created pages after each test with
-`closePages()`. Targeted suites load dedicated fixture pages from `fixtures/`;
-for example `fixtures/trustedInput.html` backs
+`closePages()`. `SharedChromiumBrowser::cleanupPages()` also resets clipboard
+permissions and buffered CDP events between tests. Standalone helpers close
+their own browser in `finally`. Targeted suites load dedicated fixture pages
+from `fixtures/`; for example `fixtures/trustedInput.html` backs
 `tests/Browser/TrustedInputTest.php` (trusted WYSIWYG typing, selection and
 clipboard; hotkeys and modals; board drag/drop; file selection; and
 mouse/wheel/touch/focus interactions) without joining the `runner.html` module

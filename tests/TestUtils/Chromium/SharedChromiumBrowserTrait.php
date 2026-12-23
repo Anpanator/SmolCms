@@ -7,7 +7,7 @@ namespace SmolCms\TestUtils\Chromium;
 use InvalidArgumentException;
 
 /**
- * Shares one ChromiumBrowser across the test methods of a fixture class.
+ * Uses the ChromiumBrowser shared across the frontend test group.
  * Each test still creates and closes its own fixture pages through the
  * instance-scoped page lifecycle (for example ChromiumBrowser::closePages()).
  */
@@ -18,23 +18,26 @@ trait SharedChromiumBrowserTrait
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
-        self::$browser = ChromiumBrowser::launch(static::chromiumBrowserArguments());
+        self::$browser = SharedChromiumBrowser::browser();
     }
 
     public static function tearDownAfterClass(): void
     {
         try {
-            self::$browser?->close();
+            SharedChromiumBrowser::cleanupPages();
         } finally {
             self::$browser = null;
             parent::tearDownAfterClass();
         }
     }
 
-    /** @return list<string> */
-    protected static function chromiumBrowserArguments(): array
+    protected function tearDown(): void
     {
-        return [];
+        try {
+            SharedChromiumBrowser::cleanupPages();
+        } finally {
+            parent::tearDown();
+        }
     }
 
     private static function browser(): ChromiumBrowser

@@ -15,6 +15,10 @@ default frontend run distributes disjoint module groups across parallel
 Chromium processes and merges their results; `FRONTEND_MODULE` runs one module
 in a single browser for focused work.
 
+`phpunit.xml` defines the `frontend` test suite for `tests/Browser` and the
+`default` test suite for the remaining PHP tests; `--testsuite frontend` runs
+the browser and frontend tests together.
+
 === Backend tests
 
 Extend `SimpleTestCase` or `FunctionalTestCase`, not PHPUnit's `TestCase`.
@@ -48,10 +52,13 @@ must not depend on order or use `@depends`.
 `FrontendModuleRegistrationTest` enforces parity.
 `SmolCms\TestUtils\Chromium\ChromiumBrowser` provides targeted CDP checks over
 `--remote-debugging-pipe` with a scratch profile under `~/tmp` (never `/tmp`).
-Wrap standalone uses in `try/finally` and call `close()`. Fixture test classes
-can use `SharedChromiumBrowserTrait` to launch one browser in
-`setUpBeforeClass()`, close it in `tearDownAfterClass()`, create fresh pages per
-test, and close only the page targets with `closePages()` after each method. See
+Wrap standalone uses in `try/finally` and call `close()`. The `frontend` test
+suite opens one `SharedChromiumBrowser` through `FrontendBrowserExtension` at
+the start of the group and closes it after the group; fixture test classes use
+`SharedChromiumBrowserTrait`, and standalone CDP tests use
+`SharedChromiumBrowser::browser()`. Every test still creates and closes its own
+pages (`closePages()` or `SharedChromiumBrowser::cleanupPages()`), which also
+resets clipboard permissions and buffered CDP events. See
 `tests/frontend/README.md` for Chromium/CDP quirks.
 
 The CDP suites cover emulated media and time zones (`ChromiumEmulationTest`),

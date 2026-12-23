@@ -9,10 +9,17 @@
          cacheDirectory=".phpunit.cache"
          beStrictAboutCoverageMetadata="true">
   <testsuites>
+    <testsuite name="frontend">
+      <directory>tests/Browser</directory>
+    </testsuite>
     <testsuite name="default">
       <directory>tests</directory>
+      <exclude>tests/Browser</exclude>
     </testsuite>
   </testsuites>
+  <extensions>
+    <bootstrap class="SmolCms\TestUtils\Chromium\FrontendBrowserExtension"/>
+  </extensions>
   <source>
     <include>
       <directory suffix=".php">src</directory>

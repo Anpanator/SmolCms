@@ -30,13 +30,7 @@ final class CanonicalWysiwygProbeTest extends SimpleTestCase
 {
     use SharedChromiumBrowserTrait;
 
-    private const array WINDOW_ARGUMENTS = ['--window-size=1280,900'];
     private const string FIXTURE_PATH = '/tests/frontend/fixtures/canonicalWysiwyg.html';
-
-    protected static function chromiumBrowserArguments(): array
-    {
-        return self::WINDOW_ARGUMENTS;
-    }
 
     public function testCanonicalRoundTripMatrixInChromium(): void
     {
