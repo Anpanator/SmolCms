@@ -98,13 +98,15 @@ export function createAuditLogView({
                     children: [
                         listMessage,
                         el('div', {className: 'data-table-wrap internal-admin-table-wrap', children: table}),
-                        pagination.element,
                     ],
                 }),
                 el('aside', {
                     className: 'internal-admin-sidebar audit-log-sidebar',
                     attributes: {'aria-label': 'Search audit log'},
-                    children: search.element,
+                    children: [
+                        search.element,
+                        pagination.element,
+                    ],
                 }),
             ],
         }),

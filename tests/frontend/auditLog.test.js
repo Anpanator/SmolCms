@@ -277,9 +277,47 @@ export async function testHostileAuditLogValuesRenderAsText() {
     }
 }
 
-export async function testAuditLogSearchResetAndPaginationKeepTheExpectedQuery() {
-    const {view, fetchMock, restore} = await createLoadedView();
+export async function testAuditLogPaginationIsInSidebarBelowSearch() {
+    const {view, restore} = await createLoadedView();
     try {
+        const sidebar = view.querySelector('.audit-log-sidebar');
+        const listPanel = view.querySelector('.audit-log-list-panel');
+        const search = sidebar.querySelector(':scope > .search-box');
+        const pagination = sidebar.querySelector(':scope > .pagination');
+        assertTrue(search !== null, 'the audit log search should be in the sidebar');
+        assertTrue(pagination !== null, 'audit log pagination should be directly inside the sidebar');
+        assertEqual(pagination.getAttribute('aria-label'), 'Audit log pages');
+        assertEqual(pagination.previousElementSibling, search, 'pagination should sit directly after the search box');
+        assertEqual(sidebar.children[sidebar.children.length - 1], pagination, 'pagination should be the last sidebar item');
+        assertEqual(listPanel.querySelector('.pagination'), null, 'pagination should not stay beneath the audit table');
+    } finally {
+        restore();
+    }
+}
+
+export async function testAuditLogSearchResetAndPaginationKeepTheExpectedQuery() {
+    const pageTwoEntry = {
+        id: 70,
+        user: {id: 3, loginName: 'alice', displayName: 'Alice Smith'},
+        actionType: 4,
+        context: 'Deleted image #70',
+        time: '2026-10-20 10:00:00',
+    };
+    const {view, fetchMock, restore} = await createLoadedView((url) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname !== '/api/audit-log') {
+            return undefined;
+        }
+        const page = Number(parsed.searchParams.get('page') ?? 1);
+        return {
+            status: 200,
+            body: {entries: page === 2 ? [pageTwoEntry] : ENTRIES, page, perPage: 30, total: 61},
+        };
+    });
+    try {
+        const sidebar = view.querySelector('.audit-log-sidebar');
+        const pagination = sidebar.querySelector(':scope > .pagination');
+        assertTrue(pagination !== null, 'pagination should be available in the audit log sidebar');
         const searchForm = view.querySelector('.search-box');
         const searchInput = view.querySelector('.search-box-input');
         searchInput.value = 'alice';
@@ -289,11 +327,17 @@ export async function testAuditLogSearchResetAndPaginationKeepTheExpectedQuery()
         assertEqual(queryParams(filteredCall).get('q'), 'alice');
         assertEqual(queryParams(filteredCall).get('page'), '1');
 
-        view.querySelector('.pagination-button--next').click();
+        pagination.querySelector('.pagination-button--next').click();
         await settle();
         const paginatedCall = auditLogCalls(fetchMock).at(-1);
         assertEqual(queryParams(paginatedCall).get('page'), '2');
         assertEqual(queryParams(paginatedCall).get('q'), 'alice', 'pagination should preserve the current search');
+        assertEqual(pagination.querySelector('.pagination-label').textContent, 'Page 2 of 3');
+        assertTrue(
+            view.querySelector('.audit-log-table-row[data-audit-log-id="70"]') !== null,
+            'pagination should update the audit table rows',
+        );
+        assertEqual(view.querySelector('.audit-log-table-row[data-audit-log-id="80"]'), null);
 
         view.querySelector('.search-box-reset').click();
         await settle();
@@ -301,6 +345,10 @@ export async function testAuditLogSearchResetAndPaginationKeepTheExpectedQuery()
         assertEqual(queryParams(resetCall).get('page'), '1');
         assertEqual(queryParams(resetCall).get('q'), null, 'reset should reload without a q filter');
         assertEqual(searchInput.value, '', 'reset should clear the search field');
+        assertTrue(
+            view.querySelector('.audit-log-table-row[data-audit-log-id="80"]') !== null,
+            'reset should reload the first page rows',
+        );
     } finally {
         restore();
     }

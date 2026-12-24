@@ -947,6 +947,17 @@ h3 {
     width: 100%;
 }
 
+.audit-log-sidebar .pagination {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: 0;
+}
+
+.audit-log-sidebar .pagination-button {
+    padding: var(--space-1) var(--space-2);
+}
+
 .internal-admin-table {
     font-size: 0.9rem;
 }
@@ -2396,6 +2407,10 @@ pre.wysiwyg-code-block code {
     .internal-admin-workspace,
     .upload-layout {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .audit-log-sidebar .pagination {
+        justify-content: center;
     }
 
     .sidebar {

@@ -143,7 +143,8 @@ image hotkeys working.
 
 Home, image, and tagme pages use a wider content area; image and tagme pages
 add a third column only when quick tags are enabled. Tags, audit log, and user
-management use a two-column workspace. Global Settings is a grouped form under
-the Internal navigation entry; its Save action retries a failed settings load.
+management use a two-column workspace. Audit log pagination sits below the
+search in the right sidebar. Global Settings is a grouped form under the
+Internal navigation entry; its Save action retries a failed settings load.
 Profile Save retries failed profile data and API-key status loads while API-key
 actions stay disabled until the key status is known.

@@ -576,6 +576,37 @@ export function testSearchInputAndPaginationStylesAreAvailable() {
     assertTrue(findRule(rules, '.tags-link--active', 'font-weight:600') !== undefined, 'active tags should be visually distinct');
 }
 
+export function testAuditLogSidebarPaginationStylesAreScoped() {
+    const rules = collectRules(findMainStylesheet());
+    const genericPagination = rules.find((rule) => rule.selector === '.pagination' && rule.condition === '');
+    assertTrue(genericPagination !== undefined, 'generic pagination styles should remain available');
+    assertTrue(genericPagination.text.includes('justify-content:center'), 'generic pagination should stay centered');
+    assertMatches(genericPagination.text, /margin-top:var\(--space-4\)/, 'generic pagination should keep its top margin');
+
+    const sidebarPagination = findRule(rules, '.audit-log-sidebar .pagination', 'flex-wrap:wrap');
+    assertTrue(sidebarPagination !== undefined, 'audit log sidebar pagination should wrap in the narrow sidebar');
+    assertTrue(sidebarPagination.text.includes('justify-content:space-between'), 'audit log sidebar pagination should spread across the sidebar');
+    assertMatches(sidebarPagination.text, /margin-top:0(?:px)?/, 'audit log sidebar pagination should rely on the sidebar gap');
+    assertEqual(sidebarPagination.condition, '', 'desktop audit log pagination styles should not depend on a media query');
+
+    const sidebarButton = findRule(rules, '.audit-log-sidebar .pagination-button', 'padding:var(--space-1)var(--space-2)');
+    assertTrue(sidebarButton !== undefined, 'audit log sidebar pagination buttons should use compact padding');
+
+    const mobileSidebarPagination = rules.find((rule) => (
+        rule.selector.includes('.audit-log-sidebar .pagination')
+        && rule.text.includes('justify-content:center')
+        && rule.condition.includes('48rem')
+    ));
+    assertTrue(mobileSidebarPagination !== undefined, 'audit log sidebar pagination should center on small screens');
+
+    const unscopedAuditPaginationRules = rules.filter((rule) => (
+        rule.selector.includes('audit-log')
+        && rule.selector.includes('pagination')
+        && !rule.selector.includes('.audit-log-sidebar')
+    ));
+    assertEqual(unscopedAuditPaginationRules.length, 0, 'audit log pagination rules must be scoped to the audit log sidebar');
+}
+
 export function testTagManagementTableAndFormsHaveStyles() {
     const rules = collectRules(findMainStylesheet());
     const tagsWorkspaceRule = findRule(rules, '.internal-admin-workspace', 'grid-template-columns');

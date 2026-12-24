@@ -367,6 +367,8 @@ export async function testDuplicateLoginNameShowsConflictInEditModal() {
 export async function testUserSearchResetAndPaginationKeepTheExpectedQuery() {
     const {view, fetchMock, restore} = await createLoadedView();
     try {
+        assertTrue(view.querySelector('.users-list-panel > .pagination') !== null, 'users pagination should stay below the user table');
+        assertEqual(view.querySelector('.users-sidebar .pagination'), null, 'users pagination should not move into the sidebar');
         const searchForm = view.querySelector('.search-box');
         const searchInput = view.querySelector('.search-box-input');
         searchInput.value = 'amy';
