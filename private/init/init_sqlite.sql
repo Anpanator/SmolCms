@@ -184,6 +184,13 @@ CREATE TABLE rate_limit
 CREATE INDEX IF NOT EXISTS idx_rate_limit_window_started ON rate_limit (window_started);
 CREATE INDEX IF NOT EXISTS idx_rate_limit_blocked_until ON rate_limit (blocked_until);
 
+CREATE TABLE global_setting
+(
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    setting_key   VARCHAR(100) NOT NULL UNIQUE,
+    setting_value TEXT         NOT NULL
+);
+
 CREATE TABLE project
 (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,

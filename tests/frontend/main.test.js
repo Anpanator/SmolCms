@@ -49,6 +49,7 @@ export function testMainRouteRegistryCoversEveryClientPage() {
         RoutePath.TAGS_PAGE,
         RoutePath.USER_MANAGEMENT,
         RoutePath.AUDIT_LOG,
+        RoutePath.GLOBAL_SETTINGS,
         RoutePath.PROJECTS,
         RoutePath.PROJECT_BOARD,
         RoutePath.PROJECT_EDIT,

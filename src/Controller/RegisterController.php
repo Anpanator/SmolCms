@@ -13,6 +13,7 @@ use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\PasswordService;
+use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 
@@ -22,6 +23,7 @@ readonly class RegisterController
         private UserService      $userService,
         private PasswordService  $passwordService,
         private RateLimitService $rateLimitService,
+        private GlobalSettingsService $globalSettingsService,
     )
     {
     }
@@ -31,9 +33,9 @@ readonly class RegisterController
         $clientAddress = $request->rawRequest->clientAddress ?? 'unknown';
         $retryAfter = $this->rateLimitService->consume(
             'register:client:' . $clientAddress,
-            RATE_LIMIT_REGISTER_MAX_ATTEMPTS,
-            RATE_LIMIT_REGISTER_WINDOW_SECONDS,
-            RATE_LIMIT_REGISTER_COOLDOWN_SECONDS,
+            $this->globalSettingsService->getRateLimitRegisterMaxAttempts(),
+            $this->globalSettingsService->getRateLimitRegisterWindowSeconds(),
+            $this->globalSettingsService->getRateLimitRegisterCooldownSeconds(),
             null,
             'register',
             $clientAddress,

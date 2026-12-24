@@ -192,7 +192,7 @@ export async function testModQueueLinkVisibleForModerators() {
                 JSON.stringify(links),
                 JSON.stringify([
                     '/', '/projects', '/upload-image', '/tagme', '/review', '/tag-queue', '/delete-queue', '/tags',
-                    '/users', '/audit-log', '/user?id=1', '/settings',
+                    '/users', '/internal/settings', '/audit-log', '/user?id=1', '/settings',
                 ]),
                 'moderation and internal links should precede both account links',
             );
@@ -288,6 +288,7 @@ export async function testInternalDropdownIsVisibleOnlyForModerators() {
             const nav = createHeaderNav({session, navigate: () => {}});
             assertEqual(nav.element.querySelector('.internal-nav-item'), null);
             assertEqual(nav.element.querySelector('a.nav-link[href="/users"]'), null);
+            assertEqual(nav.element.querySelector('a.nav-link[href="/internal/settings"]'), null);
             assertEqual(nav.element.querySelector('a.nav-link[href="/audit-log"]'), null);
         } finally {
             restore();
@@ -303,6 +304,7 @@ export async function testInternalDropdownIsVisibleOnlyForModerators() {
             assertEqual(internalItem.querySelector('.internal-nav-trigger')?.textContent, 'Internal');
             assertTrue(internalItem.querySelector('ul.submenu') !== null, 'Internal should use the dropdown submenu');
             assertEqual(internalItem.querySelector('a[href="/users"]')?.textContent, 'User Management');
+            assertEqual(internalItem.querySelector('a[href="/internal/settings"]')?.textContent, 'Global Settings');
             assertEqual(internalItem.querySelector('a[href="/audit-log"]')?.textContent, 'Audit Log');
         } finally {
             restore();
@@ -326,7 +328,7 @@ export async function testInternalDropdownHighlightsTheActiveSubmenuRoute() {
     const {session, restore} = await createLoadedSession(() => sessionResponse(testUser({accessLevel: 500})));
     try {
         const nav = createHeaderNav({session, navigate: () => {}});
-        for (const path of ['/users', '/audit-log']) {
+        for (const path of ['/users', '/internal/settings', '/audit-log']) {
             nav.setActive(path);
             const internalItem = nav.element.querySelector('.internal-nav-item');
             assertTrue(internalItem.querySelector('.internal-nav-trigger').classList.contains('active'));

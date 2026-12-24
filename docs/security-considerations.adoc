@@ -44,7 +44,9 @@ these controls and limitations before deploying it.
   `REMOTE_ADDR` unless it is listed in `TRUSTED_PROXIES`. The same resolved
   address is returned by the public `GET /client-ip` endpoint as plain text.
   Login failure accounting is not serialized across workers, so a burst can
-  exceed the configured threshold.
+  exceed the configured threshold. `RATE_LIMIT_*` constants provide defaults;
+  moderators can override the effective limits in Internal > Global Settings,
+  and changes are audit-logged.
 * Uploads are checked by signature detection, GD decode validation, file count
   (10), total size (100 MiB), per-side dimension (16,384 px), and total pixels
   (20 million). See <<_image_uploads>>.
@@ -111,14 +113,18 @@ Queued images are `MOD`-only on every protected route listed above; the
 intentional public static thumbnail policy still applies. Audit entries are
 written by the domain service in the same transaction as the row change, with
 the actor id supplied by the caller; actions without an actor store a null user
-and display as "Anonymous". See <<_database_and_persistence>>.
+and display as "Anonymous". Audit retention defaults to three calendar months
+(`AUDIT_LOG_RETENTION_MONTHS`) and can be overridden in Internal > Global
+Settings. See <<_database_and_persistence>> and <<_global_settings>>.
 
 === Deployment configuration and headers
 
 Deployment-specific security values belong in the optional, git-ignored
 `config.local.php`: `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`,
-`TRUSTED_PROXIES`, rate limits, filesystem allowlists, and upload limits. Do
-not edit tracked configuration for a deployment.
+`TRUSTED_PROXIES`, filesystem allowlists, and upload limits. Rate-limit and
+audit-retention defaults may also be set there; their runtime overrides are
+managed by moderators in Internal > Global Settings. Do not edit tracked
+configuration for a deployment.
 
 `ALLOWED_HOSTS` defaults to loopback names and must list public hostnames; an
 empty or invalid list aborts startup. A TLS-terminating proxy must forward

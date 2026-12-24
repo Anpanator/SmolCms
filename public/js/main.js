@@ -25,6 +25,7 @@ import {createTagsView} from './views/tags.js';
 import {createTagmeView} from './views/tagme.js';
 import {createUsersView} from './views/users.js';
 import {createAuditLogView} from './views/auditLog.js';
+import {createGlobalSettingsView} from './views/globalSettings.js';
 import {createProjectsView} from './views/projects.js';
 import {createProjectBoardView} from './views/projectBoard.js';
 import {createProjectEditView} from './views/projectEdit.js';
@@ -45,6 +46,7 @@ export const ROUTE_TITLES = Object.freeze({
     [RoutePath.TAGME_QUEUE]: 'Tagme',
     [RoutePath.USER_MANAGEMENT]: 'User Management',
     [RoutePath.AUDIT_LOG]: 'Audit Log',
+    [RoutePath.GLOBAL_SETTINGS]: 'Global Settings',
     [RoutePath.PROJECTS]: 'Projects',
     [RoutePath.PROJECT_BOARD]: 'Project board',
     [RoutePath.PROJECT_EDIT]: 'Edit project',
@@ -159,6 +161,7 @@ export function createRouteMap({session}) {
         [RoutePath.TAGS_PAGE]: (context) => createTagsView({session, ...context}),
         [RoutePath.USER_MANAGEMENT]: (context) => createUsersView({session, ...context}),
         [RoutePath.AUDIT_LOG]: (context) => createAuditLogView({session, ...context}),
+        [RoutePath.GLOBAL_SETTINGS]: (context) => createGlobalSettingsView({session, ...context}),
         [RoutePath.PROJECTS]: (context) => createProjectsView({session, ...context}),
         [RoutePath.PROJECT_BOARD]: (context) => createProjectBoardView({session, ...context}),
         [RoutePath.PROJECT_EDIT]: (context) => createProjectEditView({session, ...context}),

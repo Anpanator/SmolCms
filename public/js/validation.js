@@ -12,6 +12,26 @@ import {VALIDATION_CONTRACT} from './validationContract.js';
 
 export const LIMITS = VALIDATION_CONTRACT.limits;
 
+/** Min/max integer ranges for global settings, derived from request attributes. */
+export const SETTING_LIMITS = VALIDATION_CONTRACT.settings;
+
+/** @returns {string|null} error message or null when valid */
+export function validateGlobalSettingValue(key, value, label = 'Value') {
+    const limits = SETTING_LIMITS[key];
+    if (!limits) {
+        return `${label} is not a recognized setting.`;
+    }
+    const text = String(value ?? '').trim();
+    if (!/^[0-9]+$/.test(text)) {
+        return `${label} must be a whole number.`;
+    }
+    const number = Number(text);
+    if (!Number.isSafeInteger(number) || number < limits.min || number > limits.max) {
+        return `${label} must be between ${limits.min} and ${limits.max}.`;
+    }
+    return null;
+}
+
 /** @returns {string|null} error message or null when valid */
 export function validateLoginName(loginName) {
     const value = loginName.trim();

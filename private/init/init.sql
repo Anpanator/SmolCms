@@ -6257,6 +6257,13 @@ CREATE TABLE rate_limit
     KEY idx_rate_limit_blocked_until (blocked_until)
 ) ENGINE = InnoDB;
 
+CREATE TABLE global_setting
+(
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    setting_key   VARCHAR(100) NOT NULL UNIQUE KEY,
+    setting_value TEXT         NOT NULL
+) ENGINE = InnoDB;
+
 CREATE TABLE project
 (
     id               INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

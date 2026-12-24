@@ -17,6 +17,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
@@ -42,15 +43,23 @@ class AuthControllerLoginTest extends SimpleTestCase
     #[Stub(RequestIdentityService::class)]
     private RequestIdentityService|\PHPUnit\Framework\MockObject\Stub $requestIdentityService;
 
+    #[Stub(GlobalSettingsService::class)]
+    private GlobalSettingsService|\PHPUnit\Framework\MockObject\Stub $globalSettingsService;
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->globalSettingsService->method('getRateLimitLoginMaxFailures')->willReturn(RATE_LIMIT_LOGIN_MAX_FAILURES);
+        $this->globalSettingsService->method('getRateLimitWindowSeconds')->willReturn(RATE_LIMIT_WINDOW_SECONDS);
+        $this->globalSettingsService->method('getRateLimitLoginCooldownSeconds')->willReturn(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS);
+        $this->globalSettingsService->method('getRateLimitLoginCooldownCapSeconds')->willReturn(RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS);
         $this->controller = new AuthController(
             $this->authenticationService,
             $this->sessionService,
             $this->userService,
             $this->rateLimitService,
             $this->requestIdentityService,
+            $this->globalSettingsService,
         );
     }
 

@@ -143,4 +143,5 @@ image hotkeys working.
 
 Home, image, and tagme pages use a wider content area; image and tagme pages
 add a third column only when quick tags are enabled. Tags, audit log, and user
-management use a two-column workspace.
+management use a two-column workspace. Global Settings is a grouped form under
+the Internal navigation entry.

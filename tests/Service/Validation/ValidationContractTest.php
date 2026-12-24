@@ -8,6 +8,7 @@ use ReflectionClass;
 use ReflectionProperty;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
+use SmolCms\Data\Request\GlobalSettingsUpdateRequest;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Project\TaskCommentRequest;
 use SmolCms\Data\Request\Project\TaskCommentUpdateRequest;
@@ -16,6 +17,7 @@ use SmolCms\Data\Request\Project\TaskUpdateRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Service\Project\ProjectFieldValueRules;
+use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 use SmolCms\Service\Validation\Attribute\ValidateStringSizeBytes;
 use SmolCms\Service\Validation\ValidationContract;
@@ -84,6 +86,32 @@ final class ValidationContractTest extends SimpleTestCase
             array_keys($limits),
             'The key names are part of the client contract; validation.js reads them.',
         );
+    }
+
+    public function testGlobalSettingRangesAreDerivedFromTheRequestAttributes(): void
+    {
+        $ranges = (new ValidationContract())->settingRanges();
+        self::assertSame([
+            'auditLogRetentionMonths',
+            'rateLimitWindowSeconds',
+            'rateLimitLoginMaxFailures',
+            'rateLimitLoginCooldownSeconds',
+            'rateLimitLoginCooldownCapSeconds',
+            'rateLimitRegisterWindowSeconds',
+            'rateLimitRegisterMaxAttempts',
+            'rateLimitRegisterCooldownSeconds',
+            'rateLimitUploadMaxAttempts',
+            'rateLimitUploadCooldownSeconds',
+            'rateLimitApiKeyMaxAttempts',
+            'rateLimitApiKeyCooldownSeconds',
+        ], array_keys($ranges));
+        foreach ($ranges as $field => $range) {
+            $attribute = (new ReflectionProperty(GlobalSettingsUpdateRequest::class, $field))
+                ->getAttributes(ValidateRange::class)[0]
+                ->newInstance();
+            self::assertSame((int)$attribute->min(), $range['min'], "$field min drifted from its request attribute");
+            self::assertSame((int)$attribute->max(), $range['max'], "$field max drifted from its request attribute");
+        }
     }
 
     public function testTaskRequestClassesAgreeOnSharedFieldLimits(): void

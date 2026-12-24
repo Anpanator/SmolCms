@@ -8,11 +8,13 @@ use LogicException;
 use ReflectionProperty;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
+use SmolCms\Data\Request\GlobalSettingsUpdateRequest;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Project\TaskCommentRequest;
 use SmolCms\Data\Request\Project\TaskCreateRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Service\Project\ProjectFieldValueRules;
+use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 use SmolCms\Service\Validation\Attribute\ValidateStringSizeBytes;
 
@@ -46,6 +48,18 @@ final readonly class ValidationContract
         ];
     }
 
+    /**
+     * @return array<string, array{min: int, max: int}> Integer ranges keyed by global setting field name.
+     */
+    public function settingRanges(): array
+    {
+        $ranges = [];
+        foreach (self::settingFields() as $field) {
+            $ranges[$field] = self::range(GlobalSettingsUpdateRequest::class, $field);
+        }
+        return $ranges;
+    }
+
     public function toModuleSource(): string
     {
         $lines = [
@@ -57,8 +71,49 @@ final readonly class ValidationContract
             $lines[] = "        $name: $limit,";
         }
         $lines[] = '    },';
+        $lines[] = '    settings: {';
+        foreach ($this->settingRanges() as $name => $range) {
+            $lines[] = sprintf(
+                '        %s: {min: %d, max: %d},',
+                $name,
+                $range['min'],
+                $range['max'],
+            );
+        }
+        $lines[] = '    },';
         $lines[] = '});';
         return implode("\n", $lines) . "\n";
+    }
+
+    /** @return list<string> */
+    private static function settingFields(): array
+    {
+        return [
+            'auditLogRetentionMonths',
+            'rateLimitWindowSeconds',
+            'rateLimitLoginMaxFailures',
+            'rateLimitLoginCooldownSeconds',
+            'rateLimitLoginCooldownCapSeconds',
+            'rateLimitRegisterWindowSeconds',
+            'rateLimitRegisterMaxAttempts',
+            'rateLimitRegisterCooldownSeconds',
+            'rateLimitUploadMaxAttempts',
+            'rateLimitUploadCooldownSeconds',
+            'rateLimitApiKeyMaxAttempts',
+            'rateLimitApiKeyCooldownSeconds',
+        ];
+    }
+
+    /** @return array{min: int, max: int} */
+    private static function range(string $requestClass, string $property): array
+    {
+        $attributes = (new ReflectionProperty($requestClass, $property))->getAttributes(ValidateRange::class);
+        $range = $attributes[0]?->newInstance()
+            ?? throw new LogicException("$requestClass::\$$property must carry a ValidateRange attribute.");
+        return [
+            'min' => (int)$range->min(),
+            'max' => (int)$range->max(),
+        ];
     }
 
     private static function maximum(string $requestClass, string $property): int

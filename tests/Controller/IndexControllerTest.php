@@ -33,6 +33,7 @@ class IndexControllerTest extends FunctionalTestCase
             'user management' => [RouteEnum::USER_MANAGEMENT],
             'user profile' => [RouteEnum::USER_PROFILE],
             'audit log' => [RouteEnum::AUDIT_LOG],
+            'global settings' => [RouteEnum::GLOBAL_SETTINGS],
         ];
     }
 

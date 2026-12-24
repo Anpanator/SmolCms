@@ -42,6 +42,16 @@ readonly class ValidateRange implements PropertyValidationAttribute
         return $value >= $this->min && $value <= $this->max;
     }
 
+    public function min(): float
+    {
+        return $this->min;
+    }
+
+    public function max(): float
+    {
+        return $this->max;
+    }
+
     public function getErrorMessage(): string
     {
         return "Value must be between {$this->min} and {$this->max}.";

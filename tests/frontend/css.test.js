@@ -990,6 +990,16 @@ export function testTaskActionsMenuThemesAndNarrowGeometry(fixture) {
     }
 }
 
+export function testGlobalSettingsStylesExist() {
+    const rules = collectRules(findMainStylesheet());
+    assertTrue(findRule(rules, '.global-settings-group', 'display:grid') !== undefined,
+        'global settings groups should use a stacked layout');
+    assertTrue(findRule(rules, '.global-setting-status--overridden', 'color:var(--color-warning)') !== undefined,
+        'active setting overrides should be visually marked');
+    assertTrue(findRule(rules, '.global-settings-actions', 'display:flex') !== undefined,
+        'global settings actions should share a flex row');
+}
+
 export function testSiteFooterStylesAreRemoved() {
     const rules = collectRules(findMainStylesheet());
     assertTrue(findRule(rules, '.site-footer') === undefined, 'the site footer should be removed');

@@ -51,6 +51,12 @@ class AppConfigTest extends SimpleTestCase
         self::assertSame(64 * 1024, JSON_REQUEST_MAX_BYTES);
     }
 
+    public function testAuditLogRetentionDefaultsToThreeCalendarMonths(): void
+    {
+        self::assertTrue(defined('AUDIT_LOG_RETENTION_MONTHS'));
+        self::assertSame(3, AUDIT_LOG_RETENTION_MONTHS);
+    }
+
     public function testAbuseProtectionConfigurationDefaultsAreSafe(): void
     {
         self::assertTrue(defined('ALLOWED_HOSTS'));

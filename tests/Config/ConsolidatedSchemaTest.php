@@ -23,6 +23,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
         self::assertSame([
             'api_key',
             'audit_log',
+            'global_setting',
             'image',
             'image_tag',
             'migration',

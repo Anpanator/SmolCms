@@ -92,9 +92,16 @@ ConfigLoader::defineIfUndefined('ALLOWED_ORIGINS', []);
 // addresses in config.local.php, not here.
 ConfigLoader::defineIfUndefined('TRUSTED_PROXIES', []);
 
+// Default number of calendar months audit log entries are retained. The audit
+// log cleanup task reads the runtime override from GlobalSettingsService; this
+// constant is the fallback when no database override exists.
+ConfigLoader::defineIfUndefined('AUDIT_LOG_RETENTION_MONTHS', 3);
+
 // Database-backed abuse limits. Windows and cooldowns are in seconds. Login
 // failures block after LOGIN_MAX_FAILURES and double the cooldown per further
-// failure up to the cap. Register/upload/API-key limits count requests.
+// failure up to the cap. Register/upload/API-key limits count requests. These
+// constants are fallback defaults; moderators can override them at runtime in
+// Internal > Global Settings.
 ConfigLoader::defineIfUndefined('RATE_LIMIT_WINDOW_SECONDS', 60);
 ConfigLoader::defineIfUndefined('RATE_LIMIT_LOGIN_MAX_FAILURES', 5);
 ConfigLoader::defineIfUndefined('RATE_LIMIT_LOGIN_COOLDOWN_SECONDS', 60);

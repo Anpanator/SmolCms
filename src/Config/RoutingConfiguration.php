@@ -8,6 +8,7 @@ namespace SmolCms\Config;
 use SmolCms\Controller\AuditLogController;
 use SmolCms\Controller\AuthController;
 use SmolCms\Controller\ClientIpController;
+use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\ImageApiController;
 use SmolCms\Controller\ImageDeleteQueueController;
@@ -161,6 +162,11 @@ class RoutingConfiguration
             ),
             RouteEnum::AUDIT_LOG->name => new Route(
                 path: RouteEnum::AUDIT_LOG->path(),
+                method: HttpMethod::GET,
+                controller: IndexController::class,
+            ),
+            RouteEnum::GLOBAL_SETTINGS->name => new Route(
+                path: RouteEnum::GLOBAL_SETTINGS->path(),
                 method: HttpMethod::GET,
                 controller: IndexController::class,
             ),
@@ -325,6 +331,18 @@ class RoutingConfiguration
                 method: HttpMethod::GET,
                 controller: AuditLogController::class,
                 handler: 'getAction',
+            ),
+            RouteEnum::API_GLOBAL_SETTINGS->name => new Route(
+                path: RouteEnum::API_GLOBAL_SETTINGS->path(),
+                method: HttpMethod::GET,
+                controller: GlobalSettingsController::class,
+                handler: 'getAction',
+            ),
+            RouteEnum::API_GLOBAL_SETTINGS_POST->name => new Route(
+                path: RouteEnum::API_GLOBAL_SETTINGS_POST->path(),
+                method: HttpMethod::POST,
+                controller: GlobalSettingsController::class,
+                handler: 'postAction',
             ),
             RouteEnum::API_USERS->name => new Route(
                 path: RouteEnum::API_USERS->path(),

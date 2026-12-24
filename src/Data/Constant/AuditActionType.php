@@ -29,6 +29,8 @@ enum AuditActionType: int
     case API_KEY_DELETED = 21;
     case USER_REGISTERED = 22;
     case IMAGE_DUPLICATE_DELETED = 23;
+    case GLOBAL_SETTING_UPDATED = 24;
+    case GLOBAL_SETTING_RESET = 25;
 
     /** Human-readable label shown in the audit log; exported to public/js/auditActionLabels.js. */
     public function label(): string
@@ -57,6 +59,8 @@ enum AuditActionType: int
             self::API_KEY_DELETED => 'API key deleted',
             self::USER_REGISTERED => 'User registered',
             self::IMAGE_DUPLICATE_DELETED => 'Duplicate image deleted',
+            self::GLOBAL_SETTING_UPDATED => 'Global setting updated',
+            self::GLOBAL_SETTING_RESET => 'Global setting reset',
         };
     }
 }

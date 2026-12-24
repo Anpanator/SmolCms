@@ -18,7 +18,8 @@ the guarded application defaults below.
 | `ALLOWED_HOSTS` | Accepted `Host` values; `localhost`, `127.0.0.1`, `[::1]`.
 | `ALLOWED_ORIGINS` | Exact trusted origins for same-origin fallback checks and CORS; empty.
 | `TRUSTED_PROXIES` | Proxy IP addresses or CIDR ranges allowed to supply forwarded headers; empty.
-| `RATE_LIMIT_*` | Login, registration, upload, and API-key rate-limit windows and cooldowns.
+| `AUDIT_LOG_RETENTION_MONTHS` | Audit log retention in calendar months; 3.
+| `RATE_LIMIT_*` | Login, registration, upload, and API-key rate-limit windows, attempt counts, and cooldowns.
 | `JSON_REQUEST_MAX_BYTES` | JSON request body limit; 64 KiB.
 | `IMAGE_UPLOAD_MAX_TOTAL_BYTES` | Per-request upload budget; 100 MiB.
 | `IMAGE_STORAGE_DIR`, `IMAGE_THUMB_DIR`, `IMAGE_SAMPLE_DIR`, `IMAGE_DOWNLOAD_DIR` | Image storage and variant directories.
@@ -30,9 +31,38 @@ the guarded application defaults below.
 An optional, git-ignored `config.local.php` is loaded before `config.php`, so
 its values override the tracked defaults. Use it for deployment-specific
 settings such as `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`,
-`SESSION_COOKIE_SECURE`, filesystem allowlists, upload limits, and rate limits.
-`ALLOWED_HOSTS` must list every public hostname (a bare entry matches any
-port); an empty or invalid list aborts startup.
+`SESSION_COOKIE_SECURE`, filesystem allowlists, upload limits, rate limits, and
+audit retention. `ALLOWED_HOSTS` must list every public hostname (a bare entry
+matches any port); an empty or invalid list aborts startup.
+
+=== Runtime-overridable policy settings
+
+Moderators can override these settings at runtime in Internal > Global
+Settings (see <<_global_settings>>). The constants below remain the fallback
+defaults whenever no database override exists.
+
+[cols="2,3", options="header"]
+|===
+| Constant group | Runtime behavior
+
+| `AUDIT_LOG_RETENTION_MONTHS` | Audit log cleanup retention in calendar months.
+| `RATE_LIMIT_*` | Shared window and login, registration, upload, and API-key attempt counts and cooldown durations in seconds.
+|===
+
+=== File-only settings
+
+The remaining settings cover bootstrap, deployment, and security boundaries
+and stay in `config.php` or `config.local.php`; they are not editable at
+runtime.
+
+[cols="2,3", options="header"]
+|===
+| Category | Constants
+
+| Bootstrap, storage, and paths | `ROOT_DIR`, `DATABASE_FILE`, `PHP_TEMP_DIR`, `PHP_TEMP_DIR_WHITELIST_ENTRIES`, `MIGRATION_DIR`, `IMAGE_STORAGE_DIR`, `IMAGE_THUMB_DIR`, `IMAGE_SAMPLE_DIR`, `IMAGE_DOWNLOAD_DIR`, `IMAGE_PROCESSING_LOCK_FILE`, `INFO_LOG_FILE_PATH`, `ERROR_LOG_FILE_PATH`, `FS_DIRECTORY_WHITELIST`, `FS_APP_LEVEL_WHITELIST`, `FS_CLI_LEVEL_WHITELIST`
+| Process and deployment security | `APP_TIMEZONE`, `APP_DEBUG`, `SESSION_COOKIE_SECURE`, `ALLOWED_HOSTS`, `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`
+| Transport and upload boundaries | `JSON_REQUEST_MAX_BYTES`, `IMAGE_UPLOAD_MAX_TOTAL_BYTES`
+|===
 
 See <<_installation_and_setup>> and <<_directory_access_restrictions>> for the
 filesystem settings.

@@ -1,6 +1,8 @@
 import {
     LIMITS,
+    SETTING_LIMITS,
     validateDisplayName,
+    validateGlobalSettingValue,
     validateLoginName,
     validatePassword,
     validatePasswordMatch,
@@ -104,4 +106,21 @@ export function testLimitsComeFromTheGeneratedContract() {
         assertTrue(Number.isSafeInteger(limit) && limit > 0, `${name} must be a positive integer`);
     }
     assertTrue(Object.isFrozen(VALIDATION_CONTRACT), 'the contract must be read-only');
+}
+
+export function testGlobalSettingValidationUsesTheGeneratedRanges() {
+    assertDeepEqual(SETTING_LIMITS, VALIDATION_CONTRACT.settings);
+    assertEqual(Object.keys(SETTING_LIMITS).length, 12);
+    for (const [name, range] of Object.entries(SETTING_LIMITS)) {
+        assertTrue(Number.isSafeInteger(range.min) && range.min > 0, `${name} min must be positive`);
+        assertTrue(Number.isSafeInteger(range.max) && range.max >= range.min, `${name} max must be at least min`);
+    }
+    assertEqual(validateGlobalSettingValue('auditLogRetentionMonths', '3', 'Audit log retention'), null);
+    assertEqual(validateGlobalSettingValue('auditLogRetentionMonths', '0', 'Audit log retention'),
+        'Audit log retention must be between 1 and 120.');
+    assertEqual(validateGlobalSettingValue('auditLogRetentionMonths', '121', 'Audit log retention'),
+        'Audit log retention must be between 1 and 120.');
+    assertEqual(validateGlobalSettingValue('auditLogRetentionMonths', '1.5', 'Audit log retention'),
+        'Audit log retention must be a whole number.');
+    assertEqual(validateGlobalSettingValue('unknownSetting', '1', 'Unknown'), 'Unknown is not a recognized setting.');
 }

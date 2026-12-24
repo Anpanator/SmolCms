@@ -16,6 +16,7 @@ use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
+use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
@@ -33,6 +34,7 @@ readonly class ProfileController
         private AuditLogQueryService   $auditLogQueryService,
         private ApiKeyService          $apiKeyService,
         private RateLimitService       $rateLimitService,
+        private GlobalSettingsService  $globalSettingsService,
     )
     {
     }
@@ -54,9 +56,9 @@ readonly class ProfileController
         $user = $this->requestIdentityService->requireUserData();
         $retryAfter = $this->rateLimitService->consume(
             'api-key:user:' . $user->id,
-            RATE_LIMIT_API_KEY_MAX_ATTEMPTS,
-            RATE_LIMIT_WINDOW_SECONDS,
-            RATE_LIMIT_API_KEY_COOLDOWN_SECONDS,
+            $this->globalSettingsService->getRateLimitApiKeyMaxAttempts(),
+            $this->globalSettingsService->getRateLimitWindowSeconds(),
+            $this->globalSettingsService->getRateLimitApiKeyCooldownSeconds(),
             $user->id,
             'api-key',
         );

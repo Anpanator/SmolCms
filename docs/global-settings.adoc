@@ -1,0 +1,55 @@
+[#_global_settings]
+== Global settings
+
+Internal > Global Settings (`/internal/settings`) edits instance-wide runtime
+policy values. The page and its API (`GET` and `POST /api/global-settings`) are
+restricted to moderators and administrators; API-key access is not enabled.
+
+=== Exposed settings
+
+[cols="2,2,1,1", options="header"]
+|===
+| Group | Setting | Constant default | Unit
+
+| Audit log | Audit log retention | `AUDIT_LOG_RETENTION_MONTHS` = 3 | calendar months
+| Rate limits | Shared rate-limit window | `RATE_LIMIT_WINDOW_SECONDS` = 60 | seconds
+| Rate limits | Login max failures | `RATE_LIMIT_LOGIN_MAX_FAILURES` = 5 | attempts
+| Rate limits | Login cooldown | `RATE_LIMIT_LOGIN_COOLDOWN_SECONDS` = 60 | seconds
+| Rate limits | Login cooldown cap | `RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS` = 3600 | seconds
+| Rate limits | Registration window | `RATE_LIMIT_REGISTER_WINDOW_SECONDS` = 3600 | seconds
+| Rate limits | Registration max attempts | `RATE_LIMIT_REGISTER_MAX_ATTEMPTS` = 5 | attempts
+| Rate limits | Registration cooldown | `RATE_LIMIT_REGISTER_COOLDOWN_SECONDS` = 900 | seconds
+| Rate limits | Upload max attempts | `RATE_LIMIT_UPLOAD_MAX_ATTEMPTS` = 20 | attempts
+| Rate limits | Upload cooldown | `RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS` = 60 | seconds
+| Rate limits | API key max attempts | `RATE_LIMIT_API_KEY_MAX_ATTEMPTS` = 5 | attempts
+| Rate limits | API key cooldown | `RATE_LIMIT_API_KEY_COOLDOWN_SECONDS` = 60 | seconds
+|===
+
+Values are whole numbers validated server-side by request attributes. Audit
+retention accepts 1–120 calendar months, rate-limit counts accept 1–1000, and
+windows and cooldowns accept 1–604800 seconds. The browser uses the same bounds
+from the generated `public/js/validationContract.js`.
+
+=== Overrides and defaults
+
+An override is stored in the `global_setting` table keyed by setting name. When
+no override exists, the effective value is the matching `config.php` constant,
+including any value supplied by `config.local.php`.
+
+* Saving a value different from the default creates or updates the override.
+* Saving the default value removes the override so the configured default
+  applies again.
+* Unchanged values do not write rows or audit entries.
+* Rate-limit overrides apply to subsequent requests without a restart.
+* Each changed setting writes a `GLOBAL_SETTING_UPDATED` or
+  `GLOBAL_SETTING_RESET` audit entry in the same transaction, with context
+  `setting=<name>;value=<old>-><new>`.
+
+`GET /api/global-settings` returns descriptor fields (`key`, `group`, `label`,
+`description`, `unit`, `value`, `default`, `overridden`, `min`, `max`) for the
+page. `POST /api/global-settings` accepts a JSON object containing every
+exposed setting field; a missing, non-integer, or out-of-range value returns
+`400`.
+
+See <<_project_constants>> for the classification of runtime-overridable and
+file-only configuration.

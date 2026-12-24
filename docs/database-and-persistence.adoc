@@ -2,8 +2,9 @@
 
 SQLite is the runtime database (`private/db/smolcms.sq3`). The schema defines
 users, sessions, API keys, images, tags and categories, tag usage and
-suggestions, audit entries, projects, tasks, comments, and rate-limit counters.
-`APP_TIMEZONE` (UTC by default) governs persisted and API date-times.
+suggestions, audit entries, global setting overrides, projects, tasks, comments,
+and rate-limit counters. `APP_TIMEZONE` (UTC by default) governs persisted and
+API date-times.
 
 === Initialization and migrations
 

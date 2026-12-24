@@ -23,4 +23,6 @@ export const AUDIT_ACTION_LABELS = new Map([
     [21, "API key deleted"],
     [22, "User registered"],
     [23, "Duplicate image deleted"],
+    [24, "Global setting updated"],
+    [25, "Global setting reset"],
 ]);

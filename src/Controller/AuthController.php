@@ -18,6 +18,7 @@ use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 
@@ -31,6 +32,7 @@ readonly class AuthController
         private UserService           $userService,
         private RateLimitService      $rateLimitService,
         private RequestIdentityService $requestIdentityService,
+        private GlobalSettingsService $globalSettingsService,
     )
     {
     }
@@ -175,10 +177,10 @@ readonly class AuthController
     ): void {
         $this->rateLimitService->recordLoginFailures(
             $rateLimitKeys,
-            RATE_LIMIT_LOGIN_MAX_FAILURES,
-            RATE_LIMIT_WINDOW_SECONDS,
-            RATE_LIMIT_LOGIN_COOLDOWN_SECONDS,
-            RATE_LIMIT_LOGIN_COOLDOWN_CAP_SECONDS,
+            $this->globalSettingsService->getRateLimitLoginMaxFailures(),
+            $this->globalSettingsService->getRateLimitWindowSeconds(),
+            $this->globalSettingsService->getRateLimitLoginCooldownSeconds(),
+            $this->globalSettingsService->getRateLimitLoginCooldownCapSeconds(),
             $userId,
             $loginName,
             $clientAddress,

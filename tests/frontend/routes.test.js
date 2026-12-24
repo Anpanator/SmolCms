@@ -40,6 +40,13 @@ export function testThemeEndpointUsesTheSharedRouteConstant() {
     assertEqual(RoutePath.API_PROFILE_THEME, '/api/profile/theme');
 }
 
+export function testGlobalSettingsRoutesUseDistinctInternalPaths() {
+    assertEqual(RoutePath.GLOBAL_SETTINGS, '/internal/settings');
+    assertEqual(RoutePath.API_GLOBAL_SETTINGS, '/api/global-settings');
+    assertEqual(RoutePath.API_GLOBAL_SETTINGS_POST, '/api/global-settings');
+    assertTrue(RoutePath.GLOBAL_SETTINGS !== RoutePath.SETTINGS);
+}
+
 export function testClientIpEndpointUsesTheSharedRouteConstant() {
     assertEqual(RoutePath.CLIENT_IP, '/client-ip');
 }
@@ -89,6 +96,7 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
         'tagList.js',
         'views/auditLog.js',
         'views/deleteQueue.js',
+        'views/globalSettings.js',
         'views/home.js',
         'views/image.js',
         'views/login.js',
@@ -114,7 +122,7 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
             `${relativePath} must import the shared route table`,
         );
         const urlLiterals = [...source.matchAll(
-            /(['"`])(\/(?:api|login|logout|register|settings|user|upload-image|image|review|tags|tag-queue|delete-queue|tagme|users|audit-log|projects)(?:[^'"`]*))\1/g,
+            /(['"`])(\/(?:api|login|logout|register|settings|user|upload-image|image|review|tags|tag-queue|delete-queue|tagme|users|audit-log|internal|projects)(?:[^'"`]*))\1/g,
         )].map((match) => match[2]);
         assertDeepEqual(urlLiterals, [], `${relativePath} must not contain hard-coded route strings`);
     }

@@ -27,7 +27,9 @@ function navItem(children) {
 }
 
 function internalNavItem(activePath) {
-    const isActive = activePath === RoutePath.USER_MANAGEMENT || activePath === RoutePath.AUDIT_LOG;
+    const isActive = activePath === RoutePath.USER_MANAGEMENT
+        || activePath === RoutePath.GLOBAL_SETTINGS
+        || activePath === RoutePath.AUDIT_LOG;
     return el('li', {
         className: 'nav-item has-submenu internal-nav-item',
         children: [
@@ -42,6 +44,10 @@ function internalNavItem(activePath) {
                     el('li', {
                         className: 'submenu-item',
                         children: navLink(RoutePath.USER_MANAGEMENT, 'User Management', activePath),
+                    }),
+                    el('li', {
+                        className: 'submenu-item',
+                        children: navLink(RoutePath.GLOBAL_SETTINGS, 'Global Settings', activePath),
                     }),
                     el('li', {
                         className: 'submenu-item',

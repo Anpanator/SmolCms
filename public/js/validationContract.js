@@ -16,4 +16,18 @@ export const VALIDATION_CONTRACT = Object.freeze({
         decisionTextMax: 128,
         decisionCustomTextMax: 128,
     },
+    settings: {
+        auditLogRetentionMonths: {min: 1, max: 120},
+        rateLimitWindowSeconds: {min: 1, max: 604800},
+        rateLimitLoginMaxFailures: {min: 1, max: 1000},
+        rateLimitLoginCooldownSeconds: {min: 1, max: 604800},
+        rateLimitLoginCooldownCapSeconds: {min: 1, max: 604800},
+        rateLimitRegisterWindowSeconds: {min: 1, max: 604800},
+        rateLimitRegisterMaxAttempts: {min: 1, max: 1000},
+        rateLimitRegisterCooldownSeconds: {min: 1, max: 604800},
+        rateLimitUploadMaxAttempts: {min: 1, max: 1000},
+        rateLimitUploadCooldownSeconds: {min: 1, max: 604800},
+        rateLimitApiKeyMaxAttempts: {min: 1, max: 1000},
+        rateLimitApiKeyCooldownSeconds: {min: 1, max: 604800},
+    },
 });

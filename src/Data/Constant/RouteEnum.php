@@ -34,6 +34,7 @@ enum RouteEnum
     case USER_MANAGEMENT;
     case USER_PROFILE;
     case AUDIT_LOG;
+    case GLOBAL_SETTINGS;
     case API_SESSION;
     case API_SESSION_QUICK_TAGS;
     case API_IMAGES;
@@ -63,6 +64,8 @@ enum RouteEnum
     case API_TAG_SUGGESTION_APPROVE;
     case API_TAG_SUGGESTION_REJECT;
     case API_AUDIT_LOG;
+    case API_GLOBAL_SETTINGS;
+    case API_GLOBAL_SETTINGS_POST;
     case API_USERS;
     case API_USERS_UPDATE;
     case API_PROFILE;
@@ -131,6 +134,7 @@ enum RouteEnum
             self::USER_MANAGEMENT => '/users',
             self::USER_PROFILE => '/user',
             self::AUDIT_LOG => '/audit-log',
+            self::GLOBAL_SETTINGS => '/internal/settings',
             self::API_SESSION => '/api/session',
             self::API_SESSION_QUICK_TAGS => '/api/session/quick-tags',
             self::API_IMAGES => '/api/images',
@@ -160,6 +164,8 @@ enum RouteEnum
             self::API_TAG_SUGGESTION_APPROVE => '/api/tag-suggestions/approve',
             self::API_TAG_SUGGESTION_REJECT => '/api/tag-suggestions/reject',
             self::API_AUDIT_LOG => '/api/audit-log',
+            self::API_GLOBAL_SETTINGS,
+            self::API_GLOBAL_SETTINGS_POST => '/api/global-settings',
             self::API_USERS => '/api/users',
             self::API_USERS_UPDATE => '/api/users/update',
             self::API_PROFILE => '/api/profile',

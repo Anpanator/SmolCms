@@ -14,6 +14,7 @@ use SmolCms\Data\Upload\ImageUploadFailure;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -25,6 +26,7 @@ readonly class ImageUploadController
         private ImageUploadService       $imageUploadService,
         private RequestIdentityService   $requestIdentityService,
         private RateLimitService         $rateLimitService,
+        private GlobalSettingsService    $globalSettingsService,
     )
     {
     }
@@ -45,9 +47,9 @@ readonly class ImageUploadController
         $user = $this->requestIdentityService->requireUserData();
         $retryAfter = $this->rateLimitService->consume(
             'upload:user:' . $user->id,
-            RATE_LIMIT_UPLOAD_MAX_ATTEMPTS,
-            RATE_LIMIT_WINDOW_SECONDS,
-            RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS,
+            $this->globalSettingsService->getRateLimitUploadMaxAttempts(),
+            $this->globalSettingsService->getRateLimitWindowSeconds(),
+            $this->globalSettingsService->getRateLimitUploadCooldownSeconds(),
             $user->id,
             'upload',
         );

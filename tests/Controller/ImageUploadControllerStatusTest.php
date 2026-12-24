@@ -19,6 +19,7 @@ use SmolCms\Data\Upload\ImageUploadResult;
 use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\ContextService;
+use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
@@ -37,6 +38,9 @@ class ImageUploadControllerStatusTest extends SimpleTestCase
     #[StubAttribute(RateLimitService::class)]
     private RateLimitService|Stub $rateLimitService;
 
+    #[StubAttribute(GlobalSettingsService::class)]
+    private GlobalSettingsService|Stub $globalSettingsService;
+
     private ImageUploadController $controller;
 
     protected function setUp(): void
@@ -45,11 +49,15 @@ class ImageUploadControllerStatusTest extends SimpleTestCase
         $requestIdentityService = new RequestIdentityService(new ContextService());
         $requestIdentityService->setSessionUser(new SessionUserData(1, 'Upload Test User'));
         $this->rateLimitService->method('consume')->willReturn(null);
+        $this->globalSettingsService->method('getRateLimitUploadMaxAttempts')->willReturn(RATE_LIMIT_UPLOAD_MAX_ATTEMPTS);
+        $this->globalSettingsService->method('getRateLimitWindowSeconds')->willReturn(RATE_LIMIT_WINDOW_SECONDS);
+        $this->globalSettingsService->method('getRateLimitUploadCooldownSeconds')->willReturn(RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS);
         $this->controller = new ImageUploadController(
             $this->imageUploadValidator,
             $this->imageUploadService,
             $requestIdentityService,
             $this->rateLimitService,
+            $this->globalSettingsService,
         );
     }
 

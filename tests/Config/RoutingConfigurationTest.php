@@ -7,7 +7,9 @@ namespace SmolCms\Test\Config;
 use ReflectionMethod;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Controller\ClientIpController;
+use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
+use SmolCms\Controller\IndexController;
 use SmolCms\Controller\UserProfileController;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
@@ -156,6 +158,39 @@ class RoutingConfigurationTest extends SimpleTestCase
             $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
         );
         self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+    }
+
+    public function testGlobalSettingsRoutesUseInternalPageAndModApi(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $pageRoute = $routes[RouteEnum::GLOBAL_SETTINGS->name] ?? null;
+        self::assertNotNull($pageRoute);
+        self::assertSame('/internal/settings', $pageRoute->path);
+        self::assertSame(HttpMethod::GET, $pageRoute->method);
+        self::assertSame(IndexController::class, $pageRoute->controller);
+
+        $getRoute = $routes[RouteEnum::API_GLOBAL_SETTINGS->name] ?? null;
+        self::assertNotNull($getRoute);
+        self::assertSame('/api/global-settings', $getRoute->path);
+        self::assertSame(HttpMethod::GET, $getRoute->method);
+        self::assertSame(GlobalSettingsController::class, $getRoute->controller);
+        self::assertSame('getAction', $getRoute->getHandlerOrDefault());
+
+        $postRoute = $routes[RouteEnum::API_GLOBAL_SETTINGS_POST->name] ?? null;
+        self::assertNotNull($postRoute);
+        self::assertSame('/api/global-settings', $postRoute->path);
+        self::assertSame(HttpMethod::POST, $postRoute->method);
+        self::assertSame(GlobalSettingsController::class, $postRoute->controller);
+        self::assertSame('postAction', $postRoute->getHandlerOrDefault());
+
+        $metadata = new HandlerMetadata();
+        foreach ([$getRoute, $postRoute] as $route) {
+            self::assertSame(
+                AccessLevel::MOD,
+                $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+            );
+            self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+        }
     }
 
     public function testClientIpRouteIsPublicAndHandledByTheClientIpController(): void
