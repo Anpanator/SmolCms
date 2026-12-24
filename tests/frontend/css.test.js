@@ -237,6 +237,10 @@ export function testProfileApiKeyActionRowStylesExist() {
         findRule(rules, '.profile-api-key-actions [hidden]', 'display:none') !== undefined,
         'hidden API key actions should not be displayed even when they carry the button class',
     );
+    assertTrue(
+        findRule(rules, '.profile-api-key-retry-button') === undefined,
+        'the removed API key retry button should not keep unused styles',
+    );
 }
 
 export function testAnchorButtonsKeepContrastingTextOnHover() {
@@ -998,6 +1002,8 @@ export function testGlobalSettingsStylesExist() {
         'active setting overrides should be visually marked');
     assertTrue(findRule(rules, '.global-settings-actions', 'display:flex') !== undefined,
         'global settings actions should share a flex row');
+    assertTrue(findRule(rules, '.global-settings-retry') === undefined,
+        'the removed global settings retry button should not keep unused styles');
 }
 
 export function testSiteFooterStylesAreRemoved() {

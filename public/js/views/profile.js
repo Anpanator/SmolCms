@@ -43,7 +43,7 @@ export function createProfileView({session, signal = null}) {
         : null;
     const recentUploadsSection = user ? createRecentUploadsSection() : null;
     const apiKeySection = hasAccessLevel(user, AccessLevel.WIZARD)
-        ? createApiKeySection({reloadProfile: loadProfileData, signal})
+        ? createApiKeySection({signal})
         : null;
 
     const form = el('form', {
@@ -72,13 +72,20 @@ export function createProfileView({session, signal = null}) {
     }
 
     const approvedTagSuggestionsInput = approvedTagSuggestionsField?.querySelector('input') ?? null;
+    let profileLoadPromise = null;
+    let profileDataFailed = false;
+    let savePending = false;
 
     function loadProfileData() {
-        return get(RoutePath.API_PROFILE, {signal})
+        if (profileLoadPromise !== null) {
+            return profileLoadPromise;
+        }
+        profileLoadPromise = get(RoutePath.API_PROFILE, {signal})
             .then((data) => {
                 if (signal?.aborted) {
                     return;
                 }
+                profileDataFailed = false;
                 const count = data?.approvedTagSuggestions;
                 if (approvedTagSuggestionsInput !== null) {
                     approvedTagSuggestionsInput.value = Number.isSafeInteger(count) && count >= 0
@@ -88,16 +95,20 @@ export function createProfileView({session, signal = null}) {
                 if (recentUploadsSection !== null) {
                     renderRecentUploads(recentUploadsSection.grid, data?.recentUploads);
                 }
-                if (typeof data?.hasApiKey === 'boolean') {
-                    apiKeySection?.setHasApiKey(data.hasApiKey, true);
-                } else {
-                    apiKeySection?.setApiKeyUnavailable();
+                if (apiKeySection !== null) {
+                    if (typeof data?.hasApiKey === 'boolean') {
+                        apiKeySection.setHasApiKey(data.hasApiKey, true);
+                    } else {
+                        profileDataFailed = true;
+                        apiKeySection.setApiKeyUnavailable();
+                    }
                 }
             })
             .catch(() => {
                 if (signal?.aborted) {
                     return;
                 }
+                profileDataFailed = true;
                 if (approvedTagSuggestionsInput !== null) {
                     approvedTagSuggestionsInput.value = 'Unavailable';
                 }
@@ -107,7 +118,11 @@ export function createProfileView({session, signal = null}) {
                     );
                 }
                 apiKeySection?.setApiKeyUnavailable();
+            })
+            .finally(() => {
+                profileLoadPromise = null;
             });
+        return profileLoadPromise;
     }
 
     if (user !== null) {
@@ -116,6 +131,9 @@ export function createProfileView({session, signal = null}) {
 
     form.addEventListener('submit', async (event) => {
         event.preventDefault();
+        if (savePending) {
+            return;
+        }
         clearMessage(message);
         const displayName = fields.displayName.input.value.trim();
         const errors = {displayName: validateDisplayName(displayName)};
@@ -124,25 +142,38 @@ export function createProfileView({session, signal = null}) {
             return;
         }
 
+        savePending = true;
+        submit.disabled = true;
+        const reloadProfile = profileDataFailed || apiKeySection?.isApiKeyUnavailable() === true;
+        if (reloadProfile) {
+            apiKeySection?.beginApiKeyRetry();
+        }
+        const reloadPromise = reloadProfile ? loadProfileData() : Promise.resolve();
         try {
-            const data = await postJson(RoutePath.SETTINGS_POST, {displayName});
+            const [data] = await Promise.all([postJson(RoutePath.SETTINGS_POST, {displayName}), reloadPromise]);
             if (signal?.aborted) {
                 return;
             }
             session.setUser(data?.user ?? user);
             showMessage(message, 'Display name updated.', 'success');
         } catch (error) {
+            await reloadPromise;
             if (signal?.aborted) {
                 return;
             }
             showMessage(message, messageForStatus(error?.status ?? 0));
+        } finally {
+            savePending = false;
+            if (!signal?.aborted) {
+                submit.disabled = false;
+            }
         }
     });
 
     return el('section', {className: 'page profile-page', children});
 }
 
-function createApiKeySection({reloadProfile, signal}) {
+function createApiKeySection({signal}) {
     const message = createMessageBox();
     const key = el('code', {className: 'profile-api-key-value'});
     const keyOutput = el('p', {
@@ -160,14 +191,9 @@ function createApiKeySection({reloadProfile, signal}) {
         attributes: {type: 'button', hidden: 'hidden'},
         children: 'Delete API key',
     });
-    const retryButton = el('button', {
-        className: 'button profile-api-key-retry-button',
-        attributes: {type: 'button', hidden: 'hidden'},
-        children: 'Retry API key status',
-    });
     const actions = el('div', {
         className: 'profile-api-key-actions',
-        children: [generateButton, deleteButton, retryButton],
+        children: [generateButton, deleteButton],
     });
     let localKeyStateChanged = false;
     let apiKeyState = API_KEY_STATE_UNKNOWN;
@@ -178,7 +204,6 @@ function createApiKeySection({reloadProfile, signal}) {
             generateButton.textContent = apiKeyStateFailed ? 'API key status unavailable' : 'Checking API key…';
             generateButton.disabled = true;
             deleteButton.hidden = true;
-            retryButton.hidden = !apiKeyStateFailed;
             return;
         }
 
@@ -186,7 +211,6 @@ function createApiKeySection({reloadProfile, signal}) {
         generateButton.textContent = hasApiKey ? 'Rotate API key' : 'Generate API key';
         generateButton.disabled = false;
         deleteButton.hidden = !hasApiKey;
-        retryButton.hidden = true;
     }
 
     function setHasApiKey(nextHasApiKey, fromProfile = false) {
@@ -208,7 +232,20 @@ function createApiKeySection({reloadProfile, signal}) {
         apiKeyState = API_KEY_STATE_UNKNOWN;
         apiKeyStateFailed = true;
         renderApiKeyState();
-        showMessage(message, 'Could not check whether an API key exists. Retry before changing the key.');
+        showMessage(message, 'Could not check whether an API key exists. Save to try again before changing the key.');
+    }
+
+    function isApiKeyUnavailable() {
+        return apiKeyState === API_KEY_STATE_UNKNOWN && apiKeyStateFailed;
+    }
+
+    function beginApiKeyRetry() {
+        if (localKeyStateChanged || !isApiKeyUnavailable()) {
+            return;
+        }
+        clearMessage(message);
+        apiKeyStateFailed = false;
+        renderApiKeyState();
     }
 
     generateButton.addEventListener('click', async (event) => {
@@ -305,34 +342,6 @@ function createApiKeySection({reloadProfile, signal}) {
         }
     });
 
-    retryButton.addEventListener('click', async (event) => {
-        event.preventDefault();
-        if (retryButton.disabled) {
-            return;
-        }
-        retryButton.disabled = true;
-        clearMessage(message);
-        apiKeyState = API_KEY_STATE_UNKNOWN;
-        apiKeyStateFailed = false;
-        renderApiKeyState();
-        try {
-            await reloadProfile();
-            if (signal?.aborted) {
-                return;
-            }
-        } catch {
-            if (signal?.aborted) {
-                return;
-            }
-            setApiKeyUnavailable();
-        } finally {
-            if (!signal?.aborted) {
-                retryButton.disabled = false;
-                renderApiKeyState();
-            }
-        }
-    });
-
     function resetApiKey() {
         key.textContent = '';
         keyOutput.hidden = true;
@@ -354,7 +363,7 @@ function createApiKeySection({reloadProfile, signal}) {
             keyOutput,
         ],
     });
-    return {element, setHasApiKey, setApiKeyUnavailable};
+    return {element, setHasApiKey, setApiKeyUnavailable, isApiKeyUnavailable, beginApiKeyRetry};
 }
 
 function createReadOnlyField(label, name, value) {

@@ -1017,11 +1017,6 @@ h3 {
     color: var(--color-muted);
 }
 
-.global-settings-retry {
-    align-self: flex-start;
-    margin-bottom: var(--space-3);
-}
-
 .global-settings-form {
     display: flex;
     flex-direction: column;

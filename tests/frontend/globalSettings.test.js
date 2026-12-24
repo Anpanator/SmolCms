@@ -1,5 +1,5 @@
 import {assertDeepEqual, assertEqual, assertTrue, settle} from './assert.js';
-import {assertNoMarkup, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
+import {assertNoMarkup, deferred, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createGlobalSettingsView} from '../../public/js/views/globalSettings.js';
 
@@ -247,7 +247,7 @@ export async function testGlobalSettingsShowServerFailureFeedback() {
     }
 }
 
-export async function testGlobalSettingsLoadFailureOffersRetry() {
+export async function testGlobalSettingsLoadFailureRetriesFromSave() {
     let getCount = 0;
     const {view, fetchMock, restore} = await createLoadedView((url, options) => {
         if (url === '/api/global-settings' && (options.method ?? 'GET') === 'GET') {
@@ -257,17 +257,90 @@ export async function testGlobalSettingsLoadFailureOffersRetry() {
         return undefined;
     });
     try {
-        assertEqual(view.querySelector('.global-settings-form'), null);
-        assertTrue(view.querySelector('.global-settings-retry')?.hidden === false);
+        assertEqual(view.querySelector('.global-settings-retry'), null, 'the separate retry control should not exist');
+        assertEqual(
+            view.querySelector('input[name="auditLogRetentionMonths"]'),
+            null,
+            'settings fields should not render after a failed load',
+        );
+        assertEqual(view.querySelector('.global-settings-error')?.textContent, 'Could not load global settings.');
+        const message = view.querySelector('.form-message:not([hidden])');
+        assertTrue(message?.classList.contains('form-message--error'));
+        assertEqual(message?.textContent, 'Could not load global settings. Save to try again.');
+        const saveButton = view.querySelector('.global-settings-save');
+        assertTrue(saveButton !== null && !saveButton.disabled, 'the primary Save action should retry the load');
+
+        await submitForm(view.querySelector('.global-settings-form'));
+
+        assertEqual(settingsCalls(fetchMock).length, 2);
+        assertEqual(settingsCalls(fetchMock, 'POST').length, 0, 'retrying the load must not post settings');
+        assertTrue(view.querySelector('input[name="auditLogRetentionMonths"]') !== null, 'Save should render the form');
+        assertEqual(view.querySelector('.global-settings-retry'), null);
+        assertEqual(view.querySelector('.form-message:not([hidden])'), null);
+        assertEqual(view.querySelector('.global-settings-save').disabled, false);
+    } finally {
+        restore();
+    }
+}
+
+export async function testGlobalSettingsInvalidLoadResponseRetriesFromSave() {
+    let getCount = 0;
+    const {view, fetchMock, restore} = await createLoadedView((url, options) => {
+        if (url === '/api/global-settings' && (options.method ?? 'GET') === 'GET') {
+            getCount++;
+            return getCount === 1 ? {status: 200, body: {settings: []}} : settingsResponse();
+        }
+        return undefined;
+    });
+    try {
+        assertEqual(view.querySelector('.global-settings-retry'), null);
+        assertEqual(view.querySelector('.global-settings-error')?.textContent, 'Global settings are unavailable.');
         assertEqual(
             view.querySelector('.form-message:not([hidden])')?.textContent,
-            'Could not load global settings.',
+            'Could not load global settings. Save to try again.',
         );
-        view.querySelector('.global-settings-retry').click();
-        await settle();
-        assertTrue(view.querySelector('.global-settings-form') !== null, 'retry should render the form');
-        assertEqual(view.querySelector('.global-settings-retry').hidden, true);
+
+        await submitForm(view.querySelector('.global-settings-form'));
+
         assertEqual(settingsCalls(fetchMock).length, 2);
+        assertEqual(settingsCalls(fetchMock, 'POST').length, 0);
+        assertTrue(view.querySelector('input[name="auditLogRetentionMonths"]') !== null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testGlobalSettingsSaveRetryIgnoresDuplicateSubmits() {
+    let getCount = 0;
+    const retryResponse = deferred();
+    const {view, fetchMock, restore} = await createLoadedView((url, options) => {
+        if (url === '/api/global-settings' && (options.method ?? 'GET') === 'GET') {
+            getCount++;
+            if (getCount === 1) {
+                return {status: 500, body: null};
+            }
+            if (getCount === 2) {
+                return retryResponse.promise;
+            }
+        }
+        return undefined;
+    });
+    try {
+        const failedForm = view.querySelector('.global-settings-form');
+        failedForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(getCount, 2);
+        assertEqual(view.querySelector('.global-settings-loading')?.textContent, 'Loading global settings…');
+
+        failedForm.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(getCount, 2, 'a pending retry must not issue duplicate loads');
+
+        retryResponse.resolve(settingsResponse());
+        await settle();
+        assertTrue(view.querySelector('input[name="auditLogRetentionMonths"]') !== null);
+        assertEqual(getCount, 2);
+        assertEqual(settingsCalls(fetchMock, 'POST').length, 0);
     } finally {
         restore();
     }

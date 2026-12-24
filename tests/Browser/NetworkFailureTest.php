@@ -37,29 +37,28 @@ final class NetworkFailureTest extends SimpleTestCase
             self::assertStringContainsString('ERR_INTERNET_DISCONNECTED', self::stringParam($failure, 'errorText'));
             self::assertProfileUnavailable($page);
 
-            // A retry while still offline must leave the retry control usable.
+            // Save retries the failed profile load while still offline and
+            // leaves the keyboard-accessible Save action usable.
             $page->browser()->clearEvents();
-            self::clickSelector($page, '.profile-api-key-retry-button');
-            $retryFailure = self::waitForFailedRequest($page, '/api/profile');
-            self::assertStringContainsString('ERR_INTERNET_DISCONNECTED', self::stringParam($retryFailure, 'errorText'));
-            self::assertProfileUnavailable($page);
-
             $page->evaluate(
                 '(() => { document.querySelector(\'input[name="displayName"]\').value = "Offline Name"; '
                 . 'document.querySelector(".profile-page form.form").requestSubmit(); })()',
             );
+            $retryFailure = self::waitForFailedRequest($page, '/api/profile');
+            self::assertStringContainsString('ERR_INTERNET_DISCONNECTED', self::stringParam($retryFailure, 'errorText'));
             $settingsFailure = self::waitForFailedRequest($page, '/settings');
             self::assertStringContainsString('ERR_INTERNET_DISCONNECTED', self::stringParam($settingsFailure, 'errorText'));
+            self::assertProfileUnavailable($page);
             self::assertFormMessage($page, 'Something went wrong. Please try again.', 'form-message--error');
 
             self::setOffline($page, false);
             $page->browser()->clearEvents();
-            self::clickSelector($page, '.profile-api-key-retry-button');
+            $page->evaluate(
+                '(() => { document.querySelector(\'input[name="displayName"]\').value = "Recovered Name"; '
+                . 'document.querySelector(".profile-page form.form").requestSubmit(); })()',
+            );
             self::assertSame(200, self::waitForSuccessfulResponse($page, '/api/profile'));
             self::assertProfileAvailable($page);
-
-            $page->browser()->clearEvents();
-            $page->evaluate('document.querySelector(".profile-page form.form").requestSubmit()');
             self::assertSame(200, self::waitForSuccessfulResponse($page, '/settings'));
             self::assertFormMessage($page, 'Display name updated.', 'form-message--success');
         });
@@ -80,7 +79,7 @@ final class NetworkFailureTest extends SimpleTestCase
 
             $page->sendCommand('Network.setBlockedURLs', ['urls' => []]);
             $page->browser()->clearEvents();
-            self::clickSelector($page, '.profile-api-key-retry-button');
+            $page->evaluate('document.querySelector(".profile-page form.form").requestSubmit()');
             self::assertSame(200, self::waitForSuccessfulResponse($page, '/api/profile'));
             self::assertProfileAvailable($page);
         });
@@ -244,23 +243,25 @@ final class NetworkFailureTest extends SimpleTestCase
     const profile = document.querySelector('.profile-page');
     const apiKey = profile?.querySelector('.profile-api-key');
     const message = apiKey?.querySelector('.form-message');
-    const retry = apiKey?.querySelector('.profile-api-key-retry-button');
     const generate = apiKey?.querySelector('.profile-api-key-generate-button');
     const deleteButton = apiKey?.querySelector('.profile-api-key-delete-button');
+    const retry = apiKey?.querySelector('.profile-api-key-retry-button');
+    const save = profile?.querySelector('form.form button[type="submit"]');
     const suggestions = profile?.querySelector('input[name="approvedTagSuggestions"]');
     const recent = profile?.querySelector('.profile-recent-uploads-status');
-    if (!apiKey || !message || !retry || !generate || !deleteButton || !suggestions || !recent) return null;
-    if (message.hidden || retry.hidden || retry.disabled) return null;
+    if (!apiKey || !message || !generate || !deleteButton || !save || !suggestions || !recent) return null;
+    if (retry !== null) return null;
+    if (message.hidden || save.disabled) return null;
     if (generate.textContent !== 'API key status unavailable' || !generate.disabled) return null;
     return {
         message: message.textContent,
-        retryHidden: retry.hidden,
-        retryDisabled: retry.disabled,
         generateText: generate.textContent,
         generateDisabled: generate.disabled,
         deleteHidden: deleteButton.hidden,
         suggestionsValue: suggestions.value,
         recentText: recent.textContent,
+        saveDisabled: save.disabled,
+        retryPresent: retry !== null,
     };
 })()
 JS,
@@ -269,24 +270,23 @@ JS,
     const profile = document.querySelector('.profile-page');
     const apiKey = profile?.querySelector('.profile-api-key');
     const message = apiKey?.querySelector('.form-message');
-    const retry = apiKey?.querySelector('.profile-api-key-retry-button');
     const generate = apiKey?.querySelector('.profile-api-key-generate-button');
     const deleteButton = apiKey?.querySelector('.profile-api-key-delete-button');
+    const retry = apiKey?.querySelector('.profile-api-key-retry-button');
     const suggestions = profile?.querySelector('input[name="approvedTagSuggestions"]');
     const recent = profile?.querySelector('.profile-recent-uploads-status');
-    if (!apiKey || !message || !retry || !generate || !deleteButton || !suggestions || !recent) return null;
-    if (!message.hidden || !retry.hidden || retry.disabled || generate.disabled) return null;
+    if (!apiKey || !message || !generate || !deleteButton || !suggestions || !recent) return null;
+    if (retry !== null || !message.hidden || generate.disabled) return null;
     if (generate.textContent !== 'Generate API key' || suggestions.value !== '4') return null;
     if (recent.textContent !== 'No uploads yet.') return null;
     return {
         messageHidden: message.hidden,
-        retryHidden: retry.hidden,
-        retryDisabled: retry.disabled,
         generateText: generate.textContent,
         generateDisabled: generate.disabled,
         deleteHidden: deleteButton.hidden,
         suggestionsValue: suggestions.value,
         recentText: recent.textContent,
+        retryPresent: retry !== null,
     };
 })()
 JS,
@@ -303,16 +303,16 @@ JS,
     {
         $state = self::waitForProfileState($page, 'unavailable');
         self::assertSame(
-            'Could not check whether an API key exists. Retry before changing the key.',
+            'Could not check whether an API key exists. Save to try again before changing the key.',
             $state['message'],
         );
-        self::assertFalse($state['retryHidden']);
-        self::assertFalse($state['retryDisabled']);
         self::assertSame('API key status unavailable', $state['generateText']);
         self::assertTrue($state['generateDisabled']);
         self::assertTrue($state['deleteHidden']);
         self::assertSame('Unavailable', $state['suggestionsValue']);
         self::assertSame('Recent uploads are unavailable.', $state['recentText']);
+        self::assertFalse($state['saveDisabled']);
+        self::assertFalse($state['retryPresent']);
         return $state;
     }
 
@@ -321,13 +321,12 @@ JS,
     {
         $state = self::waitForProfileState($page, 'available');
         self::assertTrue($state['messageHidden']);
-        self::assertTrue($state['retryHidden']);
-        self::assertFalse($state['retryDisabled']);
         self::assertSame('Generate API key', $state['generateText']);
         self::assertFalse($state['generateDisabled']);
         self::assertTrue($state['deleteHidden']);
         self::assertSame('4', $state['suggestionsValue']);
         self::assertSame('No uploads yet.', $state['recentText']);
+        self::assertFalse($state['retryPresent']);
         return $state;
     }
 

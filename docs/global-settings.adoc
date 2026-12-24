@@ -30,6 +30,10 @@ retention accepts 1–120 calendar months, rate-limit counts accept 1–1000, an
 windows and cooldowns accept 1–604800 seconds. The browser uses the same bounds
 from the generated `public/js/validationContract.js`.
 
+If loading settings fails, the page shows an error and keeps the primary Save
+action available; submitting it retries loading instead of saving until the
+settings are available.
+
 === Overrides and defaults
 
 An override is stored in the `global_setting` table keyed by setting name. When

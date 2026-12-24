@@ -38,11 +38,6 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
     }
 
     const message = createMessageBox();
-    const retryButton = el('button', {
-        className: 'button global-settings-retry',
-        attributes: {type: 'button', hidden: 'hidden'},
-        children: 'Retry',
-    });
     const formContainer = el('div', {className: 'global-settings-form-container'});
     const page = el('section', {
         className: 'internal-admin-page global-settings-page',
@@ -55,7 +50,6 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
                     + 'defaults in config.php; setting a field to its default removes the override.',
             }),
             message,
-            retryButton,
             formContainer,
         ],
     });
@@ -63,11 +57,10 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
     let form = null;
     let saveButton = null;
     let fields = new Map();
+    let settingsLoaded = false;
     let loadPending = false;
     let savePending = false;
     let loadVersion = 0;
-
-    retryButton.addEventListener('click', () => load());
 
     function normalizeSettings(rawSettings) {
         if (!Array.isArray(rawSettings)) {
@@ -135,8 +128,33 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
         return control.wrapper;
     }
 
+    function createSaveButton() {
+        return el('button', {
+            className: 'button button--primary global-settings-save',
+            attributes: {type: 'submit'},
+            children: 'Save settings',
+        });
+    }
+
+    function createForm(content) {
+        const nextForm = el('form', {
+            className: 'form global-settings-form',
+            attributes: {novalidate: 'novalidate'},
+            children: [
+                ...content,
+                el('div', {
+                    className: 'form-actions global-settings-actions',
+                    children: saveButton,
+                }),
+            ],
+        });
+        nextForm.addEventListener('submit', (event) => void saveSettings(event));
+        return nextForm;
+    }
+
     function renderForm(settings) {
         fields = new Map();
+        settingsLoaded = true;
         const groups = new Map();
         for (const setting of settings) {
             const group = typeof setting.group === 'string' && setting.group !== ''
@@ -148,28 +166,25 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
             groups.get(group).push(setting);
         }
 
-        form = el('form', {
-            className: 'form global-settings-form',
-            attributes: {novalidate: 'novalidate'},
-            children: [...groups.entries()].map(([groupName, groupSettings]) => el('fieldset', {
-                className: 'global-settings-group',
-                children: [
-                    el('legend', {className: 'global-settings-group-title', children: groupName}),
-                    ...groupSettings.map(buildField),
-                ],
-            })),
-        });
-        saveButton = el('button', {
-            className: 'button button--primary global-settings-save',
-            attributes: {type: 'submit'},
-            children: 'Save settings',
-        });
-        form.append(el('div', {
-            className: 'form-actions global-settings-actions',
-            children: saveButton,
+        const groupsContent = [...groups.entries()].map(([groupName, groupSettings]) => el('fieldset', {
+            className: 'global-settings-group',
+            children: [
+                el('legend', {className: 'global-settings-group-title', children: groupName}),
+                ...groupSettings.map(buildField),
+            ],
         }));
-        form.addEventListener('submit', (event) => void saveSettings(event));
+        saveButton = createSaveButton();
+        form = createForm(groupsContent);
         formContainer.replaceChildren(form);
+    }
+
+    function renderLoadFailure(errorText, messageText) {
+        fields = new Map();
+        settingsLoaded = false;
+        saveButton = createSaveButton();
+        form = createForm([el('p', {className: 'global-settings-error', children: errorText})]);
+        formContainer.replaceChildren(form);
+        showMessage(message, messageText);
     }
 
     function updateRenderedSettings(settings) {
@@ -192,7 +207,14 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
 
     async function saveSettings(event) {
         event.preventDefault();
-        if (savePending || form === null) {
+        if (savePending || loadPending) {
+            return;
+        }
+        if (!settingsLoaded) {
+            load();
+            return;
+        }
+        if (form === null) {
             return;
         }
         clearMessage(message);
@@ -248,8 +270,10 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
         loadPending = true;
         const version = ++loadVersion;
         clearMessage(message);
-        retryButton.hidden = true;
-        if (form === null) {
+        if (!settingsLoaded) {
+            form = null;
+            saveButton = null;
+            fields = new Map();
             formContainer.replaceChildren(el('p', {
                 className: 'global-settings-loading',
                 children: 'Loading global settings…',
@@ -262,12 +286,10 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
                 }
                 const settings = normalizeSettings(data?.settings);
                 if (settings.length === 0) {
-                    formContainer.replaceChildren(el('p', {
-                        className: 'global-settings-error',
-                        children: 'Global settings are unavailable.',
-                    }));
-                    showMessage(message, 'Could not load global settings.');
-                    retryButton.hidden = false;
+                    renderLoadFailure(
+                        'Global settings are unavailable.',
+                        'Could not load global settings. Save to try again.',
+                    );
                     return;
                 }
                 renderForm(settings);
@@ -277,12 +299,10 @@ export function createGlobalSettingsView({session, signal = null} = {}) {
                 if (signal?.aborted || version !== loadVersion) {
                     return;
                 }
-                formContainer.replaceChildren(el('p', {
-                    className: 'global-settings-error',
-                    children: 'Could not load global settings.',
-                }));
-                showMessage(message, 'Could not load global settings.');
-                retryButton.hidden = false;
+                renderLoadFailure(
+                    'Could not load global settings.',
+                    'Could not load global settings. Save to try again.',
+                );
             })
             .finally(() => {
                 if (version === loadVersion) {

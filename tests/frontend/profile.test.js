@@ -1,5 +1,14 @@
 import {assertEqual, assertTrue, settle} from './assert.js';
-import {assertInertAttributes, assertNoMarkup, mockFetch, sessionResponse, submitForm, testUser, useFetch} from './mocks.js';
+import {
+    assertInertAttributes,
+    assertNoMarkup,
+    deferred,
+    mockFetch,
+    sessionResponse,
+    submitForm,
+    testUser,
+    useFetch,
+} from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProfileView} from '../../public/js/views/profile.js';
 
@@ -141,15 +150,17 @@ export async function testProfileApiKeyButtonsShareOneActionRow(fixture) {
         const actions = view.querySelector('.profile-api-key-actions');
         const generateButton = view.querySelector('.profile-api-key-generate-button');
         const deleteButton = view.querySelector('.profile-api-key-delete-button');
-        const retryButton = view.querySelector('.profile-api-key-retry-button');
+        assertEqual(
+            view.querySelector('.profile-api-key-retry-button'),
+            null,
+            'the separate API key retry button should be removed',
+        );
         assertTrue(actions !== null, 'API key controls should be grouped in an action row');
         assertEqual(generateButton?.parentElement, actions, 'the generate button should live in the action row');
         assertEqual(deleteButton?.parentElement, actions, 'the delete button should live in the action row');
-        assertEqual(retryButton?.parentElement, actions, 'the retry button should live in the action row');
+        assertEqual(actions?.children.length, 2, 'the action row should contain only the key actions');
         assertEqual(actions?.children[0], generateButton, 'generate/rotate should be the first action');
         assertEqual(actions?.children[1], deleteButton, 'delete should follow generate/rotate');
-        assertEqual(actions?.children[2], retryButton, 'retry should follow delete');
-        assertTrue(retryButton?.hidden, 'retry should be hidden while the key state is known');
         assertEqual(getComputedStyle(actions).display, 'flex', 'the action row should use a flex layout');
     } finally {
         restore();
@@ -310,6 +321,9 @@ export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() 
                 ? {status: 500, body: null}
                 : {status: 200, body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true}};
         }
+        if (url === '/settings') {
+            return {status: 200, body: {user: testUser({accessLevel: 400})}};
+        }
         if (url === '/api/profile/api-key') {
             return {status: 201, body: {apiKey: 'generated-secret-key'}};
         }
@@ -323,25 +337,32 @@ export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() 
         await settle();
 
         const button = view.querySelector('.profile-api-key-generate-button');
-        const retryButton = view.querySelector('.profile-api-key-retry-button');
         assertEqual(button.textContent, 'API key status unavailable');
         assertTrue(button.disabled, 'a failed profile lookup must keep the key action disabled');
-        assertTrue(retryButton !== null && !retryButton.hidden, 'a failed lookup should offer a retry');
-        assertTrue(
-            view.querySelector('.profile-api-key .form-message')?.textContent.includes('Retry'),
-            'the failed lookup should explain that the user can retry',
+        assertEqual(
+            view.querySelector('.profile-api-key-retry-button'),
+            null,
+            'a failed lookup must not add a separate retry button',
+        );
+        assertEqual(
+            view.querySelector('.profile-api-key .form-message')?.textContent,
+            'Could not check whether an API key exists. Save to try again before changing the key.',
         );
 
         apiKeyClick(button);
         await settle();
         assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'a failed lookup must not allow a key request');
 
-        retryButton.click();
-        await settle();
-        assertEqual(profileAttempts, 2, 'retrying should reload the profile state');
+        await submitForm(view.querySelector('form'));
+        assertEqual(profileAttempts, 2, 'Save should reload the profile state');
         assertEqual(button.textContent, 'Rotate API key');
         assertEqual(button.disabled, false);
-        assertTrue(retryButton.hidden, 'a successful retry should hide the retry action');
+        assertEqual(view.querySelector('.profile-api-key .form-message')?.hidden, true);
+        assertEqual(
+            fetchMock.calls.filter((call) => call.url === '/settings' && call.options.method === 'POST').length,
+            1,
+            'Save should still update the display name',
+        );
 
         button.click();
         assertTrue(document.querySelector('.modal-backdrop') !== null, 'the recovered key state still requires confirmation');
@@ -349,6 +370,167 @@ export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() 
         document.querySelector('.modal-backdrop .modal-cancel').click();
         await settle();
         assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'cancelling after retry must not send a key request');
+    } finally {
+        session.dispose();
+        restoreFetch();
+    }
+}
+
+export async function testProfileSaveRetryKeepsApiKeyLockedUntilProfileReloadSucceeds() {
+    let profileAttempts = 0;
+    let settingsAttempts = 0;
+    const fetchMock = mockFetch((url, options) => {
+        if (url === '/api/session') {
+            return sessionResponse(testUser({accessLevel: 400}));
+        }
+        if (url === '/api/profile') {
+            profileAttempts++;
+            return profileAttempts <= 2
+                ? {status: 500, body: null}
+                : {status: 200, body: {approvedTagSuggestions: 4, recentUploads: [], hasApiKey: true}};
+        }
+        if (url === '/settings') {
+            settingsAttempts++;
+            return settingsAttempts === 1
+                ? {status: 500, body: null}
+                : {status: 200, body: {user: testUser({accessLevel: 400})}};
+        }
+        if (url === '/api/profile/api-key') {
+            return {status: 201, body: {apiKey: 'generated-secret-key'}};
+        }
+        throw new Error(`unexpected fetch of ${url}`);
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const session = createSession();
+    await session.load();
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        const button = view.querySelector('.profile-api-key-generate-button');
+        const form = view.querySelector('form');
+
+        await submitForm(form);
+        assertEqual(profileAttempts, 2);
+        assertEqual(settingsAttempts, 1);
+        assertEqual(button.textContent, 'API key status unavailable');
+        assertTrue(button.disabled, 'a failed reload must keep the key action locked');
+        assertTrue(view.querySelector('.profile-api-key-delete-button')?.hidden);
+        assertTrue(
+            view.querySelector('.profile-api-key .form-message')?.textContent.includes('Save to try again'),
+            'failed retries should keep clear Save guidance',
+        );
+        assertEqual(
+            view.querySelector('form .form-message:not([hidden])')?.textContent,
+            'Something went wrong on the server. Please try again later.',
+        );
+        apiKeyClick(button);
+        await settle();
+        assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'a failed reload must not allow a key request');
+
+        await submitForm(form);
+        assertEqual(profileAttempts, 3);
+        assertEqual(settingsAttempts, 2);
+        assertEqual(button.textContent, 'Rotate API key');
+        assertEqual(button.disabled, false);
+        assertTrue(view.querySelector('.profile-api-key .form-message')?.hidden);
+        assertEqual(
+            view.querySelector('form .form-message:not([hidden])')?.textContent,
+            'Display name updated.',
+        );
+        assertEqual(apiKeyPostCalls(fetchMock).length, 0, 'Save recovery must not generate a key');
+    } finally {
+        session.dispose();
+        restoreFetch();
+    }
+}
+
+export async function testProfileSaveRetryIgnoresDuplicateSubmits() {
+    let profileAttempts = 0;
+    let settingsAttempts = 0;
+    const retryProfile = deferred();
+    const fetchMock = mockFetch((url) => {
+        if (url === '/api/session') {
+            return sessionResponse(testUser({accessLevel: 400}));
+        }
+        if (url === '/api/profile') {
+            profileAttempts++;
+            if (profileAttempts === 1) {
+                return {status: 500, body: null};
+            }
+            if (profileAttempts === 2) {
+                return retryProfile.promise;
+            }
+        }
+        if (url === '/settings') {
+            settingsAttempts++;
+            return {status: 200, body: {user: testUser({accessLevel: 400})}};
+        }
+        throw new Error(`unexpected fetch of ${url}`);
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const session = createSession();
+    await session.load();
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        const form = view.querySelector('form');
+        const saveButton = form.querySelector('button[type="submit"]');
+
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(profileAttempts, 2);
+        assertEqual(settingsAttempts, 1);
+        assertTrue(saveButton.disabled, 'Save should stay disabled while the retry is pending');
+
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(profileAttempts, 2, 'a pending profile retry must not issue duplicate requests');
+        assertEqual(settingsAttempts, 1, 'a duplicate submit must not save twice');
+
+        retryProfile.resolve({
+            status: 200,
+            body: {approvedTagSuggestions: 5, recentUploads: [], hasApiKey: true},
+        });
+        await settle();
+        assertEqual(view.querySelector('.profile-api-key-generate-button')?.textContent, 'Rotate API key');
+        assertEqual(saveButton.disabled, false);
+    } finally {
+        session.dispose();
+        restoreFetch();
+    }
+}
+
+export async function testProfileSaveRetriesFailedProfileDataWithoutApiKeySection() {
+    let profileAttempts = 0;
+    const fetchMock = mockFetch((url) => {
+        if (url === '/api/session') {
+            return sessionResponse(testUser());
+        }
+        if (url === '/api/profile') {
+            profileAttempts++;
+            return profileAttempts === 1
+                ? {status: 500, body: null}
+                : {status: 200, body: {approvedTagSuggestions: 4, recentUploads: []}};
+        }
+        if (url === '/settings') {
+            return {status: 200, body: {user: testUser()}};
+        }
+        throw new Error(`unexpected fetch of ${url}`);
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const session = createSession();
+    await session.load();
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        assertEqual(view.querySelector('.profile-api-key'), null);
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, 'Unavailable');
+        assertEqual(view.querySelector('.profile-recent-uploads-status')?.textContent, 'Recent uploads are unavailable.');
+
+        await submitForm(view.querySelector('form'));
+        assertEqual(profileAttempts, 2, 'Save should retry failed profile data without an API key section');
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, '4');
+        assertEqual(view.querySelector('.profile-recent-uploads-status')?.textContent, 'No uploads yet.');
     } finally {
         session.dispose();
         restoreFetch();

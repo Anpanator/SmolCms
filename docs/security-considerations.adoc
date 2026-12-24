@@ -20,7 +20,8 @@ these controls and limitations before deploying it.
   hashes, shown once, and replace the previous key on regeneration. Key
   expiry is not set by generation. API-key identities are request-scoped and
   never create or modify sessions. API-key uploads record `via=api` in the
-  audit context.
+  audit context. Profile key actions stay disabled until the key status is
+  known; profile Save reloads the status after a failed lookup.
 * Unsafe same-origin checks trust `Sec-Fetch-Site: same-origin`. Otherwise
   `Origin` or `Referer` is compared against `ALLOWED_ORIGINS`; the client
   `Host` header is never the reference. Unverifiable origins are rejected.
