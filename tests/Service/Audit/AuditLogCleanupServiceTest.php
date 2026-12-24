@@ -165,6 +165,71 @@ class AuditLogCleanupServiceTest extends FunctionalTestCase
         self::assertSame(['new-entry'], $this->entryContexts());
     }
 
+    public static function monthEndCutoffProvider(): array
+    {
+        return [
+            'three months from May 31' => [
+                '2026-05-31 12:00:00',
+                3,
+                '2026-02-28 12:00:00',
+            ],
+            'one month from March 31' => [
+                '2026-03-31 12:00:00',
+                1,
+                '2026-02-28 12:00:00',
+            ],
+            'one month from leap-year March 31' => [
+                '2024-03-31 12:00:00',
+                1,
+                '2024-02-29 12:00:00',
+            ],
+            'one month from May 31' => [
+                '2026-05-31 12:00:00',
+                1,
+                '2026-04-30 12:00:00',
+            ],
+        ];
+    }
+
+    #[DataProvider('monthEndCutoffProvider')]
+    public function testMonthEndCutoffClampsToLastDayOfTargetMonth(
+        string $now,
+        int $retentionMonths,
+        string $expectedCutoff,
+    ): void {
+        $this->controllableClock->setNow(new DateTime($now));
+        if ($retentionMonths !== AUDIT_LOG_RETENTION_MONTHS) {
+            $this->globalSettingsService->saveAsNew(new GlobalSettingEntity(
+                id: null,
+                settingKey: 'audit_log_retention_months',
+                settingValue: (string)$retentionMonths,
+            ));
+        }
+        $cutoff = new DateTime($expectedCutoff);
+        $older = clone $cutoff;
+        $older->setTimestamp($cutoff->getTimestamp() - 1);
+        $newer = clone $cutoff;
+        $newer->setTimestamp($cutoff->getTimestamp() + 1);
+        $this->seedEntry($older->format('Y-m-d H:i:s'), 'older-than-cutoff');
+        $this->seedEntry($expectedCutoff, 'at-cutoff');
+        $this->seedEntry($newer->format('Y-m-d H:i:s'), 'newer-than-cutoff');
+
+        $result = $this->cleanupService->cleanup();
+
+        self::assertSame(
+            [
+                'deleted' => 1,
+                'retentionMonths' => $retentionMonths,
+                'cutoff' => $expectedCutoff,
+            ],
+            $result,
+        );
+        self::assertEqualsCanonicalizing(
+            ['at-cutoff', 'newer-than-cutoff'],
+            $this->entryContexts(),
+        );
+    }
+
     public static function invalidRetentionOverrideProvider(): array
     {
         return [

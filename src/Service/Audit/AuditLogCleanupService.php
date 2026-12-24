@@ -85,10 +85,18 @@ readonly class AuditLogCleanupService
 
     private function cutoffFor(int $retentionMonths): DateTime
     {
-        $cutoff = clone $this->clock->now();
-        if ($cutoff->modify(sprintf('-%d months', $retentionMonths)) === false) {
-            throw new RuntimeException('Could not calculate the audit log retention cutoff.');
-        }
+        $now = $this->clock->now();
+        $targetMonthIndex = (int)$now->format('Y') * 12 + (int)$now->format('n') - 1 - $retentionMonths;
+        $targetYear = intdiv($targetMonthIndex, 12);
+        $targetMonth = $targetMonthIndex % 12 + 1;
+        $lastDayOfTargetMonth = (int)(new DateTime(
+            sprintf('%04d-%02d-01', $targetYear, $targetMonth),
+            $now->getTimezone(),
+        ))->format('t');
+        $targetDay = min((int)$now->format('j'), $lastDayOfTargetMonth);
+
+        $cutoff = clone $now;
+        $cutoff->setDate($targetYear, $targetMonth, $targetDay);
 
         return $cutoff;
     }

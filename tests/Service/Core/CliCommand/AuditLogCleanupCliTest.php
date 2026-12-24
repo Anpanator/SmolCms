@@ -5,17 +5,20 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core\CliCommand;
 
 use DateTime;
+use SmolCms\Data\Business\Service;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Persistence\AuditLogEntity;
 use SmolCms\Data\Persistence\GlobalSettingEntity;
 use SmolCms\Service\Core\ApplicationCore;
 use SmolCms\Service\Core\CliCommandHandler;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\TestLogFiles;
+use SmolCms\TestUtils\TestServices\ControllableClock;
 
 class AuditLogCleanupCliTest extends FunctionalTestCase
 {
@@ -33,6 +36,30 @@ class AuditLogCleanupCliTest extends FunctionalTestCase
 
     #[Autowire]
     private GlobalSettingsService $globalSettingsService;
+
+    #[Autowire]
+    private Clock $clock;
+
+    private ControllableClock $controllableClock;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        self::registerTestServices(
+            new Service(
+                identifier: Clock::class,
+                class: ControllableClock::class,
+            ),
+        );
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        self::assertInstanceOf(ControllableClock::class, $this->clock);
+        $this->controllableClock = $this->clock;
+        $this->controllableClock->setNow(new DateTime('2026-12-24 12:00:00'));
+    }
 
     public function testHelpListsTheCleanupCommand(): void
     {
@@ -56,23 +83,25 @@ class AuditLogCleanupCliTest extends FunctionalTestCase
 
         self::assertSame(0, $first['code']);
         self::assertSame([], $first['errors']);
-        self::assertMatchesRegularExpression(
-            '/^Deleted 1 audit log entry\(s\) older than \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} '
-            . '\(retention: 3 month\(s\)\)\.\n$/',
+        self::assertSame(
+            "Deleted 1 audit log entry(s) older than 2026-09-24 12:00:00 (retention: 3 month(s)).\n",
             $first['output'],
         );
         self::assertSame(['recent-entry'], $this->entryContexts());
         $infoLog = file_get_contents(TestLogFiles::getInfoLogFilePath());
         self::assertIsString($infoLog);
         self::assertStringContainsString(
-            'Audit log cleanup: Deleted 1 audit log entry(s) older than',
+            'Audit log cleanup: Deleted 1 audit log entry(s) older than 2026-09-24 12:00:00',
             $infoLog,
         );
 
         $second = $this->runCli(['app.php', '--cleanup-audit-log']);
 
         self::assertSame(0, $second['code']);
-        self::assertStringStartsWith('Deleted 0 audit log entry(s) older than ', $second['output']);
+        self::assertSame(
+            "Deleted 0 audit log entry(s) older than 2026-09-24 12:00:00 (retention: 3 month(s)).\n",
+            $second['output'],
+        );
         self::assertSame(['recent-entry'], $this->entryContexts());
     }
 
