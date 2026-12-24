@@ -114,8 +114,9 @@ intentional public static thumbnail policy still applies. Audit entries are
 written by the domain service in the same transaction as the row change, with
 the actor id supplied by the caller; actions without an actor store a null user
 and display as "Anonymous". Audit retention defaults to three calendar months
-(`AUDIT_LOG_RETENTION_MONTHS`) and can be overridden in Internal > Global
-Settings. See <<_database_and_persistence>> and <<_global_settings>>.
+(`AUDIT_LOG_RETENTION_MONTHS`), can be overridden in Internal > Global
+Settings, and is enforced by hourly worker cleanup and `--cleanup-audit-log`.
+See <<_database_and_persistence>> and <<_global_settings>>.
 
 === Deployment configuration and headers
 

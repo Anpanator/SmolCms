@@ -4,8 +4,8 @@
 
 SmolCms is a small PHP learning project with a JSON API, a vanilla JavaScript
 single-page frontend, user accounts, SQLite persistence, image uploads and
-moderation, tagging, API keys, audit logging, global settings, and project/task
-management.
+moderation, tagging, API keys, audit logging with scheduled retention cleanup,
+global settings, and project/task management.
 
 It requires PHP 8.6 or newer, the extensions listed in `composer.json` (`pdo`,
 `mbstring`, `pdo_sqlite`, `gd`, `ctype`), and SQLite as its runtime database.

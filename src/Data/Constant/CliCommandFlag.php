@@ -21,4 +21,5 @@ enum CliCommandFlag: string
     case RESET = 'reset';
     case NO_IMPORT_TAGS = 'no-import-tags';
     case PROCESS_IMAGES = 'process-images';
+    case CLEANUP_AUDIT_LOG = 'cleanup-audit-log';
 }

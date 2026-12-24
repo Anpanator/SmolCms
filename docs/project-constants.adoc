@@ -18,7 +18,7 @@ the guarded application defaults below.
 | `ALLOWED_HOSTS` | Accepted `Host` values; `localhost`, `127.0.0.1`, `[::1]`.
 | `ALLOWED_ORIGINS` | Exact trusted origins for same-origin fallback checks and CORS; empty.
 | `TRUSTED_PROXIES` | Proxy IP addresses or CIDR ranges allowed to supply forwarded headers; empty.
-| `AUDIT_LOG_RETENTION_MONTHS` | Audit log retention in calendar months; 3.
+| `AUDIT_LOG_RETENTION_MONTHS` | Default audit log retention in calendar months; 3. Used when no global setting override exists.
 | `RATE_LIMIT_*` | Login, registration, upload, and API-key rate-limit windows, attempt counts, and cooldowns.
 | `JSON_REQUEST_MAX_BYTES` | JSON request body limit; 64 KiB.
 | `IMAGE_UPLOAD_MAX_TOTAL_BYTES` | Per-request upload budget; 100 MiB.
@@ -45,7 +45,7 @@ defaults whenever no database override exists.
 |===
 | Constant group | Runtime behavior
 
-| `AUDIT_LOG_RETENTION_MONTHS` | Audit log cleanup retention in calendar months.
+| `AUDIT_LOG_RETENTION_MONTHS` | Audit log cleanup deletes entries strictly older than this many calendar months.
 | `RATE_LIMIT_*` | Shared window and login, registration, upload, and API-key attempt counts and cooldown durations in seconds.
 |===
 

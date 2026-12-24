@@ -9,6 +9,7 @@ use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Exception\FileAccessException;
+use SmolCms\Service\Audit\AuditLogCleanupScheduler;
 use SmolCms\Service\Core\CliCommand\WorkerExecutor;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -28,6 +29,9 @@ class WorkerExecutorTest extends SimpleTestCase
 
     #[Mock(ImageProcessingService::class)]
     private ImageProcessingService|MockObject $imageProcessingService;
+
+    #[Stub(AuditLogCleanupScheduler::class)]
+    private AuditLogCleanupScheduler|MockObject $auditLogCleanupScheduler;
 
     #[Stub(LoggingService::class)]
     private LoggingService|MockObject $loggingService;
@@ -49,13 +53,16 @@ class WorkerExecutorTest extends SimpleTestCase
     }
 
 
-    private function createTestee(?FileSystemAccessService $fileSystemAccessService = null): WorkerExecutor
-    {
+    private function createTestee(
+        ?FileSystemAccessService $fileSystemAccessService = null,
+        ?AuditLogCleanupScheduler $auditLogCleanupScheduler = null,
+    ): WorkerExecutor {
         return new WorkerExecutor(
             $this->imageProcessingService,
             $this->lockFilePath,
             $this->loggingService,
             $fileSystemAccessService ?? $this->fileSystemAccessService,
+            $auditLogCleanupScheduler ?? $this->auditLogCleanupScheduler,
         );
     }
 
@@ -192,6 +199,7 @@ class WorkerExecutorTest extends SimpleTestCase
             $outsideLockPath,
             $this->loggingService,
             $restrictedService,
+            $this->auditLogCleanupScheduler,
         );
         $testee->setMaximumIterations(1);
 
@@ -222,5 +230,73 @@ class WorkerExecutorTest extends SimpleTestCase
     {
         $this->imageProcessingService->expects($this->never())->method('processBatch')->seal();
         self::assertStringContainsString('--worker', $this->createTestee()->helptext());
+    }
+
+    public function testExecute_runsCleanupBeforeEachImageBatchEvenWithABacklog(): void
+    {
+        $auditLogCleanupScheduler = $this->createMock(AuditLogCleanupScheduler::class);
+        $events = [];
+        $auditLogCleanupScheduler
+            ->expects($this->exactly(2))
+            ->method('tick')
+            ->willReturnCallback(static function () use (&$events): void {
+                $events[] = 'cleanup';
+            })
+            ->seal();
+        $this->imageProcessingService
+            ->expects($this->exactly(2))
+            ->method('processBatch')
+            ->with(100)
+            ->willReturnCallback(static function (int $batchSize) use (&$events): int {
+                $events[] = 'process';
+                return $batchSize;
+            })
+            ->seal();
+        $sleeps = [];
+        $testee = $this->createTestee(null, $auditLogCleanupScheduler);
+        $testee->setMaximumIterations(2);
+        $testee->setSleeper(static function (int $seconds) use (&$sleeps): void {
+            $sleeps[] = $seconds;
+        });
+
+        $testee->execute([], true);
+
+        self::assertSame(['cleanup', 'process', 'cleanup', 'process'], $events);
+        self::assertSame([], $sleeps);
+    }
+
+    public function testExecute_cleanupSchedulerFailureIsLoggedAndImageProcessingContinues(): void
+    {
+        $auditLogCleanupScheduler = $this->createMock(AuditLogCleanupScheduler::class);
+        $auditLogCleanupScheduler
+            ->expects($this->exactly(2))
+            ->method('tick')
+            ->willThrowException(new RuntimeException('cleanup failed'))
+            ->seal();
+        $this->imageProcessingService
+            ->expects($this->exactly(2))
+            ->method('processBatch')
+            ->willReturn(0)
+            ->seal();
+        $logEntries = [];
+        $this->loggingService
+            ->method('log')
+            ->willReturnCallback(static function (LogLevel $level, string $message) use (&$logEntries): void {
+                $logEntries[] = [$level, $message];
+            });
+
+        $testee = $this->createTestee(null, $auditLogCleanupScheduler);
+        $testee->setMaximumIterations(2);
+        $testee->setSleeper(static function (int $seconds): void {
+        });
+        $testee->execute([], true);
+
+        self::assertSame(
+            [
+                [LogLevel::ERROR, 'Audit log cleanup scheduler failed with RuntimeException: cleanup failed'],
+                [LogLevel::ERROR, 'Audit log cleanup scheduler failed with RuntimeException: cleanup failed'],
+            ],
+            $logEntries,
+        );
     }
 }

@@ -59,7 +59,7 @@ unless `APP_DEBUG` is explicitly enabled.
 
 On startup the container initializes an empty database, applies pending
 migrations, and starts a long-running background worker that processes up to 100 pending
-images periodically. The entrypoint supervises PHP-FPM, nginx, and the worker;
+images periodically and runs audit log cleanup on startup and hourly. The entrypoint supervises PHP-FPM, nginx, and the worker;
 if the worker exits unexpectedly the container stops non-zero so the Compose
 restart policy restarts it, and the worker's stdout/stderr stays attached to the
 container logs instead of being discarded. Nginx and PHP errors are written to

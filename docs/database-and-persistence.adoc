@@ -96,5 +96,7 @@ and a stale revision aborts with `409`. Image deletion, review rejection, and
 worker file commits use immediate transactions and recheck references so
 concurrent uploads or workers cannot leave orphaned files or recreate deleted
 state. Queueing and restoring an image update only its row and audit entry in a
-transaction, without file reference rechecks. See <<_image_uploads>> and
-<<_project_management>>.
+transaction, without file reference rechecks. Audit log cleanup deletes bounded
+batches of entries older than the retention cutoff, each in its own transaction,
+so the write lock is released between batches and concurrent manual or worker
+runs are safe. See <<_image_uploads>> and <<_project_management>>.

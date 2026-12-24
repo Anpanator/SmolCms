@@ -38,8 +38,11 @@ confirmation prompts; `--reset` and `--no-import-tags` modify `--init-db`.
 | `--delete-projects <id>[,<id>...]`
 | Delete the listed whole projects, including tasks and dependent rows. Verifies the projects, prompts unless `--noconfirm`, and refuses tasks shared with projects outside the set. Verify a backup first.
 
+| `--cleanup-audit-log [batch-size]`
+| Delete audit log entries strictly older than the effective retention setting in bounded batches and report the deleted count. Run from the worker automatically or invoke manually; it never prompts and is safe to rerun.
+
 | `--worker [batch-size]`
-| Run the image worker continuously with one database connection and the shared processing lock. Failed rows use bounded retries and quarantine after three attempts.
+| Run the image worker continuously with one database connection and the shared processing lock. It also runs audit log cleanup immediately on startup and then hourly. Failed rows use bounded retries and quarantine after three attempts.
 
 | `--process-images [batch-size]`
 | Process one image batch (default 100) and exit.

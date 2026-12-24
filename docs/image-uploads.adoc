@@ -40,9 +40,12 @@ Nginx rejects an oversized body itself with `413`.
 Run `php src/app.php --process-images 100` for one batch, or
 `php src/app.php --worker 100` for the continuous worker used by Docker. Both
 use the same advisory lock so they never process concurrently; the worker
-retries the lock while another process holds it. Processing creates an AVIF
-thumbnail, a private WebP viewing sample, and a private download (source format
-except PNG becomes pixel-lossless WebP; JPEG re-encodes at quality 90).
+retries the lock while another process holds it. The continuous worker also
+runs audit log cleanup once on startup and then hourly, independently of image
+batches and backlog; cleanup failures are logged and do not stop the worker.
+Processing creates an AVIF thumbnail, a private WebP viewing sample, and a
+private download (source format except PNG becomes pixel-lossless WebP; JPEG
+re-encodes at quality 90).
 
 Failed rows retain an attempt count and capped exponential backoff. After three
 failed attempts a row is quarantined and skipped by normal candidate selection;

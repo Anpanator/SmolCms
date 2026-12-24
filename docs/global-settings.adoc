@@ -51,5 +51,19 @@ page. `POST /api/global-settings` accepts a JSON object containing every
 exposed setting field; a missing, non-integer, or out-of-range value returns
 `400`.
 
-See <<_project_constants>> for the classification of runtime-overridable and
-file-only configuration.
+=== Audit log cleanup
+
+Audit log cleanup deletes entries strictly older than the effective audit
+retention period. The continuous worker runs it immediately on startup and then
+hourly, independently of image processing; `php src/app.php --cleanup-audit-log`
+runs the same cleanup manually. Deletion uses bounded batches in separate
+transactions, writes no audit entry of its own, and logs the result. A missing
+or invalid retention value aborts cleanup without deleting entries.
+
+[source,shell]
+----
+php src/app.php --cleanup-audit-log
+----
+
+See <<_project_constants>> and <<_cli_commands>> for the classification of
+runtime-overridable and file-only configuration.

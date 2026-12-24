@@ -15,6 +15,8 @@ use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
 use SmolCms\Service\Core\Action\ContentTypePreControllerAction;
+use SmolCms\Service\Audit\AuditLogCleanupScheduler;
+use SmolCms\Service\Core\CliCommand\AuditLogCleanupExecutor;
 use SmolCms\Service\Core\CliCommand\BackupDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\RestoreDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\WorkerExecutor;
@@ -254,6 +256,7 @@ class CoreServiceConfiguration
                     RestoreDatabaseExecutor::class,
                     ProjectCleanupExecutor::class,
                     ProcessImagesExecutor::class,
+                    AuditLogCleanupExecutor::class,
                     WorkerExecutor::class,
                 ]
             ),
@@ -408,6 +411,7 @@ class CoreServiceConfiguration
                     IMAGE_PROCESSING_LOCK_FILE,
                     LoggingService::class,
                     Service::identifierFor(FileSystemAccessService::class, 'cli'),
+                    AuditLogCleanupScheduler::class,
                 ]
             ),
             new Service(

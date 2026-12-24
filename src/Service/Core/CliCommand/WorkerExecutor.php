@@ -7,16 +7,18 @@ namespace SmolCms\Service\Core\CliCommand;
 use Closure;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Data\Constant\LogLevel;
+use SmolCms\Service\Audit\AuditLogCleanupScheduler;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageProcessingService;
 use Throwable;
 
 /**
- * Long-running image worker. Unlike the old shell loop this bootstraps the
- * service graph and opens the database connection once, then processes batches
- * until the process is terminated. It honours the same non-blocking lock as
- * --process-images, so an operator-triggered batch and the worker never overlap.
+ * Long-running worker. Unlike the old shell loop this bootstraps the service
+ * graph and opens the database connection once, then processes image batches
+ * and drives the audit log cleanup schedule until the process is terminated.
+ * It honours the same non-blocking lock as --process-images, so an
+ * operator-triggered batch and the worker never overlap.
  */
 final class WorkerExecutor implements CliCommandExecutor
 {
@@ -31,6 +33,7 @@ final class WorkerExecutor implements CliCommandExecutor
         private readonly string $lockFilePath,
         private readonly LoggingService $loggingService,
         private readonly FileSystemAccessService $fileSystemAccessService,
+        private readonly AuditLogCleanupScheduler $auditLogCleanupScheduler,
     ) {
         $this->sleeper = static function (int $seconds): void {
             sleep($seconds);
@@ -56,7 +59,7 @@ final class WorkerExecutor implements CliCommandExecutor
 
     public function helptext(): string
     {
-        return 'Run the long-lived image worker. Usage: --worker [batch-size]';
+        return 'Run the long-lived image worker and hourly audit log cleanup. Usage: --worker [batch-size]';
     }
 
     public function execute(array $arguments, bool $noconfirm = false): void
@@ -85,6 +88,19 @@ final class WorkerExecutor implements CliCommandExecutor
 
         try {
             for ($iteration = 0; $iteration < $this->maximumIterations; $iteration++) {
+                try {
+                    $this->auditLogCleanupScheduler->tick();
+                } catch (Throwable $exception) {
+                    $this->loggingService->log(
+                        LogLevel::ERROR,
+                        sprintf(
+                            'Audit log cleanup scheduler failed with %s: %s',
+                            $exception::class,
+                            $exception->getMessage()
+                        )
+                    );
+                }
+
                 try {
                     $processed = $this->imageProcessingService->processBatch($batchSize);
                 } catch (Throwable $exception) {

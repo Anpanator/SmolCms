@@ -17,5 +17,6 @@
 . `GET /client-ip` returns the resolved client IP address as plain text.
 
 Image variants are generated asynchronously by `--worker`, or in batches with
-`--process-images`. See <<_image_uploads>> and
+`--process-images`. The continuous worker also runs audit log cleanup on
+startup and hourly. See <<_image_uploads>>, <<_global_settings>>, and
 <<_error_handling_and_responses>>.
