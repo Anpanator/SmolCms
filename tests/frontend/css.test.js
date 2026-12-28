@@ -378,6 +378,8 @@ export function testExpenseCalculatorAndToolsStylesUseTheThemeAndRespondToSmallS
         'the calculator workspace should occupy the shared content column');
     assertTrue(findRule(rules, '.expense-calculator-sidebar', 'box-shadow') === undefined,
         'the calculations sidebar should not add divergent sidebar chrome');
+    assertTrue(findRule(rules, '.expense-calculator-right-sidebar', 'box-shadow') === undefined,
+        'the actions sidebar should not add divergent sidebar chrome');
     const sidebarRule = rules.find((rule) => rule.selector === '.sidebar');
     assertTrue(sidebarRule?.text.includes('background:var(--color-surface)') === true);
     assertTrue(sidebarRule?.text.includes('border:1pxsolidvar(--color-border)') === true);
@@ -391,25 +393,32 @@ export function testExpenseCalculatorAndToolsStylesUseTheThemeAndRespondToSmallS
     assertTrue(findRule(rules, '.expense-calculator-period-card', 'box-shadow:var(--shadow)') !== undefined,
         'period cards should be visually separated with the shared shadow');
 
-    const annualLayoutRule = findRule(rules, '.layout--with-annual-summary', 'grid-template-columns');
-    assertTrue(annualLayoutRule !== undefined, 'the annual view should enable the shared right sidebar column');
-    assertTrue(annualLayoutRule.text.includes('var(--sidebar-width)'),
-        'the annual layout should retain the left sidebar column width');
-    assertTrue(annualLayoutRule.text.includes('var(--quick-tags-sidebar-width)'),
-        'the annual totals sidebar should match the image view right sidebar width');
-    const annualSidebarPlacementRule = findRule(
+    const expenseLayoutRule = findRule(rules, '.expense-calculator-layout', 'grid-template-columns');
+    assertTrue(expenseLayoutRule !== undefined,
+        'the calculator layout should always reserve the shared right sidebar column');
+    assertTrue(expenseLayoutRule.text.includes('var(--sidebar-width)'),
+        'the calculator layout should retain the left sidebar column width');
+    assertTrue(expenseLayoutRule.text.includes('var(--quick-tags-sidebar-width)'),
+        'the calculator right sidebar should match the image view right sidebar width');
+    assertTrue(findRule(rules, '.layout--with-annual-summary', 'grid-template-columns') === undefined,
+        'the right sidebar must not depend on an annual-only layout modifier');
+    const rightSidebarPlacementRule = findRule(
         rules,
-        '.expense-calculator-layout > .expense-calculator-annual-summary',
+        '.expense-calculator-layout > .expense-calculator-right-sidebar',
         'grid-area:1/3',
     );
-    assertTrue(annualSidebarPlacementRule !== undefined,
-        'the annual totals sidebar should occupy the right layout column');
+    assertTrue(rightSidebarPlacementRule !== undefined,
+        'the actions sidebar should occupy the right layout column');
+    assertTrue(findRule(rules, '.expense-calculator-right-sidebar', 'background:var(--color-surface)') === undefined,
+        'the actions sidebar should rely on shared sidebar styling');
     assertTrue(findRule(rules, '.expense-calculator-annual-summary', 'background:var(--color-surface)') === undefined,
-        'the annual totals sidebar should rely on shared sidebar styling');
+        'the annual totals section should rely on the right sidebar surface');
     assertTrue(findRule(rules, '.expense-calculator-annual-summary', 'box-shadow') === undefined,
-        'the annual totals sidebar should not add divergent sidebar chrome');
+        'the annual totals section should not add divergent sidebar chrome');
     assertTrue(findRule(rules, '.expense-calculator-annual-summary[hidden]', 'display:none') !== undefined,
-        'the hidden annual totals sidebar must not participate in the grid');
+        'hidden annual totals must not add space inside the right sidebar');
+    assertTrue(findRule(rules, '.expense-calculator-add-transaction', 'width:100%') !== undefined,
+        'Add Transaction should fill the right sidebar width');
     assertTrue(findRule(rules, '.expense-calculator-week-grid', 'display:grid') !== undefined,
         'annual weeks should render in a grid');
 
@@ -431,7 +440,7 @@ export function testExpenseCalculatorAndToolsStylesUseTheThemeAndRespondToSmallS
     const mobileExpenseRule = rules.find((rule) => (
         rule.condition.includes('48rem')
         && rule.selector.includes('.expense-calculator-layout > .expense-calculator-main')
-        && rule.selector.includes('.expense-calculator-layout > .expense-calculator-annual-summary')
+        && rule.selector.includes('.expense-calculator-layout > .expense-calculator-right-sidebar')
         && rule.selector.includes('.expense-calculator-layout > .expense-calculator-sidebar')
         && rule.text.includes('grid-area:auto/1')
     ));

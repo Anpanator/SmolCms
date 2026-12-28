@@ -126,30 +126,32 @@ export function createExpenseCalculatorView({
             calculationList,
         ],
     });
-    const annualSummary = el('aside', {
-        className: 'sidebar expense-calculator-annual-summary',
+    const addTransactionButton = el('button', {
+        className: 'button button--primary expense-calculator-add-transaction',
+        attributes: {type: 'button'},
+        children: 'Add Transaction',
+    });
+    addTransactionButton.disabled = true;
+    const annualSummary = el('section', {
+        className: 'expense-calculator-annual-summary',
         attributes: {'aria-label': 'Annual totals'},
     });
     annualSummary.hidden = true;
+    const rightSidebar = el('aside', {
+        className: 'sidebar expense-calculator-right-sidebar',
+        attributes: {'aria-label': 'Actions'},
+        children: [addTransactionButton, annualSummary],
+    });
     const mainBody = el('div', {className: 'expense-calculator-main-body'});
     const mainContent = el('section', {
         className: 'content expense-calculator-main',
         attributes: {'aria-label': 'Calculation'},
-        children: [
-            el('header', {
-                className: 'expense-calculator-page-header',
-                children: el('h1', {
-                    className: 'content-title expense-calculator-page-title',
-                    children: 'Expense Calculator',
-                }),
-            }),
-            mainBody,
-        ],
+        children: [mainBody],
     });
     const page = el('section', {
         className: 'layout expense-calculator-page expense-calculator-layout',
         attributes: {'aria-label': 'Expense Calculator'},
-        children: [sidebar, mainContent, annualSummary],
+        children: [sidebar, mainContent, rightSidebar],
     });
 
     onCleanup(() => {
@@ -162,6 +164,7 @@ export function createExpenseCalculatorView({
     });
 
     addButton.addEventListener('click', () => showAddView());
+    addTransactionButton.addEventListener('click', () => showTransactionModal());
     renderMain();
     void loadCalculations();
     return page;
@@ -174,14 +177,6 @@ export function createExpenseCalculatorView({
         const value = typeof now === 'function' ? now() : now;
         const date = value instanceof Date && !Number.isNaN(value.getTime()) ? value : new Date();
         return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0, 0);
-    }
-
-    function knownCalculationTitle(calculationId) {
-        const listed = calculations.find((calculation) => calculation.id === calculationId);
-        if (listed !== undefined && listed.title !== '') {
-            return listed.title;
-        }
-        return calculationId === null ? 'Calculation' : `Calculation #${calculationId}`;
     }
 
     function updateActiveListItem() {
@@ -393,6 +388,7 @@ export function createExpenseCalculatorView({
 
     function renderMain() {
         calculationRefs = null;
+        syncAddTransactionButton();
         if (mode === 'add') {
             return;
         }
@@ -411,10 +407,15 @@ export function createExpenseCalculatorView({
         mainBody.replaceChildren(buildEmptyView());
     }
 
+    function syncAddTransactionButton() {
+        addTransactionButton.disabled = mode !== 'calculation'
+            || currentDetail === null
+            || isStale();
+    }
+
     function hideAnnualSummary() {
         annualSummary.hidden = true;
         annualSummary.replaceChildren();
-        page.classList.remove('layout--with-annual-summary');
     }
 
     function showAnnualSummary(summary) {
@@ -426,7 +427,6 @@ export function createExpenseCalculatorView({
             createTotals(summary.total),
         );
         annualSummary.hidden = false;
-        page.classList.add('layout--with-annual-summary');
     }
 
     function buildEmptyView() {
@@ -457,16 +457,7 @@ export function createExpenseCalculatorView({
         return el('section', {
             className: 'expense-calculator-calculation expense-calculator-calculation-status',
             attributes: {'aria-label': 'Calculation'},
-            children: [
-                el('header', {
-                    className: 'expense-calculator-calculation-header',
-                    children: el('h2', {
-                        className: 'expense-calculator-title',
-                        children: knownCalculationTitle(selectedCalculationId),
-                    }),
-                }),
-                content,
-            ],
+            children: [content],
         });
     }
 
@@ -479,6 +470,7 @@ export function createExpenseCalculatorView({
         calculationRefs = null;
         const {node, titleInput} = buildAddView();
         hideAnnualSummary();
+        syncAddTransactionButton();
         mainBody.replaceChildren(node);
         if (titleInput.isConnected) {
             titleInput.focus({preventScroll: true});
@@ -600,16 +592,6 @@ export function createExpenseCalculatorView({
     }
 
     function buildCalculationView() {
-        const calculationTitle = el('h2', {
-            className: 'expense-calculator-title',
-            children: currentDetail?.calculation?.title ?? '',
-        });
-        const addTransactionButton = el('button', {
-            className: 'button button--primary expense-calculator-add-transaction',
-            attributes: {type: 'button'},
-            children: 'Add Transaction',
-        });
-        addTransactionButton.addEventListener('click', () => showTransactionModal());
         const viewButtons = new Map();
         const viewSelector = el('div', {
             className: 'expense-calculator-view-selector',
@@ -654,10 +636,6 @@ export function createExpenseCalculatorView({
             className: 'expense-calculator-calculation',
             attributes: {'aria-label': 'Calculation'},
             children: [
-                el('header', {
-                    className: 'expense-calculator-calculation-header',
-                    children: [calculationTitle, addTransactionButton],
-                }),
                 el('div', {
                     className: 'expense-calculator-controls',
                     children: [viewSelector, periodNav],
@@ -668,7 +646,6 @@ export function createExpenseCalculatorView({
             ],
         });
         calculationRefs = {
-            title: calculationTitle,
             viewButtons,
             heading,
             summaryMessage,
@@ -692,7 +669,6 @@ export function createExpenseCalculatorView({
         if (calculationRefs === null) {
             return;
         }
-        calculationRefs.title.textContent = currentDetail?.calculation?.title ?? '';
         for (const [view, button] of calculationRefs.viewButtons) {
             button.setAttribute('aria-pressed', String(view === currentView));
         }
@@ -772,10 +748,7 @@ export function createExpenseCalculatorView({
             return;
         }
         closeTransactionModal();
-        const calculation = currentDetail.calculation ?? {
-            id: selectedCalculationId,
-            title: knownCalculationTitle(selectedCalculationId),
-        };
+        const calculation = currentDetail.calculation;
         const modal = openTransactionModal({
             calculation,
             transaction,

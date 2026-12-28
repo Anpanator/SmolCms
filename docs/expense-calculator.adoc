@@ -13,22 +13,25 @@ calculation in its path. Currency is fixed to EUR.
 Users with `NOVICE` access or higher open `/expense-calculator` from
 *Tools > Expense Calculator* in the main navigation. The page uses the shared
 sidebar layout: a left Calculations sidebar lists the user's calculations and
-offers *Add calculation*, while the main workspace starts with the page title.
-The add-calculation view in the main workspace asks for a Title and shows the
-fixed `EUR (€)` currency.
+offers *Add calculation*, while a permanent right sidebar offers
+*Add Transaction*. *Add Transaction* is disabled until a calculation is open.
+The main workspace shows the empty, loading, add-calculation, and summary
+states without a page or calculation header. The add-calculation view asks for
+a Title and shows the fixed `EUR (€)` currency.
 
-Selecting a calculation opens its title and summary workspace. The view
-selector offers *Annual*, *Monthly*, and *Weekly*, with *Monthly* selected by
-default. *Previous*, *Next*, and *Today* navigate the selected period; Weekly
-uses ISO year and week numbers, and Today returns to the current local date.
+Selecting a calculation opens its summary workspace. The view selector offers
+*Annual*, *Monthly*, and *Weekly*, with *Monthly* selected by default.
+*Previous*, *Next*, and *Today* navigate the selected period; Weekly uses ISO
+year and week numbers, and Today returns to the current local date.
 
 Monthly and Weekly show the selected period as a card with its date range,
 every occurrence (date, Income or Expense, amount, and *Edit*), and totals for
 Total income, Total expenses, and Net sum. Annual shows every ISO week of the
 selected year (52 or 53 cells, `CW 1` through `CW 52` or `CW 53`) in a grid;
 each cell lists that week's occurrences and has no per-week or per-month sums.
-A right-side *Annual totals* sidebar shows Total income, Total expenses, and
-Net sum for the year.
+In the Annual view, the right sidebar also shows *Annual totals* with Total
+income, Total expenses, and Net sum for the year; the sidebar remains present
+in every view.
 
 Amounts use deterministic EUR formatting such as `€1,234.56` and `-€12.34`.
 Occurrences and summaries are calculated from stored transactions on demand and
@@ -36,8 +39,9 @@ are never stored.
 
 === Transaction properties
 
-*Add Transaction* opens a modal dialog; *Edit* on an occurrence opens the same
-dialog for that transaction. Transaction properties are:
+*Add Transaction* opens a modal dialog titled with the calculation name;
+*Edit* on an occurrence opens the same dialog for that transaction.
+Transaction properties are:
 
 * *Type*: Expense (default) or Income.
 * *Amount (EUR)*: a positive decimal amount with at most two decimals.

@@ -316,7 +316,7 @@ h3 {
 }
 
 .layout--with-quick-tags,
-.layout--with-annual-summary {
+.expense-calculator-layout {
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr) minmax(14rem, var(--quick-tags-sidebar-width));
 }
 
@@ -1031,10 +1031,6 @@ h3 {
     text-align: left;
 }
 
-.expense-calculator-page-header {
-    min-width: 0;
-}
-
 .expense-calculator-layout > .expense-calculator-sidebar {
     grid-column: 1;
     grid-row: 1;
@@ -1046,19 +1042,21 @@ h3 {
     align-self: start;
 }
 
-.expense-calculator-layout > .expense-calculator-annual-summary {
+.expense-calculator-layout > .expense-calculator-right-sidebar {
     grid-column: 3;
     grid-row: 1;
 }
 
-.expense-calculator-sidebar {
+.expense-calculator-sidebar,
+.expense-calculator-right-sidebar {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
 }
 
-.expense-calculator-add-button {
+.expense-calculator-add-button,
+.expense-calculator-add-transaction {
     width: 100%;
     align-self: stretch;
     text-align: center;
@@ -1196,20 +1194,6 @@ h3 {
     flex-direction: column;
     gap: var(--space-4);
     min-width: 0;
-}
-
-.expense-calculator-calculation-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-}
-
-.expense-calculator-title {
-    margin: 0;
-    font-size: 1.5rem;
-    overflow-wrap: anywhere;
 }
 
 .expense-calculator-controls {
@@ -2902,7 +2886,7 @@ pre.wysiwyg-code-block code {
     .home-layout > .content,
     .expense-calculator-layout > .expense-calculator-sidebar,
     .expense-calculator-layout > .expense-calculator-main,
-    .expense-calculator-layout > .expense-calculator-annual-summary {
+    .expense-calculator-layout > .expense-calculator-right-sidebar {
         grid-column: 1;
         grid-row: auto;
     }

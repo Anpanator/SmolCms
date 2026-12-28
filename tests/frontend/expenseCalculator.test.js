@@ -331,14 +331,26 @@ export async function testLayoutUsesSharedSidebarColumnsAndStructure() {
         const main = view.querySelector(':scope > .expense-calculator-main');
         assertTrue(main !== null, 'the main workspace should occupy the content column');
         assertTrue(main.classList.contains('content'));
-        assertTrue(main.querySelector('.expense-calculator-page-title') !== null);
+        assertEqual(view.querySelector('.expense-calculator-page-title'), null,
+            'the page should not render an Expense Calculator header in the main area');
+        assertEqual(view.querySelector('.expense-calculator-page-header'), null,
+            'the removed page header markup should not be rendered');
 
-        const annualSummary = view.querySelector(':scope > .expense-calculator-annual-summary');
-        assertTrue(annualSummary !== null, 'the annual totals sidebar should be a direct layout child');
-        assertTrue(annualSummary.classList.contains('sidebar'), 'annual totals should use shared sidebar styling');
+        const rightSidebar = view.querySelector(':scope > .expense-calculator-right-sidebar');
+        assertTrue(rightSidebar !== null, 'the actions sidebar should be a direct layout child');
+        assertEqual(rightSidebar.tagName, 'ASIDE');
+        assertTrue(rightSidebar.classList.contains('sidebar'), 'the right sidebar should use shared sidebar styling');
+        assertEqual(rightSidebar.getAttribute('aria-label'), 'Actions');
+        assertFalse(rightSidebar.hidden, 'the right sidebar should always be visible');
+        const addTransaction = rightSidebar.querySelector('.expense-calculator-add-transaction');
+        assertTrue(addTransaction !== null, 'Add Transaction should live in the right sidebar');
+        assertEqual(addTransaction.textContent, 'Add Transaction');
+        assertEqual(addTransaction.getAttribute('type'), 'button');
+        assertTrue(addTransaction.disabled, 'Add Transaction should be disabled until a calculation is open');
+        const annualSummary = rightSidebar.querySelector('.expense-calculator-annual-summary');
+        assertTrue(annualSummary !== null, 'annual totals should render inside the right sidebar');
+        assertEqual(annualSummary.parentElement, rightSidebar);
         assertTrue(annualSummary.hidden, 'annual totals should stay hidden outside the annual view');
-        assertFalse(view.classList.contains('layout--with-annual-summary'),
-            'the three-column layout should only apply when annual totals are shown');
     } finally {
         restore();
     }
@@ -374,6 +386,10 @@ export async function testSidebarLoadsCalculationsAndOpensSelectedWithSummary() 
         assertTrue(view.querySelector('.expense-calculator-list').hidden);
         assertTrue(view.querySelector('.expense-calculator-empty') !== null,
             'the main area should start with an empty state');
+        assertFalse(view.querySelector('.expense-calculator-right-sidebar').hidden,
+            'the right sidebar should stay visible while calculations load');
+        assertTrue(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should be disabled while no calculation is open');
 
         listResponse.resolve({status: 200, body: {calculations: CALCULATIONS}});
         await settle();
@@ -400,7 +416,11 @@ export async function testSidebarLoadsCalculationsAndOpensSelectedWithSummary() 
             'the selected calculation should be highlighted');
         assertEqual(buttons[1].getAttribute('aria-current'), 'true');
         assertEqual(buttons[0].getAttribute('aria-current'), null);
-        assertEqual(view.querySelector('.expense-calculator-title')?.textContent, 'Travel');
+        assertEqual(view.querySelector('.expense-calculator-title'), null,
+            'the calculation title should not render as a main header');
+        assertEqual(view.querySelector('.expense-calculator-calculation-header'), null);
+        assertTrue(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should stay disabled while the calculation loads');
         assertTrue(view.querySelector('.expense-calculator-status')?.textContent.includes('Loading calculation'));
 
         detailResponse.resolve({status: 200, body: detailsFor(CALCULATIONS[1])});
@@ -416,9 +436,15 @@ export async function testSidebarLoadsCalculationsAndOpensSelectedWithSummary() 
         assertEqual(params.get('year'), '2026');
         assertEqual(params.get('month'), '12');
         assertEqual(params.get('week'), null);
-        assertEqual(view.querySelector('.expense-calculator-title').textContent, 'Travel');
+        assertEqual(view.querySelector('.expense-calculator-title'), null);
+        assertEqual(view.querySelector('.expense-calculator-calculation-header'), null);
         assertEqual(view.querySelector('.expense-calculator-add-transaction')?.textContent, 'Add Transaction');
         assertEqual(view.querySelector('.expense-calculator-add-transaction')?.getAttribute('type'), 'button');
+        assertFalse(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should enable when the calculation is open');
+        assertFalse(view.querySelector('.expense-calculator-right-sidebar').hidden);
+        assertTrue(view.querySelector('.expense-calculator-annual-summary').hidden,
+            'annual totals should stay hidden in the monthly view');
         const viewButtons = [...view.querySelectorAll('.expense-calculator-view-button')];
         assertEqual(viewButtons.map((button) => button.textContent).join('|'), 'Annual|Monthly|Weekly');
         assertEqual(
@@ -451,6 +477,8 @@ export async function testSidebarShowsEmptyAndErrorStates() {
         assertFalse(emptyState.hidden);
         assertEqual(emptyState.textContent, 'No calculations yet.');
         assertEqual(empty.view.querySelectorAll('.expense-calculator-list-item').length, 0);
+        assertFalse(empty.view.querySelector('.expense-calculator-right-sidebar').hidden);
+        assertTrue(empty.view.querySelector('.expense-calculator-add-transaction').disabled);
     } finally {
         empty.restore();
     }
@@ -466,6 +494,8 @@ export async function testSidebarShowsEmptyAndErrorStates() {
         const message = failure.view.querySelector('.expense-calculator-sidebar .form-message');
         assertFalse(message.hidden);
         assertEqual(message.textContent, 'Something went wrong on the server. Please try again later.');
+        assertFalse(failure.view.querySelector('.expense-calculator-right-sidebar').hidden);
+        assertTrue(failure.view.querySelector('.expense-calculator-add-transaction').disabled);
     } finally {
         failure.restore();
     }
@@ -482,6 +512,8 @@ export async function testAddCalculationValidatesAndPreservesInputOnServerError(
     const {view, fetchMock, restore} = mounted;
     try {
         view.querySelector('.expense-calculator-add-button').click();
+        assertTrue(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should be disabled while adding a calculation');
         assertEqual(view.querySelector('.expense-calculator-empty'), null,
             'Add calculation should replace the main content instead of opening a modal');
         assertEqual(document.querySelector('.modal-backdrop'), null, 'Add calculation must not open a modal');
@@ -561,6 +593,8 @@ export async function testAddCalculationCancelReturnsToEmptyView() {
         assertTrue(view.querySelector('.expense-calculator-empty') !== null,
             'cancelling from an empty workspace should return to the empty view');
         assertEqual(view.querySelector('.expense-calculator-add-form'), null);
+        assertTrue(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should remain disabled without an open calculation');
         assertEqual(fetchMock.calls.length, callsBefore, 'cancelling must not send requests');
     } finally {
         restore();
@@ -574,15 +608,22 @@ export async function testAddCalculationCancelReturnsToOpenCalculation() {
     const {view, fetchMock, restore} = mounted;
     try {
         await openFirstCalculation(mounted);
-        assertEqual(view.querySelector('.expense-calculator-title')?.textContent, 'Household');
+        const addTransaction = view.querySelector('.expense-calculator-add-transaction');
+        assertEqual(view.querySelector('.expense-calculator-title'), null);
+        assertEqual(view.querySelector('.expense-calculator-calculation-header'), null);
+        assertFalse(addTransaction.disabled);
         const callsBefore = fetchMock.calls.length;
         view.querySelector('.expense-calculator-add-button').click();
         assertTrue(view.querySelector('.expense-calculator-add-form') !== null);
-        assertEqual(view.querySelector('.expense-calculator-title'), null,
+        assertEqual(view.querySelector('.expense-calculator-view-button'), null,
             'the addition view should replace the calculation content');
+        assertTrue(addTransaction.disabled,
+            'Add Transaction should be disabled while adding a calculation');
         view.querySelector('.expense-calculator-cancel').click();
-        assertEqual(view.querySelector('.expense-calculator-title')?.textContent, 'Household');
+        assertEqual(view.querySelector('.expense-calculator-title'), null);
         assertTrue(view.querySelector('.expense-calculator-add-form') === null);
+        assertFalse(addTransaction.disabled,
+            'Add Transaction should be available again after returning to the calculation');
         assertEqual(fetchMock.calls.length, callsBefore, 'cancelling should restore the cached calculation view');
         assertEqual(view.querySelectorAll('.expense-calculator-period-card').length, 1);
     } finally {
@@ -648,7 +689,10 @@ export async function testCreatingCalculationRefreshesSidebarAndOpensCreatedCalc
         assertEqual(active?.getAttribute('data-calculation-id'), '3');
         assertEqual(active?.getAttribute('aria-current'), 'true');
         assertEqual(view.querySelector('.expense-calculator-add-form'), null);
-        assertEqual(view.querySelector('.expense-calculator-title')?.textContent, 'New Budget');
+        assertEqual(view.querySelector('.expense-calculator-title'), null);
+        assertEqual(view.querySelector('.expense-calculator-calculation-header'), null);
+        assertFalse(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should enable after the created calculation opens');
 
         const detailCall = fetchMock.calls.find((call) => (
             new URL(call.url, 'http://localhost').pathname === calculationPath(3)
@@ -977,23 +1021,28 @@ export async function testAnnualRendersEveryIsoWeekWithoutPerWeekSumsAndRightTot
         const layout = view;
         assertTrue(layout.classList.contains('layout') && layout.classList.contains('expense-calculator-layout'),
             'annual view should render inside the shared layout grid');
-        assertTrue(layout.classList.contains('layout--with-annual-summary'),
-            'annual view should enable the right-side summary column');
         const main = layout.querySelector('.expense-calculator-main');
+        const rightSidebar = layout.querySelector(':scope > .expense-calculator-right-sidebar');
+        assertTrue(rightSidebar !== null && rightSidebar.classList.contains('sidebar'));
+        assertFalse(rightSidebar.hidden, 'the right sidebar should stay visible in the annual view');
         const grid = main.querySelector('.expense-calculator-week-grid');
-        const panel = layout.querySelector('.expense-calculator-annual-summary');
+        const panel = rightSidebar.querySelector('.expense-calculator-annual-summary');
         assertTrue(grid !== null && panel !== null);
         assertEqual(grid.parentElement, main.querySelector('.expense-calculator-summary-body'));
-        assertEqual(panel.parentElement, layout, 'annual totals should be a direct layout sidebar item');
+        assertEqual(panel.parentElement, rightSidebar, 'annual totals should render inside the right sidebar');
         assertFalse(main.contains(panel), 'annual totals must not be nested in the content area');
-        assertTrue(panel.classList.contains('sidebar'), 'annual totals should share the sidebar surface');
         assertEqual(panel.querySelector('.sidebar-title')?.textContent, 'Annual totals');
-        assertEqual(panel.tagName, 'ASIDE');
+        assertEqual(panel.tagName, 'SECTION');
+        assertEqual(panel.getAttribute('aria-label'), 'Annual totals');
         assertFalse(panel.hidden);
+        const addTransaction = rightSidebar.querySelector('.expense-calculator-add-transaction');
+        assertTrue(addTransaction !== null);
+        assertFalse(addTransaction.hidden);
+        assertFalse(addTransaction.disabled, 'Add Transaction should remain available in the annual view');
         assertEqual(
-            grid.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING,
+            grid.compareDocumentPosition(rightSidebar) & Node.DOCUMENT_POSITION_FOLLOWING,
             Node.DOCUMENT_POSITION_FOLLOWING,
-            'the annual totals panel should follow the week grid on the right',
+            'the right sidebar should follow the week grid on the right',
         );
 
         let cells = [...grid.querySelectorAll('.expense-calculator-week-cell')];
@@ -1052,10 +1101,12 @@ export async function testAnnualRendersEveryIsoWeekWithoutPerWeekSumsAndRightTot
 
         view.querySelector('.expense-calculator-view-button[data-view="monthly"]').click();
         await settle();
-        assertTrue(panel.hidden, 'leaving the annual view should hide the annual totals sidebar');
+        assertTrue(panel.hidden, 'leaving the annual view should hide the annual totals section');
         assertEqual(panel.children.length, 0);
-        assertFalse(layout.classList.contains('layout--with-annual-summary'),
-            'leaving the annual view should restore the two-column layout');
+        assertFalse(rightSidebar.hidden, 'the right sidebar should stay visible outside the annual view');
+        assertFalse(addTransaction.hidden);
+        assertFalse(addTransaction.disabled,
+            'Add Transaction should remain available after leaving the annual view');
     } finally {
         restore();
     }
@@ -1115,7 +1166,10 @@ export async function testAbortDuringSummaryLoadKeepsControlsAndLoadingState() {
         assertEqual(status.textContent, 'Loading summary…');
         assertTrue(view.querySelector('.expense-calculator-calculation .form-message').hidden,
             'an aborted summary read must not show an error message');
-        assertEqual(view.querySelector('.expense-calculator-title')?.textContent, 'Household');
+        assertEqual(view.querySelector('.expense-calculator-title'), null);
+        assertEqual(view.querySelector('.expense-calculator-calculation-header'), null);
+        assertFalse(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should stay available after the calculation detail loads');
         assertTrue(view.querySelector('.expense-calculator-view-button[aria-pressed="true"]') !== null,
             'the selected view must remain rendered');
     } finally {
@@ -1258,8 +1312,22 @@ export async function testHostileTextRendersAsText() {
         assertEqual(listButton.textContent, hostileListTitle);
         listButton.click();
         await settle(30);
-        assertEqual(view.querySelector('.expense-calculator-title')?.textContent, hostileDetailTitle);
+        assertEqual(view.querySelector('.expense-calculator-title'), null,
+            'the calculation title should not render as a main header');
         assertEqual(view.querySelector('.expense-calculator-list-item')?.textContent, hostileListTitle);
+        const addTransaction = view.querySelector('.expense-calculator-add-transaction');
+        assertFalse(addTransaction.disabled);
+        addTransaction.click();
+        const modal = document.querySelector('.expense-calculator-transaction-panel')?.closest('.modal-backdrop');
+        assertTrue(modal !== null, 'expected the transaction modal to open');
+        assertEqual(
+            modal.querySelector('.expense-calculator-transaction-title')?.textContent,
+            `Add transaction – ${hostileDetailTitle}`,
+        );
+        assertNoMarkup(modal);
+        assertInertAttributes(modal);
+        modal.querySelector('.expense-calculator-transaction-cancel')?.click();
+        assertEqual(document.querySelector('.modal-backdrop'), null);
         assertNoMarkup(view);
         assertInertAttributes(view);
         assertEqual(window.__hostileExpense, undefined, 'hostile calculation text must not execute');
