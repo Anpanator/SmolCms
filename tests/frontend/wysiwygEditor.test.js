@@ -2525,6 +2525,100 @@ export function testTrailingNewlinePasteAndSanitizedClipboardPolicy(fixture) {
     }
 }
 
+export function testClipboardHotkeyContextMenuAndReplacementPastePaths(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello world');
+    const transferWith = (entries) => {
+        const transfer = new DataTransfer();
+        for (const [type, value] of Object.entries(entries)) {
+            transfer.setData(type, value);
+        }
+        return transfer;
+    };
+    try {
+        const ctrlV = pressKey(editor.surface, 'v', {ctrlKey: true});
+        assertFalse(ctrlV.defaultPrevented, 'Ctrl+V must stay a native paste hotkey');
+        const metaV = pressKey(editor.surface, 'v', {metaKey: true});
+        assertFalse(metaV.defaultPrevented, 'Cmd+V must stay a native paste hotkey');
+
+        placeCaretInText(editor.surface, 'world', 'end');
+        const hotkeyPaste = pasteWithData(editor, {
+            'text/plain': ' hotkey',
+            'text/html': '<img src=x onerror="window.__wysiwygPasteHotkey = 1">',
+        });
+        assertTrue(hotkeyPaste.defaultPrevented);
+        assertEqual(control.value, 'hello world hotkey');
+        assertNoMarkup(editor.surface, 'paste must ignore rich HTML');
+        assertEqual(window.__wysiwygPasteHotkey, undefined);
+
+        editor.setValue('hello world');
+        placeCaretInText(editor.surface, 'world', 'end');
+        const contextPaste = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromPaste',
+            dataTransfer: transferWith({'text/markdown': ' **context**'}),
+        });
+        editor.surface.dispatchEvent(contextPaste);
+        assertTrue(contextPaste.defaultPrevented);
+        assertEqual(control.value, 'hello world **context**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'context');
+
+        editor.setValue('hello world');
+        selectTextOffsets(editor.surface, 'hello world', 6, 11);
+        const replacementPaste = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertReplacementText',
+            dataTransfer: transferWith({'text/plain': '**replacement**'}),
+        });
+        editor.surface.dispatchEvent(replacementPaste);
+        assertTrue(replacementPaste.defaultPrevented);
+        assertEqual(control.value, 'hello **replacement**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'replacement');
+
+        editor.setValue('hello world');
+        selectTextOffsets(editor.surface, 'hello world', 6, 11);
+        const replacementData = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertReplacementText',
+            data: 'there',
+        });
+        editor.surface.dispatchEvent(replacementData);
+        assertTrue(replacementData.defaultPrevented);
+        assertEqual(control.value, 'hello there');
+
+        editor.setValue('safe');
+        placeCaretInText(editor.surface, 'safe', 'end');
+        const hostileReplacement = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertReplacementText',
+            dataTransfer: transferWith({
+                'text/html': '<img src=x onerror="window.__wysiwygReplaceXss = 1">',
+            }),
+        });
+        editor.surface.dispatchEvent(hostileReplacement);
+        assertTrue(hostileReplacement.defaultPrevented);
+        assertEqual(control.value, 'safe');
+        assertNoMarkup(editor.surface, 'replacement paste must ignore HTML-only data');
+        assertEqual(window.__wysiwygReplaceXss, undefined);
+
+        editor.setValue('start');
+        placeCaretInText(editor.surface, 'start', 'end');
+        const inputFallback = new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertReplacementText',
+            dataTransfer: transferWith({'text/plain': ' end'}),
+        });
+        editor.surface.dispatchEvent(inputFallback);
+        assertEqual(control.value, 'start end');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
 export function testTypedMarkdownLinesConvertOnEnterWithoutRewritingSource(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     try {

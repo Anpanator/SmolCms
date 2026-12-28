@@ -7860,6 +7860,10 @@ function transferMarkdown(transfer) {
     return transfer.getData('text/markdown') || transfer.getData('text/plain');
 }
 
+function eventTransfer(event) {
+    return event.clipboardData ?? event.dataTransfer ?? null;
+}
+
 function setCustomClipboardData(data, clipboard, atomic) {
     const customTypes = [
         ['text/markdown', clipboard.markdown],
@@ -8313,9 +8317,14 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         syncSelectionFromDom();
         if (inputType === 'insertText' || inputType === 'insertReplacementText') {
             event.preventDefault();
-            const data = event.data ?? '';
+            const data = typeof event.data === 'string' ? event.data : '';
             if (data !== '') {
                 runTransition((current) => insertText(current, data));
+                return;
+            }
+            const markdown = transferMarkdown(eventTransfer(event));
+            if (markdown !== '') {
+                runTransition((current) => pasteMarkdown(current, markdown));
             }
             return;
         }
@@ -8323,10 +8332,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             || inputType === 'insertFromPasteAsQuotation'
             || inputType === 'insertFromDrop') {
             event.preventDefault();
-            const transfer = inputType === 'insertFromDrop'
-                ? event.dataTransfer
-                : (event.dataTransfer ?? event.clipboardData);
-            const markdown = transferMarkdown(transfer);
+            const markdown = transferMarkdown(eventTransfer(event));
             if (markdown !== '') {
                 runTransition((current) => pasteMarkdown(current, markdown));
             }
@@ -8445,7 +8451,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
 
 
     function writeClipboard(event, clipboard, combined) {
-        const data = event.clipboardData;
+        const data = event.clipboardData ?? event.dataTransfer;
         if (data === null || data === undefined) {
             return false;
         }
@@ -8476,7 +8482,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     function handlePaste(event) {
         event.preventDefault();
         syncSelectionFromDom();
-        const markdown = transferMarkdown(event.clipboardData);
+        const markdown = transferMarkdown(eventTransfer(event));
         if (markdown !== '') {
             runTransition((current) => pasteMarkdown(current, markdown));
         }
@@ -8565,9 +8571,24 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
                 applyStateToDom();
             }
         };
-        if ((inputType === 'insertText' || inputType === 'insertReplacementText')
-            && typeof event.data === 'string' && event.data !== '') {
-            runInputTransition((current) => insertText(current, event.data));
+        if (inputType === 'insertText' || inputType === 'insertReplacementText') {
+            if (typeof event.data === 'string' && event.data !== '') {
+                runInputTransition((current) => insertText(current, event.data));
+                return;
+            }
+            const markdown = transferMarkdown(eventTransfer(event));
+            if (markdown !== '') {
+                runInputTransition((current) => pasteMarkdown(current, markdown));
+                return;
+            }
+        }
+        if (inputType === 'insertFromPaste'
+            || inputType === 'insertFromPasteAsQuotation'
+            || inputType === 'insertFromDrop') {
+            const markdown = transferMarkdown(eventTransfer(event));
+            if (markdown !== '') {
+                runInputTransition((current) => pasteMarkdown(current, markdown));
+            }
             return;
         }
         // Synthetic input events intentionally do not reconcile history commands.

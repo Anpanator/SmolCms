@@ -2845,6 +2845,55 @@ export function testDomBeforeInputTypingPasteAndClipboardEvents() {
     }
 }
 
+export function testDomClipboardBeforeInputAndInputFallbackPaths() {
+    const control = document.createElement('textarea');
+    control.value = 'alpha beta';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    const transferWith = (entries) => {
+        const transfer = new DataTransfer();
+        for (const [type, value] of Object.entries(entries)) {
+            transfer.setData(type, value);
+        }
+        return transfer;
+    };
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 6), createAnchor([0], 10));
+        const replacement = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertReplacementText',
+            dataTransfer: transferWith({'text/plain': '**bold**'}),
+        });
+        editor.surface.dispatchEvent(replacement);
+        assertTrue(replacement.defaultPrevented);
+        assertEqual(control.value, 'alpha **bold**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+        editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+        const pasteInput = new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertFromPaste',
+            dataTransfer: transferWith({'text/plain': ' and'}),
+        });
+        editor.surface.dispatchEvent(pasteInput);
+        assertEqual(control.value, 'alpha and **bold**');
+
+        const ctrlV = new KeyboardEvent('keydown', {
+            key: 'v',
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+        });
+        editor.surface.dispatchEvent(ctrlV);
+        assertFalse(ctrlV.defaultPrevented, 'Ctrl+V must remain available for native paste');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
 
 export function testNestedListBlockCommandsExtractSelectedItems() {
     const source = '- one\n  - nested a\n  - nested b\n- two';
