@@ -21,6 +21,7 @@ import {LIMITS, validateCalculationTitle} from '../validation.js';
 
 const CALCULATIONS_URL = RoutePath.API_EXPENSE_CALCULATIONS;
 const CALCULATIONS_POST_URL = RoutePath.API_EXPENSE_CALCULATIONS_POST;
+const CALCULATION_QUERY_PARAM = 'calculation';
 const DEFAULT_VIEW = 'monthly';
 const MONTH_NAMES = Object.freeze([
     'January',
@@ -45,6 +46,8 @@ const VIEW_OPTIONS = Object.freeze([
 /**
  * @param {{
  *   session?: *,
+ *   query?: URLSearchParams|string,
+ *   syncUrl?: ((path: string, options?: {replace?: boolean}) => *)|null,
  *   signal?: AbortSignal|null,
  *   onCleanup?: (cleanup: () => void) => void,
  *   now?: (() => Date)|Date,
@@ -52,6 +55,8 @@ const VIEW_OPTIONS = Object.freeze([
  */
 export function createExpenseCalculatorView({
     session = null,
+    query = new URLSearchParams(window.location.search),
+    syncUrl = null,
     signal = null,
     onCleanup = () => {},
     now = () => new Date(),
@@ -74,6 +79,11 @@ export function createExpenseCalculatorView({
         });
     }
 
+    const initialParams = query instanceof URLSearchParams ? query : new URLSearchParams(query);
+    const initialCalculation = initialParams.get(CALCULATION_QUERY_PARAM);
+    const initialCalculationId = parseUrlCalculationId(initialCalculation);
+    const baseQueryParams = new URLSearchParams(initialParams);
+    let pendingInitialCalculation = initialCalculation !== null;
     let currentView = DEFAULT_VIEW;
     let cursor = currentLocalDate();
     let calculations = [];
@@ -238,6 +248,10 @@ export function createExpenseCalculatorView({
                 .filter((calculation) => calculation !== null);
             listStatus.hidden = true;
             renderCalculationList();
+            if (pendingInitialCalculation) {
+                pendingInitialCalculation = false;
+                await applyInitialCalculation();
+            }
         } catch (error) {
             if (isStale() || isAbortError(error) || requestVersion !== listVersion) {
                 return;
@@ -254,10 +268,44 @@ export function createExpenseCalculatorView({
         }
     }
 
-    async function selectCalculation(id) {
+    async function applyInitialCalculation() {
+        if (initialCalculationId !== null
+            && calculations.some((calculation) => calculation.id === initialCalculationId)) {
+            await selectCalculation(initialCalculationId, {updateUrl: false});
+            return;
+        }
+        clearSelection();
+        if (!isStale()) {
+            syncCalculationUrl(buildCalculationHref(baseQueryParams, null), true);
+        }
+    }
+
+    function clearSelection() {
+        detailVersion++;
+        summaryVersion++;
+        selectedCalculationId = null;
+        currentDetail = null;
+        currentSummary = null;
+        detailLoading = false;
+        detailError = null;
+        summaryLoading = false;
+        summaryError = null;
+        mode = 'empty';
+        modeBeforeAdd = 'empty';
+        calculationRefs = null;
+        closeTransactionModal();
+        updateActiveListItem();
+        renderMain();
+    }
+
+    async function selectCalculation(id, {updateUrl = true} = {}) {
         const calculationId = positiveId(id);
         if (calculationId === null || isStale()) {
             return;
+        }
+        const alreadySelected = selectedCalculationId === calculationId;
+        if (updateUrl && !alreadySelected) {
+            syncCalculationUrl(buildCalculationHref(baseQueryParams, calculationId), false);
         }
         closeTransactionModal();
         const requestVersion = ++detailVersion;
@@ -782,6 +830,51 @@ export function createExpenseCalculatorView({
         const requestVersion = ++detailVersion;
         await loadDetail(calculationId, requestVersion);
     }
+
+    function buildCalculationHref(params, calculationId) {
+        const next = new URLSearchParams();
+        let calculationSet = false;
+        for (const [key, value] of params) {
+            if (key !== CALCULATION_QUERY_PARAM) {
+                next.append(key, value);
+            } else if (!calculationSet && calculationId !== null) {
+                next.append(CALCULATION_QUERY_PARAM, String(calculationId));
+                calculationSet = true;
+            }
+        }
+        if (calculationId !== null && !calculationSet) {
+            next.append(CALCULATION_QUERY_PARAM, String(calculationId));
+        }
+        const search = next.toString();
+        return search === '' ? RoutePath.EXPENSE_CALCULATOR : `${RoutePath.EXPENSE_CALCULATOR}?${search}`;
+    }
+
+    function syncCalculationUrl(href, replace) {
+        if (isStale()) {
+            return;
+        }
+        if (syncUrl !== null) {
+            try {
+                syncUrl(href, {replace});
+            } catch {
+                // History API failures must not break the calculator view.
+            }
+            return;
+        }
+        try {
+            history[replace ? 'replaceState' : 'pushState']({}, '', href);
+        } catch {
+            // The History API is unavailable on some origins, such as file://.
+        }
+    }
+}
+
+function parseUrlCalculationId(value) {
+    if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) {
+        return null;
+    }
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 function positiveId(value) {

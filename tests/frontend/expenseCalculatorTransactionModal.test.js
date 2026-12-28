@@ -254,6 +254,8 @@ function mountView(handler, {cleanups = []} = {}) {
     const restoreFetch = useFetch(fetchMock);
     const view = createExpenseCalculatorView({
         session: {getUser: () => testUser({accessLevel: 100})},
+        query: new URLSearchParams(),
+        syncUrl: () => {},
         onCleanup: (callback) => {
             cleanups.push(callback);
         },

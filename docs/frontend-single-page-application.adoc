@@ -164,7 +164,13 @@ calculation sidebar, a main workspace, and a permanent right actions sidebar in
 the shared layout without page or calculation headers. The left sidebar lists
 the user's calculations and opens the add-calculation form with a title and
 fixed EUR currency; selecting a calculation opens its Annual/Monthly/Weekly
-view selector (default Monthly) with Previous/Next/Today period navigation.
+view selector (default Monthly) with Previous/Next/Today period navigation. The
+selected calculation appears in the URL as `?calculation=<id>`; selecting or
+creating a calculation pushes that parameter while preserving unrelated query
+parameters, refresh and history navigation restore it, and invalid or unknown
+IDs are removed with replacement. View and period state remains in memory and
+is not written to the URL, so a refresh resets it to Monthly and the current
+local date.
 Monthly and Weekly show one period card with occurrences and totals; Annual
 shows an ISO-week grid with no per-week or per-month sums and adds annual totals
 to the right sidebar. The right sidebar always holds Add Transaction, disabled

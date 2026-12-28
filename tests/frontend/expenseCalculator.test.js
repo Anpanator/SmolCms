@@ -230,6 +230,8 @@ function mountView(handler, {
     onCleanup = () => {},
     now = NOW_DEC_2026,
     session = undefined,
+    query = new URLSearchParams(),
+    syncUrl = () => {},
 } = {}) {
     const fetchMock = mockFetch(handler);
     const restoreFetch = useFetch(fetchMock);
@@ -238,6 +240,8 @@ function mountView(handler, {
         signal,
         onCleanup,
         now,
+        query,
+        syncUrl,
     });
     return {
         view,
