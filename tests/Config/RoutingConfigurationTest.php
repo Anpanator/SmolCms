@@ -11,6 +11,7 @@ use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\IndexController;
+use SmolCms\Controller\Shared\SharedExpenseCalculatorController;
 use SmolCms\Controller\ShareLink\ShareLinkController;
 use SmolCms\Controller\UserProfileController;
 use SmolCms\Data\Constant\AccessLevel;
@@ -319,6 +320,36 @@ class RoutingConfigurationTest extends SimpleTestCase
                 $metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()),
                 $key,
             );
+        }
+    }
+
+    public function testSharedExpenseCalculatorRoutesArePublicReadOnlyGetEndpoints(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $expected = [
+            RouteEnum::API_SHARED_EXPENSE_CALCULATION->name => [
+                '/api/shared/expense-calculator/calculation',
+                'getCalculationAction',
+            ],
+            RouteEnum::API_SHARED_EXPENSE_CALCULATION_SUMMARY->name => [
+                '/api/shared/expense-calculator/summary',
+                'getSummaryAction',
+            ],
+        ];
+        $metadata = new HandlerMetadata();
+        foreach ($expected as $key => [$path, $handler]) {
+            $route = $routes[$key] ?? null;
+            self::assertNotNull($route, $key);
+            self::assertSame($path, $route->path, $key);
+            self::assertSame(HttpMethod::GET, $route->method, $key);
+            self::assertSame(SharedExpenseCalculatorController::class, $route->controller, $key);
+            self::assertSame($handler, $route->getHandlerOrDefault(), $key);
+            self::assertNull(
+                $metadata->getAuthenticated($route->controller, $handler),
+                "$key must be reachable without a session or API key.",
+            );
+            self::assertNull($metadata->getRequiredAccessLevel($route->controller, $handler), $key);
+            self::assertFalse($metadata->isApiEnabled($route->controller, $handler), $key);
         }
     }
 

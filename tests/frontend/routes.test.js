@@ -164,6 +164,14 @@ export function testExpenseCalculatorRoutesUseSharedConstants() {
         RoutePath.API_EXPENSE_CALCULATION_SUMMARY,
         '/api/expense-calculator/calculations/{calculationId}/summary',
     );
+    assertEqual(
+        RoutePath.API_SHARED_EXPENSE_CALCULATION,
+        '/api/shared/expense-calculator/calculation',
+    );
+    assertEqual(
+        RoutePath.API_SHARED_EXPENSE_CALCULATION_SUMMARY,
+        '/api/shared/expense-calculator/summary',
+    );
 }
 
 export function testProjectTaskHrefTargetsTheBoardAndTask() {

@@ -110,6 +110,8 @@ export const RoutePath = Object.freeze({
     API_SHARE_LINKS: '/api/share-links',
     API_SHARE_LINKS_POST: '/api/share-links',
     API_SHARE_LINK_DELETE: '/api/share-links/{shareLinkId}',
+    API_SHARED_EXPENSE_CALCULATION: '/api/shared/expense-calculator/calculation',
+    API_SHARED_EXPENSE_CALCULATION_SUMMARY: '/api/shared/expense-calculator/summary',
 });
 
 /** Build the public profile URL for a valid positive user ID. */

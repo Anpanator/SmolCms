@@ -63,6 +63,7 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorService;
 use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
 use SmolCms\Service\ShareLink\ExpenseCalculatorShareLinkPolicy;
+use SmolCms\Service\ShareLink\ShareLinkAccessService;
 use SmolCms\Service\ShareLink\ShareLinkPageRegistry;
 use SmolCms\Service\ShareLink\ShareLinkService;
 use SmolCms\Service\ShareLink\ShareLinkSignatureService;
@@ -452,6 +453,9 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: ShareLinkService::class,
+            ),
+            new Service(
+                identifier: ShareLinkAccessService::class,
             ),
             new Service(
                 identifier: AuditLogService::class,
