@@ -689,7 +689,19 @@ class ExpenseCalculatorServiceTest extends FunctionalTestCase
             -1,
             $this->validTransactionInput(),
         ));
+        self::assertNull($this->service->createTransaction(
+            $otherId,
+            $firstCalculationId,
+            $this->validTransactionInput(),
+        ));
+        self::assertNull($this->service->createTransaction(
+            $otherId,
+            $secondCalculationId,
+            $this->validTransactionInput(),
+        ));
         self::assertCount(1, $this->transactionEntityService->findByCalculationId($foreignCalculationId));
+        self::assertCount(1, $this->transactionEntityService->findByCalculationId($firstCalculationId));
+        self::assertCount(1, $this->transactionEntityService->findByCalculationId($secondCalculationId));
 
         $updateAttempts = [
             [$ownerId, $secondCalculationId, $firstTransactionId],
@@ -743,6 +755,85 @@ class ExpenseCalculatorServiceTest extends FunctionalTestCase
         self::assertNotNull($this->transactionEntityService->findOneById($foreignTransactionId));
     }
 
+    public function testNonOwnerActorCannotReadOrMutateOwnedCalculationOrTransactions(): void
+    {
+        $owner = $this->createExpenseUser('direct-owner');
+        $other = $this->createExpenseUser('direct-other');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        $otherId = IdTestUtils::requireId($other->getId());
+
+        $ownerCalculation = $this->createCalculationFixture($ownerId, 'Owner calculation');
+        $otherCalculation = $this->createCalculationFixture($otherId, 'Other calculation');
+        $ownerCalculationId = IdTestUtils::requireId($ownerCalculation->getId());
+        $otherCalculationId = IdTestUtils::requireId($otherCalculation->getId());
+        $ownerTransaction = $this->createTransactionFixture($ownerCalculationId, amountCents: 1234);
+        $otherTransaction = $this->createTransactionFixture($otherCalculationId, amountCents: 5678);
+        $ownerTransactionId = IdTestUtils::requireId($ownerTransaction->getId());
+        $otherTransactionId = IdTestUtils::requireId($otherTransaction->getId());
+        $replacement = $this->validTransactionInput(['amountCents' => 9999]);
+
+        self::assertNull(
+            $this->calculationEntityService->findOneByIdAndOwnerId($ownerCalculationId, $otherId),
+        );
+        self::assertSame(
+            [
+                [
+                    'id' => $otherCalculationId,
+                    'title' => 'Other calculation',
+                    'currency' => 'EUR',
+                    'created' => '2026-01-01 00:00:00',
+                ],
+            ],
+            $this->service->listCalculations($otherId),
+        );
+        self::assertNull($this->service->getCalculation($otherId, $ownerCalculationId));
+        self::assertNull($this->service->getSummary(
+            $otherId,
+            $ownerCalculationId,
+            ExpenseRecurrenceService::VIEW_MONTHLY,
+            2026,
+            month: 1,
+        ));
+        self::assertNull($this->service->createTransaction($otherId, $ownerCalculationId, $replacement));
+        self::assertNull($this->service->updateTransaction(
+            $otherId,
+            $ownerCalculationId,
+            $ownerTransactionId,
+            $replacement,
+        ));
+        self::assertFalse(
+            $this->service->deleteTransaction($otherId, $ownerCalculationId, $ownerTransactionId),
+        );
+        self::assertNull($this->service->updateTransaction(
+            $ownerId,
+            $ownerCalculationId,
+            $otherTransactionId,
+            $replacement,
+        ));
+        self::assertFalse(
+            $this->service->deleteTransaction($ownerId, $ownerCalculationId, $otherTransactionId),
+        );
+
+        $storedOwnerTransaction = $this->transactionEntityService->findOneById($ownerTransactionId);
+        self::assertNotNull($storedOwnerTransaction);
+        self::assertSame(1234, $storedOwnerTransaction->getAmountCents());
+        self::assertSame(ExpenseRecurrenceInterval::ONCE, $storedOwnerTransaction->getInterval());
+        self::assertSame(
+            '2026-01-01 08:00:00',
+            $storedOwnerTransaction->getUpdated()->format(DateTimeFormat::SQL),
+        );
+        self::assertSame(
+            [$ownerTransactionId],
+            array_map(
+                static fn(ExpenseTransactionEntity $entity): ?int => $entity->getId(),
+                $this->transactionEntityService->findByCalculationId($ownerCalculationId),
+            ),
+        );
+        $storedOtherTransaction = $this->transactionEntityService->findOneById($otherTransactionId);
+        self::assertNotNull($storedOtherTransaction);
+        self::assertSame(5678, $storedOtherTransaction->getAmountCents());
+    }
+
     public function testSummaryUsesRecurrenceServiceAndDoesNotPersistComputedRows(): void
     {
         $owner = $this->createExpenseUser('summary');
@@ -782,7 +873,7 @@ class ExpenseCalculatorServiceTest extends FunctionalTestCase
             startDate: '2026-01-31',
             endDate: '2026-01-31',
         );
-        $this->createTransactionFixture(
+        $foreignTransaction = $this->createTransactionFixture(
             $foreignCalculationId,
             amountCents: 700,
             interval: ExpenseRecurrenceInterval::ONCE,
@@ -792,6 +883,7 @@ class ExpenseCalculatorServiceTest extends FunctionalTestCase
         $incomeId = IdTestUtils::requireId($income->getId());
         $weeklyExpenseId = IdTestUtils::requireId($weeklyExpense->getId());
         $monthlyExpenseId = IdTestUtils::requireId($monthlyExpense->getId());
+        $foreignTransactionId = IdTestUtils::requireId($foreignTransaction->getId());
 
         $detailBefore = $this->service->getCalculation($ownerId, $calculationId);
         self::assertNotNull($detailBefore);
@@ -805,6 +897,15 @@ class ExpenseCalculatorServiceTest extends FunctionalTestCase
             2026,
             month: 1,
         );
+        self::assertNotNull($monthlySummary);
+        $monthlyOccurrenceIds = [];
+        foreach ($monthlySummary['periods'] as $period) {
+            $monthlyOccurrenceIds = [
+                ...$monthlyOccurrenceIds,
+                ...array_column($period['occurrences'], 'transactionId'),
+            ];
+        }
+        self::assertNotContains($foreignTransactionId, $monthlyOccurrenceIds);
         self::assertSame(
             [
                 'view' => 'monthly',
@@ -967,6 +1068,26 @@ class ExpenseCalculatorServiceTest extends FunctionalTestCase
         self::assertSame($detailBefore, $this->service->getCalculation($ownerId, $calculationId));
         self::assertCount(1, $this->transactionEntityService->findByCalculationId($foreignCalculationId));
 
+        $foreignSummary = $this->service->getSummary(
+            $otherId,
+            $foreignCalculationId,
+            ExpenseRecurrenceService::VIEW_MONTHLY,
+            2026,
+            month: 1,
+        );
+        self::assertNotNull($foreignSummary);
+        self::assertSame(
+            [$foreignTransactionId],
+            array_column($foreignSummary['periods'][0]['occurrences'], 'transactionId'),
+        );
+        self::assertSame(
+            [
+                'incomeCents' => 0,
+                'expenseCents' => 700,
+                'netCents' => -700,
+            ],
+            $foreignSummary['total'],
+        );
         self::assertNull($this->service->getSummary(
             $ownerId,
             $foreignCalculationId,

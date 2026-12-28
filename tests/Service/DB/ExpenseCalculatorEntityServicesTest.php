@@ -97,6 +97,34 @@ class ExpenseCalculatorEntityServicesTest extends FunctionalTestCase
         self::assertSame([], $this->calculationService->findByOwnerId(999_999));
     }
 
+    public function testFindOneByIdAndOwnerIdReturnsOnlyOwnedCalculation(): void
+    {
+        $owner = $this->createExpenseUser('scoped-owner');
+        $other = $this->createExpenseUser('scoped-other');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        $otherId = IdTestUtils::requireId($other->getId());
+        $calculation = $this->createCalculation($ownerId, 'Owned calculation');
+        $otherCalculation = $this->createCalculation($otherId, 'Foreign calculation');
+        $calculationId = IdTestUtils::requireId($calculation->getId());
+        $otherCalculationId = IdTestUtils::requireId($otherCalculation->getId());
+
+        $loaded = $this->calculationService->findOneByIdAndOwnerId($calculationId, $ownerId);
+        self::assertNotNull($loaded);
+        self::assertSame($calculationId, $loaded->getId());
+        self::assertSame($ownerId, $loaded->getOwnerId());
+        self::assertSame('Owned calculation', $loaded->getTitle());
+
+        $otherLoaded = $this->calculationService->findOneByIdAndOwnerId($otherCalculationId, $otherId);
+        self::assertNotNull($otherLoaded);
+        self::assertSame($otherCalculationId, $otherLoaded->getId());
+
+        self::assertNull($this->calculationService->findOneByIdAndOwnerId($calculationId, $otherId));
+        self::assertNull($this->calculationService->findOneByIdAndOwnerId($otherCalculationId, $ownerId));
+        self::assertNull($this->calculationService->findOneByIdAndOwnerId(999_999, $ownerId));
+        self::assertNull($this->calculationService->findOneByIdAndOwnerId($calculationId, 999_999));
+        self::assertNotNull($this->calculationService->findOneById($calculationId));
+    }
+
     public function testTransactionRoundTripUpdateLookupOrderAndDelete(): void
     {
         $user = $this->createExpenseUser('transactions');

@@ -4,9 +4,12 @@
 The expense calculator stores private calculations and their recurring income
 and expense transactions per signed-in user. Every API endpoint requires a
 session with at least `NOVICE` access, and API keys are not accepted.
-Calculations are visible only to their owner; malformed, overflowing, unknown,
-or foreign IDs return an empty `404`, and a transaction must belong to the
-calculation in its path. Currency is fixed to EUR.
+Calculations and transactions are visible only to their owner. Every
+calculation lookup resolves the row by both calculation ID and the signed-in
+owner ID, so malformed, overflowing, unknown, or foreign IDs return an empty
+`404`, and a transaction must belong to the calculation in its path. Read-only
+share-link access is a separate, explicit exception to owner-only access and
+will be documented with the share-link feature. Currency is fixed to EUR.
 
 === Web interface
 

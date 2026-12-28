@@ -254,12 +254,8 @@ readonly class ExpenseCalculatorService
         if ($calculationId <= 0) {
             return null;
         }
-        $calculation = $this->calculationEntityService->findOneById($calculationId);
-        if ($calculation === null || $calculation->getOwnerId() !== $actorId) {
-            return null;
-        }
 
-        return $calculation;
+        return $this->calculationEntityService->findOneByIdAndOwnerId($calculationId, $actorId);
     }
 
     private function findTransactionForCalculation(
