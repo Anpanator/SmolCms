@@ -30,6 +30,7 @@ import {createProjectsView} from './views/projects.js';
 import {createProjectBoardView} from './views/projectBoard.js';
 import {createProjectEditView} from './views/projectEdit.js';
 import {createProjectSearchView} from './views/projectSearch.js';
+import {createExpenseCalculatorView} from './views/expenseCalculator.js';
 
 export const ROUTE_TITLES = Object.freeze({
     [RoutePath.START_PAGE]: 'Home',
@@ -51,6 +52,7 @@ export const ROUTE_TITLES = Object.freeze({
     [RoutePath.PROJECT_BOARD]: 'Project board',
     [RoutePath.PROJECT_EDIT]: 'Edit project',
     [RoutePath.PROJECT_SEARCH]: 'Search tasks',
+    [RoutePath.EXPENSE_CALCULATOR]: 'Expense Calculator',
 });
 
 function logClientError(error, consoleObject = console) {
@@ -166,6 +168,7 @@ export function createRouteMap({session}) {
         [RoutePath.PROJECT_BOARD]: (context) => createProjectBoardView({session, ...context}),
         [RoutePath.PROJECT_EDIT]: (context) => createProjectEditView({session, ...context}),
         [RoutePath.PROJECT_SEARCH]: (context) => createProjectSearchView({session, ...context}),
+        [RoutePath.EXPENSE_CALCULATOR]: (context) => createExpenseCalculatorView({session, ...context}),
     };
 }
 

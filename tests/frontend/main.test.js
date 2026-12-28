@@ -54,10 +54,29 @@ export function testMainRouteRegistryCoversEveryClientPage() {
         RoutePath.PROJECT_BOARD,
         RoutePath.PROJECT_EDIT,
         RoutePath.PROJECT_SEARCH,
+        RoutePath.EXPENSE_CALCULATOR,
     ];
 
     assertEqual(Object.keys(routes).join('|'), expected.join('|'));
     assertTrue(Object.values(routes).every((factory) => typeof factory === 'function'));
+}
+
+export function testExpenseCalculatorRouteUsesTheDedicatedViewAndTitle(fixture) {
+    const routes = createRouteMap({session: {getUser: () => null}});
+    assertEqual(ROUTE_TITLES[RoutePath.EXPENSE_CALCULATOR], 'Expense Calculator');
+    const view = routes[RoutePath.EXPENSE_CALCULATOR]({
+        navigate: () => {},
+        syncUrl: () => {},
+        path: RoutePath.EXPENSE_CALCULATOR,
+        signal: new AbortController().signal,
+        onCleanup: () => {},
+        onBeforeNavigate: () => {},
+    });
+    assertTrue(view.classList.contains('expense-calculator-page'), 'the route should render the expense calculator page');
+    assertEqual(view.querySelector('.expense-calculator-page-title')?.textContent, 'Expense Calculator');
+    assertTrue(view.querySelector('.expense-calculator-denied') !== null,
+        'an anonymous session should see the permission notice');
+    fixture.append(view);
 }
 
 export function testMainProvidesATitleForEveryClientPage() {

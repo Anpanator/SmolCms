@@ -86,6 +86,18 @@ export function validateTagCategoryName(name) {
     return validateNormalizedName(name, 'Category name');
 }
 
+/** @returns {string|null} error message or null when valid */
+export function validateCalculationTitle(title) {
+    const value = String(title ?? '').trim();
+    if (codePointLength(value) < 1) {
+        return 'Title is required.';
+    }
+    if (codePointLength(value) > LIMITS.calculationTitleMax) {
+        return `Title must be at most ${LIMITS.calculationTitleMax} characters.`;
+    }
+    return null;
+}
+
 function validateNormalizedName(name, label) {
     const value = normalizeTagName(name);
     if (codePointLength(value) === 0) {

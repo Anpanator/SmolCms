@@ -363,6 +363,57 @@ export function testProjectsPagesUseTheFullViewportWidth() {
     }
 }
 
+export function testExpenseCalculatorAndToolsStylesUseTheThemeAndRespondToSmallScreens() {
+    const rules = collectRules(findMainStylesheet());
+    const toolsRule = findRule(rules, '.tools-nav-item > .tools-submenu');
+    assertTrue(toolsRule !== undefined, 'the Tools submenu should align inside the nav');
+    assertTrue(toolsRule.text.includes('left:0') && toolsRule.text.includes('right:auto'),
+        'the Tools submenu should anchor to the left of its trigger');
+
+    const workspaceRule = findRule(rules, '.expense-calculator-workspace', 'grid-template-columns');
+    assertTrue(workspaceRule !== undefined, 'the calculator workspace should use the sidebar split');
+    assertTrue(workspaceRule.text.includes('grid-template-columns:minmax(12rem,var(--sidebar-width))minmax(0,1fr)'),
+        'the workspace should reserve the shared sidebar width');
+
+    const cardRule = findRule(rules, '.expense-calculator-period-card', 'background:var(--color-surface)');
+    assertTrue(cardRule !== undefined, 'period cards should use the semantic surface color');
+    assertTrue(cardRule.text.includes('border:1pxsolidvar(--color-border)'),
+        'period cards should use the shared border token');
+    assertTrue(findRule(rules, '.expense-calculator-period-card', 'box-shadow:var(--shadow)') !== undefined,
+        'period cards should be visually separated with the shared shadow');
+
+    const annualRule = findRule(rules, '.expense-calculator-annual-layout', 'grid-template-columns');
+    assertTrue(annualRule !== undefined, 'the annual view should use a grid and side panel layout');
+    assertTrue(annualRule.text.includes('var(--sidebar-width)'),
+        'the annual totals panel should be sized like a sidebar');
+    assertTrue(findRule(rules, '.expense-calculator-week-grid', 'display:grid') !== undefined,
+        'annual weeks should render in a grid');
+    assertTrue(findRule(rules, '.expense-calculator-annual-summary', 'background:var(--color-surface)') !== undefined,
+        'the annual totals panel should use the semantic surface color');
+
+    assertTrue(findRule(rules, '.expense-calculator-list-item--active', 'background:var(--color-accent)') !== undefined,
+        'the selected calculation should be highlighted with the accent color');
+    assertTrue(findRule(rules, '.expense-calculator-occurrence--income .expense-calculator-occurrence-type',
+        'color:var(--color-success)') !== undefined, 'income labels should use the success color');
+    assertTrue(findRule(rules, '.expense-calculator-occurrence--expense .expense-calculator-occurrence-type',
+        'color:var(--color-danger)') !== undefined, 'expense labels should use the danger color');
+    assertTrue(findRule(rules, '.expense-calculator-list-item:focus-visible', 'outline:2px') !== undefined,
+        'calculator controls should keep a visible focus outline');
+
+    const mobileWorkspaceRule = rules.find((rule) => (
+        rule.selector.includes('.expense-calculator-workspace')
+        && rule.condition.includes('48rem')
+        && /grid-template-columns:minmax\(0(?:px)?,1fr\)/.test(rule.text)
+    ));
+    assertTrue(mobileWorkspaceRule !== undefined, 'the workspace should stack on small screens');
+    const mobileAnnualRule = rules.find((rule) => (
+        rule.selector.includes('.expense-calculator-annual-layout')
+        && rule.condition.includes('48rem')
+        && /grid-template-columns:minmax\(0(?:px)?,1fr\)/.test(rule.text)
+    ));
+    assertTrue(mobileAnnualRule !== undefined, 'the annual grid and totals should stack on small screens');
+}
+
 export function testFocusedViewContainerDoesNotShowAnOutline(fixture) {
     const container = document.createElement('main');
     container.className = 'view-container';

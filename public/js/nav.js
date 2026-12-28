@@ -2,10 +2,12 @@
  * Header navigation, rendered from session state.
  *
  * Anonymous: Home / Login / Register.
- * Logged in: Home / Upload Image / Tagme / user display name. The account
- * dropdown contains profile/settings, a nested Theme -> Light / Dark menu,
- * and logout. Dropdown submenus are plain nested lists whose visibility is
- * toggled purely by CSS (:hover / :focus-within).
+ * Logged in: Home / Projects / Upload Image / Tagme / Tools (Expense
+ * Calculator for Novice and higher) / user display name. Moderators also see
+ * moderation links and the Internal menu. The account dropdown contains
+ * profile/settings, a nested Theme -> Light / Dark menu, and logout. Dropdown
+ * submenus are plain nested lists whose visibility is toggled purely by CSS
+ * (:hover / :focus-within).
  * Importing this module has no side effects.
  */
 import {patchJson, postJson} from './api.js';
@@ -59,6 +61,27 @@ function internalNavItem(activePath) {
     });
 }
 
+function toolsNavItem(activePath) {
+    const isActive = activePath === RoutePath.EXPENSE_CALCULATOR;
+    return el('li', {
+        className: 'nav-item has-submenu tools-nav-item',
+        children: [
+            el('button', {
+                className: `nav-link nav-submenu-trigger tools-nav-trigger${isActive ? ' active' : ''}`,
+                attributes: {type: 'button', 'aria-haspopup': 'true'},
+                children: 'Tools',
+            }),
+            el('ul', {
+                className: 'submenu tools-submenu',
+                children: el('li', {
+                    className: 'submenu-item',
+                    children: navLink(RoutePath.EXPENSE_CALCULATOR, 'Expense Calculator', activePath),
+                }),
+            }),
+        ],
+    });
+}
+
 function sessionItems(user, activePath) {
     if (user) {
         const items = [
@@ -67,6 +90,9 @@ function sessionItems(user, activePath) {
             navItem(navLink(RoutePath.UPLOAD_IMAGE, 'Upload Image', activePath)),
             navItem(navLink(RoutePath.TAGME_QUEUE, 'Tagme', activePath)),
         ];
+        if (hasAccessLevel(user, AccessLevel.NOVICE)) {
+            items.push(toolsNavItem(activePath));
+        }
         if (hasAccessLevel(user, AccessLevel.MOD)) {
             items.push(navItem(navLink(RoutePath.IMAGE_REVIEW, 'Mod Queue', activePath)));
             items.push(navItem(navLink(RoutePath.TAG_QUEUE, 'Tag Queue', activePath)));

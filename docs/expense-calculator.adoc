@@ -58,3 +58,17 @@ Period parameters that do not apply to the selected view are rejected with
 `400` rather than ignored. The response is `{view, periods, total}` computed on
 demand from the owned transactions; summaries never persist calculated rows.
 Period labels are rendered by the client.
+
+=== Web interface
+
+Signed-in users open `/expense-calculator` from *Tools > Expense Calculator*.
+The page lists their calculations, creates calculations with a title in EUR,
+and opens each calculation's summary in Monthly (default), Weekly, or Annual
+view. Previous, Next, and Today navigate the selected period; Weekly uses ISO
+year and week numbers.
+
+Weekly and Monthly show the selected period as a card with every occurrence
+and its income, expense, and net totals. Annual shows every ISO week returned
+for the year as a grid cell with its occurrences and no per-week or per-month
+sums, plus annual totals in a side panel. Amounts use deterministic EUR
+formatting such as `€1,234.56` and `-€12.34`.

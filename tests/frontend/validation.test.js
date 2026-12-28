@@ -1,6 +1,7 @@
 import {
     LIMITS,
     SETTING_LIMITS,
+    validateCalculationTitle,
     validateDisplayName,
     validateGlobalSettingValue,
     validateLoginName,
@@ -70,6 +71,20 @@ export function testTagNameValidationMatchesBackendNormalization() {
     assertEqual(validateTagName('black, thighhighs'), 'Tag name must not contain a comma.');
     assertEqual(validateTagName('😀'.repeat(LIMITS.tagNameMax)), null, 'Unicode code points should count as characters');
     assertEqual(validateTagName('😀'.repeat(LIMITS.tagNameMax + 1)), `Tag name must be at most ${LIMITS.tagNameMax} characters.`);
+}
+
+export function testCalculationTitleValidationUsesTheGeneratedLimit() {
+    const max = LIMITS.calculationTitleMax;
+    assertEqual(validateCalculationTitle(''), 'Title is required.');
+    assertEqual(validateCalculationTitle('   '), 'Title is required.');
+    assertEqual(validateCalculationTitle('a'.repeat(max + 1)), `Title must be at most ${max} characters.`);
+    assertEqual(validateCalculationTitle('Budget'), null);
+    assertEqual(validateCalculationTitle(`  ${'a'.repeat(max)}  `), null, 'surrounding whitespace is not measured');
+    assertEqual(validateCalculationTitle('😀'.repeat(max)), null, 'Unicode code points count once each');
+    assertEqual(
+        validateCalculationTitle('😀'.repeat(max + 1)),
+        `Title must be at most ${max} characters.`,
+    );
 }
 
 export function testTagCategoryNameUsesTheSameRules() {

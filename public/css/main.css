@@ -229,6 +229,11 @@ h3 {
     font-size: 0.85rem;
 }
 
+.tools-nav-item > .tools-submenu {
+    left: 0;
+    right: auto;
+}
+
 /* The account theme menu retains the same hover/focus-within behavior as
    the other navigation submenus. A fixed, scrollable fallback works without
    JS; nav.js replaces it with measured absolute offsets when the menu opens. */
@@ -1017,6 +1022,472 @@ h3 {
 .user-edit-readonly-field .field-input {
     background: var(--color-surface-alt);
     color: var(--color-muted);
+}
+
+.view-container:has(> .expense-calculator-page) {
+    max-width: none;
+}
+
+.expense-calculator-page {
+    max-width: none;
+    padding: var(--space-4);
+}
+
+.expense-calculator-page-title {
+    margin: 0;
+    text-align: left;
+}
+
+.expense-calculator-page-header {
+    margin-bottom: var(--space-4);
+}
+
+.expense-calculator-workspace {
+    display: grid;
+    grid-template-columns: minmax(12rem, var(--sidebar-width)) minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+    min-width: 0;
+}
+
+.expense-calculator-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.expense-calculator-sidebar-title {
+    margin: 0;
+    font-size: 1.15rem;
+}
+
+.expense-calculator-add-button {
+    width: 100%;
+    align-self: stretch;
+    text-align: center;
+}
+
+.expense-calculator-list-status,
+.expense-calculator-list-empty,
+.expense-calculator-status,
+.expense-calculator-summary-status,
+.expense-calculator-period-empty,
+.expense-calculator-week-empty {
+    color: var(--color-muted);
+    font-size: 0.9rem;
+}
+
+.expense-calculator-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.expense-calculator-list[hidden],
+.expense-calculator-summary-body[hidden],
+.expense-calculator-summary-status[hidden] {
+    display: none;
+}
+
+.expense-calculator-list-entry {
+    min-width: 0;
+}
+
+.expense-calculator-list-item {
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    color: var(--color-text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    font: inherit;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.expense-calculator-list-item:hover,
+.expense-calculator-list-item:focus-visible {
+    background: var(--color-surface-alt);
+    border-color: var(--color-border);
+}
+
+.expense-calculator-list-item:focus-visible,
+.expense-calculator-view-button:focus-visible,
+.expense-calculator-period-button:focus-visible,
+.expense-calculator-cancel:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+}
+
+.expense-calculator-list-item--active,
+.expense-calculator-list-item--active:hover,
+.expense-calculator-list-item--active:focus-visible {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-accent-contrast);
+}
+
+.expense-calculator-main {
+    min-width: 0;
+}
+
+.expense-calculator-empty,
+.expense-calculator-add-form,
+.expense-calculator-calculation-status {
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.expense-calculator-empty {
+    color: var(--color-muted);
+    text-align: center;
+}
+
+.expense-calculator-empty-title,
+.expense-calculator-add-title {
+    margin-bottom: var(--space-2);
+    font-size: 1.25rem;
+}
+
+.expense-calculator-add-form {
+    max-width: 32rem;
+}
+
+.expense-calculator-currency {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface-alt);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.expense-calculator-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.expense-calculator-cancel {
+    background: var(--color-surface-alt);
+    border-color: var(--color-border);
+    color: var(--color-text);
+}
+
+.expense-calculator-cancel:hover,
+.expense-calculator-cancel:focus-visible {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+}
+
+.expense-calculator-calculation {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.expense-calculator-calculation-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.expense-calculator-title {
+    margin: 0;
+    font-size: 1.5rem;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.expense-calculator-view-selector {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    background: var(--color-surface-alt);
+    border-radius: var(--radius);
+}
+
+.expense-calculator-view-button {
+    padding: var(--space-1) var(--space-3);
+    color: var(--color-text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    font: inherit;
+    cursor: pointer;
+}
+
+.expense-calculator-view-button:hover {
+    background: var(--color-surface);
+    border-color: var(--color-border);
+}
+
+.expense-calculator-view-button[aria-pressed="true"] {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-accent-contrast);
+}
+
+.expense-calculator-period-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.expense-calculator-period-button {
+    padding: var(--space-1) var(--space-3);
+    background: var(--color-surface-alt);
+    border-color: var(--color-border);
+    color: var(--color-text);
+}
+
+.expense-calculator-period-button:hover,
+.expense-calculator-period-button:focus-visible {
+    background: var(--color-surface-hover);
+    border-color: var(--color-accent);
+    color: var(--color-text);
+}
+
+.expense-calculator-period-heading {
+    min-width: 9rem;
+    margin: 0;
+    font-size: 1.15rem;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.expense-calculator-period-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.expense-calculator-period-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.expense-calculator-period-title {
+    margin: 0;
+    font-size: 1.2rem;
+}
+
+.expense-calculator-period-range {
+    color: var(--color-muted);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.expense-calculator-occurrences {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.expense-calculator-occurrence {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--color-border);
+    min-width: 0;
+}
+
+.expense-calculator-occurrence:last-child {
+    border-bottom: none;
+}
+
+.expense-calculator-occurrence-date {
+    flex: 1 1 6rem;
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-occurrence-type {
+    flex: 0 0 auto;
+    font-weight: 600;
+}
+
+.expense-calculator-occurrence--income .expense-calculator-occurrence-type {
+    color: var(--color-success);
+}
+
+.expense-calculator-occurrence--expense .expense-calculator-occurrence-type {
+    color: var(--color-danger);
+}
+
+.expense-calculator-occurrence-amount {
+    flex: 0 0 auto;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-totals {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-3);
+    background: var(--color-surface-alt);
+    border-radius: var(--radius);
+}
+
+.expense-calculator-total {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.expense-calculator-total dt {
+    color: var(--color-muted);
+    font-size: 0.8rem;
+}
+
+.expense-calculator-total dd {
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-total--income dd {
+    color: var(--color-success);
+}
+
+.expense-calculator-total--expense dd {
+    color: var(--color-danger);
+}
+
+.expense-calculator-annual-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(12rem, var(--sidebar-width));
+    gap: var(--space-4);
+    align-items: start;
+    min-width: 0;
+}
+
+.expense-calculator-week-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.expense-calculator-week-cell {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.expense-calculator-week-header {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.expense-calculator-week-title {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.expense-calculator-week-range {
+    color: var(--color-muted);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-week-cell .expense-calculator-occurrence {
+    padding: var(--space-1) 0;
+    gap: var(--space-1) var(--space-2);
+}
+
+.expense-calculator-week-cell .expense-calculator-occurrence-date {
+    flex-basis: 100%;
+    font-size: 0.75rem;
+}
+
+.expense-calculator-annual-summary {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-3);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.expense-calculator-annual-summary-title {
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.expense-calculator-annual-summary .expense-calculator-totals {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.expense-calculator-annual-summary .expense-calculator-total {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
 }
 
 .global-settings-page {
@@ -2405,8 +2876,18 @@ pre.wysiwyg-code-block code {
     }
 
     .internal-admin-workspace,
-    .upload-layout {
+    .upload-layout,
+    .expense-calculator-workspace,
+    .expense-calculator-annual-layout {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .expense-calculator-totals {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .expense-calculator-period-nav {
+        width: 100%;
     }
 
     .audit-log-sidebar .pagination {

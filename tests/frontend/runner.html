@@ -91,6 +91,14 @@
         import * as domTests from './dom.test.js';
         window.__frontendTestModules.push(['dom', domTests]);
     </script>
+    <script type="module" data-test-module="expenseCalculator">
+        import * as expenseCalculatorTests from './expenseCalculator.test.js';
+        window.__frontendTestModules.push(['expenseCalculator', expenseCalculatorTests]);
+    </script>
+    <script type="module" data-test-module="expenseCalculatorMoney">
+        import * as expenseCalculatorMoneyTests from './expenseCalculatorMoney.test.js';
+        window.__frontendTestModules.push(['expenseCalculatorMoney', expenseCalculatorMoneyTests]);
+    </script>
     <script type="module" data-test-module="forms">
         import * as formsTests from './forms.test.js';
         window.__frontendTestModules.push(['forms', formsTests]);

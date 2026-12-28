@@ -41,8 +41,8 @@ export async function testLoggedInNavRendersUserAndLogout() {
     try {
         const nav = createHeaderNav({ session, navigate: () => {} });
         const links = [...nav.element.querySelectorAll('a.nav-link')].map((link) => link.getAttribute('href'));
-        assertEqual(JSON.stringify(links), JSON.stringify(['/', '/projects', '/upload-image', '/tagme', '/user?id=1', '/settings']));
-        assertEqual(nav.element.querySelector('.nav-submenu-trigger')?.textContent, 'Amy', 'display name should title the account dropdown');
+        assertEqual(JSON.stringify(links), JSON.stringify(['/', '/projects', '/upload-image', '/tagme', '/expense-calculator', '/user?id=1', '/settings']));
+        assertEqual(nav.element.querySelector('.account-menu > .nav-submenu-trigger')?.textContent, 'Amy', 'display name should title the account dropdown');
         assertEqual(nav.element.querySelector('.has-submenu .submenu a[href="/user?id=1"]')?.textContent, 'Profile');
         assertEqual(nav.element.querySelector('.has-submenu .submenu a[href="/settings"]')?.textContent, 'Settings');
         assertEqual(nav.element.querySelector('.nav-list > .nav-item > a[href="/user?id=1"]'), null, 'profile link should be in the account dropdown');
@@ -191,8 +191,8 @@ export async function testModQueueLinkVisibleForModerators() {
             assertEqual(
                 JSON.stringify(links),
                 JSON.stringify([
-                    '/', '/projects', '/upload-image', '/tagme', '/review', '/tag-queue', '/delete-queue', '/tags',
-                    '/users', '/internal/settings', '/audit-log', '/user?id=1', '/settings',
+                    '/', '/projects', '/upload-image', '/tagme', '/expense-calculator', '/review', '/tag-queue',
+                    '/delete-queue', '/tags', '/users', '/internal/settings', '/audit-log', '/user?id=1', '/settings',
                 ]),
                 'moderation and internal links should precede both account links',
             );
@@ -360,5 +360,70 @@ export async function testTagmeLinkIsVisibleForEveryLoggedInAccessLevel() {
         } finally {
             restore();
         }
+    }
+}
+
+export async function testToolsDropdownIsVisibleForNoviceAndHigher() {
+    for (const accessLevel of [100, 200, 300, 400, 500, 600]) {
+        const {session, restore} = await createLoadedSession(() => sessionResponse(testUser({accessLevel})));
+        try {
+            const nav = createHeaderNav({session, navigate: () => {}});
+            const toolsItem = nav.element.querySelector('.tools-nav-item');
+            assertTrue(toolsItem !== null, `access level ${accessLevel} should see the Tools menu`);
+            const trigger = toolsItem.querySelector('.tools-nav-trigger');
+            assertTrue(trigger !== null, 'Tools should have a dropdown trigger');
+            assertEqual(trigger.tagName, 'BUTTON');
+            assertEqual(trigger.getAttribute('type'), 'button');
+            assertEqual(trigger.getAttribute('aria-haspopup'), 'true');
+            assertEqual(trigger.textContent, 'Tools');
+            assertTrue(trigger.classList.contains('nav-submenu-trigger'), 'Tools should reuse the nav submenu trigger style');
+            const submenu = toolsItem.querySelector('ul.submenu');
+            assertTrue(submenu !== null, 'Tools should use the shared submenu list');
+            const link = toolsItem.querySelector('a.nav-link[href="/expense-calculator"]');
+            assertTrue(link !== null, `access level ${accessLevel} should see the Expense Calculator link`);
+            assertEqual(link.textContent, 'Expense Calculator');
+        } finally {
+            restore();
+        }
+    }
+}
+
+export async function testToolsDropdownIsHiddenForAnonymousAndBelowNovice() {
+    for (const accessLevel of [null, 0, 99]) {
+        const {session, restore} = await createLoadedSession(() => sessionResponse(
+            accessLevel === null ? null : testUser({accessLevel}),
+        ));
+        try {
+            const nav = createHeaderNav({session, navigate: () => {}});
+            assertEqual(
+                nav.element.querySelector('.tools-nav-item'),
+                null,
+                `access level ${accessLevel ?? 'anonymous'} must not see the Tools menu`,
+            );
+            assertEqual(nav.element.querySelector('a.nav-link[href="/expense-calculator"]'), null);
+        } finally {
+            restore();
+        }
+    }
+}
+
+export async function testToolsDropdownHighlightsTheActiveCalculatorRoute() {
+    const {session, restore} = await createLoadedSession(() => sessionResponse(testUser({accessLevel: 100})));
+    try {
+        const nav = createHeaderNav({session, navigate: () => {}});
+        nav.setActive('/expense-calculator');
+        const toolsItem = nav.element.querySelector('.tools-nav-item');
+        assertTrue(toolsItem.querySelector('.tools-nav-trigger').classList.contains('active'),
+            'the Tools trigger should be active on the calculator route');
+        assertTrue(toolsItem.querySelector('a[href="/expense-calculator"]').classList.contains('active'),
+            'the Expense Calculator link should be active on its route');
+        assertEqual(toolsItem.querySelectorAll('.submenu a.nav-link.active').length, 1);
+
+        nav.setActive('/projects');
+        const renderedToolsItem = nav.element.querySelector('.tools-nav-item');
+        assertTrue(!renderedToolsItem.querySelector('.tools-nav-trigger').classList.contains('active'));
+        assertEqual(renderedToolsItem.querySelector('a.nav-link.active'), null);
+    } finally {
+        restore();
     }
 }

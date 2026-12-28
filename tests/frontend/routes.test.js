@@ -96,6 +96,7 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
         'tagList.js',
         'views/auditLog.js',
         'views/deleteQueue.js',
+        'views/expenseCalculator.js',
         'views/globalSettings.js',
         'views/home.js',
         'views/image.js',
@@ -114,6 +115,10 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
         'views/users.js',
         'projects/taskPanel.js',
     ];
+    const routeFreeSources = [
+        'expenseCalculator/money.js',
+    ];
+    const urlLiteralPattern = /(['"`])(\/(?:api|login|logout|register|settings|user|upload-image|image|review|tags|tag-queue|delete-queue|tagme|users|audit-log|internal|projects|expense-calculator)(?:[^'"`]*))\1/g;
 
     for (const relativePath of sources) {
         const source = await readSource(`../../public/js/${relativePath}`);
@@ -121,11 +126,31 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
             source.includes("from './routes.js'") || source.includes("from '../routes.js'"),
             `${relativePath} must import the shared route table`,
         );
-        const urlLiterals = [...source.matchAll(
-            /(['"`])(\/(?:api|login|logout|register|settings|user|upload-image|image|review|tags|tag-queue|delete-queue|tagme|users|audit-log|internal|projects)(?:[^'"`]*))\1/g,
-        )].map((match) => match[2]);
-        assertDeepEqual(urlLiterals, [], `${relativePath} must not contain hard-coded route strings`);
+        assertDeepEqual(
+            [...source.matchAll(urlLiteralPattern)].map((match) => match[2]),
+            [],
+            `${relativePath} must not contain hard-coded route strings`,
+        );
     }
+    for (const relativePath of routeFreeSources) {
+        const source = await readSource(`../../public/js/${relativePath}`);
+        assertDeepEqual(
+            [...source.matchAll(urlLiteralPattern)].map((match) => match[2]),
+            [],
+            `${relativePath} must not contain hard-coded route strings`,
+        );
+    }
+}
+
+export function testExpenseCalculatorRoutesUseSharedConstants() {
+    assertEqual(RoutePath.EXPENSE_CALCULATOR, '/expense-calculator');
+    assertEqual(RoutePath.API_EXPENSE_CALCULATIONS, '/api/expense-calculator/calculations');
+    assertEqual(RoutePath.API_EXPENSE_CALCULATIONS_POST, '/api/expense-calculator/calculations');
+    assertEqual(RoutePath.API_EXPENSE_CALCULATION, '/api/expense-calculator/calculations/{calculationId}');
+    assertEqual(
+        RoutePath.API_EXPENSE_CALCULATION_SUMMARY,
+        '/api/expense-calculator/calculations/{calculationId}/summary',
+    );
 }
 
 export function testProjectTaskHrefTargetsTheBoardAndTask() {
