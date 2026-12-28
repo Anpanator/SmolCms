@@ -136,7 +136,7 @@ async function loadView(handler, options = {}) {
 export async function testInitialCalculationQueryRestoresSelectionWithoutHistoryWrite() {
     const sync = createSyncRecorder();
     const mounted = await loadView(baseHandler(), {
-        query: '?share=keep&calculation=2',
+        query: '?filter=keep&calculation=2',
         syncUrl: sync.syncUrl,
     });
     const {view, fetchMock, restore} = mounted;
@@ -168,22 +168,22 @@ export async function testInitialCalculationQueryRestoresSelectionWithoutHistory
 
 export async function testInvalidOrUnavailableCalculationQueryClearsAndReplacesUrl() {
     const cases = [
-        {name: 'empty', calculation: '', expected: '/expense-calculator?share=keep'},
-        {name: 'zero', calculation: '0', expected: '/expense-calculator?share=keep'},
-        {name: 'negative', calculation: '-1', expected: '/expense-calculator?share=keep'},
-        {name: 'non-numeric', calculation: 'abc', expected: '/expense-calculator?share=keep'},
-        {name: 'leading zero', calculation: '01', expected: '/expense-calculator?share=keep'},
-        {name: 'decimal', calculation: '1.5', expected: '/expense-calculator?share=keep'},
-        {name: 'whitespace', calculation: ' 1', expected: '/expense-calculator?share=keep'},
-        {name: 'overflow', calculation: '9007199254740992', expected: '/expense-calculator?share=keep'},
-        {name: 'huge overflow', calculation: '9999999999999999999999999999', expected: '/expense-calculator?share=keep'},
-        {name: 'unknown', calculation: '999', expected: '/expense-calculator?share=keep'},
-        {name: 'foreign', calculation: '3', expected: '/expense-calculator?share=keep'},
+        {name: 'empty', calculation: '', expected: '/expense-calculator?filter=keep'},
+        {name: 'zero', calculation: '0', expected: '/expense-calculator?filter=keep'},
+        {name: 'negative', calculation: '-1', expected: '/expense-calculator?filter=keep'},
+        {name: 'non-numeric', calculation: 'abc', expected: '/expense-calculator?filter=keep'},
+        {name: 'leading zero', calculation: '01', expected: '/expense-calculator?filter=keep'},
+        {name: 'decimal', calculation: '1.5', expected: '/expense-calculator?filter=keep'},
+        {name: 'whitespace', calculation: ' 1', expected: '/expense-calculator?filter=keep'},
+        {name: 'overflow', calculation: '9007199254740992', expected: '/expense-calculator?filter=keep'},
+        {name: 'huge overflow', calculation: '9999999999999999999999999999', expected: '/expense-calculator?filter=keep'},
+        {name: 'unknown', calculation: '999', expected: '/expense-calculator?filter=keep'},
+        {name: 'foreign', calculation: '3', expected: '/expense-calculator?filter=keep'},
     ];
     for (const entry of cases) {
         const sync = createSyncRecorder();
         const mounted = await loadView(baseHandler(), {
-            query: new URLSearchParams({share: 'keep', calculation: entry.calculation}),
+            query: new URLSearchParams({filter: 'keep', calculation: entry.calculation}),
             syncUrl: sync.syncUrl,
         });
         try {
@@ -234,7 +234,7 @@ export async function testSidebarSelectionPushesUrlPreservingParamsAndAvoidsDupl
     await withHistoryStub(async (history) => {
         const sync = createSyncRecorder();
         const mounted = await loadView(baseHandler(), {
-            query: new URLSearchParams({share: 'keep', calculation: '1'}),
+            query: new URLSearchParams({filter: 'keep', calculation: '1'}),
             syncUrl: sync.syncUrl,
         });
         const {view, fetchMock, restore} = mounted;
@@ -247,7 +247,7 @@ export async function testSidebarSelectionPushesUrlPreservingParamsAndAvoidsDupl
             await settle(40);
             assertEqual(
                 JSON.stringify(sync.calls),
-                JSON.stringify([{path: '/expense-calculator?share=keep&calculation=2', replace: false}]),
+                JSON.stringify([{path: '/expense-calculator?filter=keep&calculation=2', replace: false}]),
                 'sidebar selection should push the calculation URL and preserve other parameters',
             );
             assertEqual(history.push.length, 0, 'router syncUrl must not be bypassed with direct history writes');
@@ -270,7 +270,7 @@ export async function testSidebarSelectionPushesUrlPreservingParamsAndAvoidsDupl
             assertEqual(sync.calls.length, 2);
             assertEqual(
                 JSON.stringify(sync.calls[1]),
-                JSON.stringify({path: '/expense-calculator?share=keep&calculation=1', replace: false}),
+                JSON.stringify({path: '/expense-calculator?filter=keep&calculation=1', replace: false}),
             );
         } finally {
             restore();
@@ -281,7 +281,7 @@ export async function testSidebarSelectionPushesUrlPreservingParamsAndAvoidsDupl
 export async function testUnrelatedQueryParamsAreIgnoredAndPreserved() {
     const sync = createSyncRecorder();
     const mounted = await loadView(baseHandler(), {
-        query: new URLSearchParams({share: 'abc'}),
+        query: new URLSearchParams({filter: 'abc'}),
         syncUrl: sync.syncUrl,
     });
     const {view, fetchMock, restore} = mounted;
@@ -296,7 +296,7 @@ export async function testUnrelatedQueryParamsAreIgnoredAndPreserved() {
         await settle(40);
         assertEqual(
             JSON.stringify(sync.calls),
-            JSON.stringify([{path: '/expense-calculator?share=abc&calculation=1', replace: false}]),
+            JSON.stringify([{path: '/expense-calculator?filter=abc&calculation=1', replace: false}]),
             'unrelated query parameters should be preserved when adding the calculation parameter',
         );
     } finally {
@@ -331,7 +331,7 @@ export async function testCreatingCalculationPushesSelectionUrl() {
             return {status: 200, body: {calculation: createdCalculation, transactions: []}};
         },
     }), {
-        query: new URLSearchParams({share: 'keep', calculation: '1'}),
+        query: new URLSearchParams({filter: 'keep', calculation: '1'}),
         syncUrl: sync.syncUrl,
     });
     const {view, fetchMock, restore} = mounted;
@@ -345,7 +345,7 @@ export async function testCreatingCalculationPushesSelectionUrl() {
 
         assertEqual(
             JSON.stringify(sync.calls),
-            JSON.stringify([{path: '/expense-calculator?share=keep&calculation=3', replace: false}]),
+            JSON.stringify([{path: '/expense-calculator?filter=keep&calculation=3', replace: false}]),
             'creating a calculation should push its URL while preserving other parameters',
         );
         assertEqual(
@@ -372,7 +372,7 @@ export async function testCreatingCalculationPushesSelectionUrl() {
 export async function testAddViewOpenAndCancelLeaveSelectedCalculationUrlUnchanged() {
     const sync = createSyncRecorder();
     const mounted = await loadView(baseHandler(), {
-        query: new URLSearchParams({calculation: '2', share: 'keep'}),
+        query: new URLSearchParams({calculation: '2', filter: 'keep'}),
         syncUrl: sync.syncUrl,
     });
     const {view, fetchMock, restore} = mounted;
@@ -516,7 +516,7 @@ export async function testListFailureKeepsCalculationUrlAndShowsListError() {
     const mounted = await loadView(baseHandler({
         list: () => ({status: 500, body: null}),
     }), {
-        query: new URLSearchParams({share: 'keep', calculation: '1'}),
+        query: new URLSearchParams({filter: 'keep', calculation: '1'}),
         syncUrl: sync.syncUrl,
     });
     const {view, fetchMock, restore} = mounted;
@@ -537,16 +537,16 @@ export async function testListFailureKeepsCalculationUrlAndShowsListError() {
 export async function testDefaultHistoryFallbackAndHistoryFailuresAreHandled() {
     await withHistoryStub(async (history) => {
         const mounted = await loadView(baseHandler(), {
-            query: new URLSearchParams({share: 'keep', calculation: '999'}),
+            query: new URLSearchParams({filter: 'keep', calculation: '999'}),
         });
         try {
             assertEqual(history.replace.length, 1);
-            assertEqual(history.replace[0].url, '/expense-calculator?share=keep');
+            assertEqual(history.replace[0].url, '/expense-calculator?filter=keep');
             assertEqual(history.push.length, 0);
             mounted.view.querySelector('.expense-calculator-list-item').click();
             await settle(40);
             assertEqual(history.push.length, 1);
-            assertEqual(history.push[0].url, '/expense-calculator?share=keep&calculation=1');
+            assertEqual(history.push[0].url, '/expense-calculator?filter=keep&calculation=1');
         } finally {
             mounted.restore();
         }
@@ -620,7 +620,7 @@ export async function testStaleInitialListResponseDoesNotSyncUrl() {
         }
         return {status: 404, body: null};
     }, {
-        query: new URLSearchParams({share: 'keep', calculation: '999'}),
+        query: new URLSearchParams({filter: 'keep', calculation: '999'}),
         syncUrl: sync.syncUrl,
         signal: controller.signal,
     });

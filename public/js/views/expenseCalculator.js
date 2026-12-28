@@ -3,7 +3,7 @@
  * Monthly, Weekly, and Annual views rendered from API summaries.
  * Importing this module has no side effects.
  */
-import {get, isAbortError, postJson} from '../api.js';
+import {createApiClient, get, isAbortError, postJson} from '../api.js';
 import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {formatEuroCents} from '../expenseCalculator/money.js';
@@ -24,6 +24,10 @@ import {LIMITS, validateCalculationTitle} from '../validation.js';
 const CALCULATIONS_URL = RoutePath.API_EXPENSE_CALCULATIONS;
 const CALCULATIONS_POST_URL = RoutePath.API_EXPENSE_CALCULATIONS_POST;
 const CALCULATION_QUERY_PARAM = 'calculation';
+const SHARE_QUERY_PARAM = 'share';
+// Shared reads use an isolated transport so a public share-link error never
+// reaches the owner session's 401 login redirect handler.
+const sharedReadClient = createApiClient();
 const DEFAULT_VIEW = 'monthly';
 const MONTH_NAMES = Object.freeze([
     'January',
@@ -63,6 +67,18 @@ export function createExpenseCalculatorView({
     onCleanup = () => {},
     now = () => new Date(),
 } = {}) {
+    const initialParams = query instanceof URLSearchParams ? query : new URLSearchParams(query);
+    const shareToken = initialParams.get(SHARE_QUERY_PARAM);
+    if (shareToken !== null && shareToken !== '') {
+        return createSharedExpenseCalculatorView({
+            calculationId: parseUrlCalculationId(initialParams.get(CALCULATION_QUERY_PARAM)),
+            shareToken,
+            signal,
+            onCleanup,
+            now,
+        });
+    }
+
     const user = session?.getUser?.() ?? null;
     if (!hasAccessLevel(user, AccessLevel.NOVICE)) {
         return el('section', {
@@ -81,7 +97,6 @@ export function createExpenseCalculatorView({
         });
     }
 
-    const initialParams = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const initialCalculation = initialParams.get(CALCULATION_QUERY_PARAM);
     const initialCalculationId = parseUrlCalculationId(initialCalculation);
     const baseQueryParams = new URLSearchParams(initialParams);
@@ -214,9 +229,7 @@ export function createExpenseCalculatorView({
     }
 
     function currentLocalDate() {
-        const value = typeof now === 'function' ? now() : now;
-        const date = value instanceof Date && !Number.isNaN(value.getTime()) ? value : new Date();
-        return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0, 0);
+        return localDateFromNow(now);
     }
 
     function updateActiveListItem() {
@@ -849,26 +862,6 @@ export function createExpenseCalculatorView({
         }
     }
 
-    function isKeyboardNavigationBlocked(event) {
-        if (event.defaultPrevented
-            || event.altKey
-            || event.ctrlKey
-            || event.metaKey
-            || event.shiftKey) {
-            return true;
-        }
-        const target = event.target;
-        if (target instanceof Element && (
-            target.closest('input, textarea, select, [contenteditable="true"]') !== null
-            || (target instanceof HTMLElement && target.isContentEditable)
-        )) {
-            return true;
-        }
-        return document.querySelector(
-            '.modal-backdrop, dialog[open], [role="dialog"][aria-modal="true"]',
-        ) !== null;
-    }
-
     function isCalculationWorkspaceActive() {
         return !isStale()
             && mode === 'calculation'
@@ -994,12 +987,542 @@ export function createExpenseCalculatorView({
     }
 }
 
+function createSharedExpenseCalculatorView({
+    calculationId,
+    shareToken,
+    signal = null,
+    onCleanup = () => {},
+    now = () => new Date(),
+}) {
+    let currentView = DEFAULT_VIEW;
+    let cursor = localDateFromNow(now);
+    let currentDetail = null;
+    let currentSummary = null;
+    let mode = calculationId === null ? 'invalid' : 'loading';
+    let detailLoading = false;
+    let detailError = null;
+    let summaryLoading = false;
+    let summaryError = null;
+    let detailVersion = 0;
+    let summaryVersion = 0;
+    let cleanedUp = false;
+    let calculationRefs = null;
+
+    const mainBody = el('div', {className: 'expense-calculator-main-body'});
+    const mainContent = el('section', {
+        className: 'content expense-calculator-main',
+        attributes: {'aria-label': 'Calculation'},
+        children: [mainBody],
+    });
+    const annualSummary = el('section', {
+        className: 'expense-calculator-annual-summary',
+        attributes: {'aria-label': 'Annual totals'},
+    });
+    annualSummary.hidden = true;
+    const rightSidebar = el('aside', {
+        className: 'sidebar expense-calculator-right-sidebar',
+        attributes: {'aria-label': 'Annual totals'},
+        children: [annualSummary],
+    });
+    rightSidebar.hidden = true;
+    const page = el('section', {
+        className: 'layout expense-calculator-page expense-calculator-layout '
+            + 'expense-calculator-layout--shared expense-calculator-shared-page',
+        attributes: {'aria-label': 'Expense Calculator'},
+        children: [mainContent, rightSidebar],
+    });
+    const unregisterHotkeys = registerViewHotkeys(page, {
+        ArrowLeft: handleNavigationKey,
+        ArrowRight: handleNavigationKey,
+        ArrowUp: handleNavigationKey,
+        ArrowDown: handleNavigationKey,
+    });
+
+    onCleanup(() => {
+        cleanedUp = true;
+        detailVersion++;
+        summaryVersion++;
+        calculationRefs = null;
+        if (signal !== null) {
+            signal.removeEventListener('abort', handleViewAbort);
+        }
+        unregisterHotkeys();
+    });
+    if (signal !== null) {
+        signal.addEventListener('abort', handleViewAbort, {once: true});
+    }
+
+    renderMain();
+    if (calculationId !== null) {
+        void loadSharedDetail();
+    }
+    return page;
+
+    function handleViewAbort() {
+        // Shared teardown never mutates the rendered view.
+    }
+
+    function isStale() {
+        return cleanedUp || signal?.aborted === true;
+    }
+
+    function enterInvalidState() {
+        detailVersion++;
+        summaryVersion++;
+        currentDetail = null;
+        currentSummary = null;
+        detailLoading = false;
+        detailError = null;
+        summaryLoading = false;
+        summaryError = null;
+        calculationRefs = null;
+        mode = 'invalid';
+        hideAnnualSummary();
+        renderMain();
+    }
+
+    function renderMain() {
+        calculationRefs = null;
+        if (mode === 'calculation' && currentDetail !== null) {
+            mainBody.replaceChildren(buildCalculationView());
+            syncCalculationControls();
+            renderSummaryArea();
+            return;
+        }
+        hideAnnualSummary();
+        if (mode === 'invalid') {
+            mainBody.replaceChildren(buildInvalidLinkView());
+            return;
+        }
+        if (mode === 'error') {
+            mainBody.replaceChildren(buildErrorView());
+            return;
+        }
+        mainBody.replaceChildren(buildLoadingView());
+    }
+
+    function buildLoadingView() {
+        return el('section', {
+            className: 'expense-calculator-calculation expense-calculator-calculation-status '
+                + 'expense-calculator-shared-loading',
+            attributes: {'aria-label': 'Shared calculation'},
+            children: [
+                el('p', {
+                    className: 'expense-calculator-status',
+                    attributes: {role: 'status'},
+                    children: 'Loading shared calculation…',
+                }),
+            ],
+        });
+    }
+
+    function buildInvalidLinkView() {
+        return el('section', {
+            className: 'expense-calculator-calculation expense-calculator-shared-invalid',
+            attributes: {'aria-label': 'Shared calculation'},
+            children: [
+                el('p', {
+                    className: 'notice notice--warning expense-calculator-invalid-link',
+                    attributes: {role: 'alert'},
+                    children: 'This share link is invalid or has expired.',
+                }),
+            ],
+        });
+    }
+
+    function buildErrorView() {
+        const message = createMessageBox();
+        showMessage(message, detailError ?? messageForStatus(0));
+        return el('section', {
+            className: 'expense-calculator-calculation expense-calculator-calculation-status '
+                + 'expense-calculator-shared-error',
+            attributes: {'aria-label': 'Shared calculation'},
+            children: [message],
+        });
+    }
+
+    function buildCalculationView() {
+        const viewButtons = new Map();
+        const viewSelector = el('div', {
+            className: 'expense-calculator-view-selector',
+            attributes: {
+                role: 'group',
+                'aria-label': 'View',
+                'aria-keyshortcuts': 'ArrowUp ArrowDown',
+            },
+            children: VIEW_OPTIONS.map((option) => {
+                const button = el('button', {
+                    className: 'expense-calculator-view-button',
+                    attributes: {
+                        type: 'button',
+                        'data-view': option.value,
+                        'aria-pressed': String(option.value === currentView),
+                    },
+                    children: option.label,
+                });
+                button.addEventListener('click', () => setCurrentView(option.value));
+                viewButtons.set(option.value, button);
+                return button;
+            }),
+        });
+        const heading = el('h3', {
+            className: 'expense-calculator-period-heading',
+            children: formatPeriodHeading(currentView, cursor),
+        });
+        const periodNav = el('div', {
+            className: 'expense-calculator-period-nav',
+            attributes: {
+                role: 'group',
+                'aria-label': 'Period navigation',
+                'aria-keyshortcuts': 'ArrowLeft ArrowRight',
+            },
+            children: [
+                createPeriodButton('Previous', 'expense-calculator-previous', () => shiftPeriod(-1)),
+                heading,
+                createPeriodButton('Next', 'expense-calculator-next', () => shiftPeriod(1)),
+                createPeriodButton('Today', 'expense-calculator-today', () => goToToday()),
+            ],
+        });
+        const summaryMessage = createMessageBox();
+        const summaryStatus = el('p', {
+            className: 'expense-calculator-summary-status',
+            attributes: {role: 'status'},
+            children: 'Loading summary…',
+        });
+        const summaryBody = el('div', {className: 'expense-calculator-summary-body'});
+        const calculation = currentDetail.calculation;
+        const node = el('section', {
+            className: 'expense-calculator-calculation expense-calculator-calculation--shared',
+            attributes: {
+                'aria-label': 'Calculation',
+                'data-calculation-id': String(calculation.id),
+            },
+            children: [
+                el('header', {
+                    className: 'expense-calculator-calculation-header expense-calculator-shared-header',
+                    children: [
+                        el('h2', {
+                            className: 'expense-calculator-title',
+                            attributes: {'data-calculation-id': String(calculation.id)},
+                            children: calculation.title,
+                        }),
+                        el('p', {
+                            className: 'expense-calculator-shared-notice',
+                            children: 'Read-only shared view',
+                        }),
+                    ],
+                }),
+                el('div', {
+                    className: 'expense-calculator-controls',
+                    children: [viewSelector, periodNav],
+                }),
+                summaryMessage,
+                summaryStatus,
+                summaryBody,
+            ],
+        });
+        calculationRefs = {
+            viewButtons,
+            heading,
+            summaryMessage,
+            summaryStatus,
+            summaryBody,
+        };
+        return node;
+    }
+
+    function createPeriodButton(label, className, onClick) {
+        const button = el('button', {
+            className: `button expense-calculator-period-button ${className}`,
+            attributes: {type: 'button'},
+            children: label,
+        });
+        button.addEventListener('click', onClick);
+        return button;
+    }
+
+    function syncCalculationControls() {
+        if (calculationRefs === null) {
+            return;
+        }
+        for (const [view, button] of calculationRefs.viewButtons) {
+            button.setAttribute('aria-pressed', String(view === currentView));
+        }
+        calculationRefs.heading.textContent = formatPeriodHeading(currentView, cursor);
+    }
+
+    function hideAnnualSummary() {
+        annualSummary.hidden = true;
+        annualSummary.replaceChildren();
+        rightSidebar.hidden = true;
+        page.classList.remove('expense-calculator-layout--with-annual');
+    }
+
+    function showAnnualSummary(summary) {
+        annualSummary.replaceChildren(
+            el('h2', {
+                className: 'sidebar-title expense-calculator-annual-summary-title',
+                children: 'Annual totals',
+            }),
+            createTotals(summary.total),
+        );
+        annualSummary.hidden = false;
+        rightSidebar.hidden = false;
+        page.classList.add('expense-calculator-layout--with-annual');
+    }
+
+    function renderSummaryArea() {
+        if (calculationRefs === null) {
+            hideAnnualSummary();
+            return;
+        }
+        const {summaryMessage, summaryStatus, summaryBody} = calculationRefs;
+        if (summaryLoading || (currentSummary === null && summaryError === null)) {
+            hideAnnualSummary();
+            clearMessage(summaryMessage);
+            summaryStatus.hidden = false;
+            summaryStatus.textContent = 'Loading summary…';
+            summaryBody.replaceChildren();
+            return;
+        }
+        if (summaryError !== null) {
+            hideAnnualSummary();
+            showMessage(summaryMessage, summaryError);
+            summaryStatus.hidden = true;
+            summaryBody.replaceChildren();
+            return;
+        }
+        clearMessage(summaryMessage);
+        summaryStatus.hidden = true;
+        if (currentView === 'annual') {
+            showAnnualSummary(currentSummary);
+        } else {
+            hideAnnualSummary();
+        }
+        summaryBody.replaceChildren(buildSummaryContent(
+            currentSummary,
+            currentView,
+            null,
+        ));
+    }
+
+    async function loadSharedDetail() {
+        if (calculationId === null || isStale()) {
+            return;
+        }
+        const requestVersion = ++detailVersion;
+        mode = 'loading';
+        detailLoading = true;
+        detailError = null;
+        renderMain();
+        try {
+            const data = await sharedReadClient.get(buildSharedDetailUrl(calculationId, shareToken), {signal});
+            if (isStale() || requestVersion !== detailVersion) {
+                return;
+            }
+            const detail = normalizeDetail(data);
+            if (detail === null) {
+                enterInvalidState();
+                return;
+            }
+            currentDetail = detail;
+            detailLoading = false;
+            detailError = null;
+            currentSummary = null;
+            summaryLoading = true;
+            summaryError = null;
+            mode = 'calculation';
+            renderMain();
+            if (!isStale() && requestVersion === detailVersion) {
+                await loadSharedSummary();
+            }
+        } catch (error) {
+            if (isStale() || isAbortError(error) || requestVersion !== detailVersion) {
+                return;
+            }
+            if (error?.status === 404) {
+                enterInvalidState();
+                return;
+            }
+            detailLoading = false;
+            detailError = messageForStatus(error?.status ?? 0);
+            mode = 'error';
+            renderMain();
+        }
+    }
+
+    async function loadSharedSummary() {
+        if (calculationId === null
+            || isStale()
+            || mode !== 'calculation'
+            || currentDetail === null) {
+            return;
+        }
+        const requestVersion = ++summaryVersion;
+        const view = currentView;
+        const summaryUrl = buildSharedSummaryUrl(calculationId, shareToken, view, cursor);
+        summaryLoading = true;
+        summaryError = null;
+        currentSummary = null;
+        if (calculationRefs !== null) {
+            syncCalculationControls();
+            renderSummaryArea();
+        }
+        try {
+            const data = await sharedReadClient.get(summaryUrl, {signal});
+            if (isStale()
+                || requestVersion !== summaryVersion
+                || mode !== 'calculation'
+                || currentDetail === null
+                || currentView !== view) {
+                return;
+            }
+            const summary = normalizeSummary(data);
+            if (summary === null) {
+                summaryLoading = false;
+                summaryError = 'The server returned an invalid summary response.';
+                if (calculationRefs !== null) {
+                    renderSummaryArea();
+                }
+                return;
+            }
+            currentSummary = summary;
+            summaryLoading = false;
+            summaryError = null;
+            if (calculationRefs !== null) {
+                renderSummaryArea();
+            }
+        } catch (error) {
+            if (isStale()
+                || isAbortError(error)
+                || requestVersion !== summaryVersion
+                || mode !== 'calculation'
+                || currentDetail === null
+                || currentView !== view) {
+                return;
+            }
+            if (error?.status === 404) {
+                enterInvalidState();
+                return;
+            }
+            summaryLoading = false;
+            currentSummary = null;
+            summaryError = messageForStatus(error?.status ?? 0);
+            if (calculationRefs !== null) {
+                renderSummaryArea();
+            }
+        }
+    }
+
+    function setCurrentView(nextView) {
+        if (isStale()
+            || !VIEW_OPTIONS.some((option) => option.value === nextView)
+            || nextView === currentView) {
+            return;
+        }
+        currentView = nextView;
+        void loadSharedSummary();
+    }
+
+    function shiftPeriod(delta) {
+        if (isStale() || currentDetail === null) {
+            return;
+        }
+        cursor = shiftCursor(cursor, currentView, delta);
+        void loadSharedSummary();
+    }
+
+    function goToToday() {
+        if (isStale() || currentDetail === null) {
+            return;
+        }
+        cursor = localDateFromNow(now);
+        void loadSharedSummary();
+    }
+
+    function handleNavigationKey(event) {
+        if (isKeyboardNavigationBlocked(event) || !isCalculationWorkspaceActive()) {
+            return;
+        }
+        if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            shiftPeriod(-1);
+            return;
+        }
+        if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            shiftPeriod(1);
+            return;
+        }
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            const nextView = adjacentView(currentView, event.key === 'ArrowUp' ? -1 : 1);
+            if (nextView === null) {
+                return;
+            }
+            event.preventDefault();
+            setCurrentView(nextView);
+        }
+    }
+
+    function isCalculationWorkspaceActive() {
+        return !isStale()
+            && mode === 'calculation'
+            && currentDetail !== null
+            && !detailLoading
+            && detailError === null
+            && calculationRefs !== null;
+    }
+}
+
 function adjacentView(view, direction) {
     const index = VIEW_OPTIONS.findIndex((option) => option.value === view);
     if (index < 0) {
         return null;
     }
     return VIEW_OPTIONS[index + direction]?.value ?? null;
+}
+
+function localDateFromNow(now) {
+    const value = typeof now === 'function' ? now() : now;
+    const date = value instanceof Date && !Number.isNaN(value.getTime()) ? value : new Date();
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0, 0);
+}
+
+function isKeyboardNavigationBlocked(event) {
+    if (event.defaultPrevented
+        || event.altKey
+        || event.ctrlKey
+        || event.metaKey
+        || event.shiftKey) {
+        return true;
+    }
+    const target = event.target;
+    if (target instanceof Element && (
+        target.closest('input, textarea, select, [contenteditable="true"]') !== null
+        || (target instanceof HTMLElement && target.isContentEditable)
+    )) {
+        return true;
+    }
+    return document.querySelector(
+        '.modal-backdrop, dialog[open], [role="dialog"][aria-modal="true"]',
+    ) !== null;
+}
+
+function buildSharedDetailUrl(calculationId, shareToken) {
+    const params = new URLSearchParams();
+    params.set(CALCULATION_QUERY_PARAM, String(calculationId));
+    params.set(SHARE_QUERY_PARAM, shareToken);
+    return `${RoutePath.API_SHARED_EXPENSE_CALCULATION}?${params.toString()}`;
+}
+
+function buildSharedSummaryUrl(calculationId, shareToken, view, date) {
+    const params = new URLSearchParams();
+    params.set(CALCULATION_QUERY_PARAM, String(calculationId));
+    params.set(SHARE_QUERY_PARAM, shareToken);
+    for (const [key, value] of buildSummaryParams(view, date)) {
+        params.set(key, value);
+    }
+    return `${RoutePath.API_SHARED_EXPENSE_CALCULATION_SUMMARY}?${params.toString()}`;
 }
 
 function parseUrlCalculationId(value) {
@@ -1253,44 +1776,47 @@ function buildOccurrenceItem(occurrence, onEditOccurrence) {
     const type = occurrence.type === 'income' ? 'income' : 'expense';
     const label = type === 'income' ? 'Income' : 'Expense';
     const dateAttributes = occurrence.date === '' ? {} : {datetime: occurrence.date};
-    const editAttributes = {
-        type: 'button',
-        'aria-label': `Edit ${label.toLowerCase()} transaction on ${occurrence.date} for ${formatEuroCents(occurrence.amountCents)}`,
-    };
-    if (occurrence.transactionId !== null) {
-        editAttributes['data-transaction-id'] = String(occurrence.transactionId);
-    }
-    const editButton = el('button', {
-        className: 'button expense-calculator-occurrence-edit',
-        attributes: editAttributes,
-        children: 'Edit',
-    });
-    if (occurrence.transactionId !== null && typeof onEditOccurrence === 'function') {
-        editButton.addEventListener('click', (event) => {
-            event.preventDefault();
-            onEditOccurrence(occurrence.transactionId);
+    const children = [
+        el('time', {
+            className: 'expense-calculator-occurrence-date',
+            attributes: dateAttributes,
+            children: occurrence.date,
+        }),
+        el('span', {
+            className: 'expense-calculator-occurrence-type',
+            children: label,
+        }),
+        el('span', {
+            className: 'expense-calculator-occurrence-amount',
+            children: formatEuroCents(occurrence.amountCents),
+        }),
+    ];
+    if (typeof onEditOccurrence === 'function') {
+        const editAttributes = {
+            type: 'button',
+            'aria-label': `Edit ${label.toLowerCase()} transaction on ${occurrence.date} for ${formatEuroCents(occurrence.amountCents)}`,
+        };
+        if (occurrence.transactionId !== null) {
+            editAttributes['data-transaction-id'] = String(occurrence.transactionId);
+        }
+        const editButton = el('button', {
+            className: 'button expense-calculator-occurrence-edit',
+            attributes: editAttributes,
+            children: 'Edit',
         });
-    } else {
-        editButton.disabled = true;
+        if (occurrence.transactionId !== null) {
+            editButton.addEventListener('click', (event) => {
+                event.preventDefault();
+                onEditOccurrence(occurrence.transactionId);
+            });
+        } else {
+            editButton.disabled = true;
+        }
+        children.push(editButton);
     }
     return el('li', {
         className: `expense-calculator-occurrence expense-calculator-occurrence--${type}`,
-        children: [
-            el('time', {
-                className: 'expense-calculator-occurrence-date',
-                attributes: dateAttributes,
-                children: occurrence.date,
-            }),
-            el('span', {
-                className: 'expense-calculator-occurrence-type',
-                children: label,
-            }),
-            el('span', {
-                className: 'expense-calculator-occurrence-amount',
-                children: formatEuroCents(occurrence.amountCents),
-            }),
-            editButton,
-        ],
+        children,
     });
 }
 
