@@ -107,6 +107,9 @@ export const RoutePath = Object.freeze({
     API_EXPENSE_CALCULATION_TRANSACTION_UPDATE: '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
     API_EXPENSE_CALCULATION_TRANSACTION_DELETE: '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
     API_EXPENSE_CALCULATION_SUMMARY: '/api/expense-calculator/calculations/{calculationId}/summary',
+    API_SHARE_LINKS: '/api/share-links',
+    API_SHARE_LINKS_POST: '/api/share-links',
+    API_SHARE_LINK_DELETE: '/api/share-links/{shareLinkId}',
 });
 
 /** Build the public profile URL for a valid positive user ID. */

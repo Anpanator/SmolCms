@@ -18,6 +18,7 @@ export const VALIDATION_CONTRACT = Object.freeze({
         calculationTitleMax: 255,
         expenseAmountMaxCents: 999999999,
         expenseFrequencyMax: 1000,
+        shareLinkNameMax: 100,
     },
     settings: {
         auditLogRetentionMonths: {min: 1, max: 120},

@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Validation;
 use ReflectionClass;
 use ReflectionProperty;
 use SmolCms\Data\Constant\ExpenseCalculatorLimits;
+use SmolCms\Data\Constant\ShareLinkLimits;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Request\ExpenseCalculator\CalculationCreateRequest;
@@ -18,6 +19,7 @@ use SmolCms\Data\Request\Project\TaskCommentUpdateRequest;
 use SmolCms\Data\Request\Project\TaskCreateRequest;
 use SmolCms\Data\Request\Project\TaskUpdateRequest;
 use SmolCms\Data\Request\RegisterRequest;
+use SmolCms\Data\Request\ShareLink\CreateShareLinkRequest;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Service\Project\ProjectFieldValueRules;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
@@ -75,6 +77,11 @@ final class ValidationContractTest extends SimpleTestCase
         );
         self::assertSame(ExpenseCalculatorLimits::MAX_AMOUNT_CENTS, $limits['expenseAmountMaxCents']);
         self::assertSame(ExpenseCalculatorLimits::MAX_FREQUENCY, $limits['expenseFrequencyMax']);
+        self::assertSame(ShareLinkLimits::MAX_NAME_LENGTH, $limits['shareLinkNameMax']);
+        self::assertSame(
+            self::stringSize(CreateShareLinkRequest::class, 'name')->maxLength(),
+            $limits['shareLinkNameMax'],
+        );
         self::assertSame(
             (int)(new ReflectionProperty(TransactionInputRequest::class, 'amountCents'))
                 ->getAttributes(ValidateRange::class)[0]
@@ -108,6 +115,7 @@ final class ValidationContractTest extends SimpleTestCase
                 'calculationTitleMax',
                 'expenseAmountMaxCents',
                 'expenseFrequencyMax',
+                'shareLinkNameMax',
             ],
             array_keys($limits),
             'The key names are part of the client contract; validation.js reads them.',

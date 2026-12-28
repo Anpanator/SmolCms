@@ -64,6 +64,7 @@ use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorService;
 use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
 use SmolCms\Service\ShareLink\ExpenseCalculatorShareLinkPolicy;
 use SmolCms\Service\ShareLink\ShareLinkPageRegistry;
+use SmolCms\Service\ShareLink\ShareLinkService;
 use SmolCms\Service\ShareLink\ShareLinkSignatureService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\AvifImageTypeDetector;
@@ -448,6 +449,9 @@ class CoreServiceConfiguration
                 parameters: [
                     ExpenseCalculatorShareLinkPolicy::class,
                 ],
+            ),
+            new Service(
+                identifier: ShareLinkService::class,
             ),
             new Service(
                 identifier: AuditLogService::class,

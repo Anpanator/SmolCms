@@ -31,6 +31,8 @@ enum AuditActionType: int
     case IMAGE_DUPLICATE_DELETED = 23;
     case GLOBAL_SETTING_UPDATED = 24;
     case GLOBAL_SETTING_RESET = 25;
+    case SHARE_LINK_CREATED = 26;
+    case SHARE_LINK_DELETED = 27;
 
     /** Human-readable label shown in the audit log; exported to public/js/auditActionLabels.js. */
     public function label(): string
@@ -61,6 +63,8 @@ enum AuditActionType: int
             self::IMAGE_DUPLICATE_DELETED => 'Duplicate image deleted',
             self::GLOBAL_SETTING_UPDATED => 'Global setting updated',
             self::GLOBAL_SETTING_RESET => 'Global setting reset',
+            self::SHARE_LINK_CREATED => 'Share link created',
+            self::SHARE_LINK_DELETED => 'Share link deleted',
         };
     }
 }

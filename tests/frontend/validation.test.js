@@ -7,6 +7,7 @@ import {
     validateLoginName,
     validatePassword,
     validatePasswordMatch,
+    validateShareLinkName,
     normalizeTagName,
     validateTagCategoryName,
     validateTagName,
@@ -59,6 +60,17 @@ export function testDisplayNameValidation() {
         `Display name must be at most ${LIMITS.displayNameMax} characters.`,
     );
     assertEqual(validateDisplayName(`  ${'a'.repeat(LIMITS.displayNameMax)}  `), null, 'surrounding whitespace is not measured');
+}
+
+export function testShareLinkNameValidationUsesTheGeneratedLimit() {
+    const max = LIMITS.shareLinkNameMax;
+    assertEqual(validateShareLinkName(''), null);
+    assertEqual(validateShareLinkName('   '), null);
+    assertEqual(validateShareLinkName('a'.repeat(max)), null);
+    assertEqual(validateShareLinkName(`  ${'a'.repeat(max)}  `), null, 'surrounding whitespace is not measured');
+    assertEqual(validateShareLinkName('😀'.repeat(max)), null, 'Unicode code points count once each');
+    assertEqual(validateShareLinkName('a'.repeat(max + 1)), `Name must be at most ${max} characters.`);
+    assertEqual(validateShareLinkName('😀'.repeat(max + 1)), `Name must be at most ${max} characters.`);
 }
 
 export function testTagNameValidationMatchesBackendNormalization() {
@@ -114,6 +126,7 @@ export function testLimitsComeFromTheGeneratedContract() {
         'passwordMax',
         'passwordMaxBytes',
         'passwordMin',
+        'shareLinkNameMax',
         'tagNameMax',
         'taskCommentBodyMax',
         'taskDescriptionMax',

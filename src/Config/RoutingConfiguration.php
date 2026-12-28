@@ -22,6 +22,7 @@ use SmolCms\Controller\ProfileController;
 use SmolCms\Controller\Project\ProjectController;
 use SmolCms\Controller\Project\TaskController;
 use SmolCms\Controller\RegisterController;
+use SmolCms\Controller\ShareLink\ShareLinkController;
 use SmolCms\Controller\TagApiController;
 use SmolCms\Controller\TagmeController;
 use SmolCms\Controller\TagSuggestionController;
@@ -639,6 +640,24 @@ class RoutingConfiguration
                 method: HttpMethod::GET,
                 controller: ExpenseCalculatorController::class,
                 handler: 'getSummaryAction',
+            ),
+            RouteEnum::API_SHARE_LINKS->name => new Route(
+                path: RouteEnum::API_SHARE_LINKS->path(),
+                method: HttpMethod::GET,
+                controller: ShareLinkController::class,
+                handler: 'getListAction',
+            ),
+            RouteEnum::API_SHARE_LINKS_POST->name => new Route(
+                path: RouteEnum::API_SHARE_LINKS_POST->path(),
+                method: HttpMethod::POST,
+                controller: ShareLinkController::class,
+                handler: 'createAction',
+            ),
+            RouteEnum::API_SHARE_LINK_DELETE->name => new Route(
+                path: RouteEnum::API_SHARE_LINK_DELETE->path(),
+                method: HttpMethod::DELETE,
+                controller: ShareLinkController::class,
+                handler: 'deleteAction',
             ),
         ];
     }

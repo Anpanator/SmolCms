@@ -185,6 +185,8 @@ export async function testAuditLogLabelsEveryActionTypeAndShowsAnonymousUsers() 
         [23, 'Duplicate image deleted'],
         [24, 'Global setting updated'],
         [25, 'Global setting reset'],
+        [26, 'Share link created'],
+        [27, 'Share link deleted'],
     ];
     assertTrue(AUDIT_ACTION_LABELS instanceof Map, 'the generated module should export a label Map');
     assertDeepEqual(

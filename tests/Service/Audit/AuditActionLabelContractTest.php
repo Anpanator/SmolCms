@@ -28,6 +28,14 @@ final class AuditActionLabelContractTest extends SimpleTestCase
         );
     }
 
+    public function testShareLinkActionValuesAndLabels(): void
+    {
+        self::assertSame(26, AuditActionType::SHARE_LINK_CREATED->value);
+        self::assertSame(27, AuditActionType::SHARE_LINK_DELETED->value);
+        self::assertSame('Share link created', AuditActionType::SHARE_LINK_CREATED->label());
+        self::assertSame('Share link deleted', AuditActionType::SHARE_LINK_DELETED->label());
+    }
+
     public function testLabelsCoverEveryAuditActionType(): void
     {
         $labels = (new AuditActionLabelContract())->labels();

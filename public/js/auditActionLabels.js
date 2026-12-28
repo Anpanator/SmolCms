@@ -25,4 +25,6 @@ export const AUDIT_ACTION_LABELS = new Map([
     [23, "Duplicate image deleted"],
     [24, "Global setting updated"],
     [25, "Global setting reset"],
+    [26, "Share link created"],
+    [27, "Share link deleted"],
 ]);

@@ -11,6 +11,7 @@ use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\IndexController;
+use SmolCms\Controller\ShareLink\ShareLinkController;
 use SmolCms\Controller\UserProfileController;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
@@ -261,6 +262,53 @@ class RoutingConfigurationTest extends SimpleTestCase
             if ($key === RouteEnum::EXPENSE_CALCULATOR->name) {
                 continue;
             }
+            $route = $routes[$key];
+            self::assertSame(
+                AccessLevel::NOVICE,
+                $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+                $key,
+            );
+            self::assertFalse(
+                $metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()),
+                $key,
+            );
+        }
+    }
+
+    public function testShareLinkRoutesAreSessionAuthenticatedNoviceApis(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $expected = [
+            RouteEnum::API_SHARE_LINKS->name => [
+                '/api/share-links',
+                HttpMethod::GET,
+                ShareLinkController::class,
+                'getListAction',
+            ],
+            RouteEnum::API_SHARE_LINKS_POST->name => [
+                '/api/share-links',
+                HttpMethod::POST,
+                ShareLinkController::class,
+                'createAction',
+            ],
+            RouteEnum::API_SHARE_LINK_DELETE->name => [
+                '/api/share-links/{shareLinkId}',
+                HttpMethod::DELETE,
+                ShareLinkController::class,
+                'deleteAction',
+            ],
+        ];
+        foreach ($expected as $key => [$path, $method, $controller, $handler]) {
+            $route = $routes[$key] ?? null;
+            self::assertNotNull($route, $key);
+            self::assertSame($path, $route->path, $key);
+            self::assertSame($method, $route->method, $key);
+            self::assertSame($controller, $route->controller, $key);
+            self::assertSame($handler, $route->getHandlerOrDefault(), $key);
+        }
+
+        $metadata = new HandlerMetadata();
+        foreach (array_keys($expected) as $key) {
             $route = $routes[$key];
             self::assertSame(
                 AccessLevel::NOVICE,

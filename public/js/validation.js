@@ -7,6 +7,7 @@
  * - password: passwordMin..passwordMax characters and at most passwordMaxBytes UTF-8 bytes
  * - displayName: 1..displayNameMax characters, measured without surrounding whitespace
  * - tag/category names: 1..tagNameMax characters after whitespace normalization, no commas
+ * - share link names: 0..shareLinkNameMax characters, measured without surrounding whitespace
  */
 import {VALIDATION_CONTRACT} from './validationContract.js';
 
@@ -74,6 +75,15 @@ export function validateDisplayName(displayName) {
 /** Trims a tag/category name and collapses whitespace runs like the backend. */
 export function normalizeTagName(name) {
     return String(name ?? '').replace(/[\s\p{Z}]+/gu, ' ').trim();
+}
+
+/** @returns {string|null} error message or null when valid */
+export function validateShareLinkName(name) {
+    const value = String(name ?? '').trim();
+    if (codePointLength(value) > LIMITS.shareLinkNameMax) {
+        return `Name must be at most ${LIMITS.shareLinkNameMax} characters.`;
+    }
+    return null;
 }
 
 /** @returns {string|null} error message or null when valid */

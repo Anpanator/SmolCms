@@ -116,6 +116,9 @@ enum RouteEnum
     case API_EXPENSE_CALCULATION_TRANSACTION_UPDATE;
     case API_EXPENSE_CALCULATION_TRANSACTION_DELETE;
     case API_EXPENSE_CALCULATION_SUMMARY;
+    case API_SHARE_LINKS;
+    case API_SHARE_LINKS_POST;
+    case API_SHARE_LINK_DELETE;
 
     public function path(): string
     {
@@ -227,6 +230,9 @@ enum RouteEnum
                 '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
             self::API_EXPENSE_CALCULATION_SUMMARY =>
                 '/api/expense-calculator/calculations/{calculationId}/summary',
+            self::API_SHARE_LINKS,
+            self::API_SHARE_LINKS_POST => '/api/share-links',
+            self::API_SHARE_LINK_DELETE => '/api/share-links/{shareLinkId}',
         };
     }
 }
