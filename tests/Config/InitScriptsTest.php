@@ -35,8 +35,9 @@ class InitScriptsTest extends SimpleTestCase
             $columns = $sqlite->query('PRAGMA table_info("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             foreach ($columns as $column) {
                 $name = (string)$column['name'];
+                // MySQL reserved words such as `interval` may be backtick-quoted.
                 self::assertMatchesRegularExpression(
-                    '/^\s*' . preg_quote($name, '/') . '\s+/m',
+                    '/^\s*`?' . preg_quote($name, '/') . '`?\s+/m',
                     $mysqlTables[$table],
                     "Missing column $table.$name in init.sql",
                 );

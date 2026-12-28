@@ -23,6 +23,8 @@ class ConsolidatedSchemaTest extends SimpleTestCase
         self::assertSame([
             'api_key',
             'audit_log',
+            'expense_calculation',
+            'expense_transaction',
             'global_setting',
             'image',
             'image_tag',
@@ -69,6 +71,8 @@ class ConsolidatedSchemaTest extends SimpleTestCase
         $indexes = $this->indexNames($pdo);
         self::assertSame([
             'idx_audit_log_user',
+            'idx_expense_calculation_owner',
+            'idx_expense_transaction_calculation',
             'idx_image_deleted_at',
             'idx_image_download_filename',
             'idx_image_original_checksum_extension',
@@ -112,6 +116,8 @@ class ConsolidatedSchemaTest extends SimpleTestCase
         foreach ([
             'api_key',
             'audit_log',
+            'expense_calculation',
+            'expense_transaction',
             'image',
             'image_tag',
             'project',

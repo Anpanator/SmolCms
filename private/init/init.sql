@@ -6417,3 +6417,44 @@ CREATE TABLE task_comment_decision_option
     CONSTRAINT fk_task_comment_decision_option_decision FOREIGN KEY (decision_id) REFERENCES task_comment_decision (id) ON DELETE CASCADE,
     KEY idx_task_comment_decision_option_decision (decision_id, position, id)
 ) ENGINE = InnoDB;
+
+CREATE TABLE expense_calculation
+(
+    id       INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    owner_id INT UNSIGNED NOT NULL,
+    title    VARCHAR(255) NOT NULL,
+    currency ENUM ('EUR') NOT NULL DEFAULT 'EUR',
+    created  DATETIME NOT NULL,
+    CONSTRAINT fk_expense_calculation_owner FOREIGN KEY (owner_id) REFERENCES user (id) ON DELETE CASCADE,
+    KEY idx_expense_calculation_owner (owner_id)
+) ENGINE = InnoDB;
+
+CREATE TABLE expense_transaction
+(
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    calculation_id INT UNSIGNED NOT NULL,
+    type           ENUM ('expense', 'income') NOT NULL,
+    amount_cents   INT NOT NULL CHECK (amount_cents > 0),
+    `interval`     ENUM ('once', 'weekly', 'monthly', 'annually') NOT NULL,
+    frequency      INT NOT NULL CHECK (frequency >= 1),
+    day_of_week    INT NULL CHECK (day_of_week BETWEEN 1 AND 7),
+    day_of_month   INT NULL CHECK (day_of_month BETWEEN 1 AND 31),
+    month          INT NULL CHECK (month BETWEEN 1 AND 12),
+    start_date     VARCHAR(10) NOT NULL,
+    end_date       VARCHAR(10) NOT NULL,
+    created        DATETIME NOT NULL,
+    updated        DATETIME NOT NULL,
+    CHECK (end_date >= start_date),
+    CHECK (
+        (`interval` = 'once' AND frequency = 1
+            AND day_of_week IS NULL AND day_of_month IS NULL AND month IS NULL)
+        OR (`interval` = 'weekly' AND day_of_week IS NOT NULL
+            AND day_of_month IS NULL AND month IS NULL)
+        OR (`interval` = 'monthly' AND day_of_month IS NOT NULL
+            AND day_of_week IS NULL AND month IS NULL)
+        OR (`interval` = 'annually' AND month IS NOT NULL
+            AND day_of_month IS NOT NULL AND day_of_week IS NULL)
+    ),
+    CONSTRAINT fk_expense_transaction_calculation FOREIGN KEY (calculation_id) REFERENCES expense_calculation (id) ON DELETE CASCADE,
+    KEY idx_expense_transaction_calculation (calculation_id)
+) ENGINE = InnoDB;

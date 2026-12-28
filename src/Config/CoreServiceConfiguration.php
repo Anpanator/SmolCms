@@ -52,6 +52,8 @@ use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\EntityAttributeProcessor;
+use SmolCms\Service\DB\ExpenseCalculationEntityService;
+use SmolCms\Service\DB\ExpenseTransactionEntityService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\SessionEntityService;
@@ -413,6 +415,12 @@ class CoreServiceConfiguration
                     Service::identifierFor(FileSystemAccessService::class, 'cli'),
                     AuditLogCleanupScheduler::class,
                 ]
+            ),
+            new Service(
+                identifier: ExpenseCalculationEntityService::class,
+            ),
+            new Service(
+                identifier: ExpenseTransactionEntityService::class,
             ),
             new Service(
                 identifier: AuditLogService::class,
