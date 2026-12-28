@@ -56,6 +56,7 @@ import {
 const BLOCK_COMMANDS = new Set([
     'blockquote', 'code-block', 'bullet-list', 'ordered-list', 'heading', 'horizontal-rule',
 ]);
+const MAX_LIST_DEPTH = 3;
 
 const BLOCK_COMMAND_HANDLERS = Object.freeze({
     heading: applyHeadingCommand,
@@ -2567,6 +2568,133 @@ function serializedListItemIndent(item, parentItem) {
     return String(item.indent ?? `${parentItem?.indent ?? ''}  `);
 }
 
+function listItemDepthForPath(doc, path) {
+    const chain = pathFrameChain(doc, path);
+    if (chain === null) {
+        return 0;
+    }
+    return chain.frames.filter((frame) => frame.block?.type === 'list').length;
+}
+
+function effectiveListItemIndent(doc, itemPath) {
+    const leaf = locateLeaf(doc, itemPath);
+    if (leaf === null || leaf.item === undefined) {
+        return '';
+    }
+    if (typeof leaf.item.indent === 'string') {
+        return leaf.item.indent;
+    }
+    if (itemPath.includes('lists')) {
+        return `${effectiveListItemIndent(doc, itemPath.slice(0, -4))}  `;
+    }
+    return '';
+}
+
+function listItemSubtreeHeight(item) {
+    let height = 0;
+    for (const childList of item.children ?? []) {
+        for (const childItem of childList.items ?? []) {
+            height = Math.max(height, 1 + listItemSubtreeHeight(childItem));
+        }
+    }
+    return height;
+}
+
+function shiftListItemSubtreeIndent(item, oldIndent, newIndent) {
+    const delta = newIndent.length - oldIndent.length;
+    const visit = (entry, isRoot, parentOldIndent, parentNewIndent) => {
+        const entryOldIndent = typeof entry.indent === 'string'
+            ? entry.indent
+            : (isRoot ? oldIndent : `${parentOldIndent}  `);
+        const entryNewIndent = isRoot
+            ? newIndent
+            : ' '.repeat(Math.max(
+                parentNewIndent.length + 1,
+                entryOldIndent.length + delta,
+            ));
+        if (typeof entry.indent === 'string' || isRoot) {
+            entry.indent = entryNewIndent;
+        }
+        for (const childList of entry.children ?? []) {
+            delete childList.source;
+            for (const childItem of childList.items ?? []) {
+                visit(childItem, false, entryOldIndent, entryNewIndent);
+            }
+        }
+    };
+    visit(item, true, oldIndent, newIndent);
+}
+
+function reindentListItemRoot(item, targetIndent, fallbackOldIndent) {
+    const oldIndent = typeof item.indent === 'string' ? item.indent : fallbackOldIndent;
+    if (oldIndent !== targetIndent || typeof item.indent !== 'string') {
+        shiftListItemSubtreeIndent(item, oldIndent, targetIndent);
+    }
+}
+
+function selectionListGroup(doc, selection) {
+    const ordered = orderedSelection(doc, selection);
+    const startLeaf = locateLeaf(doc, ordered.start.path);
+    const endLeaf = locateLeaf(doc, ordered.end.path);
+    if (!isInlineListItemLeaf(startLeaf) || !isInlineListItemLeaf(endLeaf)
+        || startLeaf.list !== endLeaf.list) {
+        return null;
+    }
+    const startIndex = Math.min(startLeaf.itemIndex, endLeaf.itemIndex);
+    const endIndex = Math.max(startLeaf.itemIndex, endLeaf.itemIndex);
+    const items = startLeaf.list.items.slice(startIndex, endIndex + 1);
+    if (items.length === 0) {
+        return null;
+    }
+    return {
+        list: startLeaf.list,
+        startIndex,
+        endIndex,
+        items,
+        ordered,
+        startLeaf,
+        endLeaf,
+    };
+}
+
+function selectionWithinListItems(doc, selection) {
+    const ordered = orderedSelection(doc, selection);
+    if (anchorsEqual(ordered.start, ordered.end)) {
+        return isInlineListItemLeaf(locateLeaf(doc, ordered.start.path));
+    }
+    const {selected} = selectionLeavesInRange(doc, selection);
+    if (selected.length === 0) {
+        return false;
+    }
+    return selected.every((segment) => (
+        isInlineListItemLeaf(locateLeaf(doc, segment.leaf.path))
+    ));
+}
+
+function captureSelectionItems(doc, selection) {
+    return {
+        anchor: locateLeaf(doc, selection.anchor.path)?.item ?? null,
+        focus: locateLeaf(doc, selection.focus.path)?.item ?? null,
+    };
+}
+
+function mapSelectionAfterItemMove(doc, selection, items) {
+    const mapAnchor = (anchor, item) => {
+        if (item === null || item === undefined) {
+            return cloneAnchor(anchor);
+        }
+        const path = findListItemLeafPath(doc, item);
+        if (path === null) {
+            return cloneAnchor(anchor);
+        }
+        return createAnchor(path, anchor.offset, anchor.affinity ?? null);
+    };
+    return createSelection(
+        mapAnchor(selection.anchor, items.anchor),
+        mapAnchor(selection.focus, items.focus),
+    );
+}
+
 function serializedListChildKey(list, parentItem) {
     const firstItem = list?.items?.[0];
     if (firstItem === undefined) {
@@ -2820,6 +2948,162 @@ function splitListAtSelection(doc, path, offset, endOffset = offset) {
     return {
         selection: selectionAtLeaf([...path.slice(0, -1), itemIndex + 1], 0),
     };
+}
+
+export function indentList(state) {
+    const nextDoc = cloneDocument(state.document);
+    const selection = normalizeSelection(nextDoc, state.selection);
+    const group = selectionListGroup(nextDoc, selection);
+    if (group === null) {
+        return state;
+    }
+    const {list, startIndex, items, ordered} = group;
+    const firstPath = ordered.start.path;
+    const depth = listItemDepthForPath(nextDoc, firstPath);
+    if (depth >= MAX_LIST_DEPTH || startIndex <= 0) {
+        return state;
+    }
+    if (items.some((item) => depth + 1 + listItemSubtreeHeight(item) > MAX_LIST_DEPTH)) {
+        return state;
+    }
+    const listPath = firstPath.slice(0, -2);
+    const previousPath = [...listPath, 'items', startIndex - 1];
+    const previousItem = list.items[startIndex - 1];
+    const previousIndent = effectiveListItemIndent(nextDoc, previousPath);
+    const oldItemIndents = items.map((item, offset) => (
+        effectiveListItemIndent(nextDoc, [...listPath, 'items', startIndex + offset])
+    ));
+    const targetIndent = `${previousIndent}  `;
+    const previousChildren = nonEmptyListSlice(previousItem.children ?? []);
+    const lastChild = previousChildren[previousChildren.length - 1];
+    let childPosition = 0;
+    if (lastChild !== undefined) {
+        const firstChildItem = lastChild.items[0];
+        const firstChildIndent = typeof firstChildItem.indent === 'string'
+            ? firstChildItem.indent
+            : targetIndent;
+        const firstChildOrdered = firstChildItem.ordered ?? lastChild.ordered ?? false;
+        if (firstChildIndent.length === targetIndent.length
+            && Boolean(firstChildOrdered) === Boolean(list.ordered)) {
+            childPosition = lastChild.items.length;
+        }
+    }
+    const captured = captureSelectionItems(nextDoc, selection);
+    deleteSourcesAlongPath(nextDoc, firstPath);
+    list.items.splice(startIndex, items.length);
+    delete list.source;
+    items.forEach((item, offset) => {
+        shiftListItemSubtreeIndent(item, oldItemIndents[offset], targetIndent);
+        const wasOrdered = Boolean(item.ordered);
+        item.ordered = list.ordered;
+        if (list.ordered) {
+            item.marker = `${childPosition + offset + 1}.`;
+            item.markerSpacing = ' ';
+        } else if (wasOrdered) {
+            item.marker = item.marker === '*' ? '*' : '-';
+            item.markerSpacing = ' ';
+        }
+    });
+    appendChildListsToItem(previousItem, [{
+        type: 'list',
+        ordered: list.ordered,
+        items,
+    }]);
+    delete previousItem.source;
+    const mappedSelection = mapSelectionAfterItemMove(nextDoc, selection, captured);
+    return commitState(state, nextDoc, mappedSelection);
+}
+
+export function outdentList(state) {
+    const nextDoc = cloneDocument(state.document);
+    const selection = normalizeSelection(nextDoc, state.selection);
+    const group = selectionListGroup(nextDoc, selection);
+    if (group === null) {
+        return state;
+    }
+    const {list, startIndex, items, ordered} = group;
+    const firstPath = ordered.start.path;
+    if (!firstPath.includes('lists')) {
+        return state;
+    }
+    const parentItemPath = firstPath.slice(0, -4);
+    const parentLeaf = locateLeaf(nextDoc, parentItemPath);
+    if (parentLeaf === null || parentLeaf.item === undefined || parentLeaf.list === undefined) {
+        return state;
+    }
+    const parentItem = parentLeaf.item;
+    const parentList = parentLeaf.list;
+    const parentItemIndex = parentLeaf.itemIndex;
+    const childListIndex = (parentItem.children ?? []).indexOf(list);
+    if (childListIndex === -1) {
+        return state;
+    }
+    const listPath = firstPath.slice(0, -2);
+    const parentIndent = effectiveListItemIndent(nextDoc, parentItemPath);
+    const childIndent = `${parentIndent}  `;
+    const oldItemIndents = items.map((item, offset) => (
+        effectiveListItemIndent(nextDoc, [...listPath, 'items', startIndex + offset])
+    ));
+    const laterStart = startIndex + items.length;
+    const laterOldIndents = [];
+    for (let index = laterStart; index < list.items.length; index++) {
+        laterOldIndents.push(effectiveListItemIndent(nextDoc, [...listPath, 'items', index]));
+    }
+    const followingChildLists = nonEmptyListSlice(
+        parentItem.children ?? [],
+        childListIndex + 1,
+    );
+    const captured = captureSelectionItems(nextDoc, selection);
+    deleteSourcesAlongPath(nextDoc, firstPath);
+    list.items.splice(startIndex, items.length);
+    const laterSiblings = list.items.splice(startIndex);
+    delete list.source;
+    const remainingChildren = (parentItem.children ?? []).slice(0, childListIndex);
+    if (list.items.length > 0) {
+        remainingChildren.push(list);
+    }
+    parentItem.children = remainingChildren;
+    delete parentItem.source;
+    const insertionIndex = parentItemIndex + 1;
+    const targetOrdered = Boolean(parentList.ordered);
+    items.forEach((item, offset) => {
+        shiftListItemSubtreeIndent(item, oldItemIndents[offset], parentIndent);
+        const wasOrdered = Boolean(item.ordered);
+        item.ordered = targetOrdered;
+        if (targetOrdered) {
+            item.marker = `${insertionIndex + offset + 1}.`;
+            item.markerSpacing = ' ';
+        } else if (wasOrdered) {
+            item.marker = item.marker === '*' ? '*' : '-';
+            item.markerSpacing = ' ';
+        }
+    });
+    const lastSelected = items[items.length - 1];
+    const adoptedChildLists = [];
+    if (laterSiblings.length > 0) {
+        laterSiblings.forEach((sibling, offset) => {
+            reindentListItemRoot(sibling, childIndent, laterOldIndents[offset] ?? childIndent);
+        });
+        adoptedChildLists.push({
+            type: 'list',
+            ordered: list.ordered,
+            items: laterSiblings,
+        });
+    }
+    for (const childList of followingChildLists) {
+        delete childList.source;
+        for (const childItem of childList.items ?? []) {
+            reindentListItemRoot(childItem, childIndent, childIndent);
+        }
+        adoptedChildLists.push(childList);
+    }
+    if (adoptedChildLists.length > 0) {
+        appendChildListsToItem(lastSelected, adoptedChildLists);
+    }
+    parentList.items.splice(insertionIndex, 0, ...items);
+    delete parentList.source;
+    const mappedSelection = mapSelectionAfterItemMove(nextDoc, selection, captured);
+    return commitState(state, nextDoc, mappedSelection);
 }
 
 function commitPendingBlockEscape(state) {
@@ -8110,6 +8394,15 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
                 runTransition((current) => applyCommand(current, command));
                 return;
             }
+            return;
+        }
+        if (event.key === 'Tab' && !event.altKey) {
+            syncSelectionFromDom();
+            if (!selectionWithinListItems(state.document, state.selection)) {
+                return;
+            }
+            event.preventDefault();
+            runTransition(event.shiftKey ? outdentList : indentList, false);
             return;
         }
         if (event.key === 'Enter') {

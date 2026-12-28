@@ -20,6 +20,8 @@ import {
     selectionToPlainText,
     updateSelection,
     activeFormatting,
+    indentList,
+    outdentList,
 } from '../../public/js/wysiwygController.js';
 import {
     createAnchor,
@@ -3315,6 +3317,132 @@ export function testNestedListToolbarToggleEnterAndBackspacePreserveNestedConten
     state = stateAt('- one\n  - a\n  - b', [0, 'items', 0, 'lists', 0, 'items', 0], 1);
     state = deleteForward(state);
     assertEqual(serializeDocument(state.document), '- one\n  - ab');
+}
+
+export function testListIndentAndOutdentTransitions() {
+    let state = stateAt('- one\n- two', [0, 'items', 1], 2);
+    state = indentList(state);
+    assertEqual(assertRenderRoundTrip(state), '- one\n  - two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0,lists,0,items,0');
+    assertEqual(state.selection.anchor.offset, 2);
+    state = outdentList(state);
+    assertEqual(assertRenderRoundTrip(state), '- one\n- two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,1');
+    assertEqual(state.selection.anchor.offset, 2);
+
+    const topFirst = stateAt('- one\n- two', [0, 'items', 0], 1);
+    assertTrue(indentList(topFirst) === topFirst, 'first list items have no previous sibling to nest under');
+    const topLevel = stateAt('- one\n- two', [0, 'items', 1], 1);
+    assertTrue(outdentList(topLevel) === topLevel, 'top-level list items have no parent list');
+
+    let group = stateAt('- one\n- two\n- three', [0, 'items', 1], 1, [0, 'items', 2], 2);
+    group = indentList(group);
+    assertEqual(assertRenderRoundTrip(group), '- one\n  - two\n  - three');
+    assertEqual(group.selection.anchor.path.join(','), '0,items,0,lists,0,items,0');
+    assertEqual(group.selection.anchor.offset, 1);
+    assertEqual(group.selection.focus.path.join(','), '0,items,0,lists,0,items,1');
+    assertEqual(group.selection.focus.offset, 2);
+    group = outdentList(group);
+    assertEqual(assertRenderRoundTrip(group), '- one\n- two\n- three');
+    assertEqual(group.selection.anchor.path.join(','), '0,items,1');
+    assertEqual(group.selection.focus.path.join(','), '0,items,2');
+
+    let mergedChildren = stateAt('- parent\n  - a\n- b', [0, 'items', 1], 1);
+    mergedChildren = indentList(mergedChildren);
+    assertEqual(assertRenderRoundTrip(mergedChildren), '- parent\n  - a\n  - b');
+
+    let nested = stateAt(
+        '- parent\n  - a\n    - a1\n  - b\n- next',
+        [0, 'items', 0, 'lists', 0, 'items', 0],
+        1,
+    );
+    nested = outdentList(nested);
+    assertEqual(assertRenderRoundTrip(nested), '- parent\n- a\n  - a1\n  - b\n- next');
+    assertEqual(nested.selection.anchor.path.join(','), '0,items,1');
+    assertEqual(nested.selection.anchor.offset, 1);
+
+    let middle = stateAt('- parent\n  - a\n  - b\n  - c', [0, 'items', 0, 'lists', 0, 'items', 1], 1);
+    middle = outdentList(middle);
+    assertEqual(assertRenderRoundTrip(middle), '- parent\n  - a\n- b\n  - c');
+
+    let ordered = stateAt('1. one\n2. two', [0, 'items', 1], 1);
+    ordered = indentList(ordered);
+    assertEqual(assertRenderRoundTrip(ordered), '1. one\n  1. two');
+    ordered = outdentList(ordered);
+    assertEqual(assertRenderRoundTrip(ordered), '1. one\n2. two');
+
+    let orderedMerge = stateAt('1. one\n  1. child\n2. two', [0, 'items', 1], 1);
+    orderedMerge = indentList(orderedMerge);
+    assertEqual(assertRenderRoundTrip(orderedMerge), '1. one\n  1. child\n  2. two');
+
+    let mixedChildLists = stateAt('- parent\n  - a\n  1. b', [0, 'items', 0, 'lists', 0, 'items', 0], 1);
+    mixedChildLists = outdentList(mixedChildLists);
+    assertEqual(assertRenderRoundTrip(mixedChildLists), '- parent\n- a\n  1. b');
+
+    let groupLater = stateAt(
+        '- p\n  - a\n  - b\n  - c',
+        [0, 'items', 0, 'lists', 0, 'items', 0],
+        1,
+        [0, 'items', 0, 'lists', 0, 'items', 1],
+        1,
+    );
+    groupLater = outdentList(groupLater);
+    assertEqual(assertRenderRoundTrip(groupLater), '- p\n- a\n- b\n  - c');
+
+    let orderedChild = stateAt('1. one\n   - child', [0, 'items', 0, 'lists', 0, 'items', 0], 2);
+    orderedChild = outdentList(orderedChild);
+    assertEqual(assertRenderRoundTrip(orderedChild), '1. one\n2. child');
+
+    let unorderedChild = stateAt('- one\n  1. child', [0, 'items', 0, 'lists', 0, 'items', 0], 2);
+    unorderedChild = outdentList(unorderedChild);
+    assertEqual(assertRenderRoundTrip(unorderedChild), '- one\n- child');
+
+    let empty = stateAt('- one\n- ', [0, 'items', 1], 0);
+    empty = indentList(empty);
+    assertEqual(assertRenderRoundTrip(empty), '- one\n  - ');
+    empty = outdentList(empty);
+    assertEqual(assertRenderRoundTrip(empty), '- one\n- ');
+
+    let quoted = stateAt('> - one\n> - two', [0, 'children', 0, 'items', 1], 1);
+    quoted = indentList(quoted);
+    assertEqual(assertRenderRoundTrip(quoted), '> - one\n>   - two');
+    quoted = outdentList(quoted);
+    assertEqual(assertRenderRoundTrip(quoted), '> - one\n> - two');
+}
+
+export function testListIndentRespectsMaxDepthAndUndoHistory() {
+    let depthTwo = stateAt('- one\n  - two\n  - three', [0, 'items', 0, 'lists', 0, 'items', 1], 1);
+    depthTwo = indentList(depthTwo);
+    assertEqual(assertRenderRoundTrip(depthTwo), '- one\n  - two\n    - three');
+
+    let depthThree = stateAt(
+        '- one\n  - two\n    - three\n    - four',
+        [0, 'items', 0, 'lists', 0, 'items', 0, 'lists', 0, 'items', 1],
+        1,
+    );
+    assertTrue(indentList(depthThree) === depthThree, 'list nesting must stop at depth 3');
+
+    let subtree = stateAt(
+        '- one\n- two\n  - c\n    - d',
+        [0, 'items', 1],
+        0,
+    );
+    assertTrue(indentList(subtree) === subtree, 'moving a subtree past max depth must be rejected');
+
+    let allowedSubtree = stateAt('- one\n- two\n  - c', [0, 'items', 1], 0);
+    allowedSubtree = indentList(allowedSubtree);
+    assertEqual(assertRenderRoundTrip(allowedSubtree), '- one\n  - two\n    - c');
+
+    let state = stateAt('- one\n- two', [0, 'items', 1], 1);
+    const moved = indentList(state);
+    assertTrue(moved !== state);
+    state = undo(moved);
+    assertEqual(assertRenderRoundTrip(state), '- one\n- two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,1');
+    assertEqual(state.selection.anchor.offset, 1);
+    state = redo(state);
+    assertEqual(assertRenderRoundTrip(state), '- one\n  - two');
+    assertEqual(state.selection.anchor.path.join(','), '0,items,0,lists,0,items,0');
 }
 
 export function testCrossSelectionEditingThroughNestedListContainers() {

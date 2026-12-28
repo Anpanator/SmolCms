@@ -1695,6 +1695,71 @@ export function testPasteAfterBlockEscapeCreatesPlainParagraph(fixture) {
     assertHeightParity('pasting after Escape over a heading selection');
 }
 
+export function testWysiwygListTabIndentAndOutdent(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '- one\n- two');
+    try {
+        placeCaretInText(editor.surface, 'two', 'end');
+        const indent = pressKey(editor.surface, 'Tab');
+        assertTrue(indent.defaultPrevented, 'Tab in a list item must be handled by the editor');
+        assertEqual(control.value, '- one\n  - two');
+        assertEqual(editor.getState().selection.anchor.path.join(','), '0,items,0,lists,0,items,0');
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && editor.surface.contains(range.startContainer));
+
+        const outdent = pressKey(editor.surface, 'Tab', {shiftKey: true});
+        assertTrue(outdent.defaultPrevented, 'Shift+Tab in a list item must be handled by the editor');
+        assertEqual(control.value, '- one\n- two');
+        assertEqual(editor.getState().selection.anchor.path.join(','), '0,items,1');
+
+        pressKey(editor.surface, 'z', {ctrlKey: true});
+        assertEqual(control.value, '- one\n  - two', 'undo must restore the indented list');
+        pressKey(editor.surface, 'z', {ctrlKey: true, shiftKey: true});
+        assertEqual(control.value, '- one\n- two', 'redo must restore the outdented list');
+    } finally {
+        editor.destroy();
+    }
+
+    const topLevel = createAttachedEditor(fixture, 'textarea', '- one\n- two');
+    try {
+        placeCaretInText(topLevel.editor.surface, 'one', 'end');
+        const shiftTab = pressKey(topLevel.editor.surface, 'Tab', {shiftKey: true});
+        assertTrue(shiftTab.defaultPrevented, 'Shift+Tab in a top-level list stays in the editor');
+        assertEqual(topLevel.control.value, '- one\n- two');
+    } finally {
+        topLevel.editor.destroy();
+    }
+
+    const deep = createAttachedEditor(fixture, 'textarea', '- one\n  - two\n    - three\n    - four');
+    try {
+        placeCaretInText(deep.editor.surface, 'four', 'end');
+        const tab = pressKey(deep.editor.surface, 'Tab');
+        assertTrue(tab.defaultPrevented, 'Tab at max list depth is handled as a no-op');
+        assertEqual(deep.control.value, '- one\n  - two\n    - three\n    - four');
+    } finally {
+        deep.editor.destroy();
+    }
+
+    const plain = createAttachedEditor(fixture, 'textarea', 'plain text');
+    try {
+        placeCaretInText(plain.editor.surface, 'plain', 'start');
+        const tab = pressKey(plain.editor.surface, 'Tab');
+        assertFalse(tab.defaultPrevented, 'Tab outside lists must keep its native behavior');
+        assertEqual(plain.control.value, 'plain text');
+    } finally {
+        plain.editor.destroy();
+    }
+
+    const code = createAttachedEditor(fixture, 'textarea', '```\ncode\n```');
+    try {
+        placeCaretInText(code.editor.surface, 'code', 'end');
+        const tab = pressKey(code.editor.surface, 'Tab');
+        assertFalse(tab.defaultPrevented, 'Tab inside a code block must keep its native behavior');
+        assertEqual(code.control.value, '```\ncode\n```');
+    } finally {
+        code.editor.destroy();
+    }
+}
+
 export function testTypingInCodeBlockPreservesCaretWithTrailingNewline(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     const assertHeightParity = (label) => {

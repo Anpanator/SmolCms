@@ -84,6 +84,9 @@ including nested lists, horizontal rules, arrows, and `http`/`https`/`mailto`
 masked links. Raw HTML renders as text. Toolbar actions, live markdown typing,
 keyboard block/list behavior, Escape handling, clipboard copy/cut/paste, model
 undo/redo, IME composition, and maxlength checks operate on model transactions.
+In list items, Tab nests the item under its previous sibling up to three list
+levels and Shift+Tab moves it into the parent list; outside lists, Tab keeps
+its native focus behavior.
 Untouched markdown keeps its source text on round-trip; edited content is
 serialized canonically. Pasting formatted or multi-line markdown into inline
 code inserts flattened plain text within the existing code span; trailing
