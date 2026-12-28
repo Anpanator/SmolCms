@@ -59,6 +59,8 @@ use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorService;
+use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\AvifImageTypeDetector;
 use SmolCms\Service\Image\GdImageProcessor;
@@ -421,6 +423,12 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: ExpenseTransactionEntityService::class,
+            ),
+            new Service(
+                identifier: ExpenseRecurrenceService::class,
+            ),
+            new Service(
+                identifier: ExpenseCalculatorService::class,
             ),
             new Service(
                 identifier: AuditLogService::class,
