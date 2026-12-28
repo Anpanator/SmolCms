@@ -72,3 +72,9 @@ and its income, expense, and net totals. Annual shows every ISO week returned
 for the year as a grid cell with its occurrences and no per-week or per-month
 sums, plus annual totals in a side panel. Amounts use deterministic EUR
 formatting such as `€1,234.56` and `-€12.34`.
+
+Each calculation offers *Add Transaction*, and each occurrence in every view
+has an *Edit* action. The transaction dialog validates amounts, recurrence
+fields, and dates before saving; edit mode also deletes the transaction after
+confirmation. Saving or deleting refreshes the calculation detail and current
+summary.

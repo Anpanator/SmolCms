@@ -1124,7 +1124,8 @@ h3 {
 .expense-calculator-list-item:focus-visible,
 .expense-calculator-view-button:focus-visible,
 .expense-calculator-period-button:focus-visible,
-.expense-calculator-cancel:focus-visible {
+.expense-calculator-cancel:focus-visible,
+.button.expense-calculator-occurrence-edit:focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 1px;
 }
@@ -1369,6 +1370,50 @@ h3 {
     margin-left: auto;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+}
+
+.button.expense-calculator-occurrence-edit {
+    flex: 0 0 auto;
+    padding: var(--space-1) var(--space-2);
+    color: var(--color-accent);
+    background: transparent;
+    border-color: var(--color-border);
+}
+
+.button.expense-calculator-occurrence-edit:hover,
+.button.expense-calculator-occurrence-edit:focus-visible {
+    color: var(--color-accent-strong);
+    background: var(--color-surface-alt);
+}
+
+.button.expense-calculator-occurrence-edit:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+}
+
+.expense-calculator-transaction-panel .modal-title {
+    margin-top: 0;
+    overflow-wrap: anywhere;
+}
+
+.form.expense-calculator-transaction-form {
+    margin-top: var(--space-4);
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.expense-calculator-transaction-field[hidden] {
+    display: none;
+}
+
+.expense-calculator-transaction-delete {
+    margin-right: auto;
+}
+
+.modal-actions.expense-calculator-transaction-actions {
+    margin-top: var(--space-2);
 }
 
 .expense-calculator-totals {

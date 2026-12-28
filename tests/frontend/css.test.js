@@ -414,6 +414,45 @@ export function testExpenseCalculatorAndToolsStylesUseTheThemeAndRespondToSmallS
     assertTrue(mobileAnnualRule !== undefined, 'the annual grid and totals should stack on small screens');
 }
 
+export function testExpenseCalculatorTransactionModalStylesUseThemeAndHideConditionalFields(fixture) {
+    const rules = collectRules(findMainStylesheet());
+    assertTrue(
+        findRule(rules, '.form.expense-calculator-transaction-form', 'padding:0') !== undefined,
+        'the transaction modal form should sit inside the modal panel without nested card styling',
+    );
+    assertTrue(
+        findRule(rules, '.expense-calculator-transaction-field[hidden]', 'display:none') !== undefined,
+        'hidden conditional schedule fields must stay hidden despite the field flex rule',
+    );
+    const editRule = findRule(rules, '.button.expense-calculator-occurrence-edit', 'color:var(--color-accent)');
+    assertTrue(editRule !== undefined, 'occurrence Edit actions should use the accent color');
+    assertTrue(
+        findRule(rules, '.button.expense-calculator-occurrence-edit:focus-visible', 'outline:2px') !== undefined,
+        'occurrence Edit actions should keep a visible focus outline',
+    );
+    assertTrue(
+        findRule(rules, '.expense-calculator-transaction-delete', 'margin-right:auto') !== undefined,
+        'Delete transaction should sit opposite Cancel and Save',
+    );
+    assertTrue(
+        findRule(rules, '.modal-actions.expense-calculator-transaction-actions', 'margin-top:var(--space-2)') !== undefined,
+        'transaction actions should use compact spacing inside the modal form',
+    );
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'field expense-calculator-transaction-field';
+    wrapper.hidden = true;
+    const input = document.createElement('input');
+    input.className = 'field-input';
+    wrapper.append(input);
+    fixture.append(wrapper);
+    try {
+        assertEqual(getComputedStyle(wrapper).display, 'none');
+    } finally {
+        wrapper.remove();
+    }
+}
+
 export function testFocusedViewContainerDoesNotShowAnOutline(fixture) {
     const container = document.createElement('main');
     container.className = 'view-container';

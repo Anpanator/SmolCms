@@ -114,6 +114,7 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
         'views/upload.js',
         'views/users.js',
         'projects/taskPanel.js',
+        'expenseCalculator/transactionModal.js',
     ];
     const routeFreeSources = [
         'expenseCalculator/money.js',
@@ -147,6 +148,18 @@ export function testExpenseCalculatorRoutesUseSharedConstants() {
     assertEqual(RoutePath.API_EXPENSE_CALCULATIONS, '/api/expense-calculator/calculations');
     assertEqual(RoutePath.API_EXPENSE_CALCULATIONS_POST, '/api/expense-calculator/calculations');
     assertEqual(RoutePath.API_EXPENSE_CALCULATION, '/api/expense-calculator/calculations/{calculationId}');
+    assertEqual(
+        RoutePath.API_EXPENSE_CALCULATION_TRANSACTIONS_POST,
+        '/api/expense-calculator/calculations/{calculationId}/transactions',
+    );
+    assertEqual(
+        RoutePath.API_EXPENSE_CALCULATION_TRANSACTION_UPDATE,
+        '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
+    );
+    assertEqual(
+        RoutePath.API_EXPENSE_CALCULATION_TRANSACTION_DELETE,
+        '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
+    );
     assertEqual(
         RoutePath.API_EXPENSE_CALCULATION_SUMMARY,
         '/api/expense-calculator/calculations/{calculationId}/summary',

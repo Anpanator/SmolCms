@@ -7,6 +7,7 @@ import {get, isAbortError, postJson} from '../api.js';
 import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {formatEuroCents} from '../expenseCalculator/money.js';
+import {openTransactionModal} from '../expenseCalculator/transactionModal.js';
 import {
     clearMessage,
     createField,
@@ -91,6 +92,7 @@ export function createExpenseCalculatorView({
     let cleanedUp = false;
     let listButtons = new Map();
     let calculationRefs = null;
+    let activeTransactionModal = null;
 
     const addButton = el('button', {
         className: 'button button--primary expense-calculator-add-button',
@@ -152,6 +154,7 @@ export function createExpenseCalculatorView({
         detailVersion++;
         summaryVersion++;
         calculationRefs = null;
+        closeTransactionModal();
     });
 
     addButton.addEventListener('click', () => showAddView());
@@ -257,6 +260,7 @@ export function createExpenseCalculatorView({
         if (calculationId === null || isStale()) {
             return;
         }
+        closeTransactionModal();
         const requestVersion = ++detailVersion;
         summaryVersion++;
         selectedCalculationId = calculationId;
@@ -580,6 +584,7 @@ export function createExpenseCalculatorView({
             attributes: {type: 'button'},
             children: 'Add Transaction',
         });
+        addTransactionButton.addEventListener('click', () => showTransactionModal());
         const viewButtons = new Map();
         const viewSelector = el('div', {
             className: 'expense-calculator-view-selector',
@@ -688,7 +693,11 @@ export function createExpenseCalculatorView({
         }
         clearMessage(summaryMessage);
         summaryStatus.hidden = true;
-        summaryBody.replaceChildren(buildSummaryContent(currentSummary, currentView));
+        summaryBody.replaceChildren(buildSummaryContent(
+            currentSummary,
+            currentView,
+            editOccurrenceTransaction,
+        ));
     }
 
     function setCurrentView(nextView) {
@@ -714,6 +723,58 @@ export function createExpenseCalculatorView({
         }
         cursor = currentLocalDate();
         void loadSummary();
+    }
+
+    function closeTransactionModal() {
+        if (activeTransactionModal === null) {
+            return;
+        }
+        const modal = activeTransactionModal;
+        activeTransactionModal = null;
+        modal.close();
+    }
+
+    function showTransactionModal(transaction = null) {
+        if (currentDetail === null || isStale()) {
+            return;
+        }
+        closeTransactionModal();
+        const calculation = currentDetail.calculation ?? {
+            id: selectedCalculationId,
+            title: knownCalculationTitle(selectedCalculationId),
+        };
+        const modal = openTransactionModal({
+            calculation,
+            transaction,
+            isStale,
+            onChanged: refreshOpenCalculation,
+            onClose: () => {
+                if (activeTransactionModal === modal) {
+                    activeTransactionModal = null;
+                }
+            },
+        });
+        activeTransactionModal = modal;
+    }
+
+    function editOccurrenceTransaction(transactionId) {
+        if (currentDetail === null) {
+            return;
+        }
+        const transaction = currentDetail.transactions.find((entry) => entry.id === transactionId);
+        if (transaction === undefined) {
+            return;
+        }
+        showTransactionModal(transaction);
+    }
+
+    async function refreshOpenCalculation() {
+        if (selectedCalculationId === null || isStale() || mode !== 'calculation') {
+            return;
+        }
+        const calculationId = selectedCalculationId;
+        const requestVersion = ++detailVersion;
+        await loadDetail(calculationId, requestVersion);
     }
 }
 
@@ -755,8 +816,43 @@ function normalizeDetail(data) {
     }
     return {
         calculation,
-        transactions: Array.isArray(data?.transactions) ? data.transactions : [],
+        transactions: Array.isArray(data?.transactions)
+            ? data.transactions.map(normalizeTransaction).filter((transaction) => transaction !== null)
+            : [],
     };
+}
+
+function normalizeTransaction(value) {
+    if (value === null || typeof value !== 'object') {
+        return null;
+    }
+    const id = positiveId(value.id);
+    if (id === null) {
+        return null;
+    }
+    return {
+        id,
+        calculationId: positiveId(value.calculationId),
+        type: value.type === 'income' ? 'income' : 'expense',
+        amountCents: safeCents(value.amountCents),
+        interval: ['once', 'weekly', 'monthly', 'annually'].includes(value.interval)
+            ? value.interval
+            : 'once',
+        frequency: positiveIntegerOr(value.frequency, 1),
+        dayOfWeek: optionalPositiveInteger(value.dayOfWeek, 7),
+        dayOfMonth: optionalPositiveInteger(value.dayOfMonth, 31),
+        month: optionalPositiveInteger(value.month, 12),
+        startDate: typeof value.startDate === 'string' ? value.startDate : '',
+        endDate: typeof value.endDate === 'string' ? value.endDate : '',
+    };
+}
+
+function positiveIntegerOr(value, fallback) {
+    return Number.isSafeInteger(value) && value >= 1 ? value : fallback;
+}
+
+function optionalPositiveInteger(value, maximum) {
+    return Number.isSafeInteger(value) && value >= 1 && value <= maximum ? value : null;
 }
 
 function normalizeSummary(data) {
@@ -802,13 +898,13 @@ function safeCents(value) {
     return Number.isSafeInteger(value) ? value : 0;
 }
 
-function buildSummaryContent(summary, view) {
+function buildSummaryContent(summary, view, onEditOccurrence) {
     return view === 'annual'
-        ? buildAnnualSummary(summary)
-        : buildPeriodCards(summary, view);
+        ? buildAnnualSummary(summary, onEditOccurrence)
+        : buildPeriodCards(summary, view, onEditOccurrence);
 }
 
-function buildPeriodCards(summary, view) {
+function buildPeriodCards(summary, view, onEditOccurrence) {
     const periods = summary.periods.length > 0
         ? summary.periods
         : [{
@@ -823,11 +919,11 @@ function buildPeriodCards(summary, view) {
         }];
     return el('div', {
         className: `expense-calculator-cards expense-calculator-cards--${view}`,
-        children: periods.map((period) => buildPeriodCard(period, view)),
+        children: periods.map((period) => buildPeriodCard(period, view, onEditOccurrence)),
     });
 }
 
-function buildPeriodCard(period, view) {
+function buildPeriodCard(period, view, onEditOccurrence) {
     const title = view === 'monthly'
         ? monthlyPeriodLabel(period)
         : weeklyPeriodLabel(period);
@@ -837,7 +933,7 @@ function buildPeriodCard(period, view) {
             className: 'expense-calculator-period-empty',
             children: 'No occurrences in this period.',
         })
-        : buildOccurrenceList(period.occurrences);
+        : buildOccurrenceList(period.occurrences, onEditOccurrence);
     return el('article', {
         className: `expense-calculator-period-card expense-calculator-period-card--${view}`,
         attributes: {
@@ -876,11 +972,11 @@ function weeklyPeriodLabel(period) {
     return `${weekPart}${yearPart}`;
 }
 
-function buildAnnualSummary(summary) {
+function buildAnnualSummary(summary, onEditOccurrence) {
     const grid = el('div', {
         className: 'expense-calculator-week-grid',
         attributes: {role: 'list', 'aria-label': 'ISO calendar weeks'},
-        children: summary.periods.map((period, index) => buildWeekCell(period, index)),
+        children: summary.periods.map((period, index) => buildWeekCell(period, index, onEditOccurrence)),
     });
     const panel = el('aside', {
         className: 'expense-calculator-annual-summary',
@@ -896,12 +992,12 @@ function buildAnnualSummary(summary) {
     });
 }
 
-function buildWeekCell(period, index) {
+function buildWeekCell(period, index, onEditOccurrence) {
     const weekNumber = Number.isSafeInteger(period.weekNumber) ? period.weekNumber : index + 1;
     const range = formatDateRange(period);
     const occurrences = period.occurrences.length === 0
         ? el('p', {className: 'expense-calculator-week-empty', children: 'No occurrences'})
-        : buildOccurrenceList(period.occurrences);
+        : buildOccurrenceList(period.occurrences, onEditOccurrence);
     return el('article', {
         className: 'expense-calculator-week-cell',
         attributes: {
@@ -926,17 +1022,37 @@ function buildWeekCell(period, index) {
     });
 }
 
-function buildOccurrenceList(occurrences) {
+function buildOccurrenceList(occurrences, onEditOccurrence) {
     return el('ul', {
         className: 'expense-calculator-occurrences',
-        children: occurrences.map(buildOccurrenceItem),
+        children: occurrences.map((occurrence) => buildOccurrenceItem(occurrence, onEditOccurrence)),
     });
 }
 
-function buildOccurrenceItem(occurrence) {
+function buildOccurrenceItem(occurrence, onEditOccurrence) {
     const type = occurrence.type === 'income' ? 'income' : 'expense';
     const label = type === 'income' ? 'Income' : 'Expense';
     const dateAttributes = occurrence.date === '' ? {} : {datetime: occurrence.date};
+    const editAttributes = {
+        type: 'button',
+        'aria-label': `Edit ${label.toLowerCase()} transaction on ${occurrence.date} for ${formatEuroCents(occurrence.amountCents)}`,
+    };
+    if (occurrence.transactionId !== null) {
+        editAttributes['data-transaction-id'] = String(occurrence.transactionId);
+    }
+    const editButton = el('button', {
+        className: 'button expense-calculator-occurrence-edit',
+        attributes: editAttributes,
+        children: 'Edit',
+    });
+    if (occurrence.transactionId !== null && typeof onEditOccurrence === 'function') {
+        editButton.addEventListener('click', (event) => {
+            event.preventDefault();
+            onEditOccurrence(occurrence.transactionId);
+        });
+    } else {
+        editButton.disabled = true;
+    }
     return el('li', {
         className: `expense-calculator-occurrence expense-calculator-occurrence--${type}`,
         children: [
@@ -953,6 +1069,7 @@ function buildOccurrenceItem(occurrence) {
                 className: 'expense-calculator-occurrence-amount',
                 children: formatEuroCents(occurrence.amountCents),
             }),
+            editButton,
         ],
     });
 }
