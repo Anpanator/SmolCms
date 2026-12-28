@@ -7,6 +7,7 @@ import {get, isAbortError, postJson} from '../api.js';
 import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {formatEuroCents} from '../expenseCalculator/money.js';
+import {openShareLinkModal} from '../expenseCalculator/shareLinkModal.js';
 import {openTransactionModal} from '../expenseCalculator/transactionModal.js';
 import {
     clearMessage,
@@ -104,6 +105,7 @@ export function createExpenseCalculatorView({
     let listButtons = new Map();
     let calculationRefs = null;
     let activeTransactionModal = null;
+    let activeShareLinkModal = null;
 
     const addButton = el('button', {
         className: 'button button--primary expense-calculator-add-button',
@@ -143,6 +145,12 @@ export function createExpenseCalculatorView({
         children: 'Add Transaction',
     });
     addTransactionButton.disabled = true;
+    const shareLinkButton = el('button', {
+        className: 'button expense-calculator-share-link-button',
+        attributes: {type: 'button'},
+        children: 'Share link',
+    });
+    shareLinkButton.disabled = true;
     const annualSummary = el('section', {
         className: 'expense-calculator-annual-summary',
         attributes: {'aria-label': 'Annual totals'},
@@ -151,7 +159,7 @@ export function createExpenseCalculatorView({
     const rightSidebar = el('aside', {
         className: 'sidebar expense-calculator-right-sidebar',
         attributes: {'aria-label': 'Actions'},
-        children: [addTransactionButton, annualSummary],
+        children: [addTransactionButton, shareLinkButton, annualSummary],
     });
     const mainBody = el('div', {className: 'expense-calculator-main-body'});
     const mainContent = el('section', {
@@ -171,18 +179,33 @@ export function createExpenseCalculatorView({
         ArrowDown: handleNavigationKey,
     });
 
+    function handleViewAbort() {
+        shareLinkButton.disabled = true;
+        closeShareLinkModal();
+    }
+
     onCleanup(() => {
         cleanedUp = true;
         listVersion++;
         detailVersion++;
         summaryVersion++;
         calculationRefs = null;
+        addTransactionButton.disabled = true;
+        shareLinkButton.disabled = true;
+        if (signal !== null) {
+            signal.removeEventListener('abort', handleViewAbort);
+        }
         unregisterHotkeys();
         closeTransactionModal();
+        closeShareLinkModal();
     });
+    if (signal !== null) {
+        signal.addEventListener('abort', handleViewAbort, {once: true});
+    }
 
     addButton.addEventListener('click', () => showAddView());
     addTransactionButton.addEventListener('click', () => showTransactionModal());
+    shareLinkButton.addEventListener('click', () => showShareLinkModal());
     renderMain();
     void loadCalculations();
     return page;
@@ -302,6 +325,7 @@ export function createExpenseCalculatorView({
         modeBeforeAdd = 'empty';
         calculationRefs = null;
         closeTransactionModal();
+        closeShareLinkModal();
         updateActiveListItem();
         renderMain();
     }
@@ -316,6 +340,7 @@ export function createExpenseCalculatorView({
             syncCalculationUrl(buildCalculationHref(baseQueryParams, calculationId), false);
         }
         closeTransactionModal();
+        closeShareLinkModal();
         const requestVersion = ++detailVersion;
         summaryVersion++;
         selectedCalculationId = calculationId;
@@ -444,7 +469,7 @@ export function createExpenseCalculatorView({
 
     function renderMain() {
         calculationRefs = null;
-        syncAddTransactionButton();
+        syncActionButtons();
         if (mode === 'add') {
             return;
         }
@@ -463,10 +488,12 @@ export function createExpenseCalculatorView({
         mainBody.replaceChildren(buildEmptyView());
     }
 
-    function syncAddTransactionButton() {
-        addTransactionButton.disabled = mode !== 'calculation'
+    function syncActionButtons() {
+        const disabled = mode !== 'calculation'
             || currentDetail === null
             || isStale();
+        addTransactionButton.disabled = disabled;
+        shareLinkButton.disabled = disabled;
     }
 
     function hideAnnualSummary() {
@@ -526,7 +553,7 @@ export function createExpenseCalculatorView({
         calculationRefs = null;
         const {node, titleInput} = buildAddView();
         hideAnnualSummary();
-        syncAddTransactionButton();
+        syncActionButtons();
         mainBody.replaceChildren(node);
         if (titleInput.isConnected) {
             titleInput.focus({preventScroll: true});
@@ -865,6 +892,7 @@ export function createExpenseCalculatorView({
         if (currentDetail === null || isStale()) {
             return;
         }
+        closeShareLinkModal();
         closeTransactionModal();
         const calculation = currentDetail.calculation;
         const modal = openTransactionModal({
@@ -879,6 +907,34 @@ export function createExpenseCalculatorView({
             },
         });
         activeTransactionModal = modal;
+    }
+
+    function closeShareLinkModal() {
+        if (activeShareLinkModal === null) {
+            return;
+        }
+        const modal = activeShareLinkModal;
+        activeShareLinkModal = null;
+        modal.close();
+    }
+
+    function showShareLinkModal() {
+        if (mode !== 'calculation' || currentDetail === null || isStale()) {
+            return;
+        }
+        closeTransactionModal();
+        closeShareLinkModal();
+        const modal = openShareLinkModal({
+            calculation: currentDetail.calculation,
+            signal,
+            isStale,
+            onClose: () => {
+                if (activeShareLinkModal === modal) {
+                    activeShareLinkModal = null;
+                }
+            },
+        });
+        activeShareLinkModal = modal;
     }
 
     function editOccurrenceTransaction(transactionId) {

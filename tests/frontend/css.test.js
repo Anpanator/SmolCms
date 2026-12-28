@@ -487,6 +487,34 @@ export function testExpenseCalculatorTransactionModalStylesUseThemeAndHideCondit
     }
 }
 
+export function testShareLinkSidebarAndModalStylesUseThemeAndWrap() {
+    const rules = collectRules(findMainStylesheet());
+    assertTrue(
+        findRule(rules, '.expense-calculator-share-link-button', 'width:100%') !== undefined,
+        'Share link should fill the right sidebar width',
+    );
+    assertTrue(
+        findRule(rules, '.expense-calculator-share-link-button', 'background:var(--color-surface-alt)') !== undefined,
+        'Share link should use the shared surface styling',
+    );
+    assertTrue(
+        findRule(rules, '.expense-calculator-share-link-status[hidden]', 'display:none') !== undefined,
+        'hidden share-link status states must not take space',
+    );
+    assertTrue(
+        findRule(rules, '.expense-calculator-share-link-name', 'overflow-wrap:anywhere') !== undefined,
+        'share-link names should wrap inside the modal',
+    );
+    assertTrue(
+        findRule(rules, '.expense-calculator-share-link-item', 'min-width:0') !== undefined,
+        'share-link rows must shrink inside the modal',
+    );
+    assertTrue(
+        findRule(rules, '.form.expense-calculator-share-link-form', 'padding:0') !== undefined,
+        'the share-link form should sit inside the modal panel without nested card styling',
+    );
+}
+
 export function testFocusedViewContainerDoesNotShowAnOutline(fixture) {
     const container = document.createElement('main');
     container.className = 'view-container';

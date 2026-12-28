@@ -1056,10 +1056,29 @@ h3 {
 }
 
 .expense-calculator-add-button,
-.expense-calculator-add-transaction {
+.expense-calculator-add-transaction,
+.expense-calculator-share-link-button {
     width: 100%;
     align-self: stretch;
     text-align: center;
+}
+
+.expense-calculator-share-link-button {
+    background: var(--color-surface-alt);
+    border-color: var(--color-border);
+    color: var(--color-text);
+}
+
+.expense-calculator-share-link-button:hover,
+.expense-calculator-share-link-button:focus-visible {
+    background: var(--color-surface-hover);
+    border-color: var(--color-accent);
+    color: var(--color-text);
+}
+
+.expense-calculator-share-link-button:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
 }
 
 .expense-calculator-list-status,
@@ -1395,6 +1414,131 @@ h3 {
 }
 
 .modal-actions.expense-calculator-transaction-actions {
+    margin-top: var(--space-2);
+}
+
+.expense-calculator-share-link-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+.expense-calculator-share-link-panel .modal-title {
+    margin-top: 0;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-share-link-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.expense-calculator-share-link-section-title {
+    margin: 0;
+    font-size: 1.05rem;
+}
+
+.expense-calculator-share-link-status,
+.expense-calculator-share-link-empty {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.9rem;
+}
+
+.expense-calculator-share-link-status[hidden],
+.expense-calculator-share-link-empty[hidden],
+.expense-calculator-share-link-list[hidden] {
+    display: none;
+}
+
+.expense-calculator-share-link-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.expense-calculator-share-link-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-3);
+    background: var(--color-surface-alt);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.expense-calculator-share-link-item-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.expense-calculator-share-link-name {
+    margin: 0;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-share-link-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.expense-calculator-share-link-row-actions .button {
+    padding: var(--space-1) var(--space-2);
+}
+
+.expense-calculator-share-link-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+}
+
+.expense-calculator-share-link-field {
+    min-width: 0;
+}
+
+.expense-calculator-share-link-field dt {
+    color: var(--color-muted);
+    font-size: 0.8rem;
+}
+
+.expense-calculator-share-link-field dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.expense-calculator-share-link-url {
+    width: 100%;
+    min-width: 0;
+    font-size: 0.85rem;
+}
+
+.form.expense-calculator-share-link-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin-top: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+.modal-actions.expense-calculator-share-link-actions {
     margin-top: var(--space-2);
 }
 

@@ -115,9 +115,11 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
         'views/users.js',
         'projects/taskPanel.js',
         'expenseCalculator/transactionModal.js',
+        'shareLinks.js',
     ];
     const routeFreeSources = [
         'expenseCalculator/money.js',
+        'expenseCalculator/shareLinkModal.js',
     ];
     const urlLiteralPattern = /(['"`])(\/(?:api|login|logout|register|settings|user|upload-image|image|review|tags|tag-queue|delete-queue|tagme|users|audit-log|internal|projects|expense-calculator)(?:[^'"`]*))\1/g;
 
