@@ -1,11 +1,70 @@
 [#_expense_calculator]
 == Expense calculator
 
-The expense calculator stores private calculations and their transactions per
-signed-in user. Every API endpoint requires a session with at least `NOVICE`
-access; API keys are not accepted. Calculations are visible only to their
-owner. Malformed, overflowing, unknown, or foreign IDs return an empty `404`,
-and a transaction must belong to the calculation in its path.
+The expense calculator stores private calculations and their recurring income
+and expense transactions per signed-in user. Every API endpoint requires a
+session with at least `NOVICE` access, and API keys are not accepted.
+Calculations are visible only to their owner; malformed, overflowing, unknown,
+or foreign IDs return an empty `404`, and a transaction must belong to the
+calculation in its path. Currency is fixed to EUR.
+
+=== Web interface
+
+Users with `NOVICE` access or higher open `/expense-calculator` from
+*Tools > Expense Calculator* in the main navigation. The left sidebar lists
+the user's calculations and offers *Add calculation*; the add-calculation view
+in the main workspace asks for a Title and shows the fixed `EUR (€)` currency.
+
+Selecting a calculation opens its title and summary workspace. The view
+selector offers *Annual*, *Monthly*, and *Weekly*, with *Monthly* selected by
+default. *Previous*, *Next*, and *Today* navigate the selected period; Weekly
+uses ISO year and week numbers, and Today returns to the current local date.
+
+Monthly and Weekly show the selected period as a card with its date range,
+every occurrence (date, Income or Expense, amount, and *Edit*), and totals for
+Total income, Total expenses, and Net sum. Annual shows every ISO week of the
+selected year (52 or 53 cells, `CW 1` through `CW 52` or `CW 53`) in a grid;
+each cell lists that week's occurrences and has no per-week or per-month sums.
+A right-side *Annual totals* panel shows Total income, Total expenses, and Net
+sum for the year.
+
+Amounts use deterministic EUR formatting such as `€1,234.56` and `-€12.34`.
+Occurrences and summaries are calculated from stored transactions on demand and
+are never stored.
+
+=== Transaction properties
+
+*Add Transaction* opens a modal dialog; *Edit* on an occurrence opens the same
+dialog for that transaction. Transaction properties are:
+
+* *Type*: Expense (default) or Income.
+* *Amount (EUR)*: a positive decimal amount with at most two decimals.
+* *Currency*: fixed to `EUR (€)`.
+* *Interval*: Once (default when adding), Weekly, Monthly, or Annually.
+* *Frequency*: Every N weeks, months, or years; hidden for Once.
+* *Day of week*: Monday through Sunday for Weekly.
+* *Day of month*: 1 through 31 for Monthly and Annually.
+* *Month*: January through December for Annually.
+* *Start date* and *End date*: inclusive calendar dates; the end date must not
+  be before the start date. Once occurs only on Start date.
+
+Only fields that apply to the selected interval are shown. For example,
+Interval Monthly, Day of month 20, and Frequency 2 produce the 20th of every
+other month. Recurrence periods are counted from the week, month, or year
+containing Start date, and occurrences outside Start date through End date are
+omitted.
+
+For leap-year and month-end dates, when a scheduled day does not exist in a
+month, the occurrence moves to the last day of that month rather than into the
+next month: day 31 occurs on April 30, and an annual February 29 transaction
+occurs on February 28 in non-leap years.
+
+In edit mode the dialog also offers *Delete transaction* with confirmation.
+Saving or deleting refreshes the calculation detail and the current summary.
+Invalid amounts, recurrence fields, and dates show inline errors before a
+request is sent.
+
+=== API endpoints
 
 [cols="1,2", options="header"]
 |===
@@ -58,23 +117,3 @@ Period parameters that do not apply to the selected view are rejected with
 `400` rather than ignored. The response is `{view, periods, total}` computed on
 demand from the owned transactions; summaries never persist calculated rows.
 Period labels are rendered by the client.
-
-=== Web interface
-
-Signed-in users open `/expense-calculator` from *Tools > Expense Calculator*.
-The page lists their calculations, creates calculations with a title in EUR,
-and opens each calculation's summary in Monthly (default), Weekly, or Annual
-view. Previous, Next, and Today navigate the selected period; Weekly uses ISO
-year and week numbers.
-
-Weekly and Monthly show the selected period as a card with every occurrence
-and its income, expense, and net totals. Annual shows every ISO week returned
-for the year as a grid cell with its occurrences and no per-week or per-month
-sums, plus annual totals in a side panel. Amounts use deterministic EUR
-formatting such as `€1,234.56` and `-€12.34`.
-
-Each calculation offers *Add Transaction*, and each occurrence in every view
-has an *Edit* action. The transaction dialog validates amounts, recurrence
-fields, and dates before saving; edit mode also deletes the transaction after
-confirmation. Saving or deleting refreshes the calculation detail and current
-summary.

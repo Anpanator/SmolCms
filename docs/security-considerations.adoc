@@ -119,6 +119,11 @@ and display as "Anonymous". Audit retention defaults to three calendar months
 Settings, and is enforced by hourly worker cleanup and `--cleanup-audit-log`.
 See <<_database_and_persistence>> and <<_global_settings>>.
 
+Expense calculator calculations and transactions are private to their owner.
+Every `/api/expense-calculator` endpoint requires a `NOVICE` session, refuses
+API keys, and returns an empty `404` for malformed, unknown, or foreign IDs; a
+transaction must belong to the calculation in its path.
+
 === Deployment configuration and headers
 
 Deployment-specific security values belong in the optional, git-ignored

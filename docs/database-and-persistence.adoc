@@ -3,8 +3,8 @@
 SQLite is the runtime database (`private/db/smolcms.sq3`). The schema defines
 users, sessions, API keys, images, tags and categories, tag usage and
 suggestions, audit entries, global setting overrides, projects, tasks, comments,
-and rate-limit counters. `APP_TIMEZONE` (UTC by default) governs persisted and
-API date-times.
+expense calculations and transactions, and rate-limit counters. `APP_TIMEZONE`
+(UTC by default) governs persisted and API date-times.
 
 === Initialization and migrations
 
@@ -54,6 +54,16 @@ detection additionally checks for `UNIQUE constraint failed` /
 `PRIMARY KEY constraint failed` via `SqlHelper::isUniqueConstraintViolation()`.
 Services translate unique races into their conflict result and verify parent
 rows inside write transactions.
+
+=== Expense calculator persistence
+
+`expense_calculation` rows belong to their owner user, and `expense_transaction`
+rows belong to a calculation. Deleting a calculation deletes its transactions,
+and deleting a user deletes their calculations. Transactions store the
+recurrence definition only: income or expense type, amount in integer cents,
+interval and frequency, interval-specific day and month fields, and inclusive
+start and end dates. Currency is always EUR. Occurrences, period totals, and
+annual summaries are computed on demand and never persisted.
 
 === QueryCriteria
 
