@@ -3375,6 +3375,49 @@ export function testListIndentAndOutdentTransitions() {
     orderedMerge = indentList(orderedMerge);
     assertEqual(assertRenderRoundTrip(orderedMerge), '1. one\n  1. child\n  2. two');
 
+    let orderedIndent = stateAt('1. one\n2. two\n3. three', [0, 'items', 1], 1);
+    orderedIndent = indentList(orderedIndent);
+    assertEqual(assertRenderRoundTrip(orderedIndent), '1. one\n  1. two\n2. three');
+
+    let orderedGroup = stateAt(
+        '1. one\n2. two\n3. three\n4. four',
+        [0, 'items', 1],
+        1,
+        [0, 'items', 2],
+        1,
+    );
+    orderedGroup = indentList(orderedGroup);
+    assertEqual(
+        assertRenderRoundTrip(orderedGroup),
+        '1. one\n  1. two\n  2. three\n2. four',
+    );
+
+    let orderedOutdent = stateAt('1. one\n  1. child\n2. two', [0, 'items', 0, 'lists', 0, 'items', 0], 1);
+    orderedOutdent = outdentList(orderedOutdent);
+    assertEqual(assertRenderRoundTrip(orderedOutdent), '1. one\n2. child\n3. two');
+
+    let orderedMiddle = stateAt(
+        '1. one\n  1. a\n  2. b\n  3. c\n2. two',
+        [0, 'items', 0, 'lists', 0, 'items', 1],
+        1,
+    );
+    orderedMiddle = outdentList(orderedMiddle);
+    assertEqual(
+        assertRenderRoundTrip(orderedMiddle),
+        '1. one\n  1. a\n2. b\n  1. c\n3. two',
+    );
+
+    let orderedChildren = stateAt(
+        '1. one\n  1. a\n  2. b\n    1. bchild\n  3. c\n2. two',
+        [0, 'items', 0, 'lists', 0, 'items', 1],
+        1,
+    );
+    orderedChildren = outdentList(orderedChildren);
+    assertEqual(
+        assertRenderRoundTrip(orderedChildren),
+        '1. one\n  1. a\n2. b\n  1. bchild\n  2. c\n3. two',
+    );
+
     let mixedChildLists = stateAt('- parent\n  - a\n  1. b', [0, 'items', 0, 'lists', 0, 'items', 0], 1);
     mixedChildLists = outdentList(mixedChildLists);
     assertEqual(assertRenderRoundTrip(mixedChildLists), '- parent\n- a\n  1. b');

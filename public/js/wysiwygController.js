@@ -2706,6 +2706,18 @@ function serializedListChildKey(list, parentItem) {
     return `${indent.length}:${marker.endsWith('.') ? 'ordered' : 'unordered'}`;
 }
 
+function renumberOrderedList(list) {
+    if (list === null || list === undefined || !list.ordered) {
+        return;
+    }
+    (list.items ?? []).forEach((item, index) => {
+        item.ordered = true;
+        item.marker = `${index + 1}.`;
+        item.markerSpacing = ' ';
+    });
+    delete list.source;
+}
+
 function mergeCompatibleChildLists(parentItem, childLists) {
     const merged = [];
     let previousIndent = null;
@@ -2974,32 +2986,16 @@ export function indentList(state) {
         effectiveListItemIndent(nextDoc, [...listPath, 'items', startIndex + offset])
     ));
     const targetIndent = `${previousIndent}  `;
-    const previousChildren = nonEmptyListSlice(previousItem.children ?? []);
-    const lastChild = previousChildren[previousChildren.length - 1];
-    let childPosition = 0;
-    if (lastChild !== undefined) {
-        const firstChildItem = lastChild.items[0];
-        const firstChildIndent = typeof firstChildItem.indent === 'string'
-            ? firstChildItem.indent
-            : targetIndent;
-        const firstChildOrdered = firstChildItem.ordered ?? lastChild.ordered ?? false;
-        if (firstChildIndent.length === targetIndent.length
-            && Boolean(firstChildOrdered) === Boolean(list.ordered)) {
-            childPosition = lastChild.items.length;
-        }
-    }
     const captured = captureSelectionItems(nextDoc, selection);
     deleteSourcesAlongPath(nextDoc, firstPath);
     list.items.splice(startIndex, items.length);
     delete list.source;
+    renumberOrderedList(list);
     items.forEach((item, offset) => {
         shiftListItemSubtreeIndent(item, oldItemIndents[offset], targetIndent);
         const wasOrdered = Boolean(item.ordered);
         item.ordered = list.ordered;
-        if (list.ordered) {
-            item.marker = `${childPosition + offset + 1}.`;
-            item.markerSpacing = ' ';
-        } else if (wasOrdered) {
+        if (!list.ordered && wasOrdered) {
             item.marker = item.marker === '*' ? '*' : '-';
             item.markerSpacing = ' ';
         }
@@ -3010,6 +3006,11 @@ export function indentList(state) {
         items,
     }]);
     delete previousItem.source;
+    const movedPath = findListItemLeafPath(nextDoc, items[0]);
+    if (movedPath !== null) {
+        const movedLeaf = locateLeaf(nextDoc, movedPath);
+        renumberOrderedList(movedLeaf?.list);
+    }
     const mappedSelection = mapSelectionAfterItemMove(nextDoc, selection, captured);
     return commitState(state, nextDoc, mappedSelection);
 }
@@ -3061,6 +3062,7 @@ export function outdentList(state) {
     const remainingChildren = (parentItem.children ?? []).slice(0, childListIndex);
     if (list.items.length > 0) {
         remainingChildren.push(list);
+        renumberOrderedList(list);
     }
     parentItem.children = remainingChildren;
     delete parentItem.source;
@@ -3070,20 +3072,19 @@ export function outdentList(state) {
         shiftListItemSubtreeIndent(item, oldItemIndents[offset], parentIndent);
         const wasOrdered = Boolean(item.ordered);
         item.ordered = targetOrdered;
-        if (targetOrdered) {
-            item.marker = `${insertionIndex + offset + 1}.`;
-            item.markerSpacing = ' ';
-        } else if (wasOrdered) {
+        if (!targetOrdered && wasOrdered) {
             item.marker = item.marker === '*' ? '*' : '-';
             item.markerSpacing = ' ';
         }
     });
     const lastSelected = items[items.length - 1];
     const adoptedChildLists = [];
+    const adoptedRootItems = [];
     if (laterSiblings.length > 0) {
         laterSiblings.forEach((sibling, offset) => {
             reindentListItemRoot(sibling, childIndent, laterOldIndents[offset] ?? childIndent);
         });
+        adoptedRootItems.push(laterSiblings[0]);
         adoptedChildLists.push({
             type: 'list',
             ordered: list.ordered,
@@ -3095,6 +3096,9 @@ export function outdentList(state) {
         for (const childItem of childList.items ?? []) {
             reindentListItemRoot(childItem, childIndent, childIndent);
         }
+        if ((childList.items ?? []).length > 0) {
+            adoptedRootItems.push(childList.items[0]);
+        }
         adoptedChildLists.push(childList);
     }
     if (adoptedChildLists.length > 0) {
@@ -3102,6 +3106,20 @@ export function outdentList(state) {
     }
     parentList.items.splice(insertionIndex, 0, ...items);
     delete parentList.source;
+    renumberOrderedList(parentList);
+    const renumberedChildLists = new Set();
+    for (const rootItem of adoptedRootItems) {
+        const rootPath = findListItemLeafPath(nextDoc, rootItem);
+        if (rootPath === null) {
+            continue;
+        }
+        const rootLeaf = locateLeaf(nextDoc, rootPath);
+        if (rootLeaf?.list === undefined || renumberedChildLists.has(rootLeaf.list)) {
+            continue;
+        }
+        renumberOrderedList(rootLeaf.list);
+        renumberedChildLists.add(rootLeaf.list);
+    }
     const mappedSelection = mapSelectionAfterItemMove(nextDoc, selection, captured);
     return commitState(state, nextDoc, mappedSelection);
 }
