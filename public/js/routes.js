@@ -99,6 +99,14 @@ export const RoutePath = Object.freeze({
     API_PROJECT_TASK_COMMENT_UPDATE: '/api/projects/tasks/{taskId}/comments/{commentId}',
     API_PROJECT_TASK_COMMENT_DELETE: '/api/projects/tasks/{taskId}/comments/{commentId}',
     API_PROJECT_TASK_COMMENT_DECISION: '/api/projects/tasks/{taskId}/comments/{commentId}/decision',
+    EXPENSE_CALCULATOR: '/expense-calculator',
+    API_EXPENSE_CALCULATIONS: '/api/expense-calculator/calculations',
+    API_EXPENSE_CALCULATIONS_POST: '/api/expense-calculator/calculations',
+    API_EXPENSE_CALCULATION: '/api/expense-calculator/calculations/{calculationId}',
+    API_EXPENSE_CALCULATION_TRANSACTIONS_POST: '/api/expense-calculator/calculations/{calculationId}/transactions',
+    API_EXPENSE_CALCULATION_TRANSACTION_UPDATE: '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
+    API_EXPENSE_CALCULATION_TRANSACTION_DELETE: '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
+    API_EXPENSE_CALCULATION_SUMMARY: '/api/expense-calculator/calculations/{calculationId}/summary',
 });
 
 /** Build the public profile URL for a valid positive user ID. */

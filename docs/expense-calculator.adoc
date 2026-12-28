@@ -1,0 +1,60 @@
+[#_expense_calculator]
+== Expense calculator
+
+The expense calculator stores private calculations and their transactions per
+signed-in user. Every API endpoint requires a session with at least `NOVICE`
+access; API keys are not accepted. Calculations are visible only to their
+owner. Malformed, overflowing, unknown, or foreign IDs return an empty `404`,
+and a transaction must belong to the calculation in its path.
+
+[cols="1,2", options="header"]
+|===
+| Method and path | Result
+
+| `GET /api/expense-calculator/calculations` | `{calculations: [...]}`
+| `POST /api/expense-calculator/calculations` | `201` calculation from `{title, currency?}`; currency defaults to `EUR`
+| `GET /api/expense-calculator/calculations/{calculationId}` | `{calculation, transactions}`
+| `POST /api/expense-calculator/calculations/{calculationId}/transactions` | `201` transaction
+| `PATCH /api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}` | `200` transaction; full replacement with the same payload as create
+| `DELETE /api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}` | `204` with an empty body
+| `GET /api/expense-calculator/calculations/{calculationId}/summary` | Computed summary; see below
+|===
+
+A calculation has `{id, title, currency, created}`. A transaction has
+`{id, calculationId, type, amountCents, interval, frequency, dayOfWeek,
+dayOfMonth, month, startDate, endDate, created, updated}`. Transaction input
+uses `{type?, amountCents, interval, frequency?, dayOfWeek?, dayOfMonth?,
+month?, startDate, endDate}`: `type` defaults to `expense`, `frequency`
+defaults to `1`, and an update replaces every field (omitted optional fields
+take their defaults or become `null`).
+
+Validation rejects invalid input with an empty `400`:
+
+* Calculation titles are trimmed and must contain 1–255 characters.
+* `currency` accepts only `EUR`. `type` accepts `expense` or `income`.
+  `interval` accepts `once`, `weekly`, `monthly`, or `annually`.
+* `amountCents` is an integer from `1` to `999999999`. `frequency` is an
+  integer from `1` to `1000`.
+* `dayOfWeek` is `1..7`, `dayOfMonth` is `1..31`, and `month` is `1..12`.
+* `startDate` and `endDate` are real calendar dates in `YYYY-MM-DD` format,
+  and `endDate` must not be before `startDate`.
+* `once` transactions require frequency `1` and no recurrence fields. `weekly`
+  requires `dayOfWeek`; `monthly` requires `dayOfMonth`; `annually` requires
+  `month` and `dayOfMonth`, with the day valid for that month (February 29 is
+  allowed, February 30 and April 31 are not). Other recurrence fields must be
+  omitted or `null`.
+
+=== Summaries
+
+`GET /api/expense-calculator/calculations/{calculationId}/summary` takes query
+parameters `view`, `year`, and the view-specific period:
+
+* `view=annual` requires `year` (`1..9999`) and no period parameter.
+* `view=monthly` requires `year` and `month` (`1..12`).
+* `view=weekly` requires `year` and `week` (`1..53`, and the week must exist in
+  that ISO year, so week 53 is rejected in a 52-week year).
+
+Period parameters that do not apply to the selected view are rejected with
+`400` rather than ignored. The response is `{view, periods, total}` computed on
+demand from the owned transactions; summaries never persist calculated rows.
+Period labels are rendered by the client.

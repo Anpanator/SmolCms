@@ -8,6 +8,8 @@ use LogicException;
 use ReflectionProperty;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
+use SmolCms\Data\Request\ExpenseCalculator\CalculationCreateRequest;
+use SmolCms\Data\Request\ExpenseCalculator\TransactionInputRequest;
 use SmolCms\Data\Request\GlobalSettingsUpdateRequest;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Project\TaskCommentRequest;
@@ -45,6 +47,9 @@ final readonly class ValidationContract
             'decisionLabelMax' => TaskCommentDecisionLimits::MAX_LABEL_LENGTH,
             'decisionTextMax' => TaskCommentDecisionLimits::MAX_TEXT_LENGTH,
             'decisionCustomTextMax' => TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH,
+            'calculationTitleMax' => self::maximum(CalculationCreateRequest::class, 'title'),
+            'expenseAmountMaxCents' => self::range(TransactionInputRequest::class, 'amountCents')['max'],
+            'expenseFrequencyMax' => self::range(TransactionInputRequest::class, 'frequency')['max'],
         ];
     }
 

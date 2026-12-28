@@ -108,6 +108,14 @@ enum RouteEnum
     case API_PROJECT_TASK_COMMENT_UPDATE;
     case API_PROJECT_TASK_COMMENT_DELETE;
     case API_PROJECT_TASK_COMMENT_DECISION;
+    case EXPENSE_CALCULATOR;
+    case API_EXPENSE_CALCULATIONS;
+    case API_EXPENSE_CALCULATIONS_POST;
+    case API_EXPENSE_CALCULATION;
+    case API_EXPENSE_CALCULATION_TRANSACTIONS_POST;
+    case API_EXPENSE_CALCULATION_TRANSACTION_UPDATE;
+    case API_EXPENSE_CALCULATION_TRANSACTION_DELETE;
+    case API_EXPENSE_CALCULATION_SUMMARY;
 
     public function path(): string
     {
@@ -208,6 +216,17 @@ enum RouteEnum
             self::API_PROJECT_TASK_COMMENT_UPDATE,
             self::API_PROJECT_TASK_COMMENT_DELETE => '/api/projects/tasks/{taskId}/comments/{commentId}',
             self::API_PROJECT_TASK_COMMENT_DECISION => '/api/projects/tasks/{taskId}/comments/{commentId}/decision',
+            self::EXPENSE_CALCULATOR => '/expense-calculator',
+            self::API_EXPENSE_CALCULATIONS,
+            self::API_EXPENSE_CALCULATIONS_POST => '/api/expense-calculator/calculations',
+            self::API_EXPENSE_CALCULATION => '/api/expense-calculator/calculations/{calculationId}',
+            self::API_EXPENSE_CALCULATION_TRANSACTIONS_POST =>
+                '/api/expense-calculator/calculations/{calculationId}/transactions',
+            self::API_EXPENSE_CALCULATION_TRANSACTION_UPDATE,
+            self::API_EXPENSE_CALCULATION_TRANSACTION_DELETE =>
+                '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
+            self::API_EXPENSE_CALCULATION_SUMMARY =>
+                '/api/expense-calculator/calculations/{calculationId}/summary',
         };
     }
 }

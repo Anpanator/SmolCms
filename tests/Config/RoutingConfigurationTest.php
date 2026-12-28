@@ -7,6 +7,7 @@ namespace SmolCms\Test\Config;
 use ReflectionMethod;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Controller\ClientIpController;
+use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\IndexController;
@@ -190,6 +191,86 @@ class RoutingConfigurationTest extends SimpleTestCase
                 $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
             );
             self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+        }
+    }
+
+    public function testExpenseCalculatorRoutesAreSessionAuthenticatedNoviceApis(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $expected = [
+            RouteEnum::EXPENSE_CALCULATOR->name => [
+                '/expense-calculator',
+                HttpMethod::GET,
+                IndexController::class,
+                'getAction',
+            ],
+            RouteEnum::API_EXPENSE_CALCULATIONS->name => [
+                '/api/expense-calculator/calculations',
+                HttpMethod::GET,
+                ExpenseCalculatorController::class,
+                'getCalculationsAction',
+            ],
+            RouteEnum::API_EXPENSE_CALCULATIONS_POST->name => [
+                '/api/expense-calculator/calculations',
+                HttpMethod::POST,
+                ExpenseCalculatorController::class,
+                'createCalculationAction',
+            ],
+            RouteEnum::API_EXPENSE_CALCULATION->name => [
+                '/api/expense-calculator/calculations/{calculationId}',
+                HttpMethod::GET,
+                ExpenseCalculatorController::class,
+                'getCalculationAction',
+            ],
+            RouteEnum::API_EXPENSE_CALCULATION_TRANSACTIONS_POST->name => [
+                '/api/expense-calculator/calculations/{calculationId}/transactions',
+                HttpMethod::POST,
+                ExpenseCalculatorController::class,
+                'createTransactionAction',
+            ],
+            RouteEnum::API_EXPENSE_CALCULATION_TRANSACTION_UPDATE->name => [
+                '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
+                HttpMethod::PATCH,
+                ExpenseCalculatorController::class,
+                'updateTransactionAction',
+            ],
+            RouteEnum::API_EXPENSE_CALCULATION_TRANSACTION_DELETE->name => [
+                '/api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}',
+                HttpMethod::DELETE,
+                ExpenseCalculatorController::class,
+                'deleteTransactionAction',
+            ],
+            RouteEnum::API_EXPENSE_CALCULATION_SUMMARY->name => [
+                '/api/expense-calculator/calculations/{calculationId}/summary',
+                HttpMethod::GET,
+                ExpenseCalculatorController::class,
+                'getSummaryAction',
+            ],
+        ];
+        foreach ($expected as $key => [$path, $method, $controller, $handler]) {
+            $route = $routes[$key] ?? null;
+            self::assertNotNull($route, $key);
+            self::assertSame($path, $route->path, $key);
+            self::assertSame($method, $route->method, $key);
+            self::assertSame($controller, $route->controller, $key);
+            self::assertSame($handler, $route->getHandlerOrDefault(), $key);
+        }
+
+        $metadata = new HandlerMetadata();
+        foreach (array_keys($expected) as $key) {
+            if ($key === RouteEnum::EXPENSE_CALCULATOR->name) {
+                continue;
+            }
+            $route = $routes[$key];
+            self::assertSame(
+                AccessLevel::NOVICE,
+                $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+                $key,
+            );
+            self::assertFalse(
+                $metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()),
+                $key,
+            );
         }
     }
 

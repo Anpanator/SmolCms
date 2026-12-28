@@ -6,8 +6,11 @@ namespace SmolCms\Test\Service\Validation;
 
 use ReflectionClass;
 use ReflectionProperty;
+use SmolCms\Data\Constant\ExpenseCalculatorLimits;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
+use SmolCms\Data\Request\ExpenseCalculator\CalculationCreateRequest;
+use SmolCms\Data\Request\ExpenseCalculator\TransactionInputRequest;
 use SmolCms\Data\Request\GlobalSettingsUpdateRequest;
 use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Project\TaskCommentRequest;
@@ -67,6 +70,26 @@ final class ValidationContractTest extends SimpleTestCase
         self::assertSame(TaskCommentDecisionLimits::MAX_TEXT_LENGTH, $limits['decisionTextMax']);
         self::assertSame(TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH, $limits['decisionCustomTextMax']);
         self::assertSame(
+            self::stringSize(CalculationCreateRequest::class, 'title')->maxLength(),
+            $limits['calculationTitleMax'],
+        );
+        self::assertSame(ExpenseCalculatorLimits::MAX_AMOUNT_CENTS, $limits['expenseAmountMaxCents']);
+        self::assertSame(ExpenseCalculatorLimits::MAX_FREQUENCY, $limits['expenseFrequencyMax']);
+        self::assertSame(
+            (int)(new ReflectionProperty(TransactionInputRequest::class, 'amountCents'))
+                ->getAttributes(ValidateRange::class)[0]
+                ->newInstance()
+                ->max(),
+            $limits['expenseAmountMaxCents'],
+        );
+        self::assertSame(
+            (int)(new ReflectionProperty(TransactionInputRequest::class, 'frequency'))
+                ->getAttributes(ValidateRange::class)[0]
+                ->newInstance()
+                ->max(),
+            $limits['expenseFrequencyMax'],
+        );
+        self::assertSame(
             [
                 'loginNameMax',
                 'displayNameMax',
@@ -82,6 +105,9 @@ final class ValidationContractTest extends SimpleTestCase
                 'decisionLabelMax',
                 'decisionTextMax',
                 'decisionCustomTextMax',
+                'calculationTitleMax',
+                'expenseAmountMaxCents',
+                'expenseFrequencyMax',
             ],
             array_keys($limits),
             'The key names are part of the client contract; validation.js reads them.',

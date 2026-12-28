@@ -8,6 +8,7 @@ namespace SmolCms\Config;
 use SmolCms\Controller\AuditLogController;
 use SmolCms\Controller\AuthController;
 use SmolCms\Controller\ClientIpController;
+use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\ImageApiController;
@@ -591,6 +592,53 @@ class RoutingConfiguration
                 method: HttpMethod::POST,
                 controller: TaskController::class,
                 handler: 'resolveDecisionAction',
+            ),
+            RouteEnum::EXPENSE_CALCULATOR->name => new Route(
+                path: RouteEnum::EXPENSE_CALCULATOR->path(),
+                method: HttpMethod::GET,
+                controller: IndexController::class,
+            ),
+            RouteEnum::API_EXPENSE_CALCULATIONS->name => new Route(
+                path: RouteEnum::API_EXPENSE_CALCULATIONS->path(),
+                method: HttpMethod::GET,
+                controller: ExpenseCalculatorController::class,
+                handler: 'getCalculationsAction',
+            ),
+            RouteEnum::API_EXPENSE_CALCULATIONS_POST->name => new Route(
+                path: RouteEnum::API_EXPENSE_CALCULATIONS_POST->path(),
+                method: HttpMethod::POST,
+                controller: ExpenseCalculatorController::class,
+                handler: 'createCalculationAction',
+            ),
+            RouteEnum::API_EXPENSE_CALCULATION->name => new Route(
+                path: RouteEnum::API_EXPENSE_CALCULATION->path(),
+                method: HttpMethod::GET,
+                controller: ExpenseCalculatorController::class,
+                handler: 'getCalculationAction',
+            ),
+            RouteEnum::API_EXPENSE_CALCULATION_TRANSACTIONS_POST->name => new Route(
+                path: RouteEnum::API_EXPENSE_CALCULATION_TRANSACTIONS_POST->path(),
+                method: HttpMethod::POST,
+                controller: ExpenseCalculatorController::class,
+                handler: 'createTransactionAction',
+            ),
+            RouteEnum::API_EXPENSE_CALCULATION_TRANSACTION_UPDATE->name => new Route(
+                path: RouteEnum::API_EXPENSE_CALCULATION_TRANSACTION_UPDATE->path(),
+                method: HttpMethod::PATCH,
+                controller: ExpenseCalculatorController::class,
+                handler: 'updateTransactionAction',
+            ),
+            RouteEnum::API_EXPENSE_CALCULATION_TRANSACTION_DELETE->name => new Route(
+                path: RouteEnum::API_EXPENSE_CALCULATION_TRANSACTION_DELETE->path(),
+                method: HttpMethod::DELETE,
+                controller: ExpenseCalculatorController::class,
+                handler: 'deleteTransactionAction',
+            ),
+            RouteEnum::API_EXPENSE_CALCULATION_SUMMARY->name => new Route(
+                path: RouteEnum::API_EXPENSE_CALCULATION_SUMMARY->path(),
+                method: HttpMethod::GET,
+                controller: ExpenseCalculatorController::class,
+                handler: 'getSummaryAction',
             ),
         ];
     }

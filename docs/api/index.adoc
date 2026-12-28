@@ -8,7 +8,9 @@ the generated OpenAPI reference at `/public/openapi/projects.json`. Other
 endpoints (login, registration, profile, session, image queries, tagging,
 review, and API-key management) do not enable `apiEnabled` and do not accept API
 keys; they are outside this reference and may use session authentication or be
-public.
+public. The expense calculator endpoints under `/api/expense-calculator` are
+session-authenticated only; see link:../expense-calculator.adoc[the expense
+calculator documentation].
 
 toc::[]
 
