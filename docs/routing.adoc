@@ -28,7 +28,11 @@ aborts startup with `InvalidStateException`. Public handlers lack
 the handler method. Unmatched paths return `404`; known paths with another
 method return `405` with an `Allow` header. `GET /healthz` returns `200` or
 `503`. `GET /client-ip` is public and returns the resolved client IP address
-as `text/plain`, or `500` when no valid client address is available.
+as `text/plain`, or `500` when no valid client address is available. The
+shared read-only Expense Calculator `GET` routes under
+`/api/shared/expense-calculator/` are public handlers that return an empty
+`404` for invalid share-link access; owner share-link management routes under
+`/api/share-links` require a `NOVICE` session. See <<_share_links>>.
 
 When adding a page, register its `RouteEnum` case and server route, then update
 `public/js/routes.js`, the view map in `main.js`, and `nav.js` as needed. See

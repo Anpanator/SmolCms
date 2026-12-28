@@ -3,8 +3,8 @@
 SQLite is the runtime database (`private/db/smolcms.sq3`). The schema defines
 users, sessions, API keys, images, tags and categories, tag usage and
 suggestions, audit entries, global setting overrides, projects, tasks, comments,
-expense calculations and transactions, and rate-limit counters. `APP_TIMEZONE`
-(UTC by default) governs persisted and API date-times.
+expense calculations and transactions, share links, and rate-limit counters.
+`APP_TIMEZONE` (UTC by default) governs persisted and API date-times.
 
 === Initialization and migrations
 
@@ -64,6 +64,14 @@ recurrence definition only: income or expense type, amount in integer cents,
 interval and frequency, interval-specific day and month fields, and inclusive
 start and end dates. Currency is always EUR. Occurrences, period totals, and
 annual summaries are computed on demand and never persisted.
+
+=== Share link persistence
+
+Share links persist their owning user, target page and canonical parameters,
+optional name, expiry, internal signing secret, and usage counters. Links
+cascade with their owning user: deleting the user deletes their links. Expiry
+is evaluated when links are listed and resolved, and usage counters update when
+a shared detail access succeeds; see <<_share_links>>.
 
 === QueryCriteria
 

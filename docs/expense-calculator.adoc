@@ -2,14 +2,16 @@
 == Expense calculator
 
 The expense calculator stores private calculations and their recurring income
-and expense transactions per signed-in user. Every API endpoint requires a
-session with at least `NOVICE` access, and API keys are not accepted.
-Calculations and transactions are visible only to their owner. Every
-calculation lookup resolves the row by both calculation ID and the signed-in
-owner ID, so malformed, overflowing, unknown, or foreign IDs return an empty
-`404`, and a transaction must belong to the calculation in its path. Read-only
-share-link access is a separate, explicit exception to owner-only access and
-will be documented with the share-link feature. Currency is fixed to EUR.
+and expense transactions per signed-in user. The owner API endpoints under
+`/api/expense-calculator` and `/api/share-links` require a session with at
+least `NOVICE` access, and API keys are not accepted. Calculations and
+transactions are visible only to their owner. Every calculation lookup
+resolves the row by both calculation ID and the signed-in owner ID, so
+malformed, overflowing, unknown, or foreign IDs return an empty `404`, and a
+transaction must belong to the calculation in its path. Read-only access
+through signed share links uses the separate public
+`/api/shared/expense-calculator` endpoints; see <<_share_links>>. Currency is
+fixed to EUR.
 
 === Web interface
 
@@ -17,10 +19,15 @@ Users with `NOVICE` access or higher open `/expense-calculator` from
 *Tools > Expense Calculator* in the main navigation. The page uses the shared
 sidebar layout: a left Calculations sidebar lists the user's calculations and
 offers *Add calculation*, while a permanent right sidebar offers
-*Add Transaction*. *Add Transaction* is disabled until a calculation is open.
-The main workspace shows the empty, loading, add-calculation, and summary
-states without a page or calculation header. The add-calculation view asks for
-a Title and shows the fixed `EUR (€)` currency.
+*Add Transaction* and *Share link*. Both actions are disabled until a
+calculation is open. *Share link* opens the calculation's share-link modal:
+it lists the calculation's active links, generates another link with an
+optional name and 1-day or permanent validity, copies the absolute URL, and
+deletes links after confirmation. The Settings page shows a central Share
+links table for all active links; see <<_share_links>>. The main workspace
+shows the empty, loading, add-calculation, and summary states without a page or
+calculation header. The add-calculation view asks for a Title and shows the
+fixed `EUR (€)` currency.
 
 Selecting a calculation opens its summary workspace and shows it in the page
 URL as `/expense-calculator?calculation=<id>`, where `<id>` is a canonical
@@ -30,6 +37,16 @@ rewriting the URL; a malformed, unknown, or foreign ID also shows the empty
 state and removes `calculation` with replacement. Other query parameters are
 preserved. Adding and cancelling a calculation leaves the selected calculation
 unchanged, while creating one selects it in the URL.
+
+Opening `/expense-calculator?calculation=<id>&share=<publicId>.<signature>`
+renders a read-only shared view without requiring a session. The shared view
+offers the same view selector, period navigation, keyboard shortcuts, and
+annual totals, starts at Monthly for the current local date, keeps view and
+period state in memory, and never rewrites the URL. It shows a read-only notice
+and omits the calculation sidebar and all owner, action, and edit controls.
+Signed-out and signed-in visitors see the same read-only view. A missing or
+malformed calculation ID or an invalid, expired, deleted, or unauthorized link
+shows `This share link is invalid or has expired.` instead of calculation data.
 
 The view selector offers *Annual*, *Monthly*, and *Weekly*, with *Monthly*
 selected by default. *Previous*, *Next*, and *Today* navigate the selected
@@ -103,9 +120,17 @@ request is sent.
 | `PATCH /api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}` | `200` transaction; full replacement with the same payload as create
 | `DELETE /api/expense-calculator/calculations/{calculationId}/transactions/{transactionId}` | `204` with an empty body
 | `GET /api/expense-calculator/calculations/{calculationId}/summary` | Computed summary; see below
+| `GET /api/share-links` | Owner-session active share links
+| `POST /api/share-links` | `201` share link from `{page, parameters, name?, permanent?}`; see <<_share_links>>
+| `DELETE /api/share-links/{shareLinkId}` | `204` with an empty body; owner-scoped
+| `GET /api/shared/expense-calculator/calculation?calculation=<id>&share=<token>` | Public read-only `{calculation, transactions}`; records one share-link use
+| `GET /api/shared/expense-calculator/summary?calculation=<id>&share=<token>&view=<view>&year=<year>` | Public read-only computed summary; same view rules as below; does not record share-link use
 |===
 
-A calculation has `{id, title, currency, created}`. A transaction has
+The two `/api/shared/expense-calculator` GET endpoints are public read-only
+endpoints governed by <<_share_links>>; every other endpoint in the table
+requires an owner `NOVICE` session and rejects API keys. A calculation has
+`{id, title, currency, created}`. A transaction has
 `{id, calculationId, type, amountCents, interval, frequency, dayOfWeek,
 dayOfMonth, month, startDate, endDate, created, updated}`. Transaction input
 uses `{type?, amountCents, interval, frequency?, dayOfWeek?, dayOfMonth?,

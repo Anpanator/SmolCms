@@ -1,0 +1,134 @@
+[#_share_links]
+== Share links
+
+Share links grant read-only access to one page with the exact page parameters
+the link was created for. A link does not create a session or identity for the
+recipient and does not grant access to any other page, calculation, or owner
+data. Ownership of the underlying data stays private: creating a link requires
+an owner session and ownership of the target, and every resolution re-checks
+that the owner is still active and still owns the target. Public payloads and
+link metadata expose no owner identity. Links belong to their owning user and
+are deleted when that user is deleted.
+
+Expense Calculator is the first page with share-link access; see
+<<_expense_calculator>>. Future pages use the same page-scoped link format,
+signing, management, and public read-only access model.
+
+=== Link anatomy
+
+A shared Expense Calculator URL uses a relative page path with page parameters
+and a `share` token:
+
+[source,text]
+----
+/expense-calculator?calculation=<calculationId>&share=<publicId>.<signature>
+----
+
+The token is `<publicId>.<signature>`: a 32-character lowercase hexadecimal
+public ID and a 64-character lowercase hexadecimal HMAC-SHA256 signature. Each
+link has its own random 32-byte signing secret, stored internally and never
+returned by an API, included in a link, or written to logs or audit entries.
+
+The signature covers only the page key and the link's canonical page
+parameters, never the hostname, origin, scheme, or port. Canonical page
+parameters are sorted by key; each key and value is URL-encoded and pairs are
+joined with `&` after a page-key line:
+
+[source,text]
+----
+<pageKey>
+<key1>=<value1>&<key2>=<value2>
+----
+
+For Expense Calculator the page key is `expense_calculator` and the only page
+parameter is `calculation=<calculationId>`:
+
+[source,text]
+----
+expense_calculator
+calculation=42
+----
+
+Verification recomputes the HMAC with the stored per-link secret and compares
+it in constant time. Changing the page or any parameter, using a malformed,
+expired, deleted, or unknown link, a disabled owner, a deleted target, or a
+target the owner no longer owns all fail uniformly with an empty `404`.
+
+A non-permanent link expires 24 hours after creation; permanent links do not
+expire. A link is expired when its expiry time is equal to or earlier than the
+current time. Expired links are omitted from active link lists.
+
+Links are not bound to a domain. Stored and returned URLs are relative page
+paths with canonical page parameters and the signed token. Clients build the
+absolute display and copy URL from the current browser origin, so existing
+links remain valid after the application moves to another domain.
+
+=== Management
+
+An owner can create multiple links for the same target. Each link has an
+optional name (trimmed, at most 100 characters; blank names are unnamed).
+Creation records the created time and initial `lastUsedAt: null` and
+`useCount: 0`. Creation and deletion are written to the audit log.
+
+In Expense Calculator, the right sidebar *Share link* button is enabled while a
+calculation is open and opens the *Share calculation* modal for it. The modal
+lists the calculation's active links with name, created time, validity,
+last-used time, use count, the copyable absolute URL, and Copy and Delete
+actions. Its form generates another link with an optional name and validity of
+1 day (default) or Permanent. Deletion asks for confirmation and takes effect
+immediately.
+
+The Settings page (`/settings`) shows a central *Share links* table of all the
+signed-in user's active links, with Name, Target, Created, Validity, Last used,
+Use count, and Actions (URL, Copy, Delete). Expired links are not shown, and
+signed-out visitors do not see the table.
+
+A successful shared calculation detail resolution increments `useCount` once
+and updates `lastUsedAt`. Summary reads do not change usage, and failed
+resolutions never change it. Owner link lists show updated values on their next
+load.
+
+=== API endpoints
+
+Owner endpoints require a `NOVICE` session and are not API-key enabled. Public
+endpoints are unauthenticated `GET` routes. Error responses have empty bodies:
+owner endpoints return `400` for validation failures, `401` without a session
+or with an API key, and `404` for malformed, overflow, unknown, or foreign
+targets or link IDs; public endpoints return `404` for any missing or invalid
+share-link access and `400` for invalid summary query fields.
+
+[cols="2,2,3", options="header"]
+|===
+| Method and path | Access | Result
+
+| `GET /api/share-links` | Owner session | `200` `{shareLinks: [...]}` with the owner's active links, newest first. Each link has `id`, `publicId`, `page`, `parameters`, `name`, `createdAt`, `expiresAt`, `permanent`, `lastUsedAt`, `useCount`, and relative `url`.
+| `POST /api/share-links` | Owner session | `201` `{shareLink: {...}}`. Body `{page, parameters, name?, permanent?}`; `permanent` defaults to `false`. `page` must be a supported page key: for Expense Calculator, `parameters` is `{calculation: "<calculationId>"}`. Parameters are a non-empty string map of at most 10 entries with 100-character keys and 1000-character values.
+| `DELETE /api/share-links/{shareLinkId}` | Owner session | `204` with an empty body. Malformed, overflow, unknown, already deleted, or foreign IDs return `404`.
+| `GET /api/shared/expense-calculator/calculation?calculation=<id>&share=<token>` | Public | `200` `{calculation, transactions}` matching the owner detail shape without owner identity. A successful detail resolution records one use.
+| `GET /api/shared/expense-calculator/summary?calculation=<id>&share=<token>&view=<view>&year=<year>` | Public | `200` `{view, periods, total}` matching the owner summary shape; also accepts the view-specific `month` or `week` parameter with the same rules as <<_expense_calculator>> summaries. Does not record usage.
+|===
+
+The shared endpoints reject other methods with `405` and expose no list or
+mutation routes. Normal `/api/expense-calculator` endpoints remain
+owner-session-only; a valid share token in a query parameter does not grant
+access to them.
+
+=== Adding share access to a page
+
+A page opts into share links by defining and registering a page policy under a
+stable page key:
+
+* Parameter normalization: accept only the page's expected parameters,
+  canonicalize values, and reject missing, extra, malformed, or invalid
+  parameters.
+* Ownership: require an owner session that can access the exact target before
+  creating a link, and re-check the active owner and target ownership on every
+  public resolution.
+* Relative page path: build the page path and query parameters from the
+  canonical parameters without a host, origin, scheme, or port.
+* Read-only scope: resolve the link in the public handler, read only the target
+  data scoped to the link owner and canonical parameters, return only that
+  page's read-only payload, and never mutate data or expose owner identity.
+
+Public shared handlers are unauthenticated `GET` routes and return the same
+empty `404` for every invalid link condition.

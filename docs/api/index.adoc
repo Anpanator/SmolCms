@@ -6,11 +6,15 @@ This reference documents the API-key-enabled HTTP endpoints. The project and
 task endpoints under `/api/projects` also accept API keys and are documented by
 the generated OpenAPI reference at `/public/openapi/projects.json`. Other
 endpoints (login, registration, profile, session, image queries, tagging,
-review, and API-key management) do not enable `apiEnabled` and do not accept API
-keys; they are outside this reference and may use session authentication or be
-public. The expense calculator endpoints under `/api/expense-calculator` are
-session-authenticated only; see link:../expense-calculator.adoc[the expense
-calculator documentation].
+review, API-key management, expense calculator, and share-link management) do
+not enable `apiEnabled` and do not accept API keys; they are outside this
+reference and may use session authentication or be public. The owner expense
+calculator endpoints under `/api/expense-calculator` and the share-link
+management endpoints under `/api/share-links` are session-authenticated only;
+see link:../expense-calculator.adoc[the expense calculator documentation] and
+link:../share-links.adoc[the share links documentation]. The shared read-only
+Expense Calculator endpoints under `/api/shared/expense-calculator` are public
+`GET` endpoints that accept no session or API key.
 
 toc::[]
 
@@ -19,7 +23,9 @@ toc::[]
 A handler accepts API keys when its `#[Authenticated]` attribute sets
 `apiEnabled: true`. Currently this covers `POST /upload-image` and the project
 and task endpoints under `/api/projects`. `OPTIONS /upload-image` is the public
-CORS preflight counterpart.
+CORS preflight counterpart. Share-link management endpoints are session-only,
+and the shared read-only Expense Calculator endpoints are public `GET`
+endpoints.
 
 An opted-in handler accepts either a session cookie from `POST /login` or
 `Authorization: Bearer <key>`. When both are present, the session identity wins

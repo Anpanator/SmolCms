@@ -120,13 +120,48 @@ Settings, and is enforced by hourly worker cleanup and `--cleanup-audit-log`.
 See <<_database_and_persistence>> and <<_global_settings>>.
 
 Expense calculator calculations and transactions are private to their owner.
-Every `/api/expense-calculator` endpoint requires a `NOVICE` session, refuses
-API keys, and returns an empty `404` for malformed, unknown, or foreign IDs.
+Every `/api/expense-calculator` endpoint and every share-link management
+endpoint under `/api/share-links` requires a `NOVICE` session, refuses API
+keys, and returns an empty `404` for malformed, unknown, or foreign IDs.
 Calculation lookups are owner-scoped by both calculation ID and owner ID, and a
-transaction must belong to the calculation in its path. Read-only share-link
-access is a separate, explicit exception to owner-only access that must
-re-check the link owner against the calculation owner and is documented with
-the share-link feature.
+transaction must belong to the calculation in its path. Read-only share links
+are the explicit exception described in the next section.
+
+=== Share links
+
+Share links grant read-only access to one page with its exact signed
+parameters; see <<_share_links>>. Only an authenticated owner at `NOVICE` or
+above can create or delete links, and management endpoints reject API keys.
+Deletion is owner-scoped: malformed, overflow, unknown, already deleted, or
+foreign link IDs return an empty `404`.
+
+Each link has its own random secret. The HMAC-SHA256 signature covers only the
+page key and the alphabetically sorted, URL-encoded page parameters, never the
+hostname, origin, scheme, or port, so links survive a domain change. Secrets
+are never returned by APIs, included in URLs, or written to logs or audit
+entries. Verification recomputes the HMAC with the stored secret and compares
+it with the supplied signature in constant time.
+
+Links expire 24 hours after creation by default or may be permanent; an expiry
+equal to the current time is already expired, and expired links are omitted
+from active lists. Resolution re-checks the signature, exact parameters, page
+key, expiry, active owner state, and current target ownership. Every failure
+(malformed or tampered token or parameters, wrong page, expiry, deleted link,
+unknown link, inactive owner, deleted target, or changed ownership) returns
+the same empty `404`. Public payloads contain only the page's read-only data
+and expose no owner identity, signing secret, token, or public ID.
+
+A successful public calculation detail resolution increments the link's use
+count and last-used time once inside a write transaction that re-verifies the
+link; summary reads and failed resolutions do not change usage.
+
+The share token is a bearer credential carried in the URL query string. It can
+appear in browser history and same-origin requests; the application sends
+`Referrer-Policy: same-origin`, so cross-origin destinations do not receive
+the URL as a referrer. Treat copied links as secrets, delete links to revoke
+access immediately, and avoid logging shared URLs. Normal
+`/api/expense-calculator` endpoints remain owner-session-only, and a share
+token does not grant access to them.
 
 === Deployment configuration and headers
 

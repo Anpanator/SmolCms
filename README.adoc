@@ -5,8 +5,9 @@
 SmolCms is a small PHP learning project with a JSON API, a vanilla JavaScript
 single-page frontend, user accounts, SQLite persistence, image uploads and
 moderation, tagging, API keys, audit logging with scheduled retention cleanup,
-global settings, project/task management, and a private expense calculator with
-recurring transactions and weekly, monthly, and annual views.
+global settings, project/task management, a private expense calculator with
+recurring transactions and weekly, monthly, and annual views, and page-scoped
+read-only share links.
 
 It requires PHP 8.6 or newer, the extensions listed in `composer.json` (`pdo`,
 `mbstring`, `pdo_sqlite`, `gd`, `ctype`), and SQLite as its runtime database.
@@ -65,6 +66,8 @@ include::docs/project-management.adoc[]
 
 include::docs/expense-calculator.adoc[]
 
+include::docs/share-links.adoc[]
+
 include::docs/testing.adoc[]
 
 include::docs/cli-commands.adoc[]
@@ -81,4 +84,6 @@ document at `/public/openapi/projects.json`, built with
 `php src/app.php --generate-openapi`. Only handlers whose `#[Authenticated]`
 attribute enables `apiEnabled` are API-key accessible. See
 <<_project_management>> and <<_security_considerations>>. The session-only
-expense calculator endpoints are described in <<_expense_calculator>>.
+expense calculator and share-link management endpoints are described in
+<<_expense_calculator>> and <<_share_links>>, together with the public
+read-only shared Expense Calculator endpoints.
