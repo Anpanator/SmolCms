@@ -191,8 +191,8 @@ export async function testModQueueLinkVisibleForModerators() {
             assertEqual(
                 JSON.stringify(links),
                 JSON.stringify([
-                    '/', '/projects', '/upload-image', '/tagme', '/expense-calculator', '/review', '/tag-queue',
-                    '/delete-queue', '/tags', '/users', '/internal/settings', '/audit-log', '/user?id=1', '/settings',
+                    '/', '/projects', '/upload-image', '/tagme', '/review', '/tag-queue', '/delete-queue', '/tags',
+                    '/expense-calculator', '/users', '/internal/settings', '/audit-log', '/user?id=1', '/settings',
                 ]),
                 'moderation and internal links should precede both account links',
             );
@@ -425,5 +425,26 @@ export async function testToolsDropdownHighlightsTheActiveCalculatorRoute() {
         assertEqual(renderedToolsItem.querySelector('a.nav-link.active'), null);
     } finally {
         restore();
+    }
+}
+
+export async function testToolsTopLevelItemSitsBetweenTagsAndInternal() {
+    for (const accessLevel of [500, 600]) {
+        const {session, restore} = await createLoadedSession(() => sessionResponse(testUser({accessLevel})));
+        try {
+            const nav = createHeaderNav({session, navigate: () => {}});
+            const topLevelLabels = [...nav.element.querySelectorAll('.nav-list > .nav-item')]
+                .map((item) => item.querySelector(':scope > a, :scope > button')?.textContent);
+            assertEqual(
+                JSON.stringify(topLevelLabels),
+                JSON.stringify([
+                    'Home', 'Projects', 'Upload Image', 'Tagme', 'Mod Queue', 'Tag Queue',
+                    'Delete Queue', 'Tags', 'Tools', 'Internal', 'Test User',
+                ]),
+                `access level ${accessLevel} should show Tools between Tags and Internal`,
+            );
+        } finally {
+            restore();
+        }
     }
 }

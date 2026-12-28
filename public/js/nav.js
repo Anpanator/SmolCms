@@ -2,12 +2,12 @@
  * Header navigation, rendered from session state.
  *
  * Anonymous: Home / Login / Register.
- * Logged in: Home / Projects / Upload Image / Tagme / Tools (Expense
- * Calculator for Novice and higher) / user display name. Moderators also see
- * moderation links and the Internal menu. The account dropdown contains
- * profile/settings, a nested Theme -> Light / Dark menu, and logout. Dropdown
- * submenus are plain nested lists whose visibility is toggled purely by CSS
- * (:hover / :focus-within).
+ * Logged in: Home / Projects / Upload Image / Tagme / user display name.
+ * Moderators also see Mod Queue / Tag Queue / Delete Queue / Tags, then Tools
+ * (Expense Calculator for Novice and higher), then Internal. The account
+ * dropdown contains profile/settings, a nested Theme -> Light / Dark menu, and
+ * logout. Dropdown submenus are plain nested lists whose visibility is toggled
+ * purely by CSS (:hover / :focus-within).
  * Importing this module has no side effects.
  */
 import {patchJson, postJson} from './api.js';
@@ -90,14 +90,16 @@ function sessionItems(user, activePath) {
             navItem(navLink(RoutePath.UPLOAD_IMAGE, 'Upload Image', activePath)),
             navItem(navLink(RoutePath.TAGME_QUEUE, 'Tagme', activePath)),
         ];
-        if (hasAccessLevel(user, AccessLevel.NOVICE)) {
-            items.push(toolsNavItem(activePath));
-        }
         if (hasAccessLevel(user, AccessLevel.MOD)) {
             items.push(navItem(navLink(RoutePath.IMAGE_REVIEW, 'Mod Queue', activePath)));
             items.push(navItem(navLink(RoutePath.TAG_QUEUE, 'Tag Queue', activePath)));
             items.push(navItem(navLink(RoutePath.DELETE_QUEUE, 'Delete Queue', activePath)));
             items.push(navItem(navLink(RoutePath.TAGS_PAGE, 'Tags', activePath)));
+        }
+        if (hasAccessLevel(user, AccessLevel.NOVICE)) {
+            items.push(toolsNavItem(activePath));
+        }
+        if (hasAccessLevel(user, AccessLevel.MOD)) {
             items.push(internalNavItem(activePath));
         }
         return items;
