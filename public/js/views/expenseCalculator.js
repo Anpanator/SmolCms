@@ -16,6 +16,7 @@ import {
     setFieldErrors,
     showMessage,
 } from '../forms.js';
+import {registerViewHotkeys} from '../hotkeys.js';
 import {projectApiPath, RoutePath} from '../routes.js';
 import {LIMITS, validateCalculationTitle} from '../validation.js';
 
@@ -163,6 +164,12 @@ export function createExpenseCalculatorView({
         attributes: {'aria-label': 'Expense Calculator'},
         children: [sidebar, mainContent, rightSidebar],
     });
+    const unregisterHotkeys = registerViewHotkeys(page, {
+        ArrowLeft: handleNavigationKey,
+        ArrowRight: handleNavigationKey,
+        ArrowUp: handleNavigationKey,
+        ArrowDown: handleNavigationKey,
+    });
 
     onCleanup(() => {
         cleanedUp = true;
@@ -170,6 +177,7 @@ export function createExpenseCalculatorView({
         detailVersion++;
         summaryVersion++;
         calculationRefs = null;
+        unregisterHotkeys();
         closeTransactionModal();
     });
 
@@ -643,7 +651,11 @@ export function createExpenseCalculatorView({
         const viewButtons = new Map();
         const viewSelector = el('div', {
             className: 'expense-calculator-view-selector',
-            attributes: {role: 'group', 'aria-label': 'View'},
+            attributes: {
+                role: 'group',
+                'aria-label': 'View',
+                'aria-keyshortcuts': 'ArrowUp ArrowDown',
+            },
             children: VIEW_OPTIONS.map((option) => {
                 const button = el('button', {
                     className: 'expense-calculator-view-button',
@@ -665,7 +677,11 @@ export function createExpenseCalculatorView({
         });
         const periodNav = el('div', {
             className: 'expense-calculator-period-nav',
-            attributes: {role: 'group', 'aria-label': 'Period navigation'},
+            attributes: {
+                role: 'group',
+                'aria-label': 'Period navigation',
+                'aria-keyshortcuts': 'ArrowLeft ArrowRight',
+            },
             children: [
                 createPeriodButton('Previous', 'expense-calculator-previous', () => shiftPeriod(-1)),
                 heading,
@@ -758,7 +774,8 @@ export function createExpenseCalculatorView({
     }
 
     function setCurrentView(nextView) {
-        if (!VIEW_OPTIONS.some((option) => option.value === nextView)
+        if (isStale()
+            || !VIEW_OPTIONS.some((option) => option.value === nextView)
             || nextView === currentView) {
             return;
         }
@@ -767,7 +784,7 @@ export function createExpenseCalculatorView({
     }
 
     function shiftPeriod(delta) {
-        if (currentDetail === null) {
+        if (isStale() || currentDetail === null) {
             return;
         }
         cursor = shiftCursor(cursor, currentView, delta);
@@ -775,11 +792,64 @@ export function createExpenseCalculatorView({
     }
 
     function goToToday() {
-        if (currentDetail === null) {
+        if (isStale() || currentDetail === null) {
             return;
         }
         cursor = currentLocalDate();
         void loadSummary();
+    }
+
+    function handleNavigationKey(event) {
+        if (isKeyboardNavigationBlocked(event) || !isCalculationWorkspaceActive()) {
+            return;
+        }
+        if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            shiftPeriod(-1);
+            return;
+        }
+        if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            shiftPeriod(1);
+            return;
+        }
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            const nextView = adjacentView(currentView, event.key === 'ArrowUp' ? -1 : 1);
+            if (nextView === null) {
+                return;
+            }
+            event.preventDefault();
+            setCurrentView(nextView);
+        }
+    }
+
+    function isKeyboardNavigationBlocked(event) {
+        if (event.defaultPrevented
+            || event.altKey
+            || event.ctrlKey
+            || event.metaKey
+            || event.shiftKey) {
+            return true;
+        }
+        const target = event.target;
+        if (target instanceof Element && (
+            target.closest('input, textarea, select, [contenteditable="true"]') !== null
+            || (target instanceof HTMLElement && target.isContentEditable)
+        )) {
+            return true;
+        }
+        return document.querySelector(
+            '.modal-backdrop, dialog[open], [role="dialog"][aria-modal="true"]',
+        ) !== null;
+    }
+
+    function isCalculationWorkspaceActive() {
+        return !isStale()
+            && mode === 'calculation'
+            && currentDetail !== null
+            && !detailLoading
+            && detailError === null
+            && calculationRefs !== null;
     }
 
     function closeTransactionModal() {
@@ -867,6 +937,14 @@ export function createExpenseCalculatorView({
             // The History API is unavailable on some origins, such as file://.
         }
     }
+}
+
+function adjacentView(view, direction) {
+    const index = VIEW_OPTIONS.findIndex((option) => option.value === view);
+    if (index < 0) {
+        return null;
+    }
+    return VIEW_OPTIONS[index + direction]?.value ?? null;
 }
 
 function parseUrlCalculationId(value) {

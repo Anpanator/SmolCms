@@ -34,9 +34,15 @@ unchanged, while creating one selects it in the URL.
 The view selector offers *Annual*, *Monthly*, and *Weekly*, with *Monthly*
 selected by default. *Previous*, *Next*, and *Today* navigate the selected
 period; Weekly uses ISO year and week numbers, and Today returns to the current
-local date. View and period state stays in memory: it is not written to the URL,
-and refreshing keeps the selected calculation while resetting the view to
-*Monthly* and the period to the current local date.
+local date. While a calculation workspace is open, keyboard shortcuts mirror
+these controls: Left and Right move to the previous and next period, and Up and
+Down switch to the broader or narrower view (`Weekly` -> `Monthly` -> `Annual`
+and back), stopping at the Annual and Weekly boundaries. Shortcuts are ignored
+in modals and in input, select, textarea, and contenteditable fields, and when a
+modifier key is held; focus and announcements are preserved. View and period
+state stays in memory: it is not written to the URL, and refreshing keeps the
+selected calculation while resetting the view to *Monthly* and the period to the
+current local date.
 
 Monthly and Weekly show the selected period as a card with its date range,
 every occurrence (date, Income or Expense, amount, and *Edit*), and totals for

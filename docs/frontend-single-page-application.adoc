@@ -164,8 +164,13 @@ calculation sidebar, a main workspace, and a permanent right actions sidebar in
 the shared layout without page or calculation headers. The left sidebar lists
 the user's calculations and opens the add-calculation form with a title and
 fixed EUR currency; selecting a calculation opens its Annual/Monthly/Weekly
-view selector (default Monthly) with Previous/Next/Today period navigation. The
-selected calculation appears in the URL as `?calculation=<id>`; selecting or
+view selector (default Monthly) with Previous/Next/Today period navigation.
+While a calculation workspace is open, the page registers
+`ArrowLeft`/`ArrowRight` period navigation and `ArrowUp`/`ArrowDown` view
+switching (broader/narrower, no-op at boundaries) through `hotkeys.js`;
+shortcuts are ignored in modals, editable targets, and modified-key presses,
+and preserve focus. The selected calculation appears in the URL as
+`?calculation=<id>`; selecting or
 creating a calculation pushes that parameter while preserving unrelated query
 parameters, refresh and history navigation restore it, and invalid or unknown
 IDs are removed with replacement. View and period state remains in memory and
