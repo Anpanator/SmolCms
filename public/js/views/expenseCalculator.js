@@ -180,7 +180,7 @@ export function createExpenseCalculatorView({
     });
 
     function handleViewAbort() {
-        shareLinkButton.disabled = true;
+        syncActionButtons();
         closeShareLinkModal();
     }
 
@@ -190,8 +190,7 @@ export function createExpenseCalculatorView({
         detailVersion++;
         summaryVersion++;
         calculationRefs = null;
-        addTransactionButton.disabled = true;
-        shareLinkButton.disabled = true;
+        syncActionButtons();
         if (signal !== null) {
             signal.removeEventListener('abort', handleViewAbort);
         }

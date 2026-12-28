@@ -97,6 +97,9 @@ export async function testNormalizeShareLinkIsStrictAndDropsUnknownFields() {
         ['fractional useCount', makePayload({useCount: 1.5})],
         ['absolute url', makePayload({url: 'https://example.test/expense-calculator?share=x'})],
         ['protocol-relative url', makePayload({url: '//example.test/expense-calculator'})],
+        ['single-backslash url', makePayload({url: '/\\evil.example/path'})],
+        ['double-backslash url', makePayload({url: '/\\\\evil.example/path'})],
+        ['backslash in query', makePayload({url: '/expense-calculator?share=a\\b'})],
         ['empty url', makePayload({url: ''})],
     ];
     for (const [label, value] of invalidCases) {

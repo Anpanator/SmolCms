@@ -623,6 +623,63 @@ export async function testOverlongNameShowsInlineErrorAndRetrySucceeds() {
     }
 }
 
+export async function testGenerateWhileInitialListPendingKeepsCreatedLink() {
+    const listDeferred = deferred();
+    const handler = baseHandler({
+        shareLinks: () => listDeferred.promise,
+        create: (_parsed, options) => {
+            const payload = JSON.parse(options.body);
+            return {
+                status: 201,
+                body: {
+                    shareLink: makeShareLink({
+                        id: 100,
+                        name: payload.name ?? null,
+                        parameters: payload.parameters,
+                        permanent: payload.permanent,
+                        expiresAt: payload.permanent ? null : '2026-12-30 10:00:00',
+                    }),
+                },
+            };
+        },
+    });
+    const mounted = await loadView(handler);
+    const {view, restore} = mounted;
+    try {
+        await openFirstCalculation(mounted);
+        const modal = openModalFromView(view);
+        const status = modal.querySelector('.expense-calculator-share-link-status');
+        assertFalse(status.hidden, 'the initial list request should be pending');
+
+        const form = shareForm(modal);
+        formField(form, 'shareLinkName').value = 'Created first';
+        await submitForm(form);
+        await settle(40);
+        assertEqual(actionFeedback(modal).textContent, 'Share link created.');
+        assertTrue(status.hidden, 'creation should clear the loading status');
+        assertTrue(modal.querySelector('.expense-calculator-share-link-empty').hidden);
+        const created = linkItem(modal, 100);
+        assertTrue(created !== null, 'the created link should render immediately');
+        assertEqual(
+            created.querySelector('.expense-calculator-share-link-name').textContent,
+            'Created first',
+        );
+
+        listDeferred.resolve({
+            status: 200,
+            body: {shareLinks: [makeShareLink({id: 11, name: 'Older link'})]},
+        });
+        await settle();
+        assertTrue(linkItem(modal, 100) !== null, 'a stale list response must not discard the created link');
+        assertEqual(linkItems(modal).length, 1, 'the stale list response should be superseded');
+        assertTrue(modal.querySelector('.expense-calculator-share-link-empty').hidden);
+        assertTrue(status.hidden, 'loading status must stay hidden after the stale response');
+        assertEqual(actionFeedback(modal).textContent, 'Share link created.');
+    } finally {
+        restore();
+    }
+}
+
 export async function testGeneratePendingDisablesActionsAndMapsErrors() {
     let responseBehavior = 'pending';
     const pendingCreate = deferred();
@@ -957,6 +1014,113 @@ export async function testStaleResponseIsIgnored() {
     }
 }
 
+export async function testCloseDuringDeleteConfirmationClosesBothModals() {
+    const deletes = [];
+    const restore = useFetch(mockFetch(baseHandler({
+        shareLinks: () => ({status: 200, body: {shareLinks: [makeShareLink({id: 11})]}}),
+        delete: (id) => {
+            deletes.push(id);
+            return {status: 204, body: null};
+        },
+    })));
+    try {
+        let closeCalls = 0;
+        const opened = openShareLinkModal({
+            calculation: HOUSEHOLD,
+            onClose: () => {
+                closeCalls++;
+            },
+        });
+        await settle();
+        const deleteButton = opened.element.querySelector('.expense-calculator-share-link-delete');
+        assertTrue(deleteButton !== null);
+        deleteButton.click();
+        assertTrue(document.querySelector('.confirm-dialog') !== null, 'expected the confirmation dialog');
+        opened.close();
+        assertEqual(shareModal(), null, 'closing the share modal should remove it');
+        assertEqual(document.querySelector('.confirm-dialog'), null,
+            'closing the share modal should close its confirmation dialog');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        await settle();
+        assertEqual(deletes.length, 0, 'closing during confirmation must not delete');
+        assertEqual(closeCalls, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testCalculationSwitchDuringDeleteConfirmationClosesConfirmDialog() {
+    const deletes = [];
+    const mounted = await loadView(baseHandler({
+        shareLinks: () => ({status: 200, body: {shareLinks: [makeShareLink({id: 11})]}}),
+        delete: (id) => {
+            deletes.push(id);
+            return {status: 204, body: null};
+        },
+    }));
+    const {view, restore} = mounted;
+    try {
+        await openFirstCalculation(mounted);
+        let modal = openModalFromView(view);
+        await settle();
+        modal.querySelector('.expense-calculator-share-link-delete').click();
+        assertTrue(document.querySelector('.confirm-dialog') !== null, 'expected the confirmation dialog');
+
+        view.querySelectorAll('.expense-calculator-list-item')[1].click();
+        await settle(30);
+        assertEqual(shareModal(), null, 'calculation switch should close the share modal');
+        assertEqual(document.querySelector('.confirm-dialog'), null,
+            'calculation switch should close the stale confirmation dialog');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        await settle();
+        assertEqual(deletes.length, 0, 'switching calculations during confirmation must not delete');
+
+        modal = openModalFromView(view);
+        await settle();
+        assertEqual(document.querySelector('.confirm-dialog'), null,
+            'a new share modal must not open beneath a stale confirmation');
+        document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+        assertEqual(shareModal(), null, 'Escape should close only the current share modal');
+    } finally {
+        restore();
+    }
+}
+
+export async function testAbortDuringDeleteConfirmationClosesConfirmAndDisablesButtons() {
+    const controller = new AbortController();
+    const deletes = [];
+    const mounted = await loadView(baseHandler({
+        shareLinks: () => ({status: 200, body: {shareLinks: [makeShareLink({id: 11})]}}),
+        delete: (id) => {
+            deletes.push(id);
+            return {status: 204, body: null};
+        },
+    }), {signal: controller.signal});
+    const {view, restore} = mounted;
+    try {
+        await openFirstCalculation(mounted);
+        const modal = openModalFromView(view);
+        await settle();
+        modal.querySelector('.expense-calculator-share-link-delete').click();
+        assertTrue(document.querySelector('.confirm-dialog') !== null, 'expected the confirmation dialog');
+
+        controller.abort();
+        await settle();
+        assertEqual(shareModal(), null, 'abort should close the share modal');
+        assertEqual(document.querySelector('.confirm-dialog'), null,
+            'abort should close the stale confirmation dialog');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        assertTrue(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'abort should disable Add Transaction');
+        assertTrue(view.querySelector('.expense-calculator-share-link-button').disabled,
+            'abort should disable Share link');
+        await settle();
+        assertEqual(deletes.length, 0, 'aborting during confirmation must not delete');
+    } finally {
+        restore();
+    }
+}
+
 export async function testCalculationSwitchAndViewCleanupCloseModalAndIgnoreResponses() {
     const shareLinksDeferred = deferred();
     const mounted = await loadView(baseHandler({
@@ -1040,6 +1204,10 @@ export async function testAbortSignalClosesModalAndPreventsUpdates() {
         controller.abort();
         await settle();
         assertEqual(shareModal(), null, 'aborting the view signal should close the share modal');
+        assertTrue(
+            view.querySelector('.expense-calculator-add-transaction').disabled,
+            'an aborted view should disable the stale Add Transaction button',
+        );
         assertTrue(
             view.querySelector('.expense-calculator-share-link-button').disabled,
             'an aborted view should disable the stale Share link button',

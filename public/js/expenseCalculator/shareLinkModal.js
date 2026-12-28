@@ -149,14 +149,25 @@ export function openShareLinkModal({
     let submitting = false;
     let deletingId = null;
     let confirmingDelete = false;
+    let activeConfirmDialog = null;
 
     function handleAbort() {
         modal.close();
     }
 
+    function closeActiveConfirmDialog() {
+        if (activeConfirmDialog === null) {
+            return;
+        }
+        const dialog = activeConfirmDialog;
+        activeConfirmDialog = null;
+        dialog.close();
+    }
+
     modal.element.addEventListener('modalclose', () => {
         closed = true;
         listVersion++;
+        closeActiveConfirmDialog();
         if (signal !== null) {
             signal.removeEventListener('abort', handleAbort);
         }
@@ -350,6 +361,9 @@ export function openShareLinkModal({
                 return;
             }
             if (created.page === PAGE_KEY && created.parameters.calculation === calculationKey) {
+                listVersion++;
+                clearMessage(listMessage);
+                listStatus.hidden = true;
                 links = [created, ...links.filter((link) => link.id !== created.id)];
                 renderLinks();
             } else {
@@ -384,14 +398,19 @@ export function openShareLinkModal({
         confirmingDelete = true;
         syncBusyState();
         let confirmed = false;
+        let dialog = null;
         try {
-            const dialog = createConfirmDialog({
+            dialog = createConfirmDialog({
                 message: 'Delete this share link? Anyone using it will lose access immediately.',
                 confirmLabel: 'Delete',
                 cancelLabel: 'Keep link',
             });
+            activeConfirmDialog = dialog;
             confirmed = await dialog.result;
         } finally {
+            if (dialog !== null && activeConfirmDialog === dialog) {
+                activeConfirmDialog = null;
+            }
             confirmingDelete = false;
             if (!closed && !isStale()) {
                 syncBusyState();

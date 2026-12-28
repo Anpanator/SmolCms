@@ -1172,8 +1172,10 @@ export async function testAbortDuringSummaryLoadKeepsControlsAndLoadingState() {
             'an aborted summary read must not show an error message');
         assertEqual(view.querySelector('.expense-calculator-title'), null);
         assertEqual(view.querySelector('.expense-calculator-calculation-header'), null);
-        assertFalse(view.querySelector('.expense-calculator-add-transaction').disabled,
-            'Add Transaction should stay available after the calculation detail loads');
+        assertTrue(view.querySelector('.expense-calculator-add-transaction').disabled,
+            'Add Transaction should be disabled while the view is stale after abort');
+        assertTrue(view.querySelector('.expense-calculator-share-link-button').disabled,
+            'Share link should be disabled while the view is stale after abort');
         assertTrue(view.querySelector('.expense-calculator-view-button[aria-pressed="true"]') !== null,
             'the selected view must remain rendered');
     } finally {
