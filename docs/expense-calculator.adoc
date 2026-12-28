@@ -11,9 +11,11 @@ calculation in its path. Currency is fixed to EUR.
 === Web interface
 
 Users with `NOVICE` access or higher open `/expense-calculator` from
-*Tools > Expense Calculator* in the main navigation. The left sidebar lists
-the user's calculations and offers *Add calculation*; the add-calculation view
-in the main workspace asks for a Title and shows the fixed `EUR (€)` currency.
+*Tools > Expense Calculator* in the main navigation. The page uses the shared
+sidebar layout: a left Calculations sidebar lists the user's calculations and
+offers *Add calculation*, while the main workspace starts with the page title.
+The add-calculation view in the main workspace asks for a Title and shows the
+fixed `EUR (€)` currency.
 
 Selecting a calculation opens its title and summary workspace. The view
 selector offers *Annual*, *Monthly*, and *Weekly*, with *Monthly* selected by
@@ -25,8 +27,8 @@ every occurrence (date, Income or Expense, amount, and *Edit*), and totals for
 Total income, Total expenses, and Net sum. Annual shows every ISO week of the
 selected year (52 or 53 cells, `CW 1` through `CW 52` or `CW 53`) in a grid;
 each cell lists that week's occurrences and has no per-week or per-month sums.
-A right-side *Annual totals* panel shows Total income, Total expenses, and Net
-sum for the year.
+A right-side *Annual totals* sidebar shows Total income, Total expenses, and
+Net sum for the year.
 
 Amounts use deterministic EUR formatting such as `€1,234.56` and `-€12.34`.
 Occurrences and summaries are calculated from stored transactions on demand and

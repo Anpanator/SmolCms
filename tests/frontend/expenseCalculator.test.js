@@ -313,6 +313,37 @@ export async function testDeniedViewShowsPermissionNoticeWithoutRequests() {
     }
 }
 
+export async function testLayoutUsesSharedSidebarColumnsAndStructure() {
+    const mounted = await loadView(baseHandler());
+    const {view, restore} = mounted;
+    try {
+        assertTrue(view.classList.contains('layout'), 'the page should use the shared layout grid');
+        assertTrue(view.classList.contains('expense-calculator-layout'));
+        assertTrue(view.classList.contains('expense-calculator-page'));
+
+        const sidebar = view.querySelector(':scope > .expense-calculator-sidebar');
+        assertTrue(sidebar !== null, 'the calculations sidebar should be a direct layout child');
+        assertEqual(sidebar.tagName, 'ASIDE');
+        assertTrue(sidebar.classList.contains('sidebar'), 'the calculations sidebar should use shared sidebar styling');
+        assertEqual(sidebar.getAttribute('aria-label'), 'Calculations');
+        assertEqual(sidebar.querySelector('.sidebar-title')?.textContent, 'Calculations');
+
+        const main = view.querySelector(':scope > .expense-calculator-main');
+        assertTrue(main !== null, 'the main workspace should occupy the content column');
+        assertTrue(main.classList.contains('content'));
+        assertTrue(main.querySelector('.expense-calculator-page-title') !== null);
+
+        const annualSummary = view.querySelector(':scope > .expense-calculator-annual-summary');
+        assertTrue(annualSummary !== null, 'the annual totals sidebar should be a direct layout child');
+        assertTrue(annualSummary.classList.contains('sidebar'), 'annual totals should use shared sidebar styling');
+        assertTrue(annualSummary.hidden, 'annual totals should stay hidden outside the annual view');
+        assertFalse(view.classList.contains('layout--with-annual-summary'),
+            'the three-column layout should only apply when annual totals are shown');
+    } finally {
+        restore();
+    }
+}
+
 export async function testSidebarLoadsCalculationsAndOpensSelectedWithSummary() {
     const listResponse = deferred();
     const detailResponse = deferred();
@@ -943,14 +974,22 @@ export async function testAnnualRendersEveryIsoWeekWithoutPerWeekSumsAndRightTot
         assertEqual(params.get('week'), null);
         assertEqual(view.querySelector('.expense-calculator-period-heading').textContent, '2020');
 
-        const layout = view.querySelector('.expense-calculator-annual-layout');
-        assertTrue(layout !== null, 'annual view should use the grid plus summary layout');
-        const grid = layout.querySelector('.expense-calculator-week-grid');
+        const layout = view;
+        assertTrue(layout.classList.contains('layout') && layout.classList.contains('expense-calculator-layout'),
+            'annual view should render inside the shared layout grid');
+        assertTrue(layout.classList.contains('layout--with-annual-summary'),
+            'annual view should enable the right-side summary column');
+        const main = layout.querySelector('.expense-calculator-main');
+        const grid = main.querySelector('.expense-calculator-week-grid');
         const panel = layout.querySelector('.expense-calculator-annual-summary');
         assertTrue(grid !== null && panel !== null);
-        assertEqual(grid.parentElement, layout);
-        assertEqual(panel.parentElement, layout);
+        assertEqual(grid.parentElement, main.querySelector('.expense-calculator-summary-body'));
+        assertEqual(panel.parentElement, layout, 'annual totals should be a direct layout sidebar item');
+        assertFalse(main.contains(panel), 'annual totals must not be nested in the content area');
+        assertTrue(panel.classList.contains('sidebar'), 'annual totals should share the sidebar surface');
+        assertEqual(panel.querySelector('.sidebar-title')?.textContent, 'Annual totals');
         assertEqual(panel.tagName, 'ASIDE');
+        assertFalse(panel.hidden);
         assertEqual(
             grid.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING,
             Node.DOCUMENT_POSITION_FOLLOWING,
@@ -1010,6 +1049,13 @@ export async function testAnnualRendersEveryIsoWeekWithoutPerWeekSumsAndRightTot
             assertEqual(cells[index].getAttribute('data-week-number'), String(index + 1));
             assertEqual(cells[index].querySelector('.expense-calculator-totals'), null);
         }
+
+        view.querySelector('.expense-calculator-view-button[data-view="monthly"]').click();
+        await settle();
+        assertTrue(panel.hidden, 'leaving the annual view should hide the annual totals sidebar');
+        assertEqual(panel.children.length, 0);
+        assertFalse(layout.classList.contains('layout--with-annual-summary'),
+            'leaving the annual view should restore the two-column layout');
     } finally {
         restore();
     }

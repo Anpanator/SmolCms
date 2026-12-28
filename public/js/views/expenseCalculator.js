@@ -115,10 +115,10 @@ export function createExpenseCalculatorView({
         attributes: {hidden: 'hidden'},
     });
     const sidebar = el('aside', {
-        className: 'expense-calculator-sidebar',
+        className: 'sidebar expense-calculator-sidebar',
         attributes: {'aria-label': 'Calculations'},
         children: [
-            el('h2', {className: 'expense-calculator-sidebar-title', children: 'Calculations'}),
+            el('h2', {className: 'sidebar-title', children: 'Calculations'}),
             addButton,
             listMessage,
             listStatus,
@@ -126,26 +126,30 @@ export function createExpenseCalculatorView({
             calculationList,
         ],
     });
-    const mainContent = el('section', {
-        className: 'expense-calculator-main',
-        attributes: {'aria-label': 'Calculation'},
+    const annualSummary = el('aside', {
+        className: 'sidebar expense-calculator-annual-summary',
+        attributes: {'aria-label': 'Annual totals'},
     });
-    const page = el('section', {
-        className: 'page expense-calculator-page',
-        attributes: {'aria-label': 'Expense Calculator'},
+    annualSummary.hidden = true;
+    const mainBody = el('div', {className: 'expense-calculator-main-body'});
+    const mainContent = el('section', {
+        className: 'content expense-calculator-main',
+        attributes: {'aria-label': 'Calculation'},
         children: [
             el('header', {
                 className: 'expense-calculator-page-header',
                 children: el('h1', {
-                    className: 'page-title expense-calculator-page-title',
+                    className: 'content-title expense-calculator-page-title',
                     children: 'Expense Calculator',
                 }),
             }),
-            el('div', {
-                className: 'expense-calculator-workspace',
-                children: [sidebar, mainContent],
-            }),
+            mainBody,
         ],
+    });
+    const page = el('section', {
+        className: 'layout expense-calculator-page expense-calculator-layout',
+        attributes: {'aria-label': 'Expense Calculator'},
+        children: [sidebar, mainContent, annualSummary],
     });
 
     onCleanup(() => {
@@ -393,16 +397,36 @@ export function createExpenseCalculatorView({
             return;
         }
         if (mode === 'calculation') {
+            hideAnnualSummary();
             if (currentDetail !== null) {
-                mainContent.replaceChildren(buildCalculationView());
+                mainBody.replaceChildren(buildCalculationView());
                 syncCalculationControls();
                 renderSummaryArea();
             } else {
-                mainContent.replaceChildren(buildCalculationStatusView());
+                mainBody.replaceChildren(buildCalculationStatusView());
             }
             return;
         }
-        mainContent.replaceChildren(buildEmptyView());
+        hideAnnualSummary();
+        mainBody.replaceChildren(buildEmptyView());
+    }
+
+    function hideAnnualSummary() {
+        annualSummary.hidden = true;
+        annualSummary.replaceChildren();
+        page.classList.remove('layout--with-annual-summary');
+    }
+
+    function showAnnualSummary(summary) {
+        annualSummary.replaceChildren(
+            el('h2', {
+                className: 'sidebar-title expense-calculator-annual-summary-title',
+                children: 'Annual totals',
+            }),
+            createTotals(summary.total),
+        );
+        annualSummary.hidden = false;
+        page.classList.add('layout--with-annual-summary');
     }
 
     function buildEmptyView() {
@@ -454,7 +478,8 @@ export function createExpenseCalculatorView({
         mode = 'add';
         calculationRefs = null;
         const {node, titleInput} = buildAddView();
-        mainContent.replaceChildren(node);
+        hideAnnualSummary();
+        mainBody.replaceChildren(node);
         if (titleInput.isConnected) {
             titleInput.focus({preventScroll: true});
         }
@@ -518,7 +543,7 @@ export function createExpenseCalculatorView({
         return {node, titleInput: titleField.input};
 
         function isCurrentAddView() {
-            return mode === 'add' && mainContent.firstElementChild === node;
+            return mode === 'add' && mainBody.firstElementChild === node;
         }
 
         async function saveCalculation(event) {
@@ -676,16 +701,19 @@ export function createExpenseCalculatorView({
 
     function renderSummaryArea() {
         if (calculationRefs === null) {
+            hideAnnualSummary();
             return;
         }
         const {summaryMessage, summaryStatus, summaryBody} = calculationRefs;
         if (summaryLoading || (currentSummary === null && summaryError === null)) {
+            hideAnnualSummary();
             clearMessage(summaryMessage);
             summaryStatus.hidden = false;
             summaryBody.replaceChildren();
             return;
         }
         if (summaryError !== null) {
+            hideAnnualSummary();
             showMessage(summaryMessage, summaryError);
             summaryStatus.hidden = true;
             summaryBody.replaceChildren();
@@ -693,6 +721,11 @@ export function createExpenseCalculatorView({
         }
         clearMessage(summaryMessage);
         summaryStatus.hidden = true;
+        if (currentView === 'annual') {
+            showAnnualSummary(currentSummary);
+        } else {
+            hideAnnualSummary();
+        }
         summaryBody.replaceChildren(buildSummaryContent(
             currentSummary,
             currentView,
@@ -900,7 +933,7 @@ function safeCents(value) {
 
 function buildSummaryContent(summary, view, onEditOccurrence) {
     return view === 'annual'
-        ? buildAnnualSummary(summary, onEditOccurrence)
+        ? buildAnnualWeekGrid(summary, onEditOccurrence)
         : buildPeriodCards(summary, view, onEditOccurrence);
 }
 
@@ -972,23 +1005,11 @@ function weeklyPeriodLabel(period) {
     return `${weekPart}${yearPart}`;
 }
 
-function buildAnnualSummary(summary, onEditOccurrence) {
-    const grid = el('div', {
+function buildAnnualWeekGrid(summary, onEditOccurrence) {
+    return el('div', {
         className: 'expense-calculator-week-grid',
         attributes: {role: 'list', 'aria-label': 'ISO calendar weeks'},
         children: summary.periods.map((period, index) => buildWeekCell(period, index, onEditOccurrence)),
-    });
-    const panel = el('aside', {
-        className: 'expense-calculator-annual-summary',
-        attributes: {'aria-label': 'Annual totals'},
-        children: [
-            el('h3', {className: 'expense-calculator-annual-summary-title', children: 'Annual totals'}),
-            createTotals(summary.total),
-        ],
-    });
-    return el('div', {
-        className: 'expense-calculator-annual-layout',
-        children: [grid, panel],
     });
 }
 
