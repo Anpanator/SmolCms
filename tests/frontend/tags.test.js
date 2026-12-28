@@ -153,6 +153,16 @@ export async function testModeratorSeesTagTableAndGeneralCategoryDefault() {
         assertTrue(view.querySelector('.sidebar') === null, 'tag management should not render a tags sidebar');
         assertTrue(view.querySelector('.tags-workspace')?.classList.contains('internal-admin-workspace'));
         assertTrue(view.querySelector('.tags-browser')?.classList.contains('internal-admin-list-panel'));
+        assertEqual(
+            view.querySelector('.tags-browser')?.getAttribute('aria-label'),
+            'Tags',
+            'the tag browser should be labelled without a visible header',
+        );
+        assertEqual(
+            view.querySelector('.tags-browser h2'),
+            null,
+            'the tag browser should not render a Browse tags header',
+        );
         assertTrue(view.querySelector('.tags-sidebar')?.classList.contains('internal-admin-sidebar'));
         assertEqual(
             [...view.querySelectorAll('.tags-sidebar > section')].map((section) => section.querySelector('h2')?.textContent).join('|'),

@@ -141,13 +141,8 @@ export function createTagsView({
                 children: [
                     el('section', {
                         className: 'internal-admin-list-panel tags-browser',
-                        attributes: {'aria-labelledby': 'tags-browser-title'},
+                        attributes: {'aria-label': 'Tags'},
                         children: [
-                            el('h2', {
-                                className: 'tags-section-title',
-                                attributes: {id: 'tags-browser-title'},
-                                children: 'Browse tags'
-                            }),
                             listMessage,
                             el('div', {
                                 className: 'data-table-wrap tags-table-wrap',
