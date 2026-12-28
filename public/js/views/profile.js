@@ -3,7 +3,7 @@
  * POSTs JSON to the settings endpoint. The global session handler owns the
  * 401 redirect. Importing this module has no side effects.
  */
-import {get, postJson, request} from '../api.js';
+import {get, isAbortError, postJson, request} from '../api.js';
 import {el} from '../dom.js';
 import {createConfirmDialog} from '../modal.js';
 import {AccessLevel, accessLevelName, hasAccessLevel} from '../accessLevel.js';
@@ -16,6 +16,14 @@ import {
     setFieldErrors,
     showMessage,
 } from '../forms.js';
+import {
+    absoluteShareLinkUrl,
+    copyToClipboard,
+    deleteShareLink,
+    fetchShareLinks,
+    formatShareLinkTimestamp,
+    shareLinkTargetLabel,
+} from '../shareLinks.js';
 import {validateDisplayName} from '../validation.js';
 import {RoutePath} from '../routes.js';
 
@@ -23,6 +31,8 @@ const RECENT_UPLOADS_LIMIT = 15;
 const API_KEY_STATE_UNKNOWN = 'unknown';
 const API_KEY_STATE_NONE = 'none';
 const API_KEY_STATE_PRESENT = 'present';
+const SHARE_LINK_COLUMNS = ['Name', 'Target', 'Created', 'Validity', 'Last used', 'Use count', 'Actions'];
+let nextShareLinksTitleId = 1;
 
 export function createProfileView({session, signal = null}) {
     const user = session.getUser();
@@ -42,6 +52,7 @@ export function createProfileView({session, signal = null}) {
         ? createReadOnlyField('Approved tag suggestions', 'approvedTagSuggestions', 'Loading…')
         : null;
     const recentUploadsSection = user ? createRecentUploadsSection() : null;
+    const shareLinksSection = user ? createShareLinksSection({signal}) : null;
     const apiKeySection = hasAccessLevel(user, AccessLevel.WIZARD)
         ? createApiKeySection({signal})
         : null;
@@ -69,6 +80,9 @@ export function createProfileView({session, signal = null}) {
     }
     if (recentUploadsSection !== null) {
         children.push(recentUploadsSection.element);
+    }
+    if (shareLinksSection !== null) {
+        children.push(shareLinksSection.element);
     }
 
     const approvedTagSuggestionsInput = approvedTagSuggestionsField?.querySelector('input') ?? null;
@@ -127,6 +141,7 @@ export function createProfileView({session, signal = null}) {
 
     if (user !== null) {
         loadProfileData();
+        shareLinksSection.load();
     }
 
     form.addEventListener('submit', async (event) => {
@@ -364,6 +379,334 @@ function createApiKeySection({signal}) {
         ],
     });
     return {element, setHasApiKey, setApiKeyUnavailable, isApiKeyUnavailable, beginApiKeyRetry};
+}
+
+function createShareLinksSection({signal}) {
+    const titleId = `profile-share-links-title-${nextShareLinksTitleId++}`;
+    const message = createMessageBox();
+    message.dataset.shareLinksFeedback = 'action';
+    const status = el('p', {
+        className: 'profile-share-links-status',
+        attributes: {role: 'status'},
+        children: 'Loading share links…',
+    });
+    const loadErrorText = el('p', {
+        className: 'form-message form-message--error profile-share-links-load-error-text',
+        attributes: {role: 'alert'},
+    });
+    const retryButton = el('button', {
+        className: 'button profile-share-links-retry',
+        attributes: {type: 'button'},
+        children: 'Retry',
+    });
+    const loadError = el('div', {
+        className: 'profile-share-links-load-error',
+        attributes: {hidden: 'hidden'},
+        children: [loadErrorText, retryButton],
+    });
+    const empty = el('p', {
+        className: 'profile-share-links-empty',
+        attributes: {hidden: 'hidden'},
+        children: 'No active share links.',
+    });
+    const tbody = el('tbody');
+    const table = el('table', {
+        className: 'data-table profile-share-links-table',
+        attributes: {'aria-label': 'Active share links'},
+        children: [
+            el('thead', {
+                children: el('tr', {
+                    children: SHARE_LINK_COLUMNS.map((label) => el('th', {
+                        attributes: {scope: 'col'},
+                        children: label,
+                    })),
+                }),
+            }),
+            tbody,
+        ],
+    });
+    const tableWrap = el('div', {
+        className: 'data-table-wrap profile-share-links-table-wrap',
+        attributes: {hidden: 'hidden'},
+        children: table,
+    });
+    const element = el('section', {
+        className: 'profile-share-links',
+        attributes: {'aria-labelledby': titleId},
+        children: [
+            el('h2', {
+                className: 'profile-share-links-title',
+                attributes: {id: titleId},
+                children: 'Share links',
+            }),
+            el('p', {
+                className: 'profile-share-links-note',
+                children: 'Links you share from other pages appear here. Anyone with a link can open it until it expires or you delete it.',
+            }),
+            message,
+            status,
+            loadError,
+            empty,
+            tableWrap,
+        ],
+    });
+
+    let links = [];
+    let loadVersion = 0;
+    let loading = false;
+    let confirmingDelete = false;
+    let activeConfirmDialog = null;
+    let deletingId = null;
+
+    function isStale() {
+        return signal?.aborted === true;
+    }
+
+    function closeActiveConfirmDialog() {
+        if (activeConfirmDialog === null) {
+            return;
+        }
+        const dialog = activeConfirmDialog;
+        activeConfirmDialog = null;
+        dialog.close();
+    }
+
+    function handleAbort() {
+        loadVersion++;
+        closeActiveConfirmDialog();
+    }
+
+    if (signal !== null) {
+        if (!signal.aborted) {
+            signal.addEventListener('abort', handleAbort, {once: true});
+        }
+    }
+
+    function syncBusyState() {
+        const busy = confirmingDelete || deletingId !== null;
+        for (const row of tbody.querySelectorAll('tr[data-share-link-id]')) {
+            const pending = deletingId !== null
+                && row.getAttribute('data-share-link-id') === String(deletingId);
+            const deleteButton = row.querySelector('.profile-share-links-delete');
+            if (deleteButton !== null) {
+                deleteButton.disabled = busy;
+            }
+            const copyButton = row.querySelector('.profile-share-links-copy');
+            if (copyButton !== null) {
+                copyButton.disabled = pending;
+            }
+            row.classList.toggle('profile-share-links-row--pending', pending);
+            if (pending) {
+                row.setAttribute('aria-busy', 'true');
+            } else {
+                row.removeAttribute('aria-busy');
+            }
+        }
+    }
+
+    function renderLinks() {
+        if (links.length === 0) {
+            tbody.replaceChildren();
+            tableWrap.hidden = true;
+            empty.hidden = false;
+            return;
+        }
+        empty.hidden = true;
+        tableWrap.hidden = false;
+        tbody.replaceChildren(...links.map(buildShareLinkRow));
+        syncBusyState();
+    }
+
+    function buildShareLinkRow(link) {
+        const displayName = link.name === null ? 'Unnamed' : link.name;
+        const validity = link.permanent || link.expiresAt === null
+            ? 'Permanent'
+            : formatShareLinkTimestamp(link.expiresAt);
+        const lastUsed = link.lastUsedAt === null
+            ? 'Never'
+            : formatShareLinkTimestamp(link.lastUsedAt);
+        const urlInput = el('input', {
+            className: 'field-input profile-share-links-url',
+            attributes: {
+                type: 'text',
+                readonly: 'readonly',
+                spellcheck: 'false',
+                'aria-label': `Share link URL for ${displayName}`,
+                'data-share-link-id': String(link.id),
+            },
+        });
+        urlInput.value = absoluteShareLinkUrl(link.url);
+        const copyButton = el('button', {
+            className: 'button profile-share-links-copy',
+            attributes: {type: 'button', 'data-share-link-id': String(link.id)},
+            children: 'Copy',
+        });
+        const deleteButton = el('button', {
+            className: 'button button--danger profile-share-links-delete',
+            attributes: {type: 'button', 'data-share-link-id': String(link.id)},
+            children: 'Delete',
+        });
+        copyButton.addEventListener('click', () => {
+            void copyLink(link);
+        });
+        deleteButton.addEventListener('click', () => {
+            void confirmAndDelete(link);
+        });
+
+        return el('tr', {
+            attributes: {'data-share-link-id': String(link.id)},
+            children: [
+                createShareLinkCell('name', displayName, 'profile-share-links-name'),
+                createShareLinkCell('target', shareLinkTargetLabel(link), 'profile-share-links-target'),
+                createShareLinkCell('created', formatShareLinkTimestamp(link.createdAt), 'profile-share-links-nowrap'),
+                createShareLinkCell('validity', validity, 'profile-share-links-nowrap'),
+                createShareLinkCell('lastUsed', lastUsed, 'profile-share-links-nowrap'),
+                createShareLinkCell(
+                    'useCount',
+                    String(link.useCount),
+                    'profile-share-links-nowrap profile-share-links-count',
+                ),
+                el('td', {
+                    attributes: {'data-field': 'actions'},
+                    children: el('div', {
+                        className: 'profile-share-links-actions',
+                        children: [urlInput, copyButton, deleteButton],
+                    }),
+                }),
+            ],
+        });
+    }
+
+    async function loadShareLinks() {
+        if (isStale() || loading) {
+            return;
+        }
+        loading = true;
+        const requestVersion = ++loadVersion;
+        clearMessage(message);
+        loadError.hidden = true;
+        loadErrorText.textContent = '';
+        retryButton.disabled = true;
+        empty.hidden = true;
+        tableWrap.hidden = true;
+        tbody.replaceChildren();
+        status.hidden = false;
+        status.textContent = 'Loading share links…';
+        try {
+            const loaded = await fetchShareLinks(signal);
+            if (isStale() || requestVersion !== loadVersion) {
+                return;
+            }
+            links = loaded;
+            status.hidden = true;
+            renderLinks();
+        } catch (error) {
+            if (isStale() || isAbortError(error) || requestVersion !== loadVersion) {
+                return;
+            }
+            links = [];
+            status.hidden = true;
+            empty.hidden = true;
+            tableWrap.hidden = true;
+            tbody.replaceChildren();
+            loadErrorText.textContent = messageForStatus(error?.status ?? 0);
+            loadError.hidden = false;
+            retryButton.disabled = false;
+        } finally {
+            loading = false;
+        }
+    }
+
+    async function copyLink(link) {
+        if (isStale() || (deletingId !== null && deletingId === link.id)) {
+            return;
+        }
+        let copied = false;
+        try {
+            copied = await copyToClipboard(absoluteShareLinkUrl(link.url));
+        } catch {
+            copied = false;
+        }
+        if (isStale()) {
+            return;
+        }
+        if (copied) {
+            showMessage(message, 'Link copied.', 'success');
+        } else {
+            showMessage(message, 'Could not copy link.', 'error');
+        }
+    }
+
+    async function confirmAndDelete(link) {
+        if (isStale() || loading || confirmingDelete || deletingId !== null) {
+            return;
+        }
+        confirmingDelete = true;
+        syncBusyState();
+        let dialog = null;
+        let confirmed = false;
+        try {
+            dialog = createConfirmDialog({
+                message: 'Delete this share link? Anyone using it will lose access immediately.',
+                confirmLabel: 'Delete',
+                cancelLabel: 'Keep link',
+            });
+            activeConfirmDialog = dialog;
+            confirmed = await dialog.result;
+        } finally {
+            if (dialog !== null && activeConfirmDialog === dialog) {
+                activeConfirmDialog = null;
+            }
+            confirmingDelete = false;
+            if (!isStale()) {
+                syncBusyState();
+            }
+        }
+        if (!confirmed || isStale()) {
+            return;
+        }
+
+        clearMessage(message);
+        const requestVersion = loadVersion;
+        deletingId = link.id;
+        syncBusyState();
+        let removed = false;
+        try {
+            await deleteShareLink(link.id, {signal});
+            removed = true;
+        } catch (error) {
+            if (error?.status === 404) {
+                removed = true;
+            } else if (!isStale() && !isAbortError(error)) {
+                showMessage(message, messageForStatus(error?.status ?? 0));
+            }
+        } finally {
+            deletingId = null;
+            if (!isStale() && requestVersion === loadVersion) {
+                syncBusyState();
+            }
+        }
+        if (!removed || isStale() || requestVersion !== loadVersion) {
+            return;
+        }
+        links = links.filter((entry) => entry.id !== link.id);
+        renderLinks();
+        showMessage(message, 'Share link deleted.', 'success');
+    }
+
+    retryButton.addEventListener('click', () => {
+        void loadShareLinks();
+    });
+
+    return {element, load: loadShareLinks};
+}
+
+function createShareLinkCell(field, value, className = '') {
+    return el('td', {
+        className,
+        attributes: {'data-field': field},
+        children: value,
+    });
 }
 
 function createReadOnlyField(label, name, value) {

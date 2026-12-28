@@ -109,12 +109,13 @@ export async function createShareLink(payload, options = {}) {
 }
 
 /** Deletes one owner-scoped share link. */
-export async function deleteShareLink(shareLinkId) {
+export async function deleteShareLink(shareLinkId, options = {}) {
     const id = positiveInteger(shareLinkId);
     if (id === null) {
         throw new TypeError('Share link ID must be a positive integer.');
     }
     await request(projectApiPath(RoutePath.API_SHARE_LINK_DELETE, {shareLinkId: id}), {
+        ...options,
         method: 'DELETE',
     });
 }

@@ -213,6 +213,11 @@ export function sessionResponse(user, quickTagsEnabled = false, csrfToken = null
     return { status: 200, body: { user, quickTagsEnabled, csrfToken, theme } };
 }
 
+/** Creates a successful GET /api/share-links response descriptor. */
+export function shareLinksResponse(shareLinks = []) {
+    return { status: 200, body: { shareLinks } };
+}
+
 export function testUser(overrides = {}) {
     return { id: 1, displayName: 'Test User', accessLevel: 100, ...overrides };
 }

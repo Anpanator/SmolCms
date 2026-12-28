@@ -5,6 +5,7 @@ import {
     deferred,
     mockFetch,
     sessionResponse,
+    shareLinksResponse,
     submitForm,
     testUser,
     useFetch,
@@ -16,6 +17,7 @@ async function createLoggedInSession(
     user = testUser(),
     profileResponse = {status: 200, body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: false}},
     apiKeyResponses = {},
+    shareLinksResponseData = shareLinksResponse(),
 ) {
     const fetchMock = mockFetch((url, options) => {
         if (url === '/api/session') {
@@ -23,6 +25,9 @@ async function createLoggedInSession(
         }
         if (url === '/api/profile') {
             return profileResponse;
+        }
+        if (url === '/api/share-links') {
+            return shareLinksResponseData;
         }
         if (url === '/api/profile/api-key') {
             return apiKeyResponses[options.method]
@@ -268,6 +273,9 @@ export async function testProfileApiKeyActionIsLockedUntilProfileStateIsKnown() 
         if (url === '/api/profile') {
             return profileResponse;
         }
+        if (url === '/api/share-links') {
+            return shareLinksResponse();
+        }
         if (url === '/api/profile/api-key') {
             return {status: 201, body: {apiKey: 'generated-secret-key'}};
         }
@@ -320,6 +328,9 @@ export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() 
             return profileAttempts === 1
                 ? {status: 500, body: null}
                 : {status: 200, body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true}};
+        }
+        if (url === '/api/share-links') {
+            return shareLinksResponse();
         }
         if (url === '/settings') {
             return {status: 200, body: {user: testUser({accessLevel: 400})}};
@@ -388,6 +399,9 @@ export async function testProfileSaveRetryKeepsApiKeyLockedUntilProfileReloadSuc
             return profileAttempts <= 2
                 ? {status: 500, body: null}
                 : {status: 200, body: {approvedTagSuggestions: 4, recentUploads: [], hasApiKey: true}};
+        }
+        if (url === '/api/share-links') {
+            return shareLinksResponse();
         }
         if (url === '/settings') {
             settingsAttempts++;
@@ -461,6 +475,9 @@ export async function testProfileSaveRetryIgnoresDuplicateSubmits() {
                 return retryProfile.promise;
             }
         }
+        if (url === '/api/share-links') {
+            return shareLinksResponse();
+        }
         if (url === '/settings') {
             settingsAttempts++;
             return {status: 200, body: {user: testUser({accessLevel: 400})}};
@@ -511,6 +528,9 @@ export async function testProfileSaveRetriesFailedProfileDataWithoutApiKeySectio
             return profileAttempts === 1
                 ? {status: 500, body: null}
                 : {status: 200, body: {approvedTagSuggestions: 4, recentUploads: []}};
+        }
+        if (url === '/api/share-links') {
+            return shareLinksResponse();
         }
         if (url === '/settings') {
             return {status: 200, body: {user: testUser()}};
@@ -874,7 +894,11 @@ export async function testInvalidDisplayNameShowsErrorWithoutFetching() {
 
         const error = view.querySelector('.field-error');
         assertTrue(!error.hidden, 'empty display name should show an error');
-        assertEqual(fetchMock.calls.length, 2, 'only the session and profile data should have been fetched');
+        assertEqual(
+            fetchMock.calls.length,
+            3,
+            'only the session, profile data, and share links should have been fetched',
+        );
     } finally {
         restore();
     }
@@ -955,7 +979,8 @@ export async function testAnonymousProfileShowsLoginNotice() {
         assertEqual(view.querySelector('input[name="accessLevel"]'), null, 'anonymous users have no access level to display');
         assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null, 'anonymous users have no count to display');
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'anonymous users have no recent uploads section');
-        assertEqual(fetchMock.calls.length, 1, 'anonymous profiles should not fetch the approved count');
+        assertEqual(view.querySelector('.profile-share-links'), null, 'anonymous users have no share links section');
+        assertEqual(fetchMock.calls.length, 1, 'anonymous profiles should not fetch the approved count or share links');
     } finally {
         session.dispose();
         restore();

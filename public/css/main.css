@@ -2444,6 +2444,112 @@ h3 {
     overflow-wrap: anywhere;
 }
 
+.page.profile-page {
+    max-width: 64rem;
+}
+
+.page.profile-page > .form,
+.page.profile-page > .profile-api-key,
+.page.profile-page > .profile-recent-uploads {
+    width: 100%;
+    max-width: 30rem;
+    margin-right: auto;
+    margin-left: auto;
+}
+
+.profile-share-links {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    margin-top: var(--space-6);
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.profile-share-links-title {
+    font-size: 1.2rem;
+}
+
+.profile-share-links-note {
+    margin: 0;
+    color: var(--color-muted);
+}
+
+.profile-share-links-status,
+.profile-share-links-empty {
+    margin: 0;
+    color: var(--color-muted);
+}
+
+.profile-share-links-status[hidden],
+.profile-share-links-empty[hidden],
+.profile-share-links-load-error[hidden],
+.profile-share-links-table-wrap[hidden] {
+    display: none;
+}
+
+.profile-share-links-load-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2);
+}
+
+.profile-share-links-load-error-text {
+    flex: 1 1 14rem;
+    min-width: 0;
+    margin: 0;
+}
+
+.profile-share-links-table {
+    min-width: 48rem;
+    font-size: 0.9rem;
+}
+
+.profile-share-links-table th {
+    white-space: nowrap;
+}
+
+.profile-share-links-table td {
+    vertical-align: top;
+}
+
+.profile-share-links-name,
+.profile-share-links-target {
+    overflow-wrap: anywhere;
+}
+
+.profile-share-links-nowrap {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.profile-share-links-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 18rem;
+}
+
+.profile-share-links-actions .button {
+    padding: var(--space-1) var(--space-2);
+}
+
+.profile-share-links-url {
+    flex: 1 1 12rem;
+    width: auto;
+    min-width: 10rem;
+    font-size: 0.85rem;
+}
+
+.profile-share-links-row--pending {
+    opacity: 0.75;
+}
+
 .profile-recent-uploads {
     display: flex;
     flex-direction: column;
