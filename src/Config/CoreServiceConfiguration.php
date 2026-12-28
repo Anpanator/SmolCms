@@ -57,10 +57,14 @@ use SmolCms\Service\DB\ExpenseTransactionEntityService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\SessionEntityService;
+use SmolCms\Service\DB\ShareLinkEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorService;
 use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
+use SmolCms\Service\ShareLink\ExpenseCalculatorShareLinkPolicy;
+use SmolCms\Service\ShareLink\ShareLinkPageRegistry;
+use SmolCms\Service\ShareLink\ShareLinkSignatureService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\AvifImageTypeDetector;
 use SmolCms\Service\Image\GdImageProcessor;
@@ -429,6 +433,21 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: ExpenseCalculatorService::class,
+            ),
+            new Service(
+                identifier: ShareLinkEntityService::class,
+            ),
+            new Service(
+                identifier: ShareLinkSignatureService::class,
+            ),
+            new Service(
+                identifier: ExpenseCalculatorShareLinkPolicy::class,
+            ),
+            new Service(
+                identifier: ShareLinkPageRegistry::class,
+                parameters: [
+                    ExpenseCalculatorShareLinkPolicy::class,
+                ],
             ),
             new Service(
                 identifier: AuditLogService::class,

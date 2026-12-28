@@ -6458,3 +6458,21 @@ CREATE TABLE expense_transaction
     CONSTRAINT fk_expense_transaction_calculation FOREIGN KEY (calculation_id) REFERENCES expense_calculation (id) ON DELETE CASCADE,
     KEY idx_expense_transaction_calculation (calculation_id)
 ) ENGINE = InnoDB;
+
+CREATE TABLE share_link
+(
+    id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    public_id    VARCHAR(32) NOT NULL UNIQUE KEY,
+    owner_id     INT UNSIGNED NOT NULL,
+    page_key     VARCHAR(64) NOT NULL,
+    parameters   TEXT NOT NULL,
+    secret       VARCHAR(64) NOT NULL,
+    name         VARCHAR(100) NULL,
+    created_at   DATETIME NOT NULL,
+    expires_at   DATETIME NULL,
+    last_used_at DATETIME NULL,
+    use_count    INT NOT NULL DEFAULT 0 CHECK (use_count >= 0),
+    CONSTRAINT fk_share_link_owner FOREIGN KEY (owner_id) REFERENCES user (id) ON DELETE CASCADE,
+    KEY idx_share_link_owner (owner_id),
+    KEY idx_share_link_owner_page (owner_id, page_key)
+) ENGINE = InnoDB;
