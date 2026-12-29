@@ -8,6 +8,8 @@ use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Data\Business\Route;
 use SmolCms\Data\Constant\HttpMethod;
+use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Response\Response;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Action\PreControllerActionFacade;
 use SmolCms\Service\Core\ApplicationCore;
@@ -33,6 +35,9 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
     #[Stub(RoutingConfiguration::class)]
     private RoutingConfiguration|MockObject $routingConfiguration;
 
+    #[Mock(ExceptionResponseService::class)]
+    private ExceptionResponseService|MockObject $exceptionResponseService;
+
     public function testInitRejectsARouteThatPointsToAMissingHandler(): void
     {
         $this->routingConfiguration
@@ -46,12 +51,22 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
                 ),
             ])
             ->seal();
-
-        $this->expectException(InvalidStateException::class);
-        $this->expectExceptionMessage("Route 'BROKEN_ROUTE': handler");
-        $this->expectExceptionMessage('missingAction()');
+        $this->exceptionResponseService
+            ->expects(self::once())
+            ->method('createResponseFromException')
+            ->with(self::callback(static function (InvalidStateException $exception): bool {
+                return str_contains($exception->getMessage(), "Route 'BROKEN_ROUTE': handler")
+                    && str_contains($exception->getMessage(), 'missingAction()');
+            }))
+            ->willReturn(new Response(HttpStatus::INTERNAL_SERVER_ERROR))
+            ->seal();
         $this->serviceBuilder->expects(self::never())->method('warmUp');
-        $this->createApplicationCore()->init();
+
+        $response = $this->createApplicationCore()->init();
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
+        self::assertNull($response->getContent());
     }
 
     public function testInitRejectsARouteThatPointsToAnUnknownController(): void
@@ -67,12 +82,22 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
                 ),
             ])
             ->seal();
-
-        $this->expectException(InvalidStateException::class);
-        $this->expectExceptionMessage("Route 'UNKNOWN_CONTROLLER_ROUTE': handler");
-        $this->expectExceptionMessage($missingController . '::getAction()');
+        $this->exceptionResponseService
+            ->expects(self::once())
+            ->method('createResponseFromException')
+            ->with(self::callback(static function (InvalidStateException $exception) use ($missingController): bool {
+                return str_contains($exception->getMessage(), "Route 'UNKNOWN_CONTROLLER_ROUTE': handler")
+                    && str_contains($exception->getMessage(), $missingController . '::getAction()');
+            }))
+            ->willReturn(new Response(HttpStatus::INTERNAL_SERVER_ERROR))
+            ->seal();
         $this->serviceBuilder->expects(self::never())->method('warmUp');
-        $this->createApplicationCore()->init();
+
+        $response = $this->createApplicationCore()->init();
+
+        self::assertNotNull($response);
+        self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
+        self::assertNull($response->getContent());
     }
 
     public function testInitValidatesEveryRouteAndThenWarmsUpTheGraph(): void
@@ -91,8 +116,11 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
             ->expects(self::once())
             ->method('warmUp')
             ->with([ApplicationCoreHandlerValidationTest_Controller::class]);
+        $this->exceptionResponseService
+            ->expects(self::never())
+            ->method('createResponseFromException');
 
-        $this->createApplicationCore()->init();
+        self::assertNull($this->createApplicationCore()->init());
     }
 
     private function createApplicationCore(): ApplicationCore
@@ -108,7 +136,7 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
             $this->createStub(RequestFactory::class),
             new PathParamMappingService(),
             new PreControllerActionFacade(),
-            $this->createStub(ExceptionResponseService::class),
+            $this->exceptionResponseService,
             new CliCommandHandler($contextService),
             new CorsService($handlerMetadata, []),
             $contextService,

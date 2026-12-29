@@ -6,6 +6,20 @@ and resolves `ApplicationCore`. `ApplicationCore::init()` validates route
 handler metadata, resolves every configured service and controller, freezes
 the registry, and runs the startup actions in order.
 
+Startup actions run in this deliberate order:
+
+. `RestrictDirectoryAccessStartupAction` applies `open_basedir` before other
+  work.
+. `CheckClientVersionStartupAction` rejects a stale browser build before any
+  session is resumed or mutated. It reads `SMOLCMS_COMMIT_HASH` through the
+  `DeployedCommitHash` service, skips enforcement when the variable is unset
+  or blank or when running in CLI mode, and compares the sanitized
+  `X-SmolCms-Commit-Hash` header with the configured hash. A present invalid
+  or differing header returns the empty `426` response. The raw header value
+  is never logged.
+. `RegisterSessionHandlerStartupAction`, `ResumeSessionStartupAction`, and
+  `SetSecurityHeadersStartupAction` set up the session and response headers.
+
 To add a startup action, implement `StartupAction` and append its service
 identifier to the `ApplicationStartupHandler` definition in
 `CoreServiceConfiguration`:
@@ -16,6 +30,7 @@ new Service(
     identifier: ApplicationStartupHandler::class,
     parameters: [
         RestrictDirectoryAccessStartupAction::class,
+        CheckClientVersionStartupAction::class,
         RegisterSessionHandlerStartupAction::class,
         ResumeSessionStartupAction::class,
         SetSecurityHeadersStartupAction::class,
@@ -28,3 +43,13 @@ Startup actions run after the container is frozen and receive actions
 variadically, so list each action as its own positional parameter and declare
 its dependencies in `CoreServiceConfiguration`. See
 <<_configuring_services>>.
+
+`ApplicationCore::init()` catches any `Throwable` from route validation,
+service warm-up, or a startup action. `ExceptionResponseService` logs the
+failure once and returns the empty framework error response (`HttpException`
+status, otherwise `500`). `src/app.php` emits that response for web requests
+and exits before `runCli()` or `runCgi()`, so no command or request handler
+runs after a startup failure. Web requests get a `request_id=<hex>` before
+startup actions run so startup error logs share the request correlation;
+CLI startup failures log `request_id=-` and exit non-zero without executing a
+command.

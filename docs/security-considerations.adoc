@@ -199,6 +199,14 @@ HTTPS, and add HSTS there. Treat `/src/` as deployment guidance and never serve
 it statically. Regenerate the SRI hash (`--generate-js-integrity`) whenever
 `public/js` changes; only `main.js` is pinned.
 
+`SMOLCMS_COMMIT_HASH` supplies the deployed short commit hash for stale-SPA
+detection; unset or blank disables enforcement. The startup check reads the
+raw `X-SmolCms-Commit-Hash` header before request mapping, rejects non-string,
+control-bearing, non-lowercase-hex, oversized, or mismatching values with an
+empty `426` response before session resume, ignores missing/empty headers, and
+never logs raw header content. It is a deployment freshness signal, not an
+authentication factor.
+
 `APP_DEBUG` defaults to `false` and only affects PHP `display_errors`; HTTP
 errors never include traces. Filesystem allowlists are defense in depth and
 do not replace OS permissions. Docker development is not a hardened

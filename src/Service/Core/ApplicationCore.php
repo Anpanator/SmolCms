@@ -34,17 +34,45 @@ readonly class ApplicationCore
     {
     }
 
-    public function init(): void
+    /**
+     * Validates route handlers, warms the service graph, and runs startup
+     * actions. Returns null on success, or the already-logged framework error
+     * response when any startup step fails.
+     */
+    public function init(): ?Response
     {
-        // Validate the controller handlers before building the graph: a route
-        // pointing at a removed or misspelled method must fail here, not fall
-        // back to public metadata at request time.
-        $this->validateRouteHandlers();
-        // Resolve the configured graph and every route controller once, then
-        // freeze the registry. Startup actions and request handling therefore
-        // only look up already-built instances.
-        $this->serviceBuilder->warmUp($this->router->getControllerIdentifiers());
-        $this->startupHandler->runActions();
+        try {
+            // Startup failures are logged through the same request correlation
+            // as ordinary request handling. CLI runs keep request_id=-.
+            if (!$this->contextService->isCliMode()) {
+                $this->ensureRequestId();
+            }
+            // Validate the controller handlers before building the graph: a route
+            // pointing at a removed or misspelled method must fail here, not fall
+            // back to public metadata at request time.
+            $this->validateRouteHandlers();
+            // Resolve the configured graph and every route controller once, then
+            // freeze the registry. Startup actions and request handling therefore
+            // only look up already-built instances.
+            $this->serviceBuilder->warmUp($this->router->getControllerIdentifiers());
+            $this->startupHandler->runActions();
+            return null;
+        } catch (Throwable $e) {
+            return $this->exceptionResponseService->createResponseFromException($e);
+        }
+    }
+
+    /**
+     * Emits a startup failure response for web requests and reports the CLI
+     * failure status without running a command or the CGI pipeline.
+     */
+    public function completeStartupFailure(Response $response): int
+    {
+        if ($this->contextService->isCliMode()) {
+            return 1;
+        }
+        $this->output($response);
+        return 0;
     }
 
     private function validateRouteHandlers(): void

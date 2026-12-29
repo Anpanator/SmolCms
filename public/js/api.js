@@ -5,12 +5,17 @@
  * bodies such as 204) and reject with an ApiError for non-2xx responses and
  * network failures. Requests cancelled through an AbortSignal reject with an
  * ApiAbortError (an ApiError with status 0 and name "AbortError") so callers
- * can distinguish intentional teardown from a real failure. Importing this
+ * can distinguish intentional teardown from a real failure. An HTTP 426
+ * response requests one page reload of the current URL and still rejects with
+ * an ApiError so callers do not leave unhandled rejections. Importing this
  * module performs no requests and has no external side effects.
  */
 import {HttpContentType, HttpHeader} from './httpConstants.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const COMMIT_HASH_META_NAME = 'smolcms-commit-hash';
+const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/;
+const reloadRequests = new WeakMap();
 
 function normalizeCsrfToken(token) {
     return typeof token === 'string' && token !== '' ? token : null;
@@ -18,6 +23,48 @@ function normalizeCsrfToken(token) {
 
 function normalizeUnauthorizedHandler(handler) {
     return typeof handler === 'function' ? handler : null;
+}
+
+function normalizeCommitHash(value) {
+    if (typeof value !== 'string') {
+        return null;
+    }
+    const trimmed = value.trim();
+    return COMMIT_HASH_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Reads the deployed commit hash injected into the HTML shell. A missing meta
+ * tag (for example file:// fixtures) or an empty/invalid value disables the
+ * version header for this client.
+ *
+ * @param {Document|null} [documentObject]
+ * @returns {string|null}
+ */
+export function readCommitHashFromDocument(documentObject = globalThis.document) {
+    const meta = documentObject?.querySelector?.(`meta[name="${COMMIT_HASH_META_NAME}"]`);
+    return normalizeCommitHash(meta?.getAttribute('content') ?? null);
+}
+
+function defaultReloadPage() {
+    window.location.reload();
+}
+
+function requestPageReload(reload) {
+    let state = reloadRequests.get(reload);
+    if (state === undefined) {
+        state = {requested: false};
+        reloadRequests.set(reload, state);
+    }
+    if (state.requested) {
+        return;
+    }
+    state.requested = true;
+    try {
+        reload();
+    } catch {
+        // Reload is best effort; the failing request still rejects with ApiError.
+    }
 }
 
 export class ApiError extends Error {
@@ -53,8 +100,12 @@ export function isAbortError(error) {
 /**
  * Creates an isolated request transport with its own CSRF token and 401
  * callback. The token is attached only to unsafe requests; a 401 reports the
- * request URL to the registered callback.
+ * request URL to the registered callback. Every client reads the shell commit
+ * hash meta tag unless a getCommitHash seam is injected, and all clients share
+ * one 426 reload request per page unless a reload seam is injected.
  *
+ * @param {{getCommitHash?: (() => (string|null|undefined))|string|null,
+ *   reload?: (() => void)|null}} [options]
  * @returns {{
  *   request: (url: string, options?: object) => Promise<*>,
  *   get: (url: string, options?: object) => Promise<*>,
@@ -71,7 +122,10 @@ export function isAbortError(error) {
  *   },
  * }}
  */
-export function createApiClient() {
+export function createApiClient({
+    getCommitHash = readCommitHashFromDocument,
+    reload = defaultReloadPage,
+} = {}) {
     /** @type {string|null} */
     let csrfToken = null;
 
@@ -80,6 +134,12 @@ export function createApiClient() {
 
     /** @type {object|null} */
     let authOwner = null;
+    const reloadPage = typeof reload === 'function' ? reload : defaultReloadPage;
+
+    function resolveCommitHash() {
+        const value = typeof getCommitHash === 'function' ? getCommitHash() : getCommitHash;
+        return normalizeCommitHash(value);
+    }
 
     /**
      * Sets the token attached to unsafe requests. Pass null (or an empty value)
@@ -124,6 +184,33 @@ export function createApiClient() {
             headers[HttpHeader.X_CSRF_TOKEN] = csrfToken;
         }
         return headers;
+    }
+
+    /**
+     * @param {Record<string, string>} headers
+     * @returns {Record<string, string>}
+     */
+    function addCommitHashHeader(headers) {
+        const commitHash = resolveCommitHash();
+        if (commitHash !== null && !(HttpHeader.X_SMOLCMS_COMMIT_HASH in headers)) {
+            headers[HttpHeader.X_SMOLCMS_COMMIT_HASH] = commitHash;
+        }
+        return headers;
+    }
+
+    /**
+     * Handles failure status side effects: 426 requests a page reload and 401
+     * reports the stale session. Other statuses only reject with ApiError.
+     *
+     * @param {number} status
+     * @param {string} url
+     */
+    function notifyFailureStatus(status, url) {
+        if (status === 426) {
+            requestPageReload(reloadPage);
+            return;
+        }
+        notifyUnauthorized(status, url);
     }
 
     function decodeResponseBody(text) {
@@ -174,7 +261,7 @@ export function createApiClient() {
             throw abortError();
         }
         let payload = null;
-        const requestHeaders = addCsrfHeader(method, { ...headers });
+        const requestHeaders = addCommitHashHeader(addCsrfHeader(method, { ...headers }));
 
         if (body instanceof FormData) {
             payload = body;
@@ -210,14 +297,14 @@ export function createApiClient() {
                 throw abortError();
             }
             if (!response.ok) {
-                notifyUnauthorized(response.status, url);
+                notifyFailureStatus(response.status, url);
                 throw new ApiError(response.status, null);
             }
             throw networkError();
         }
 
         if (!response.ok) {
-            notifyUnauthorized(response.status, url);
+            notifyFailureStatus(response.status, url);
             throw new ApiError(response.status, decoded);
         }
         return decoded;
@@ -276,6 +363,10 @@ export function createApiClient() {
                 if (csrfToken !== null) {
                     xhr.setRequestHeader(HttpHeader.X_CSRF_TOKEN, csrfToken);
                 }
+                const commitHash = resolveCommitHash();
+                if (commitHash !== null) {
+                    xhr.setRequestHeader(HttpHeader.X_SMOLCMS_COMMIT_HASH, commitHash);
+                }
                 xhr.upload.addEventListener('progress', onUploadProgress);
                 xhr.addEventListener('load', () => {
                     cleanup();
@@ -286,7 +377,7 @@ export function createApiClient() {
 
                     const decoded = decodeResponseBody(xhr.responseText);
                     if (xhr.status < 200 || xhr.status >= 300) {
-                        notifyUnauthorized(xhr.status, url);
+                        notifyFailureStatus(xhr.status, url);
                         reject(new ApiError(xhr.status, decoded));
                         return;
                     }

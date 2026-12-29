@@ -13,8 +13,9 @@ import {
     setUnauthorizedHandler,
 } from '../../public/js/api.js';
 import {HttpContentType, HttpHeader} from '../../public/js/httpConstants.js';
+import {createSession} from '../../public/js/session.js';
 import {assertDeepEqual, assertEqual, assertRejects, assertTrue} from './assert.js';
-import {mockFetch, mockXhr, useFetch, useXhr} from './mocks.js';
+import {mockFetch, mockXhr, sessionResponse, useFetch, useXhr} from './mocks.js';
 
 export async function testSuccessJsonRoundTrip() {
     const fetchMock = mockFetch((url) => {
@@ -487,5 +488,158 @@ export async function testApiClientsIsolateTokensAndUnauthorizedHandlers() {
         assertDeepEqual(secondUnauthorized, ['/api/unauthorized']);
     } finally {
         restore();
+    }
+}
+
+export async function testShellCommitHashMetaTagIsSentOnSessionLoadFetchAndXhr() {
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'smolcms-commit-hash');
+    meta.setAttribute('content', '  abc1234  ');
+    document.head.append(meta);
+    const fetchMock = mockFetch((url) => url === '/api/session'
+        ? sessionResponse(null)
+        : {status: 200, body: {ok: true}});
+    const xhrMock = mockXhr(() => ({status: 201, body: {ok: true}}));
+    const restoreFetch = useFetch(fetchMock);
+    const restoreXhr = useXhr(xhrMock);
+    const client = createApiClient();
+    const session = createSession({api: client});
+    try {
+        await session.load();
+        await client.get('/api/one');
+        await client.postFormWithProgress('/upload-image', new FormData());
+
+        assertEqual(
+            fetchMock.calls[0].options.headers[HttpHeader.X_SMOLCMS_COMMIT_HASH],
+            'abc1234',
+            'session load must send the shell commit hash',
+        );
+        assertEqual(fetchMock.calls[1].options.headers[HttpHeader.X_SMOLCMS_COMMIT_HASH], 'abc1234');
+        const xhrHeaders = Object.fromEntries(
+            xhrMock.calls[0].headers.map((header) => [header.name, header.value]),
+        );
+        assertEqual(xhrHeaders[HttpHeader.X_SMOLCMS_COMMIT_HASH], 'abc1234');
+    } finally {
+        session.dispose();
+        restoreXhr();
+        restoreFetch();
+        meta.remove();
+    }
+}
+
+export async function testCommitHashHeaderIsOmittedWhenMetaTagIsMissingOrInvalid() {
+    document.querySelector('meta[name="smolcms-commit-hash"]')?.remove();
+    const fetchMock = mockFetch(() => ({status: 200, body: {ok: true}}));
+    const restore = useFetch(fetchMock);
+    const client = createApiClient();
+    const meta = document.createElement('meta');
+    meta.setAttribute('name', 'smolcms-commit-hash');
+    try {
+        await client.get('/api/no-meta');
+        assertEqual(
+            HttpHeader.X_SMOLCMS_COMMIT_HASH in fetchMock.calls[0].options.headers,
+            false,
+            'a missing meta tag must omit the commit hash header',
+        );
+
+        meta.setAttribute('content', 'not-a-valid-hash');
+        document.head.append(meta);
+        await client.get('/api/invalid-meta');
+        assertEqual(
+            HttpHeader.X_SMOLCMS_COMMIT_HASH in fetchMock.calls[1].options.headers,
+            false,
+            'an invalid meta tag must omit the commit hash header',
+        );
+    } finally {
+        meta.remove();
+        restore();
+    }
+}
+
+export async function testCustomApiClientSendsInjectedCommitHashOnFetchAndXhr() {
+    const client = createApiClient({getCommitHash: () => 'deadbeef'});
+    const fetchMock = mockFetch(() => ({status: 200, body: {ok: true}}));
+    const xhrMock = mockXhr(() => ({status: 201, body: {ok: true}}));
+    const restoreFetch = useFetch(fetchMock);
+    const restoreXhr = useXhr(xhrMock);
+    try {
+        await client.get('/api/custom');
+        await client.postFormWithProgress('/upload-image', new FormData());
+
+        assertEqual(fetchMock.calls[0].options.headers[HttpHeader.X_SMOLCMS_COMMIT_HASH], 'deadbeef');
+        const xhrHeaders = Object.fromEntries(
+            xhrMock.calls[0].headers.map((header) => [header.name, header.value]),
+        );
+        assertEqual(xhrHeaders[HttpHeader.X_SMOLCMS_COMMIT_HASH], 'deadbeef');
+    } finally {
+        restoreXhr();
+        restoreFetch();
+    }
+}
+
+export async function testUpgradeRequiredRejectsApiErrorAndReloadsCurrentPageOnce() {
+    let reloads = 0;
+    const client = createApiClient({reload: () => { reloads++; }});
+    const unauthorized = [];
+    client.setUnauthorizedHandler((url) => unauthorized.push(url));
+    const restore = useFetch(mockFetch(() => ({status: 426, body: null})));
+    try {
+        const error = await assertRejects(() => client.get('/projects/board?id=7#comments'));
+
+        assertTrue(error instanceof ApiError, '426 must still reject with an ApiError');
+        assertEqual(error.status, 426);
+        assertEqual(error.body, null);
+        assertEqual(reloads, 1, '426 must request a reload of the current page once');
+        assertDeepEqual(unauthorized, [], '426 must not trigger the 401 login redirect');
+    } finally {
+        restore();
+    }
+}
+
+export async function testConcurrentUpgradeRequiredResponsesCoalesceIntoOneReload() {
+    let reloads = 0;
+    const client = createApiClient({reload: () => { reloads++; }});
+    const restoreFetch = useFetch(mockFetch(() => ({status: 426, body: null})));
+    const restoreXhr = useXhr(mockXhr(() => ({status: 426, body: null})));
+    try {
+        const [fetchError, xhrError] = await Promise.all([
+            assertRejects(() => client.get('/api/first')),
+            assertRejects(() => client.postFormWithProgress('/upload-image', new FormData())),
+        ]);
+
+        assertTrue(fetchError instanceof ApiError, 'the fetch 426 must reject with ApiError');
+        assertTrue(xhrError instanceof ApiError, 'the XHR 426 must reject with ApiError');
+        assertEqual(fetchError.status, 426);
+        assertEqual(xhrError.status, 426);
+        assertEqual(reloads, 1, 'concurrent 426 responses must request only one reload');
+    } finally {
+        restoreXhr();
+        restoreFetch();
+    }
+}
+
+export async function testNonUpgradeRequiredFailuresDoNotReload() {
+    let reloads = 0;
+    const client = createApiClient({reload: () => { reloads++; }});
+    const statuses = [400, 401, 403, 404, 409, 422, 429, 500, 503];
+    let nextStatus = 0;
+    const restoreFetch = useFetch(mockFetch(() => ({
+        status: statuses[nextStatus++],
+        body: null,
+    })));
+    const restoreXhr = useXhr(mockXhr(() => ({status: 409, body: null})));
+    try {
+        for (const status of statuses) {
+            const error = await assertRejects(() => client.get('/api/status'));
+            assertEqual(error.status, status);
+        }
+        const xhrError = await assertRejects(
+            () => client.postFormWithProgress('/upload-image', new FormData()),
+        );
+        assertEqual(xhrError.status, 409);
+        assertEqual(reloads, 0, 'other client and server errors must not trigger a reload');
+    } finally {
+        restoreXhr();
+        restoreFetch();
     }
 }

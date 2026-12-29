@@ -23,7 +23,10 @@ $serviceBuilder = new ServiceBuilder(
 );
 /** @var ApplicationCore $applicationCore */
 $applicationCore = $serviceBuilder->getService(ApplicationCore::class);
-$applicationCore->init();
+$startupFailure = $applicationCore->init();
+if ($startupFailure !== null) {
+    exit($applicationCore->completeStartupFailure($startupFailure));
+}
 
 // A CLI command owns the response; exit here with its status instead of
 // terminating inside the core so the command path stays testable. A null code

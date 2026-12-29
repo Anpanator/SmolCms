@@ -12,12 +12,19 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Core\AllowedHosts;
+use SmolCms\Service\Core\ApplicationStartupHandler;
+use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
+use SmolCms\Service\Core\DeployedCommitHash;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Session\SessionSecurityService;
 use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\Core\Startup\CheckClientVersionStartupAction;
+use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
+use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
+use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\SessionEntityService;
@@ -148,5 +155,26 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
             [ALLOWED_HOSTS],
             $serviceConfiguration->getServiceByIdentifier(AllowedHosts::class)?->getParameters(),
         );
+    }
+
+    public function testCoreConfigurationOrdersVersionCheckBeforeSessionStartup(): void
+    {
+        $serviceConfiguration = new CoreServiceConfiguration();
+
+        self::assertSame(
+            [
+                RestrictDirectoryAccessStartupAction::class,
+                CheckClientVersionStartupAction::class,
+                RegisterSessionHandlerStartupAction::class,
+                ResumeSessionStartupAction::class,
+                SetSecurityHeadersStartupAction::class,
+            ],
+            $serviceConfiguration->getServiceByIdentifier(ApplicationStartupHandler::class)?->getParameters(),
+        );
+        self::assertSame(
+            [DeployedCommitHash::class, ContextService::class],
+            $serviceConfiguration->getServiceByIdentifier(CheckClientVersionStartupAction::class)?->getParameters(),
+        );
+        self::assertNotNull($serviceConfiguration->getServiceByIdentifier(DeployedCommitHash::class));
     }
 }

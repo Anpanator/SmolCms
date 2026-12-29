@@ -5,16 +5,26 @@ Exceptions implementing `HttpException` are mapped to their status by
 `ExceptionResponseService`; other exceptions become `500`. Common mappings
 include `BadRequestException` (`400`), `UserUpdateForbiddenException` (`403`),
 `FileAccessException` (`404`), `DuplicateImageException` and
-`TagmeRemovalBlockedException` (`409`), and `PayloadTooLargeException` (`413`).
-Unmatched paths return `404`; known paths with another method return `405` with
-an `Allow` header.
+`TagmeRemovalBlockedException` (`409`), `PayloadTooLargeException` (`413`), and
+`ClientVersionMismatchException` (`426`). Unmatched paths return `404`; known
+paths with another method return `405` with an `Allow` header.
 
 Framework error responses (`400`, `401`, `403`, `404`, `405`, `409`, `413`,
-`415`, `429`, `500`, `503`) have empty bodies and never include stack traces.
-Each handled error is logged once per request with a `request_id=<hex>`
-correlation value (`request_id=-` for CLI work). Client errors are logged at
-info level (warning for `404`/`405`); server errors include the exception
-trace. Logging escapes control characters and truncates oversized messages.
+`415`, `426`, `429`, `500`, `503`) have empty bodies and never include stack
+traces or hash values. Each handled error is logged once per request with a
+`request_id=<hex>` correlation value (`request_id=-` for CLI work). Client
+errors are logged at info level (warning for `404`/`405`); server errors
+include the exception trace. Logging escapes control characters and truncates
+oversized messages.
+
+Startup failures from route validation, service warm-up, or startup actions
+are caught by `ApplicationCore::init()`, logged once through
+`ExceptionResponseService`, and returned as the framework error response
+(`HttpException` status, otherwise `500`). Web requests allocate their
+`request_id` before startup actions run; CLI startup failures log
+`request_id=-` and exit non-zero without executing a command or the CGI
+pipeline. A stale SPA deployment receives `426` with an empty body and reloads
+the current page.
 
 Validation failures are logged as `field: message` entries. `APP_DEBUG`
 (default `false`) only controls PHP `display_errors`; it never adds debug data

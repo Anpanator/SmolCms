@@ -39,12 +39,14 @@ use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\DatabaseConnection;
+use SmolCms\Service\Core\DeployedCommitHash;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionSecurityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\ServiceBuilder;
+use SmolCms\Service\Core\Startup\CheckClientVersionStartupAction;
 use SmolCms\Service\Core\Startup\RegisterSessionHandlerStartupAction;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
@@ -128,6 +130,16 @@ class CoreServiceConfiguration
                     ...FS_DIRECTORY_WHITELIST
                 ]
             ),
+            new Service(
+                identifier: DeployedCommitHash::class,
+            ),
+            new Service(
+                identifier: CheckClientVersionStartupAction::class,
+                parameters: [
+                    DeployedCommitHash::class,
+                    ContextService::class,
+                ]
+            ),
             // One trust boundary and one parsed allowlist feed the request URL,
             // session cookie, and security headers.
             new Service(
@@ -205,6 +217,7 @@ class CoreServiceConfiguration
                 identifier: ApplicationStartupHandler::class,
                 parameters: [
                     RestrictDirectoryAccessStartupAction::class,
+                    CheckClientVersionStartupAction::class,
                     RegisterSessionHandlerStartupAction::class,
                     ResumeSessionStartupAction::class,
                     SetSecurityHeadersStartupAction::class,

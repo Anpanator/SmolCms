@@ -11,6 +11,7 @@ use RuntimeException;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Exception\BadRequestException;
+use SmolCms\Exception\ClientVersionMismatchException;
 use SmolCms\Exception\DuplicateImageException;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Exception\HttpException;
@@ -67,6 +68,11 @@ class ExceptionResponseServiceTest extends SimpleTestCase
             'unsupported media type' => [
                 new ExceptionResponseServiceTestHttpException('Unsupported media type', HttpStatus::UNSUPPORTED_MEDIA_TYPE),
                 HttpStatus::UNSUPPORTED_MEDIA_TYPE,
+                LogLevel::INFO,
+            ],
+            'upgrade required' => [
+                new ClientVersionMismatchException(),
+                HttpStatus::UPGRADE_REQUIRED,
                 LogLevel::INFO,
             ],
             'too many requests' => [

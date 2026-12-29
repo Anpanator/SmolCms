@@ -16,6 +16,7 @@ enum HttpHeader: string
     case REFERER = 'Referer';
     case SEC_FETCH_SITE = 'Sec-Fetch-Site';
     case X_CSRF_TOKEN = 'X-CSRF-Token';
+    case X_SMOLCMS_COMMIT_HASH = 'X-SmolCms-Commit-Hash';
     case RETRY_AFTER = 'Retry-After';
     case VARY = 'Vary';
     case CROSS_ORIGIN_RESOURCE_POLICY = 'Cross-Origin-Resource-Policy';

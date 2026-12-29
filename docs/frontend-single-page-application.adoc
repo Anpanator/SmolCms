@@ -12,7 +12,8 @@ Client-page GET routes return this shell, so deep links survive reloads.
   backend `RouteEnum`; `nav.js` builds navigation. Keep these in sync when
   adding a page.
 * `router.js` handles history navigation and view lifecycle. `api.js` wraps
-  same-origin HTTP requests, CSRF headers, and `ApiError` / `ApiAbortError`.
+  same-origin HTTP requests, CSRF headers, deployed commit hash headers, and
+  `ApiError` / `ApiAbortError`.
 * `session.js` owns session state, CSRF, theme, and quick-tags settings;
   `theme.js` applies `data-theme` and `color-scheme`.
 * View modules live in `views/`. Shared helpers include `paginatedTable.js`,
@@ -55,6 +56,17 @@ session CSRF token on unsafe requests and notifies `session.js` on `401`;
 single redirect to the login view while closing open modals. A `401` from the
 login request is a rejected credential and does not redirect. Views may show
 their own context-specific message but must not redirect on `401`.
+
+When `SMOLCMS_COMMIT_HASH` is configured, `AssetService` injects
+`<meta name="smolcms-commit-hash" content="...">` into the HTML shell.
+`api.js` reads that meta tag and sends `X-SmolCms-Commit-Hash` on every fetch
+and XMLHttpRequest upload request for every client, including session load and
+custom `createApiClient()` instances; when the meta tag is absent or invalid
+(for example file:// fixtures) the header is omitted. On `426`, `api.js`
+requests one `window.location.reload()` for the current page and rejects
+in-flight requests with `ApiError` so callers do not render duplicate error
+panels or redirect to login while the reload is pending. Normal `401` and
+`409` handling is unchanged.
 
 Framework error bodies are empty, so `forms.js` maps status codes to messages.
 Callers that know the conflict context (registration, uploads, projects/tasks)
