@@ -18,11 +18,12 @@ class ServiceTest extends SimpleTestCase
         self::assertNotNull($service);
     }
 
-    public function testConstruct_classDoesNotExistThrowsInvalidArgumentException() {
-        $this->expectException(InvalidArgumentException::class);
-        new Service(
-            identifier: 'something', class: 'I DONT EXIST'
+    public function testConstruct_defersClassExistenceCheckUntilResolution() {
+        $service = new Service(
+            identifier: 'something', class: 'SmolCms\\Test\\Data\\Business\\MissingServiceClass'
         );
+
+        self::assertSame('SmolCms\\Test\\Data\\Business\\MissingServiceClass', $service->getClass());
     }
 
     public function testConstruct_successWithClassSetFromIdentifier() {
@@ -32,11 +33,13 @@ class ServiceTest extends SimpleTestCase
         self::assertNotNull($service);
     }
 
-    public function testConstruct_nonexistingClassFromIdentifierThrowsInvalidArgumentException() {
-        $this->expectException(InvalidArgumentException::class);
-        new Service(
+    public function testConstruct_defersClassExistenceCheckForIdentifierClass() {
+        $service = new Service(
             identifier: 'ID, BUT NOT A CLASS'
         );
+
+        self::assertSame('ID, BUT NOT A CLASS', $service->getIdentifier());
+        self::assertSame('ID, BUT NOT A CLASS', $service->getClass());
     }
 
     public function testConstruct_derivesIdentifierFromClassWhenOnlyClassIsGiven() {

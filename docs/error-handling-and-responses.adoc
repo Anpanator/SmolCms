@@ -17,14 +17,22 @@ errors are logged at info level (warning for `404`/`405`); server errors
 include the exception trace. Logging escapes control characters and truncates
 oversized messages.
 
-Startup failures from route validation, service warm-up, or startup actions
-are caught by `ApplicationCore::init()`, logged once through
-`ExceptionResponseService`, and returned as the framework error response
-(`HttpException` status, otherwise `500`). Web requests allocate their
-`request_id` before startup actions run; CLI startup failures log
-`request_id=-` and exit non-zero without executing a command or the CGI
+Startup failures from startup actions are caught by `ApplicationCore::init()`,
+logged once through `ExceptionResponseService`, and returned as the framework
+error response (`HttpException` status, otherwise `500`). Web requests
+allocate their `request_id` before startup actions run; CLI startup failures
+log `request_id=-` and exit non-zero without executing a command or the CGI
 pipeline. A stale SPA deployment receives `426` with an empty body and reloads
-the current page.
+the current page; the version check still short-circuits before request
+controller resolution.
+
+Request handling wraps route lookup, handler metadata resolution, lazy
+controller and dependency construction, the pre-controller chain, and CORS
+evaluation in one error boundary. A missing controller or dependency, or an
+invalid routed handler, therefore returns the same logged empty framework
+`500` with `request_id=<hex>` correlation instead of an uncaught exception.
+`--validate-application` reports route-handler and complete service-graph
+wiring failures during the Docker build and tests.
 
 Validation failures are logged as `field: message` entries. `APP_DEBUG`
 (default `false`) only controls PHP `display_errors`; it never adds debug data

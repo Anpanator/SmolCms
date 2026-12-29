@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core;
 
 use ArgumentCountError;
+use InvalidArgumentException;
 use PDO;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
-use SmolCms\Exception\ServiceConflictException;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\ApplicationStartupHandler;
+use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\DeployedCommitHash;
@@ -29,6 +30,7 @@ use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
+use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class ServiceBuilderIntegrationTest extends SimpleTestCase
@@ -44,7 +46,7 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
         self::assertSame($serviceConfiguration, $serviceBuilder->getService(CoreServiceConfiguration::class));
     }
 
-    public function testWarmUpBuildsEveryConfiguredServiceAndFreezesTheRegistry(): void
+    public function testGetServiceResolvesOnlyTheRequestedService(): void
     {
         $serviceConfiguration = new CoreServiceConfiguration();
         $serviceConfiguration->addService(
@@ -58,19 +60,39 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
         $serviceRegistry = new ServiceRegistry();
         $serviceBuilder = new ServiceBuilder($serviceConfiguration, $serviceRegistry);
 
-        $serviceBuilder->warmUp();
+        $sessionService = $serviceBuilder->getService(SessionService::class);
 
-        self::assertTrue($serviceRegistry->isFrozen());
-        self::assertSame(
-            $serviceBuilder->getService(SessionService::class),
-            $serviceBuilder->getService(SessionService::class),
-        );
-
-        $this->expectException(ServiceConflictException::class);
-        $serviceRegistry->addService('late-service', new \stdClass());
+        self::assertSame($sessionService, $serviceBuilder->getService(SessionService::class));
+        self::assertNotNull($serviceRegistry->getService(SessionService::class));
+        self::assertNull($serviceRegistry->getService(CliCommandHandler::class));
+        self::assertNull($serviceRegistry->getService(ImageProcessingService::class));
     }
 
-    public function testWarmUpBuildsEveryRouteController(): void
+    public function testEveryConfiguredServiceCanBeResolved(): void
+    {
+        $serviceConfiguration = new CoreServiceConfiguration();
+        $serviceConfiguration->addService(
+            new Service(
+                identifier: PDO::class,
+                class: null,
+                parameters: ['dsn' => 'sqlite::memory:'],
+            ),
+            true,
+        );
+        $serviceRegistry = new ServiceRegistry();
+        $serviceBuilder = new ServiceBuilder($serviceConfiguration, $serviceRegistry);
+
+        foreach ($serviceConfiguration->getServiceIdentifiers() as $serviceIdentifier) {
+            self::assertNotNull($serviceBuilder->getService($serviceIdentifier), $serviceIdentifier);
+            self::assertSame(
+                $serviceBuilder->getService($serviceIdentifier),
+                $serviceBuilder->getService($serviceIdentifier),
+            );
+        }
+        self::assertNotNull($serviceRegistry->getService(CliCommandHandler::class));
+    }
+
+    public function testEveryRouteControllerCanBeResolved(): void
     {
         $serviceConfiguration = new CoreServiceConfiguration();
         $serviceConfiguration->addService(
@@ -85,9 +107,6 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
         $serviceBuilder = new ServiceBuilder($serviceConfiguration, $serviceRegistry);
         $router = new Router(new RoutingConfiguration());
 
-        $serviceBuilder->warmUp($router->getControllerIdentifiers());
-
-        self::assertTrue($serviceRegistry->isFrozen());
         foreach ($router->getControllerIdentifiers() as $controllerIdentifier) {
             self::assertSame(
                 $serviceBuilder->getService($controllerIdentifier),
@@ -96,7 +115,7 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
         }
     }
 
-    public function testWarmUpFailsWhenARequiredServiceDependencyIsNotConfigured(): void
+    public function testResolvingAConfiguredServiceFailsWhenARequiredDependencyIsNotConfigured(): void
     {
         $serviceConfiguration = new CoreServiceConfiguration();
         $serviceConfiguration->addService(
@@ -108,8 +127,8 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
             true,
         );
         // CorsService needs the ALLOWED_ORIGINS array, which cannot be
-        // autowired. Dropping that wiring must fail during warm-up instead of
-        // silently falling back to an implicit origin list.
+        // autowired. Dropping that wiring must fail during explicit validation
+        // instead of silently falling back to an implicit origin list.
         $serviceConfiguration->addService(
             new Service(identifier: CorsService::class),
             true,
@@ -117,7 +136,21 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
         $serviceBuilder = new ServiceBuilder($serviceConfiguration, new ServiceRegistry());
 
         $this->expectException(ArgumentCountError::class);
-        $serviceBuilder->warmUp();
+        $serviceBuilder->getService(CorsService::class);
+    }
+
+    public function testResolvingAConfiguredServiceFailsClearlyForAMissingClass(): void
+    {
+        $missingClass = 'SmolCms\\Test\\Service\\Core\\MissingConfiguredService';
+        $serviceConfiguration = new CoreServiceConfiguration();
+        $serviceConfiguration->addService(
+            new Service(identifier: $missingClass, class: $missingClass),
+        );
+        $serviceBuilder = new ServiceBuilder($serviceConfiguration, new ServiceRegistry());
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Cannot find class to build: $missingClass");
+        $serviceBuilder->getService($missingClass);
     }
 
     public function testCoreConfigurationRegistersSecurityHeadersAndSessionCookiePolicy(): void

@@ -33,6 +33,22 @@ class ServiceBuilderUnitTest extends SimpleTestCase
         self::assertInstanceOf(TestClass::class, $result);
     }
 
+    public function testGetService_nonExistingConfiguredClassThrowsClearException()
+    {
+        $serviceId = 'missingConfiguredClass';
+        $missingClass = 'SmolCms\\Test\\Service\\Core\\MissingConfiguredClass';
+        $this->serviceConfiguration
+            ->expects($this->once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn(new Service(identifier: $serviceId, class: $missingClass))
+            ->seal();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Cannot find class to build: $missingClass");
+        $this->serviceBuilder->getService($serviceId);
+    }
+
     public function testGetService_nonExistingClassThrowsException()
     {
         $this->serviceConfiguration

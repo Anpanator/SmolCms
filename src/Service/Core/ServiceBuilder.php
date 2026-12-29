@@ -39,38 +39,6 @@ class ServiceBuilder implements ServiceResolver
     }
 
     /**
-     * Resolves every configured service and the optional additional identifiers,
-     * then freezes the registry so the graph cannot change at request time.
-     *
-     * @param iterable<string> $additionalServiceIdentifiers
-     * @throws ReflectionException
-     * @throws InvalidArgumentException
-     * @throws AutowireException
-     */
-    public function warmUp(iterable $additionalServiceIdentifiers = []): void
-    {
-        $this->buildConfiguredServices();
-        foreach ($additionalServiceIdentifiers as $serviceIdentifier) {
-            $this->getService($serviceIdentifier);
-        }
-        $this->serviceRegistry->freeze();
-    }
-
-    /**
-     * Resolves every service declared in CoreServiceConfiguration.
-     *
-     * @throws ReflectionException
-     * @throws InvalidArgumentException
-     * @throws AutowireException
-     */
-    public function buildConfiguredServices(): void
-    {
-        foreach ($this->serviceConfiguration->getServiceIdentifiers() as $serviceIdentifier) {
-            $this->getService($serviceIdentifier);
-        }
-    }
-
-    /**
      * @param string $serviceName
      * @return object
      * @throws ReflectionException
@@ -99,6 +67,9 @@ class ServiceBuilder implements ServiceResolver
     private function buildServiceFromConfiguration(Service $service): object
     {
         $class = $service->getClass();
+        if (!class_exists($class)) {
+            throw new InvalidArgumentException("Cannot find class to build: $class");
+        }
         $constructorParameters = $this->getConstructorParameters($class);
         if ($constructorParameters === []) {
             return new $class();

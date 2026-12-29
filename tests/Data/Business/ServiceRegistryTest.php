@@ -20,25 +20,25 @@ class ServiceRegistryTest extends SimpleTestCase
         $registry->addService('service', new \stdClass());
     }
 
-    public function testFreeze_rejectsLaterAdditionsEvenForNewKeys(): void
+    public function testAddService_allowsLazyRegistrationOfNewKeys(): void
     {
         $registry = new ServiceRegistry();
-        $registry->addService('service', new \stdClass());
-        $registry->freeze();
+        $first = new \stdClass();
+        $second = new \stdClass();
 
-        self::assertTrue($registry->isFrozen());
-        self::assertNotNull($registry->getService('service'));
+        $registry->addService('first', $first);
+        self::assertSame($first, $registry->getService('first'));
 
-        $this->expectException(ServiceConflictException::class);
-        $registry->addService('late', new \stdClass());
+        $registry->addService('second', $second);
+        self::assertSame($second, $registry->getService('second'));
+        self::assertSame(['first', 'second'], $registry->getServiceIdentifiers());
     }
 
-    public function testFreeze_isIdempotent(): void
+    public function testGetService_returnsNullForUnknownKey(): void
     {
         $registry = new ServiceRegistry();
-        $registry->freeze();
-        $registry->freeze();
 
-        self::assertTrue($registry->isFrozen());
+        self::assertNull($registry->getService('missing'));
+        self::assertSame([], $registry->getServiceIdentifiers());
     }
 }

@@ -23,6 +23,9 @@ confirmation prompts; `--reset` and `--no-import-tags` modify `--init-db`.
 | `--version-assets`
 | Append the deployed `SMOLCMS_COMMIT_HASH` as `?v=<hash>` to local JavaScript and CSS request URLs in the HTML shell and `public/` asset copies. An empty hash leaves assets unversioned; malformed values fail. Run before `--generate-js-integrity` so the SRI hash matches the rewritten `main.js`.
 
+| `--validate-application`
+| Validate every route handler and build every configured service and route controller. Fails with diagnostics when route or service wiring is broken; run during the Docker build and before deployment.
+
 | `--generate-validation-contract`
 | Regenerate `public/js/validationContract.js` from validation attributes.
 
@@ -55,8 +58,10 @@ Migrations are forward-only. Write them to be idempotent where practical and
 take a backup before risky changes.
 
 The Docker build runs `--version-assets` before `--generate-js-integrity` so
-the SRI hash matches the rewritten `main.js`. Run them in that order when
-versioning assets manually; see <<_running_the_application>>.
+the SRI hash matches the rewritten `main.js`, then runs
+`--validate-application` so broken route or service wiring fails the image
+build. Run the asset commands in that order when versioning assets manually;
+see <<_running_the_application>>.
 
 [source,shell]
 ----
@@ -77,6 +82,7 @@ php src/app.php --migrations --noconfirm
 Add external backup locations to `FS_CLI_LEVEL_WHITELIST` and
 `FS_DIRECTORY_WHITELIST` in `config.local.php`.
 
-`ApplicationCore::runCli()` returns the command status; `src/app.php` exits
-with it. A handled command returns `0`, including the command list. An executor
-exception is reported and returns `1`.
+`ApplicationCore::runCli()` resolves the CLI command handler only in CLI mode
+and returns the command status; `src/app.php` exits with it. A handled command
+returns `0`, including the command list. An executor exception is reported and
+returns `1`.

@@ -317,6 +317,9 @@ class FunctionalTestCase extends SimpleTestCase
         );
         self::$contextService = self::$serviceBuilder->getService(ContextService::class);
         self::$applicationCore = self::$serviceBuilder->getService(ApplicationCore::class);
+        // Startup only runs startup actions; request-time and test service
+        // resolution is lazy. Full graph validation is a separate explicit
+        // check covered by ApplicationValidator and the validation CLI tests.
         self::$applicationCore->init();
         $pdo = self::$serviceBuilder->getService(PDO::class);
         SqlHelper::registerSqliteFunctions($pdo);

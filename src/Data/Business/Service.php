@@ -27,9 +27,6 @@ final class Service
         if ($this->class === null || $this->class === '') {
             throw new InvalidArgumentException('A service needs an identifier or a class.');
         }
-        if (!class_exists($this->class)) {
-            throw new InvalidArgumentException("Class {$this->class} could not be found.");
-        }
         $this->identifier ??= self::identifierFor($this->class, $this->name);
     }
 

@@ -27,7 +27,7 @@ class Router
 
     /**
      * Returns every controller class used by the route table exactly once, so
-     * the service graph can build them during warm-up.
+     * explicit validation can build them.
      *
      * @return list<string>
      */

@@ -1,20 +1,25 @@
 == Application flow
 
 . `src/app.php` loads `constants.php`, the optional `config.local.php`,
-   `config.php`, and Composer's autoloader, then builds the service graph and
-   resolves `ApplicationCore`.
-. `ApplicationCore::init()` restricts PHP file access, registers the
-   database-backed session handler, resumes a valid session, and sets security
-   headers.
-. CLI invocations run the selected command and return an exit code (`0` on
-   success, `1` when an executor fails). HTTP requests receive a correlation ID,
-   match a route by path and method, and run the pre-controller chain before the
-   handler.
+   `config.php`, and Composer's autoloader, then builds the service container
+   and resolves `ApplicationCore`.
+. `ApplicationCore::init()` restricts PHP file access, checks the client build
+   hash, registers the database-backed session handler, resumes a valid
+   session, and sets security headers. Routed handler metadata, controllers,
+   and their dependencies are resolved lazily when a request needs them.
+. CLI invocations resolve the CLI command handler only in CLI mode, run the
+   selected command, and return an exit code (`0` on success, `1` when an
+   executor fails). HTTP requests receive a correlation ID, match a route by
+   path and method, and run the pre-controller chain before the handler.
 . Unmatched paths return `404`; a known path with another method returns `405`
    with an `Allow` header. Domain exceptions map to their `HttpException` status
-   (`400`, `403`, `404`, `409`, and so on); other handler failures return `500`.
+   (`400`, `403`, `404`, `409`, and so on); other handler or resolution failures
+   return a logged empty `500`.
 . `GET /healthz` probes the database and returns `200` or `503`.
 . `GET /client-ip` returns the resolved client IP address as plain text.
+
+`--validate-application` validates every route handler and builds the complete
+configured service and controller graph for build and test checks.
 
 Image variants are generated asynchronously by `--worker`, or in batches with
 `--process-images`. The continuous worker also runs audit log cleanup on

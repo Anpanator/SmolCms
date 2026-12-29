@@ -21,9 +21,12 @@ shell; API handlers return `JsonResponse`. Protected sample and download routes
 return a `Response` with `X-Accel-Redirect`; generated thumbnails are static
 files under `/public/img/thumb/` and have no server route.
 
-At startup `ApplicationCore::init()` validates every route handler's metadata.
-An unknown controller, missing or non-public method, or unreadable attribute
-aborts startup with `InvalidStateException`. Public handlers lack
+Route handler metadata is resolved lazily for the matched route and fails
+closed. An unknown controller, missing or non-public method, or unreadable
+attribute throws `InvalidStateException` and becomes the logged empty `500`
+response at request time. `--validate-application` validates every route
+handler up front during the Docker build and tests, so broken routes fail
+before deployment. Public handlers lack
 `#[Authenticated]`; `#[CorsEnabled]` and access-level attributes are read from
 the handler method. Unmatched paths return `404`; known paths with another
 method return `405` with an `Allow` header. `GET /healthz` returns `200` or

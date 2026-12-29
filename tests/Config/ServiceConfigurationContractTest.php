@@ -64,6 +64,43 @@ class ServiceConfigurationContractTest extends SimpleTestCase
         }
     }
 
+    public function testBuildingConfigurationDoesNotAutoloadConfiguredClasses(): void
+    {
+        $bootstrap = <<<'PHP'
+        declare(strict_types=1);
+        require $argv[1] . '/constants.php';
+        require_once $argv[1] . '/src/Config/ConfigLoader.php';
+        require_once $argv[1] . '/config.php';
+        require $argv[1] . '/vendor/autoload.php';
+        new SmolCms\Config\CoreServiceConfiguration();
+        echo json_encode([
+            'image_processing_service_loaded' => class_exists(
+                SmolCms\Service\Image\ImageProcessingService::class,
+                false,
+            ),
+        ], JSON_THROW_ON_ERROR);
+        PHP;
+        $process = proc_open(
+            [PHP_BINARY, '-r', $bootstrap, ROOT_DIR],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        self::assertIsResource($process);
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($process);
+
+        self::assertSame(0, $exitCode, $stderr);
+        self::assertSame('', $stderr);
+        self::assertIsString($stdout);
+        $result = json_decode($stdout, true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($result);
+        self::assertFalse($result['image_processing_service_loaded']);
+    }
+
     private function assertServiceParametersMatchConstructor(
         Service $service,
         CoreServiceConfiguration $configuration,

@@ -38,7 +38,9 @@ The build arg rewrites image copies of the HTML shell, JavaScript import/export
 specifiers, and CSS import and URL references to append `?v=<hash>` before
 `--generate-js-integrity` computes SRI, so every JavaScript and CSS request URL
 names the deployed revision and caches are invalidated per deployment; changing
-the build arg invalidates the rewritten image layer. The runtime environment
+the build arg invalidates the rewritten image layer. The image build also runs
+`--validate-application`, so broken route or service wiring fails the build.
+The runtime environment
 feeds the shell meta tag and stale-client check, so the PHP web process, CLI
 startup work, and background worker see the deployed revision through
 `getenv()`/`$_ENV`; an empty value means unversioned/local mode. Rebuild after a

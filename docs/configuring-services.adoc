@@ -26,10 +26,18 @@ identifiers; builtin or untyped positions take raw values. `name` gives a
 repeated class the identifier `Class.name`; an explicit `identifier` overrides
 the registry key.
 
-At startup `ApplicationCore::init()` validates route handler metadata, warms
-up every configured service and controller, and freezes the registry. Request
-handling uses the already-built instances; tests build a fresh container before
-`init()`.
+Services are resolved lazily: `ServiceBuilder::getService()` builds a
+configured service or autowires a class the first time it is requested and
+stores the shared instance in `ServiceRegistry`. Building
+`CoreServiceConfiguration` only records definitions; class existence and
+constructor wiring are checked when a service is resolved. The registry stays
+open to newly resolved services while the container lives, including
+request-time validation rules that call `ValidationContext::service()`.
+
+`--validate-application` validates every route handler and resolves every
+configured service and route controller up front. The Docker build and tests
+run it so broken wiring fails before deployment; normal request startup does
+not build unused services or controllers.
 
 All entity services share the single `PDO` instance created for `PDO::class`.
 `EntityService::withinTransaction()` relies on that shared connection to detect

@@ -90,6 +90,7 @@ RUN SMOLCMS_COMMIT_HASH="${SMOLCMS_COMMIT_HASH}" php src/app.php --version-asset
 
 RUN php src/app.php --generate-openapi \
     && php src/app.php --generate-js-integrity \
+    && php src/app.php --validate-application \
     && rm -f private/db/smolcms.sq3 \
     && php-fpm -t --fpm-config /usr/local/etc/php-fpm.conf \
     && nginx -t -c /etc/nginx/nginx.conf

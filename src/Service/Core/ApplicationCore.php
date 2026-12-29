@@ -22,12 +22,10 @@ readonly class ApplicationCore
         private ServiceBuilder            $serviceBuilder,
         private ApplicationStartupHandler $startupHandler,
         private Router                    $router,
-        private HandlerMetadata           $handlerMetadata,
         private RequestFactory            $requestFactory,
         private PathParamMappingService   $pathParamMappingService,
         private PreControllerActionFacade $preControllerActionFacade,
         private ExceptionResponseService  $exceptionResponseService,
-        private CliCommandHandler         $cliCommandHandler,
         private CorsService               $corsService,
         private ContextService            $contextService,
     )
@@ -35,9 +33,10 @@ readonly class ApplicationCore
     }
 
     /**
-     * Validates route handlers, warms the service graph, and runs startup
-     * actions. Returns null on success, or the already-logged framework error
-     * response when any startup step fails.
+     * Runs startup actions. Route handlers and controller graphs are resolved
+     * lazily per request; explicit validation covers the complete graph.
+     * Returns null on success, or the already-logged framework error response
+     * when any startup step fails.
      */
     public function init(): ?Response
     {
@@ -47,14 +46,6 @@ readonly class ApplicationCore
             if (!$this->contextService->isCliMode()) {
                 $this->ensureRequestId();
             }
-            // Validate the controller handlers before building the graph: a route
-            // pointing at a removed or misspelled method must fail here, not fall
-            // back to public metadata at request time.
-            $this->validateRouteHandlers();
-            // Resolve the configured graph and every route controller once, then
-            // freeze the registry. Startup actions and request handling therefore
-            // only look up already-built instances.
-            $this->serviceBuilder->warmUp($this->router->getControllerIdentifiers());
             $this->startupHandler->runActions();
             return null;
         } catch (Throwable $e) {
@@ -75,19 +66,9 @@ readonly class ApplicationCore
         return 0;
     }
 
-    private function validateRouteHandlers(): void
-    {
-        foreach ($this->router->getRoutes() as $routeName => $route) {
-            $this->handlerMetadata->validateRoute(
-                $routeName,
-                $route->controller,
-                $route->getHandlerOrDefault(),
-            );
-        }
-    }
-
     /**
-     * Runs a CLI command when the process is in CLI mode.
+     * Runs a CLI command when the process is in CLI mode. The CLI handler and
+     * its executors are resolved only here, never for web requests.
      *
      * Returns the process exit code for a handled command, or null when the
      * request must continue to CGI handling. The entrypoint owns process
@@ -99,8 +80,18 @@ readonly class ApplicationCore
      */
     public function runCli(): ?int
     {
+        if (!$this->contextService->isCliMode()) {
+            return null;
+        }
         try {
-            if (!$this->cliCommandHandler->runCommand()) {
+            /** @var CliCommandHandler $cliCommandHandler */
+            $cliCommandHandler = $this->serviceBuilder->getService(CliCommandHandler::class);
+        } catch (Throwable $e) {
+            fwrite(STDERR, sprintf("CLI command handler failed: %s\n", $e->getMessage()));
+            return 1;
+        }
+        try {
+            if (!$cliCommandHandler->runCommand()) {
                 return null;
             }
         } catch (Throwable) {
@@ -137,32 +128,47 @@ readonly class ApplicationCore
         // Startup code may already have logged under the same request; reuse
         // that ID so startup and handling share one correlation value.
         $this->ensureRequestId();
-        $route = $this->router->getRouteByUrlAndMethod($request->url, $request->method);
-        if (!$route) {
-            $response = $this->generateMissingRouteResponse($request);
-            $this->exceptionResponseService->logResponse($response, $request);
-            return $response;
-        }
-        $controller = $this->serviceBuilder->getService($route->controller);
-        $handlerArguments = $this->pathParamMappingService->getPathParamsByUrlPathAndRoutePattern(
-            urlPath: $request->url->path,
-            routePattern: $route->path
-        );
-        $handler = $route->getHandlerOrDefault();
-        $exceptionLogged = false;
         try {
-            $response = $this->preControllerActionFacade->process($request, $controller, $handler, $handlerArguments);
+            $route = $this->router->getRouteByUrlAndMethod($request->url, $request->method);
+            if (!$route) {
+                $response = $this->generateMissingRouteResponse($request);
+                $this->exceptionResponseService->logResponse($response, $request);
+                return $response;
+            }
+            $controller = $this->serviceBuilder->getService($route->controller);
+            $handlerArguments = $this->pathParamMappingService->getPathParamsByUrlPathAndRoutePattern(
+                urlPath: $request->url->path,
+                routePattern: $route->path
+            );
+            $handler = $route->getHandlerOrDefault();
+            $exceptionLogged = false;
+            try {
+                $response = $this->preControllerActionFacade->process($request, $controller, $handler, $handlerArguments);
+            } catch (Throwable $e) {
+                $response = $this->exceptionResponseService->createResponseFromException($e);
+                $exceptionLogged = true;
+            }
         } catch (Throwable $e) {
-            $response = $this->exceptionResponseService->createResponseFromException($e);
-            $exceptionLogged = true;
+            // Lazy route lookup, controller/dependency resolution, or path
+            // mapping failures use the same logged empty framework 500 as
+            // other request failures.
+            return $this->exceptionResponseService->createResponseFromException($e);
         }
         if (!$response) {
             $response = $this->generateDefaultResponse();
         }
+        try {
+            $corsEnabled = $this->corsService->isCorsEnabled($controller, $handler);
+        } catch (Throwable $e) {
+            if ($exceptionLogged) {
+                return $response;
+            }
+            return $this->exceptionResponseService->createResponseFromException($e);
+        }
         if (!$exceptionLogged) {
             $this->exceptionResponseService->logResponse($response, $request);
         }
-        if ($this->corsService->isCorsEnabled($controller, $handler)) {
+        if ($corsEnabled) {
             $this->corsService->addResponseHeaders($request, $response);
         }
         return $response;

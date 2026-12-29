@@ -110,6 +110,16 @@ class DockerConfigurationTest extends SimpleTestCase
         self::assertLessThan($integrityPosition, $versionAssetsPosition);
     }
 
+    public function testDockerfileValidatesApplicationWiringDuringTheBuild(): void
+    {
+        $dockerfile = $this->dockerfile();
+        $validatePosition = strpos($dockerfile, 'php src/app.php --validate-application');
+        $removeDatabasePosition = strpos($dockerfile, 'rm -f private/db/smolcms.sq3');
+        self::assertIsInt($validatePosition);
+        self::assertIsInt($removeDatabasePosition);
+        self::assertLessThan($removeDatabasePosition, $validatePosition);
+    }
+
     public function testDeployCommitHashFeedsComposeBuildArgAndRuntimeEnvironment(): void
     {
         $script = $this->deployScript();

@@ -2,9 +2,10 @@
 
 The entry point loads `constants.php`, the optional `config.local.php`,
 `config.php`, and Composer's autoloader. It then builds the service container
-and resolves `ApplicationCore`. `ApplicationCore::init()` validates route
-handler metadata, resolves every configured service and controller, freezes
-the registry, and runs the startup actions in order.
+and resolves `ApplicationCore`. `ApplicationCore::init()` prepares request
+correlation for web requests and runs the startup actions in order. Routed
+handler metadata, controllers, and their dependencies are resolved lazily
+while handling a request.
 
 Startup actions run in this deliberate order:
 
@@ -39,17 +40,24 @@ new Service(
 ),
 ----
 
-Startup actions run after the container is frozen and receive actions
-variadically, so list each action as its own positional parameter and declare
-its dependencies in `CoreServiceConfiguration`. See
-<<_configuring_services>>.
+Startup actions receive actions variadically, so list each action as its own
+positional parameter and declare its dependencies in
+`CoreServiceConfiguration`. Startup actions resolve the services they need
+from the container; the complete route and service graph is not built during
+request startup. See <<_configuring_services>>.
 
-`ApplicationCore::init()` catches any `Throwable` from route validation,
-service warm-up, or a startup action. `ExceptionResponseService` logs the
-failure once and returns the empty framework error response (`HttpException`
-status, otherwise `500`). `src/app.php` emits that response for web requests
-and exits before `runCli()` or `runCgi()`, so no command or request handler
-runs after a startup failure. Web requests get a `request_id=<hex>` before
-startup actions run so startup error logs share the request correlation;
-CLI startup failures log `request_id=-` and exit non-zero without executing a
-command.
+`ApplicationCore::init()` catches any `Throwable` from the startup steps or a
+startup action. `ExceptionResponseService` logs the failure once and returns
+the empty framework error response (`HttpException` status, otherwise `500`).
+`src/app.php` emits that response for web requests and exits before `runCli()`
+or `runCgi()`, so no command or request handler runs after a startup failure.
+Web requests get a `request_id=<hex>` before startup actions run so startup
+error logs share the request correlation; CLI startup failures log
+`request_id=-` and exit non-zero without executing a command.
+
+Route handler metadata and the configured service and controller graph are
+validated explicitly by `--validate-application`, which the Docker build and
+tests use to catch broken wiring before deployment. At request time an invalid
+route or unresolvable controller is caught by the request error boundary and
+returns the logged empty `500` response. CLI handlers and their executors are
+resolved only for CLI commands, never for web requests.

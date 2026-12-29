@@ -10,6 +10,7 @@ enum CliCommandFlag: string
     case GENERATE_AUDIT_ACTION_LABELS = 'generate-audit-action-labels';
     case GENERATE_JS_INTEGRITY = 'generate-js-integrity';
     case VERSION_ASSETS = 'version-assets';
+    case VALIDATE_APPLICATION = 'validate-application';
     case GENERATE_VALIDATION_CONTRACT = 'generate-validation-contract';
     case GENERATE_OPENAPI = 'generate-openapi';
     case MIGRATIONS = 'migrations';

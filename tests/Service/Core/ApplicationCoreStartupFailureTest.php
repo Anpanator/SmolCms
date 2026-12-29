@@ -7,15 +7,13 @@ namespace SmolCms\Test\Service\Core;
 use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 use SmolCms\Config\RoutingConfiguration;
-use SmolCms\Data\Business\Route;
 use SmolCms\Data\Constant\ContextKey;
-use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Exception\ClientVersionMismatchException;
+use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Action\PreControllerActionFacade;
 use SmolCms\Service\Core\ApplicationCore;
 use SmolCms\Service\Core\ApplicationStartupHandler;
-use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\DeployedCommitHash;
@@ -28,8 +26,7 @@ use SmolCms\Service\Core\Startup\CheckClientVersionStartupAction;
 use SmolCms\Service\Core\Startup\StartupAction;
 use SmolCms\Service\Factory\RequestFactory;
 use SmolCms\Service\Url\PathParamMappingService;
-use SmolCms\TestUtils\Attributes\Mock;
-use SmolCms\TestUtils\Attributes\Stub;
+use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
 use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\TestUtils\TestLogFiles;
 use SmolCms\TestUtils\TestServices\TestContextService;
@@ -37,10 +34,10 @@ use Throwable;
 
 class ApplicationCoreStartupFailureTest extends SimpleTestCase
 {
-    #[Mock(ServiceBuilder::class)]
+    #[StubAttribute(ServiceBuilder::class)]
     private ServiceBuilder|MockObject $serviceBuilder;
 
-    #[Stub(RoutingConfiguration::class)]
+    #[StubAttribute(RoutingConfiguration::class)]
     private RoutingConfiguration|MockObject $routingConfiguration;
 
     public function testHttpExceptionStartupFailureLogsOnceAndReturnsEmpty426Response(): void
@@ -52,7 +49,6 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         $startupHandler = $this->throwingStartupHandler(new ClientVersionMismatchException());
 
         $this->configureEmptyRoutes();
-        $this->serviceBuilder->expects(self::once())->method('warmUp')->with([]);
 
         $response = $this->createCore($context, $loggingService, $startupHandler)->init();
 
@@ -84,7 +80,6 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         $startupHandler = $this->throwingStartupHandler(new RuntimeException('startup exploded'));
 
         $this->configureEmptyRoutes();
-        $this->serviceBuilder->expects(self::once())->method('warmUp')->with([]);
 
         $response = $this->createCore($context, $loggingService, $startupHandler)->init();
 
@@ -115,7 +110,6 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         $startupHandler = $this->throwingStartupHandler(new RuntimeException('cli startup exploded'));
 
         $this->configureEmptyRoutes();
-        $this->serviceBuilder->expects(self::once())->method('warmUp')->with([]);
 
         $core = $this->createCore($context, $loggingService, $startupHandler);
         $response = $core->init();
@@ -149,20 +143,11 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         $infoLogPath = TestLogFiles::createLogFilePath('startup-validation-info');
         $errorLogPath = TestLogFiles::createLogFilePath('startup-validation-error');
         $loggingService = new LoggingService($infoLogPath, $errorLogPath, $context);
-        $this->routingConfiguration
-            ->method('getRoutes')
-            ->willReturn([
-                'BROKEN_ROUTE' => new Route(
-                    path: '/broken',
-                    method: HttpMethod::GET,
-                    controller: ApplicationCoreStartupFailureTest_Controller::class,
-                    handler: 'missingAction',
-                ),
-            ])
-            ->seal();
-        $this->serviceBuilder->expects(self::never())->method('warmUp');
+        $startupHandler = $this->throwingStartupHandler(new InvalidStateException('invalid startup state'));
 
-        $response = $this->createCore($context, $loggingService, new ApplicationStartupHandler())->init();
+        $this->configureEmptyRoutes();
+
+        $response = $this->createCore($context, $loggingService, $startupHandler)->init();
 
         self::assertNotNull($response);
         self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
@@ -171,6 +156,7 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         self::assertIsString($errorLog);
         self::assertStringContainsString('HTTP 500', $errorLog);
         self::assertStringContainsString('InvalidStateException', $errorLog);
+        self::assertStringContainsString('invalid startup state', $errorLog);
         self::assertStringContainsString('Trace:', $errorLog);
         self::assertStringContainsString('request_id=', $errorLog);
         self::assertFileDoesNotExistOrIsEmpty($infoLogPath);
@@ -192,7 +178,6 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         );
 
         $this->configureEmptyRoutes();
-        $this->serviceBuilder->expects(self::once())->method('warmUp')->with([]);
 
         $response = $this->createCore($context, $loggingService, $startupHandler)->init();
 
@@ -222,7 +207,6 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         );
 
         $this->configureEmptyRoutes();
-        $this->serviceBuilder->expects(self::once())->method('warmUp')->with([]);
 
         $response = $this->createCore($context, $loggingService, $startupHandler)->init();
 
@@ -271,12 +255,10 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
             $this->serviceBuilder,
             $startupHandler,
             new Router($this->routingConfiguration),
-            $handlerMetadata,
             $this->createStub(RequestFactory::class),
             new PathParamMappingService(),
             new PreControllerActionFacade(),
             new ExceptionResponseService($loggingService),
-            new CliCommandHandler($contextService),
             new CorsService($handlerMetadata, []),
             $contextService,
         );
@@ -297,9 +279,4 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
     }
 }
 
-class ApplicationCoreStartupFailureTest_Controller
-{
-    public function getAction(): void
-    {
-    }
-}
+

@@ -26,6 +26,7 @@ use SmolCms\Service\Core\Action\RequestMappingPreControllerAction;
 use SmolCms\Service\Core\Action\SameOriginPreControllerAction;
 use SmolCms\Service\Core\Action\ValidationPreControllerAction;
 use SmolCms\Service\Core\ApplicationStartupHandler;
+use SmolCms\Service\Core\ApplicationValidator;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\Core\CliCommand\GenerateAuditActionLabelsExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateJsIntegrityExecutor;
@@ -36,6 +37,7 @@ use SmolCms\Service\Core\CliCommand\InitializeDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\MigrationsExecutor;
 use SmolCms\Service\Core\CliCommand\ProcessImagesExecutor;
 use SmolCms\Service\Core\CliCommand\ProjectCleanupExecutor;
+use SmolCms\Service\Core\CliCommand\ValidateApplicationExecutor;
 use SmolCms\Service\Core\CliCommand\VersionAssetsExecutor;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
@@ -283,6 +285,9 @@ class CoreServiceConfiguration
                 ]
             ),
             new Service(
+                identifier: ApplicationValidator::class,
+            ),
+            new Service(
                 identifier: CliCommandHandler::class,
                 parameters: [
                     ContextService::class,
@@ -300,6 +305,7 @@ class CoreServiceConfiguration
                     ProcessImagesExecutor::class,
                     AuditLogCleanupExecutor::class,
                     WorkerExecutor::class,
+                    ValidateApplicationExecutor::class,
                 ]
             ),
             new Service(
