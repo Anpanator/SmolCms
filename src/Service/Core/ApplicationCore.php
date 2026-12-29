@@ -169,7 +169,10 @@ readonly class ApplicationCore
     private function ensureRequestId(): void
     {
         if ($this->contextService->getContext(ContextKey::REQUEST_ID) === null) {
-            $this->contextService->setContext(ContextKey::REQUEST_ID, bin2hex(random_bytes(16)));
+            16
+                |> random_bytes(...)
+                |> bin2hex(...)
+                |> (fn($reqId) => $this->contextService->setContext(ContextKey::REQUEST_ID, $reqId));
         }
     }
 
