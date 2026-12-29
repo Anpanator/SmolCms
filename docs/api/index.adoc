@@ -14,7 +14,7 @@ management endpoints under `/api/share-links` are session-authenticated only;
 see link:../expense-calculator.adoc[the expense calculator documentation] and
 link:../share-links.adoc[the share links documentation]. The shared read-only
 Expense Calculator endpoints under `/api/shared/expense-calculator` are public
-`GET` endpoints that accept no session or API key.
+`GET` endpoints that require no session or API key.
 
 toc::[]
 

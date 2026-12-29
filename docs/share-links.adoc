@@ -91,11 +91,14 @@ load.
 === API endpoints
 
 Owner endpoints require a `NOVICE` session and are not API-key enabled. Public
-endpoints are unauthenticated `GET` routes. Error responses have empty bodies:
-owner endpoints return `400` for validation failures, `401` without a session
-or with an API key, and `404` for malformed, overflow, unknown, or foreign
-targets or link IDs; public endpoints return `404` for any missing or invalid
-share-link access and `400` for invalid summary query fields.
+endpoints are unauthenticated `GET` routes. Error responses have empty bodies.
+For owner endpoints, malformed or invalid create payloads (including malformed
+or overflowing target parameters) return `400`, missing or API-key-only
+authentication returns `401`, `POST /api/share-links` returns `404` only for a
+well-formed unknown or foreign target, and `DELETE /api/share-links/{shareLinkId}`
+returns `404` for malformed, overflow, unknown, or foreign link IDs. Public
+endpoints return `404` for any missing or invalid share-link access and `400`
+for invalid summary query fields.
 
 [cols="2,2,3", options="header"]
 |===

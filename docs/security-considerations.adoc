@@ -121,11 +121,13 @@ See <<_database_and_persistence>> and <<_global_settings>>.
 
 Expense calculator calculations and transactions are private to their owner.
 Every `/api/expense-calculator` endpoint and every share-link management
-endpoint under `/api/share-links` requires a `NOVICE` session, refuses API
-keys, and returns an empty `404` for malformed, unknown, or foreign IDs.
-Calculation lookups are owner-scoped by both calculation ID and owner ID, and a
-transaction must belong to the calculation in its path. Read-only share links
-are the explicit exception described in the next section.
+endpoint under `/api/share-links` requires a `NOVICE` session and refuses API
+keys. Calculation lookups are owner-scoped by both calculation ID and owner ID,
+and a transaction must belong to the calculation in its path. Malformed create
+payloads and target parameters fail validation with an empty `400`; malformed
+path resource IDs and well-formed unknown or foreign targets or link IDs return
+an empty `404`. Read-only share links are the explicit exception described in
+the next section.
 
 === Share links
 

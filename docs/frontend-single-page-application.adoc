@@ -156,6 +156,7 @@ the shared sidebar layout with a calculation sidebar, main workspace, and
 permanent right actions sidebar; its Tools navigation entry is visible to
 users with `NOVICE` access or higher.
 
+[#_frontend_expense_calculator]
 === Expense calculator
 
 The *Tools* navigation submenu contains *Expense Calculator* for users with
