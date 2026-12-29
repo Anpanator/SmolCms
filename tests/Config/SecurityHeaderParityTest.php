@@ -73,7 +73,7 @@ class SecurityHeaderParityTest extends SimpleTestCase
             $serverBlock = $this->block($configuration, 'server {');
             $serverLevel = $this->withoutBlocks($serverBlock, 'location');
 
-            self::assertSame(3, substr_count($configuration, self::INCLUDE_DIRECTIVE), "$name: snippet include count");
+            self::assertSame(4, substr_count($configuration, self::INCLUDE_DIRECTIVE), "$name: snippet include count");
             self::assertStringContainsString(self::INCLUDE_DIRECTIVE, $serverLevel, "$name: server level");
             self::assertStringContainsString(
                 self::INCLUDE_DIRECTIVE,
@@ -84,6 +84,11 @@ class SecurityHeaderParityTest extends SimpleTestCase
                 self::INCLUDE_DIRECTIVE,
                 $this->locationBlock($serverBlock, 'location ~ "^/public/img/thumb/'),
                 "$name: static thumbnail location",
+            );
+            self::assertStringContainsString(
+                self::INCLUDE_DIRECTIVE,
+                $this->locationBlock($serverBlock, 'location ~ "^/public/(?:js|css)/'),
+                "$name: versioned asset location",
             );
 
             foreach (array_keys($this->snippetHeaders()) as $headerName) {

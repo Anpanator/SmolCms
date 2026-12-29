@@ -9,6 +9,7 @@ use PDO;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Exception\ServiceConflictException;
+use SmolCms\Service\Asset\AssetVersioningService;
 use SmolCms\Service\Asset\JavaScriptIntegrityService;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\RequestSchemeResolver;
@@ -35,6 +36,7 @@ use SmolCms\Service\Core\CliCommand\InitializeDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\MigrationsExecutor;
 use SmolCms\Service\Core\CliCommand\ProcessImagesExecutor;
 use SmolCms\Service\Core\CliCommand\ProjectCleanupExecutor;
+use SmolCms\Service\Core\CliCommand\VersionAssetsExecutor;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
@@ -214,6 +216,22 @@ class CoreServiceConfiguration
                 ]
             ),
             new Service(
+                identifier: AssetVersioningService::class,
+                parameters: [
+                    FileSystemAccessService::class,
+                    DeployedCommitHash::class,
+                    ROOT_DIR . '/private/assets/index.html',
+                    ROOT_DIR . '/public/js',
+                    ROOT_DIR . '/public/css',
+                ]
+            ),
+            new Service(
+                identifier: VersionAssetsExecutor::class,
+                parameters: [
+                    AssetVersioningService::class,
+                ]
+            ),
+            new Service(
                 identifier: ApplicationStartupHandler::class,
                 parameters: [
                     RestrictDirectoryAccessStartupAction::class,
@@ -271,6 +289,7 @@ class CoreServiceConfiguration
                     GenerateMigrationExecutor::class,
                     GenerateAuditActionLabelsExecutor::class,
                     GenerateJsIntegrityExecutor::class,
+                    VersionAssetsExecutor::class,
                     GenerateValidationContractExecutor::class,
                     GenerateOpenApiExecutor::class,
                     MigrationsExecutor::class,

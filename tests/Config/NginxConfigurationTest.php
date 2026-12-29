@@ -145,6 +145,41 @@ class NginxConfigurationTest extends SimpleTestCase
         }
     }
 
+    public function testVersionedJavascriptAndCssUseSafeImmutableCaching(): void
+    {
+        foreach ($this->configurations() as $name => $configuration) {
+            $active = $this->activeConfiguration($configuration);
+            $http = $this->httpDirectives($active, $name);
+            self::assertStringContainsString('map $arg_v $asset_cache_control {', $http, $name);
+            self::assertStringContainsString(
+                '"~^[0-9a-f]{7,40}$" "public, max-age=31536000, immutable";',
+                $http,
+                $name,
+            );
+            self::assertStringContainsString('default "public, max-age=3600";', $http, $name);
+
+            $assetLocation = $this->locationBlock($active, 'location ~ "^/public/(?:js|css)/');
+            self::assertStringContainsString('try_files $uri =404;', $assetLocation, $name);
+            self::assertStringContainsString('add_header Cache-Control $asset_cache_control;', $assetLocation, $name);
+            self::assertStringContainsString('include nginx-security-headers.conf;', $assetLocation, $name);
+
+            $publicLocation = $this->locationBlock($active, 'location /public/');
+            self::assertStringContainsString('expires 1h;', $publicLocation, $name);
+            self::assertStringContainsString('add_header Cache-Control "public";', $publicLocation, $name);
+
+            $phpPosition = strpos($active, 'location ~ \\.php(?:/|$) {');
+            $dotfilePosition = strpos($active, 'location ~ /\\. {');
+            $assetPosition = strpos($active, 'location ~ "^/public/(?:js|css)/');
+            self::assertIsInt($phpPosition, $name);
+            self::assertIsInt($dotfilePosition, $name);
+            self::assertIsInt($assetPosition, $name);
+            self::assertTrue(
+                $phpPosition < $assetPosition && $dotfilePosition < $assetPosition,
+                "$name: the versioned asset cache location must follow the PHP and dotfile denials",
+            );
+        }
+    }
+
     public function testGlobalGzipCompressesTextResponses(): void
     {
         foreach ($this->configurations() as $name => $configuration) {

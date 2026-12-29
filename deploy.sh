@@ -16,6 +16,8 @@ if [ -z "$SMOLCMS_COMMIT_HASH" ]; then
     echo "SmolCms could not determine the deployed commit hash: git returned an empty value." >&2
     exit 1
 fi
+# The exported hash feeds Compose's image build arg (baked asset URLs) and the
+# container environment (shell meta tag and client version check).
 export SMOLCMS_COMMIT_HASH
 
 # SmolCms is deployed with rootless Docker only. An explicit DOCKER_CONTEXT or

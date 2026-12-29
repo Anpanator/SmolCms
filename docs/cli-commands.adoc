@@ -20,6 +20,9 @@ confirmation prompts; `--reset` and `--no-import-tags` modify `--init-db`.
 | `--generate-js-integrity`
 | Rewrite the `main.js` SRI hash in `private/assets/index.html` to match `public/js/main.js`.
 
+| `--version-assets`
+| Append the deployed `SMOLCMS_COMMIT_HASH` as `?v=<hash>` to local JavaScript and CSS request URLs in the HTML shell and `public/` asset copies. An empty hash leaves assets unversioned; malformed values fail. Run before `--generate-js-integrity` so the SRI hash matches the rewritten `main.js`.
+
 | `--generate-validation-contract`
 | Regenerate `public/js/validationContract.js` from validation attributes.
 
@@ -50,6 +53,10 @@ confirmation prompts; `--reset` and `--no-import-tags` modify `--init-db`.
 
 Migrations are forward-only. Write them to be idempotent where practical and
 take a backup before risky changes.
+
+The Docker build runs `--version-assets` before `--generate-js-integrity` so
+the SRI hash matches the rewritten `main.js`. Run them in that order when
+versioning assets manually; see <<_running_the_application>>.
 
 [source,shell]
 ----

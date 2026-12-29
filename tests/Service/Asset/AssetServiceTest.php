@@ -64,6 +64,35 @@ class AssetServiceTest extends SimpleTestCase
         );
     }
 
+    public function testGetHtmlShell_preservesVersionedAssetUrlsWhenInjectingMetaTag(): void
+    {
+        $html = '<!DOCTYPE html><html><head>'
+            . '<link rel="stylesheet" href="/public/css/main.css?v=abc1234">'
+            . '</head><body>'
+            . '<script type="module" src="/public/js/main.js?v=abc1234" '
+            . 'integrity="sha384-x" crossorigin="anonymous"></script>'
+            . '</body></html>';
+        $this->fileSystemAccessService
+            ->expects($this->once())
+            ->method('readFile')
+            ->with(ROOT_DIR . '/private/assets/index.html')
+            ->willReturn($html)
+            ->seal();
+        $assetService = new AssetService(
+            $this->fileSystemAccessService,
+            new DeployedCommitHash('abc1234'),
+        );
+
+        $shell = $assetService->getHtmlShell();
+
+        self::assertStringContainsString('/public/css/main.css?v=abc1234', $shell);
+        self::assertStringContainsString('/public/js/main.js?v=abc1234', $shell);
+        self::assertStringContainsString(
+            '<meta name="smolcms-commit-hash" content="abc1234">',
+            $shell,
+        );
+    }
+
     private function loadHtmlForMock(): string
     {
         $html = file_get_contents(self::TEST_HTML_PATH);

@@ -71,6 +71,56 @@ class DockerConfigurationTest extends SimpleTestCase
         );
     }
 
+    public function testComposePassesCommitHashAsBuildArgAndKeepsRuntimeEnvironment(): void
+    {
+        $compose = $this->compose();
+        self::assertMatchesRegularExpression(
+            '/build:\n(?:[ \t]+[^\n]*\n)*?[ \t]+args:\n(?:[ \t]+#[^\n]*\n)*[ \t]+SMOLCMS_COMMIT_HASH: "\$\{SMOLCMS_COMMIT_HASH:-\}"/',
+            $compose,
+        );
+        self::assertSame(
+            2,
+            substr_count($compose, 'SMOLCMS_COMMIT_HASH: "${SMOLCMS_COMMIT_HASH:-}"'),
+            'Compose must pass the commit hash as both a build arg and a runtime environment value.',
+        );
+    }
+
+    public function testDockerfileVersionsAssetsWithCommitHashBuildArgBeforeIntegrity(): void
+    {
+        $dockerfile = $this->dockerfile();
+        self::assertMatchesRegularExpression('/^ARG SMOLCMS_COMMIT_HASH=$/m', $dockerfile);
+        self::assertStringContainsString(
+            'RUN SMOLCMS_COMMIT_HASH="${SMOLCMS_COMMIT_HASH}" php src/app.php --version-assets',
+            $dockerfile,
+        );
+
+        $privateAssetsCopy = strpos(
+            $dockerfile,
+            'COPY --chown=${APP_UID}:${APP_GID} private/assets/ ./private/assets/',
+        );
+        $publicCopy = strpos($dockerfile, 'COPY --chown=${APP_UID}:${APP_GID} public/ ./public/');
+        $versionAssetsPosition = strpos($dockerfile, 'php src/app.php --version-assets');
+        $integrityPosition = strpos($dockerfile, 'php src/app.php --generate-js-integrity');
+        self::assertIsInt($privateAssetsCopy);
+        self::assertIsInt($publicCopy);
+        self::assertIsInt($versionAssetsPosition);
+        self::assertIsInt($integrityPosition);
+        self::assertLessThan($versionAssetsPosition, $privateAssetsCopy);
+        self::assertLessThan($versionAssetsPosition, $publicCopy);
+        self::assertLessThan($integrityPosition, $versionAssetsPosition);
+    }
+
+    public function testDeployCommitHashFeedsComposeBuildArgAndRuntimeEnvironment(): void
+    {
+        $script = $this->deployScript();
+        $exportPosition = strpos($script, 'export SMOLCMS_COMMIT_HASH');
+        $composePosition = strpos($script, 'up --build --detach');
+        self::assertIsInt($exportPosition);
+        self::assertIsInt($composePosition);
+        self::assertLessThan($composePosition, $exportPosition);
+        self::assertStringContainsString('SMOLCMS_COMMIT_HASH: "${SMOLCMS_COMMIT_HASH:-}"', $this->compose());
+    }
+
     public function testComposeHasHealthcheckForHealthz(): void
     {
         $compose = $this->compose();

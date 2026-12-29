@@ -2,6 +2,8 @@ FROM php:8.6-fpm AS app-base
 
 ARG APP_UID=10001
 ARG APP_GID=10001
+# Short commit hash baked into asset URLs; empty leaves assets unversioned.
+ARG SMOLCMS_COMMIT_HASH=
 
 ENV APP_ROOT=/var/www/html
 
@@ -80,6 +82,11 @@ RUN rm -f /usr/local/etc/php-fpm.d/docker.conf \
     && chmod 0755 /usr/local/bin/smolcms-entrypoint
 
 USER ${APP_UID}:${APP_GID}
+
+# Referencing the build arg in this RUN invalidates the layer (and the SRI layer
+# after it) whenever the deployed commit hash changes, so a cached layer cannot
+# keep old versioned URLs.
+RUN SMOLCMS_COMMIT_HASH="${SMOLCMS_COMMIT_HASH}" php src/app.php --version-assets
 
 RUN php src/app.php --generate-openapi \
     && php src/app.php --generate-js-integrity \

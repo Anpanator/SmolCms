@@ -15,11 +15,14 @@ The reference Nginx configuration (`private/references/nginx.conf`) serves
 `/public/` statically, including generated AVIF thumbnails under
 `/public/img/thumb/` as immutable public files, denies other paths below
 `/public/img/thumb/` and all of `/private/`, and sends other requests to
-`src/app.php`. Both shipped configurations enable global gzip compression with
-`Vary: Accept-Encoding` for compressible text responses (HTML, CSS,
-JavaScript, JSON, XML, plain text, and SVG) and leave binary image responses,
-including static thumbnails and internal image locations, uncompressed.
-Copy
+`src/app.php`. JavaScript and CSS URLs with a valid `?v=<commit-hash>` query
+below `/public/js/` and `/public/css/` are served with a one-year immutable
+cache; unversioned or malformed requests keep the one-hour cache used by the
+rest of `/public/`, and the PHP and dotfile denials still apply first. Both
+shipped configurations enable global gzip compression with `Vary:
+Accept-Encoding` for compressible text responses (HTML, CSS, JavaScript, JSON,
+XML, plain text, and SVG) and leave binary image responses, including static
+thumbnails and internal image locations, uncompressed. Copy
 `docker/nginx-security-headers.conf` next to the main configuration on a manual
 host, for example into `/etc/nginx/`. See <<_security_considerations>> and
 <<_image_uploads>>.
@@ -34,7 +37,17 @@ Regenerate the SPA script integrity hash after deploying `public/js/` changes:
 php src/app.php --generate-js-integrity
 ----
 
-Docker does this during the build. A stale hash leaves the page blank.
+Docker does this during the build after rewriting asset URLs. A stale hash
+leaves the page blank. To version asset URLs on a non-Docker host, export
+`SMOLCMS_COMMIT_HASH` and run `--version-assets` before the integrity command:
+
+[source,shell]
+----
+SMOLCMS_COMMIT_HASH=$(git rev-parse --short HEAD) php src/app.php --version-assets
+php src/app.php --generate-js-integrity
+----
+
+An empty hash leaves the source assets unversioned.
 
 === Non-Docker PHP-FPM
 

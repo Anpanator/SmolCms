@@ -11,5 +11,8 @@ without replacing an existing target, backup targets must support hard links
 
 Web requests use the `FS_APP_LEVEL_WHITELIST` instance. Privileged CLI commands
 use `FS_CLI_LEVEL_WHITELIST`, which may include `private/db` and the processing
-lock directory. Configured roots must exist. See
+lock directory. Asset shell reads, integrity generation, and asset versioning
+use the application-level allowlist for `private/assets`, `public/js`, and
+`public/css`; those directories are included in both allowlist defaults.
+Configured roots must exist. See
 <<_directory_access_restrictions>>.

@@ -27,6 +27,27 @@ Client-page GET routes return this shell, so deep links survive reloads.
 * `accessLevel.js` exports `hasAccessLevel()`. Navigation and API paths come
   from `routes.js`; do not hard-code path literals in views.
 
+=== Versioned asset URLs
+
+Source files in git keep unversioned relative imports and stylesheet links.
+When `SMOLCMS_COMMIT_HASH` is set, the Docker build runs `--version-assets`
+before `--generate-js-integrity` on the image copies of the shell and public
+assets. It appends `?v=<commit-hash>` to local `<script src>` and `<link href>`
+URLs in `private/assets/index.html`, to static local `.js` `import`/`export`
+specifiers in `public/js`, and to local `.css`/`.js` `@import` and `url()` URLs
+in `public/css`. Existing query and fragment parts are preserved, and an
+existing `v` parameter is updated instead of duplicated. Remote URLs and
+non-JavaScript/CSS asset references stay untouched. An unset or empty hash
+leaves assets unversioned; a malformed value fails the build.
+
+`--generate-js-integrity` hashes the rewritten `main.js`, so the shell SRI
+matches the bytes served for that versioned URL. `AssetService` still injects
+the runtime `smolcms-commit-hash` meta tag into the rewritten shell. Nginx
+serves valid versioned JavaScript and CSS URLs as long-lived immutable files;
+unversioned requests keep the one-hour `/public/` cache. On a non-Docker host,
+run `--version-assets` (with `SMOLCMS_COMMIT_HASH` exported) and then
+`--generate-js-integrity`; see <<_cli_commands>>.
+
 === Rendering and lifecycle
 
 `router.js` owns one `AbortController` and a cleanup registry per render. A

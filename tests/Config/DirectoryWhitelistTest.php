@@ -8,6 +8,15 @@ use SmolCms\TestUtils\SimpleTestCase;
 
 class DirectoryWhitelistTest extends SimpleTestCase
 {
+    public function testAssetVersioningDirectoriesAreWhitelisted(): void
+    {
+        self::assertContains(ROOT_DIR . '/public/js', FS_DIRECTORY_WHITELIST);
+        self::assertContains(ROOT_DIR . '/public/css', FS_DIRECTORY_WHITELIST);
+        self::assertContains(ROOT_DIR . '/private/assets', FS_APP_LEVEL_WHITELIST);
+        self::assertContains(ROOT_DIR . '/public/js', FS_APP_LEVEL_WHITELIST);
+        self::assertContains(ROOT_DIR . '/public/css', FS_APP_LEVEL_WHITELIST);
+    }
+
     public function testSystemTempIsWhitelistedOnlyWhenUploadTmpDirIsUnusable(): void
     {
         $usable = $this->evaluateWhitelist(sys_get_temp_dir());

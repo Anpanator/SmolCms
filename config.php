@@ -20,6 +20,7 @@ ConfigLoader::defineIfUndefined('FS_DIRECTORY_WHITELIST', [
     ROOT_DIR . '/private',
     ROOT_DIR . '/src',
     ROOT_DIR . '/public/js',
+    ROOT_DIR . '/public/css',
     ROOT_DIR . '/public/img',
     ROOT_DIR . '/public/openapi',
     // PHP's system upload temp directory is only needed when upload_tmp_dir is unset or
@@ -37,9 +38,12 @@ ConfigLoader::defineIfUndefined('FS_APP_LEVEL_WHITELIST', [
     ROOT_DIR . '/private/sql',
     ROOT_DIR . '/private/upload',
     ROOT_DIR . '/private/img',
-    // AssetService reads the shell and --generate-js-integrity updates its script integrity attributes.
+    // AssetService reads the shell, --generate-js-integrity updates its script
+    // integrity attributes, and --version-assets rewrites the shell and public
+    // JavaScript/CSS copies in the image build.
     ROOT_DIR . '/private/assets',
     ROOT_DIR . '/public/js',
+    ROOT_DIR . '/public/css',
     ROOT_DIR . '/public/img',
     ROOT_DIR . '/public/openapi',
     // Upload handlers read PHP's temporary file through FileSystemAccessService. The

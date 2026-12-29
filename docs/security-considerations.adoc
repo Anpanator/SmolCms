@@ -189,15 +189,19 @@ thumbnails), denies other paths below `/public/img/thumb/`, denies
 `/private/` and dotfiles/PHP paths, marks protected sample and download image
 locations internal, and sends `Cross-Origin-Resource-Policy: same-site`, a
 strict Content Security Policy, `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`. It enables gzip
-compression with `Vary: Accept-Encoding` for compressible text responses
+`Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`. Valid versioned
+JavaScript and CSS URLs (`?v=<commit-hash>` below `/public/js/` and
+`/public/css/`) are cached one year immutable; the rest of `/public/` keeps its
+one-hour cache, and the PHP and dotfile denials still apply first. It enables
+gzip compression with `Vary: Accept-Encoding` for compressible text responses
 including SVG and explicitly leaves binary image responses uncompressed. PHP
 sends the same headers (plus HSTS on HTTPS);
 Nginx hides PHP's upstream copies so each response has one instance. Nginx does
 not terminate TLS: deploy behind a TLS-terminating proxy that redirects HTTP to
 HTTPS, and add HSTS there. Treat `/src/` as deployment guidance and never serve
-it statically. Regenerate the SRI hash (`--generate-js-integrity`) whenever
-`public/js` changes; only `main.js` is pinned.
+it statically. Run `--version-assets` before regenerating the SRI hash
+(`--generate-js-integrity`) whenever `public/js` changes; only `main.js` is
+pinned.
 
 `SMOLCMS_COMMIT_HASH` supplies the deployed short commit hash for stale-SPA
 detection; unset or blank disables enforcement. The startup check reads the
