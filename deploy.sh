@@ -8,6 +8,16 @@ PORT=${SMOLCMS_DEV_PORT:-8080}
 HOST_UID=$(id -u)
 HOST_GID=$(id -g)
 
+if ! SMOLCMS_COMMIT_HASH=$(git -C "$PROJECT_DIR" rev-parse --short HEAD); then
+    echo "SmolCms could not determine the deployed commit hash from git -C $PROJECT_DIR rev-parse --short HEAD." >&2
+    exit 1
+fi
+if [ -z "$SMOLCMS_COMMIT_HASH" ]; then
+    echo "SmolCms could not determine the deployed commit hash: git returned an empty value." >&2
+    exit 1
+fi
+export SMOLCMS_COMMIT_HASH
+
 # SmolCms is deployed with rootless Docker only. An explicit DOCKER_CONTEXT or
 # DOCKER_HOST from the caller is checked below; there is no rootful fallback.
 . "$PROJECT_DIR/docker/use-rootless-context.sh"

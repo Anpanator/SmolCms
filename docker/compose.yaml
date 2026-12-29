@@ -18,6 +18,9 @@ services:
     # than host root; rootful Docker is not supported.
     group_add:
       - "${SMOLCMS_DEV_GID:-0}"
+    environment:
+      # Empty value keeps direct Compose runs in unversioned/local mode.
+      SMOLCMS_COMMIT_HASH: "${SMOLCMS_COMMIT_HASH:-}"
     healthcheck:
       test:
         - CMD-SHELL

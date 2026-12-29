@@ -46,6 +46,31 @@ class DockerConfigurationTest extends SimpleTestCase
         self::assertMatchesRegularExpression('/HOST_GID=\$\(id -g\)/', $script);
     }
 
+    public function testDeployExportsCommitHashBeforeRunningCompose(): void
+    {
+        $script = $this->deployScript();
+        self::assertMatchesRegularExpression(
+            '/SMOLCMS_COMMIT_HASH=\$\(git -C "\$PROJECT_DIR" rev-parse --short HEAD\)/',
+            $script,
+        );
+        self::assertStringContainsString('export SMOLCMS_COMMIT_HASH', $script);
+        self::assertMatchesRegularExpression('/if \[ -z "\$SMOLCMS_COMMIT_HASH" \]/', $script);
+        $exportPosition = strpos($script, 'export SMOLCMS_COMMIT_HASH');
+        $composePosition = strpos($script, 'up --build --detach');
+        self::assertIsInt($exportPosition);
+        self::assertIsInt($composePosition);
+        self::assertLessThan($composePosition, $exportPosition);
+    }
+
+    public function testComposePassesCommitHashIntoServiceEnvironment(): void
+    {
+        $compose = $this->compose();
+        self::assertMatchesRegularExpression(
+            '/environment:\n(?:[ \t]+#[^\n]*\n)*[ \t]+SMOLCMS_COMMIT_HASH: "\$\{SMOLCMS_COMMIT_HASH:-\}"/',
+            $compose,
+        );
+    }
+
     public function testComposeHasHealthcheckForHealthz(): void
     {
         $compose = $this->compose();

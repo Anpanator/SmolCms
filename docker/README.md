@@ -5,6 +5,8 @@
 - Docker Engine with a reachable daemon and Docker Compose v2; Compose builds
   the Dockerfile target used by the development service.
 - POSIX shell, GNU coreutils, and findutils for `deploy.sh` (`stat`, `chgrp`, `chmod`, `find`).
+- `git` for `deploy.sh`, which derives the deployed short commit hash from the
+  repository.
 - Network access to pull `php:8.6-fpm` and `composer:2` and install build packages.
 - The tracked `composer.lock`; the image runs a locked `composer install` so
   repeated builds resolve the same dependency versions.
@@ -28,8 +30,13 @@ Run from the project root:
 
 The script selects the `rootless` Docker context when available (unless
 `DOCKER_CONTEXT` or `DOCKER_HOST` is set), prepares writable host state
-directories, then uses Compose to build the `dev` target and start
-`smolcms-dev` at <http://localhost:8080>. The port binds to localhost only;
+directories, exports `SMOLCMS_COMMIT_HASH` from
+`git -C "$PROJECT_DIR" rev-parse --short HEAD`, then uses Compose to build the
+`dev` target and start `smolcms-dev` at <http://localhost:8080>. The Compose
+service passes `SMOLCMS_COMMIT_HASH` into the container environment, so the
+PHP web process, CLI startup work, and background worker see the deployed
+revision through `getenv()`/`$_ENV`; an empty value means unversioned/local
+mode. The port binds to localhost only;
 set `SMOLCMS_DEV_PORT` to change it. The default `ALLOWED_HOSTS` covers
 `localhost`, `127.0.0.1`, and `[::1]`, so local development and the Compose
 healthcheck work unchanged; add any other public hostname to `ALLOWED_HOSTS`
@@ -78,8 +85,13 @@ also forwarded correctly through Compose's `init` process.
 rollback and Compose polls `/healthz` through its healthcheck.
 
 After preparing the host directories, Compose can also be run directly with
-the rootless context and the mapped group:
+the rootless context, the mapped group, and the deployed commit hash:
 
 ```sh
-DOCKER_CONTEXT=rootless SMOLCMS_DEV_GID=0 docker compose -f docker/compose.yaml up --build -d
+SMOLCMS_COMMIT_HASH=$(git rev-parse --short HEAD) \
+  DOCKER_CONTEXT=rootless SMOLCMS_DEV_GID=0 \
+  docker compose -f docker/compose.yaml up --build -d
 ```
+
+If `SMOLCMS_COMMIT_HASH` is unset, Compose supplies an empty value and the
+container runs in unversioned/local mode.
