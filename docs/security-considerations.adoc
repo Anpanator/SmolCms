@@ -192,7 +192,7 @@ strict Content Security Policy, `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: same-origin`, and `X-Frame-Options: DENY`. Valid versioned
 JavaScript and CSS URLs (`?v=<commit-hash>` below `/public/js/` and
 `/public/css/`) are cached one year immutable; the rest of `/public/` keeps its
-one-hour cache, and the PHP and dotfile denials still apply first. It enables
+24-hour cache, and the PHP and dotfile denials still apply first. It enables
 gzip compression with `Vary: Accept-Encoding` for compressible text responses
 including SVG and explicitly leaves binary image responses uncompressed. PHP
 sends the same headers (plus HSTS on HTTPS);

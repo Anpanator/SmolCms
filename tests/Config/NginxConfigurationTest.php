@@ -156,7 +156,8 @@ class NginxConfigurationTest extends SimpleTestCase
                 $http,
                 $name,
             );
-            self::assertStringContainsString('default "public, max-age=3600";', $http, $name);
+            self::assertStringContainsString('default "public, max-age=86400";', $http, $name);
+            self::assertStringNotContainsString('max-age=3600', $http, $name);
 
             $assetLocation = $this->locationBlock($active, 'location ~ "^/public/(?:js|css)/');
             self::assertStringContainsString('try_files $uri =404;', $assetLocation, $name);
@@ -164,7 +165,8 @@ class NginxConfigurationTest extends SimpleTestCase
             self::assertStringContainsString('include nginx-security-headers.conf;', $assetLocation, $name);
 
             $publicLocation = $this->locationBlock($active, 'location /public/');
-            self::assertStringContainsString('expires 1h;', $publicLocation, $name);
+            self::assertStringContainsString('expires 24h;', $publicLocation, $name);
+            self::assertStringNotContainsString('expires 1h;', $publicLocation, $name);
             self::assertStringContainsString('add_header Cache-Control "public";', $publicLocation, $name);
 
             $phpPosition = strpos($active, 'location ~ \\.php(?:/|$) {');

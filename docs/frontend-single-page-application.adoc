@@ -44,7 +44,7 @@ leaves assets unversioned; a malformed value fails the build.
 matches the bytes served for that versioned URL. `AssetService` still injects
 the runtime `smolcms-commit-hash` meta tag into the rewritten shell. Nginx
 serves valid versioned JavaScript and CSS URLs as long-lived immutable files;
-unversioned requests keep the one-hour `/public/` cache. On a non-Docker host,
+unversioned requests keep the 24-hour `/public/` cache. On a non-Docker host,
 run `--version-assets` (with `SMOLCMS_COMMIT_HASH` exported) and then
 `--generate-js-integrity`; see <<_cli_commands>>.
 

@@ -17,7 +17,7 @@ The reference Nginx configuration (`private/references/nginx.conf`) serves
 `/public/img/thumb/` and all of `/private/`, and sends other requests to
 `src/app.php`. JavaScript and CSS URLs with a valid `?v=<commit-hash>` query
 below `/public/js/` and `/public/css/` are served with a one-year immutable
-cache; unversioned or malformed requests keep the one-hour cache used by the
+cache; unversioned or malformed requests keep the 24-hour cache used by the
 rest of `/public/`, and the PHP and dotfile denials still apply first. Both
 shipped configurations enable global gzip compression with `Vary:
 Accept-Encoding` for compressible text responses (HTML, CSS, JavaScript, JSON,
