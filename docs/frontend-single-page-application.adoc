@@ -186,19 +186,20 @@ Internal navigation entry; its Save action retries a failed settings load.
 Profile Save retries failed profile data and API-key status loads while API-key
 actions stay disabled until the key status is known. Expense Calculator uses
 the shared sidebar layout with a calculation sidebar, main workspace, and
-permanent right actions sidebar; its Tools navigation entry is visible to
-users with `NOVICE` access or higher.
+permanent right actions sidebar; like Projects, its Tools navigation entry is
+visible to users with `NOVICE` access or higher.
 
 [#_frontend_expense_calculator]
 === Expense calculator
 
-The *Tools* navigation submenu contains *Expense Calculator* for users with
-`NOVICE` access or higher. The `/expense-calculator` view renders a left
-calculation sidebar, a main workspace, and a permanent right actions sidebar in
-the shared layout without page or calculation headers. The left sidebar lists
-the user's calculations and opens the add-calculation form with a title and
-fixed EUR currency; selecting a calculation opens its Annual/Monthly/Weekly
-view selector (default Monthly) with Previous/Next/Today period navigation.
+The *Tools* navigation submenu contains *Projects* and *Expense Calculator*
+for users with `NOVICE` access or higher. The `/expense-calculator` view
+renders a left calculation sidebar, a main workspace, and a permanent right
+actions sidebar in the shared layout without page or calculation headers. The
+left sidebar lists the user's calculations and opens the add-calculation form
+with a title and fixed EUR currency; selecting a calculation opens its
+Annual/Monthly/Weekly view selector (default Monthly) with
+Previous/Next/Today period navigation.
 While a calculation workspace is open, the page registers
 `ArrowLeft`/`ArrowRight` period navigation and `ArrowUp`/`ArrowDown` view
 switching (broader/narrower, no-op at boundaries) through `hotkeys.js`;

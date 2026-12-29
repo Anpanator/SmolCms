@@ -1,10 +1,11 @@
 == Project management
 
 The Projects area (`/projects`) provides projects, tasks, per-state boards,
-task search, dependencies, comments, and project administration. Project and
-task endpoints require `AccessLevel::NOVICE` and also accept API keys. The
-generated OpenAPI reference for these endpoints is served at
-`/public/openapi/projects.json` (regenerate with `--generate-openapi`).
+task search, dependencies, comments, and project administration. Users with
+`NOVICE` access or higher open it from *Tools > Projects* in the main
+navigation. Project and task endpoints require `AccessLevel::NOVICE` and also
+accept API keys. The generated OpenAPI reference for these endpoints is served
+at `/public/openapi/projects.json` (regenerate with `--generate-openapi`).
 
 === Projects, membership, and visibility
 
