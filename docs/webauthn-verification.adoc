@@ -30,3 +30,29 @@ Assertion sign counters accept both zero and otherwise require a strictly
 increasing counter; equal or lower counters are rejected as replays or clones.
 Verification failures raise a safe exception without key material, signatures,
 or raw client data.
+
+== Ceremony state and credentials
+
+Ceremony context comes from the validated request URL, never from client data:
+`rpId` is the host without port and the expected origin is the normalized
+scheme, host, and port. HTTPS is required except for `http://localhost`.
+
+Registration requests ES256 and RS256 credentials with attestation `none`,
+resident keys discouraged, and existing credentials excluded. Login and
+re-authentication assertion options list the user's credentials with their
+stored transports. Challenges are at least 32 random bytes encoded as unpadded
+base64url, stored server-side in the session for five minutes, single-use per
+attempt, and replaced by fresh options. Pending second-factor login state
+records the user and login context without authenticating the session; logout,
+user changes, and security-context invalidation clear pending, registration,
+and re-authentication state.
+
+Completing registration verifies the response and session challenge, rejects a
+credential ID already registered to any user, and inserts the credential with
+`WEBAUTHN_CREDENTIAL_REGISTERED` in one transaction. Successful assertions
+verify ownership and sign-counter rules, update `sign_count` and
+`last_used_at`, and can join the caller's login transaction. Credential
+listings expose only ID, name, created and last-used times, and transports.
+Owner-scoped removal and administrator reset record
+`WEBAUTHN_CREDENTIAL_REMOVED` or `WEBAUTHN_CREDENTIAL_RESET` in the same
+transaction as the row changes.

@@ -18,6 +18,11 @@ final class WebAuthnLimits
     public const int MAX_ATTESTATION_FORMAT_BYTES = 64;
     public const int MAX_TRANSPORTS = 6;
     public const int MAX_SPKI_BYTES = 1024;
+    public const int MAX_CREDENTIAL_NAME_LENGTH = 100;
+
+    public const int CHALLENGE_BYTES = 32;
+    public const int CEREMONY_STATE_TTL_SECONDS = 300;
+    public const int CEREMONY_TIMEOUT_MS = 60000;
 
     public const int MAX_CBOR_BYTES = 131072;
     public const int MAX_CBOR_DEPTH = 16;

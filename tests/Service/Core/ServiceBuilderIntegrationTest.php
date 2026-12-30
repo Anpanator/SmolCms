@@ -13,6 +13,7 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\ApplicationStartupHandler;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
@@ -172,6 +173,7 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
                 'sessionEntityService' => SessionEntityService::class,
                 'schemeResolver' => RequestSchemeResolver::class,
                 'securityService' => SessionSecurityService::class,
+                'clock' => Clock::class,
             ],
             $sessionService->getParameters(),
         );

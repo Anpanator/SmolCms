@@ -1,0 +1,198 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SmolCms\Test\Service\Core\Session;
+
+use SmolCms\Data\Business\Url;
+use SmolCms\Data\Constant\HttpMethod;
+use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\Persistence\UserEntity;
+use SmolCms\Data\Request\Request;
+use SmolCms\Service\Core\Session\SessionService;
+use SmolCms\Service\DB\SessionEntityService;
+use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
+
+class WebAuthnSessionFunctionalTest extends FunctionalTestCase
+{
+    use UserFixtureTrait;
+
+    #[Autowire]
+    private SessionService $sessionService;
+
+    #[Autowire]
+    private SessionEntityService $sessionEntityService;
+
+    public static function tearDownAfterClass(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION = [];
+            session_destroy();
+        }
+        session_id('');
+        $_COOKIE = [];
+        $_SESSION = [];
+        session_set_save_handler(new \SessionHandler());
+        parent::tearDownAfterClass();
+    }
+
+    protected function tearDown(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION = [];
+            session_destroy();
+        }
+        session_id('');
+        $_COOKIE = [];
+        $_SESSION = [];
+        parent::tearDown();
+    }
+
+    public function testPendingLoginClearsExistingIdentityAndSessionEndpointRemainsAnonymous(): void
+    {
+        $user = $this->createSessionUser('pending-login');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->signIn($user);
+
+        $challenge = $this->sessionService->beginWebAuthnLogin(
+            $userId,
+            $user->getLoginName(),
+            '203.0.113.9',
+        );
+
+        self::assertNotSame('', $challenge);
+        self::assertNull($this->sessionService->getUserData());
+        $pending = $this->sessionService->getPendingWebAuthnLogin();
+        self::assertNotNull($pending);
+        self::assertSame($userId, $pending->userId);
+        self::assertSame('203.0.113.9', $pending->clientAddress);
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),
+            method: HttpMethod::GET,
+        ));
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertNull($body['user']);
+        self::assertFalse($body['quickTagsEnabled']);
+        self::assertIsString($body['csrfToken']);
+        self::assertSame('light', $body['theme']);
+        self::assertNotNull($this->sessionService->getPendingWebAuthnLogin());
+    }
+
+    public function testLogoutClearsPendingRegistrationReauthAndConfirmationState(): void
+    {
+        $user = $this->createSessionUser('logout-clear');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->signIn($user);
+        $this->sessionService->beginWebAuthnRegistration($userId);
+        $this->sessionService->beginWebAuthnReauth($userId);
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+            method: HttpMethod::POST,
+        ));
+
+        self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        self::assertNull($this->sessionService->getUserData());
+        self::assertNull($this->sessionService->consumeWebAuthnRegistrationChallenge($userId));
+        self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
+        self::assertFalse($this->sessionService->consumeWebAuthnReauthConfirmation($userId));
+    }
+
+    public function testLogoutClearsPendingLoginState(): void
+    {
+        $user = $this->createSessionUser('logout-pending');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->sessionService->beginWebAuthnLogin($userId, $user->getLoginName(), '203.0.113.22');
+        self::assertNotNull($this->sessionService->getPendingWebAuthnLogin());
+
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/logout'),
+            method: HttpMethod::POST,
+        ));
+
+        self::assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
+        self::assertNull($this->sessionService->getPendingWebAuthnLogin());
+        self::assertNull($this->sessionService->consumeWebAuthnLoginChallenge($userId));
+    }
+
+    public function testSecurityContextInvalidationClearsCeremonyState(): void
+    {
+        $user = $this->createSessionUser('security-invalidation');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->signIn($user);
+        $this->sessionService->beginWebAuthnRegistration($userId);
+        $this->sessionService->beginWebAuthnReauth($userId);
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        self::assertSame(0, $this->sessionEntityService->getLogoutGeneration($userId));
+
+        $this->sessionEntityService->advanceLogoutGeneration($userId);
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),
+            method: HttpMethod::GET,
+        ));
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertNull($body['user']);
+        self::assertNull($this->sessionService->consumeWebAuthnRegistrationChallenge($userId));
+        self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
+        self::assertFalse($this->sessionService->consumeWebAuthnReauthConfirmation($userId));
+        self::assertSame(1, $this->sessionEntityService->getLogoutGeneration($userId));
+    }
+
+    public function testPendingLoginStateSurvivesServerSideSessionResume(): void
+    {
+        $user = $this->createSessionUser('pending-resume');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->sessionService->beginWebAuthnLogin($userId, $user->getLoginName(), null);
+        $sessionId = session_id();
+        self::assertNotSame('', $sessionId);
+        self::assertTrue(session_write_close());
+
+        $_SESSION = [];
+        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $this->sessionService->resumeSession();
+
+        self::assertSame(PHP_SESSION_ACTIVE, session_status());
+        self::assertSame($sessionId, session_id());
+        $pending = $this->sessionService->getPendingWebAuthnLogin();
+        self::assertNotNull($pending);
+        self::assertSame($userId, $pending->userId);
+        self::assertNull($this->sessionService->getUserData());
+        $response = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),
+            method: HttpMethod::GET,
+        ));
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertNull($body['user']);
+    }
+
+    private function createSessionUser(string $suffix): UserEntity
+    {
+        return $this->createUserFixture(
+            'webauthn-session-' . $suffix . '-' . bin2hex(random_bytes(4)),
+            'WebAuthn Session ' . $suffix,
+        );
+    }
+
+    private function signIn(UserEntity $user): void
+    {
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            $this->sessionService->startSession();
+        }
+        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
+            IdTestUtils::requireId($user->getId()),
+            $user->getDisplayName(),
+            $user->getAccessLevel(),
+        ));
+    }
+}

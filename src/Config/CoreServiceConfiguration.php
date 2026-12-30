@@ -28,6 +28,7 @@ use SmolCms\Service\Core\Action\ValidationPreControllerAction;
 use SmolCms\Service\Core\ApplicationStartupHandler;
 use SmolCms\Service\Core\ApplicationValidator;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\CliCommand\GenerateAuditActionLabelsExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateJsIntegrityExecutor;
 use SmolCms\Service\Core\CliCommand\GenerateMigrationExecutor;
@@ -97,6 +98,7 @@ use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\TagSuggestionService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\Service\Validation\Validator;
+use SmolCms\Service\WebAuthn\WebAuthnCeremonyService;
 
 class CoreServiceConfiguration
 {
@@ -179,6 +181,7 @@ class CoreServiceConfiguration
                     'sessionEntityService' => SessionEntityService::class,
                     'schemeResolver' => RequestSchemeResolver::class,
                     'securityService' => SessionSecurityService::class,
+                    'clock' => Clock::class,
                 ]
             ),
             new Service(
@@ -480,6 +483,9 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: WebAuthnCredentialEntityService::class,
+            ),
+            new Service(
+                identifier: WebAuthnCeremonyService::class,
             ),
             new Service(
                 identifier: ShareLinkSignatureService::class,

@@ -4,12 +4,18 @@ declare(strict_types=1);
 namespace SmolCms\Service\Core\Session;
 
 use Closure;
+use InvalidArgumentException;
+use SensitiveParameter;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\DTO\WebAuthnPendingLogin;
 use SmolCms\Exception\InvalidStateException;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\SessionEntityService;
+use SmolCms\Service\WebAuthn\Base64Url;
+use SmolCms\Service\WebAuthn\WebAuthnLimits;
 
 class SessionService
 {
@@ -32,6 +38,12 @@ class SessionService
     private const string KEY_ABSOLUTE_EXPIRES_AT = 'absoluteExpiresAt';
     private const string KEY_CSRF_TOKEN = 'csrfToken';
     private const string KEY_LOGOUT_GENERATION = 'logoutGeneration';
+    private const string KEY_WEBAUTHN = 'webauthn';
+    private const string WEBAUTHN_REGISTRATION = 'registration';
+    private const string WEBAUTHN_LOGIN = 'login';
+    private const string WEBAUTHN_LOGIN_CHALLENGE = 'loginChallenge';
+    private const string WEBAUTHN_REAUTH = 'reauth';
+    private const string WEBAUTHN_REAUTH_CONFIRMATION = 'reauthConfirmation';
 
     private ?Closure $cookieEmitter = null;
 
@@ -39,6 +51,8 @@ class SessionService
     private ?Closure $headersSentReader = null;
 
     private RequestSchemeResolver $schemeResolver;
+
+    private Clock $clock;
 
     /**
      * @param bool|null $cookieSecure Force the session cookie's Secure flag. Null uses the
@@ -51,12 +65,14 @@ class SessionService
         private ?SessionEntityService $sessionEntityService = null,
         ?RequestSchemeResolver $schemeResolver = null,
         private ?SessionSecurityService $securityService = null,
+        ?Clock $clock = null,
     )
     {
         $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
         $this->securityService ??= $sessionEntityService === null
             ? null
             : new SessionSecurityService($sessionEntityService);
+        $this->clock = $clock ?? new Clock();
     }
 
     /** Injects a cookie emitter for environments where response headers cannot be observed. */
@@ -156,6 +172,7 @@ class SessionService
      */
     public function regenerateId(bool $rotateCsrfToken = true, bool $freshSecurityCheck = true): void
     {
+        $this->clearWebAuthnState();
         if ($this->securityService !== null
             && !$this->securityService->isAuthenticated()
             && !$this->securityService->isInvalidated()
@@ -199,6 +216,7 @@ class SessionService
 
     public function setUserData(SessionUserData $userData): void
     {
+        $this->clearWebAuthnState();
         if ($this->securityService !== null) {
             if (!$this->securityService->isCurrent()) {
                 $this->destroySession();
@@ -224,6 +242,7 @@ class SessionService
     /** Binds a deliberately authenticated login to the current logout generation. */
     public function setAuthenticatedUserData(SessionUserData $userData): void
     {
+        $this->clearWebAuthnState();
         if ($this->securityService === null) {
             $this->writeUserData($userData);
             return;
@@ -436,6 +455,408 @@ class SessionService
         });
 
         $this->destroySession();
+    }
+
+    /**
+     * Stores a fresh registration challenge bound to the authenticated user and
+     * current logout generation, replacing any earlier registration challenge.
+     */
+    public function beginWebAuthnRegistration(int $userId): string
+    {
+        if ($userId < 1) {
+            throw new InvalidArgumentException('User ID must be a positive integer.');
+        }
+        $this->ensureSessionActiveForWebAuthn();
+        $challenge = self::generateWebAuthnChallenge();
+        $state = $this->readWebAuthnState();
+        $state[self::WEBAUTHN_REGISTRATION] = [
+            'challenge' => $challenge,
+            'expiresAt' => $this->webAuthnExpiry(),
+            'userId' => $userId,
+            'logoutGeneration' => $this->currentSessionLogoutGeneration(),
+        ];
+        $this->writeWebAuthnState($state);
+        return $challenge;
+    }
+
+    /**
+     * Consumes the registration challenge for an attempt. The stored state is
+     * removed even when the user, time, or presented challenge does not match.
+     */
+    public function consumeWebAuthnRegistrationChallenge(
+        int $userId,
+        #[SensitiveParameter] ?string $presentedChallenge = null,
+    ): ?string {
+        $state = $this->readWebAuthnState();
+        $entry = $state[self::WEBAUTHN_REGISTRATION] ?? null;
+        unset($state[self::WEBAUTHN_REGISTRATION]);
+        $this->writeWebAuthnState($state);
+        if (!$this->matchesAuthenticatedUser($userId)) {
+            return null;
+        }
+        return $this->validateWebAuthnChallengeEntry(
+            $entry,
+            $userId,
+            $this->currentSessionLogoutGeneration(),
+            $presentedChallenge,
+        );
+    }
+
+    /**
+     * Starts a pending password-plus-WebAuthn login. Existing authenticated
+     * session identity is cleared so the pending state is never authenticated;
+     * any earlier ceremony state is replaced.
+     */
+    public function beginWebAuthnLogin(int $userId, string $loginName, ?string $clientAddress): string
+    {
+        if ($userId < 1) {
+            throw new InvalidArgumentException('User ID must be a positive integer.');
+        }
+        if (!mb_check_encoding($loginName, 'UTF-8')) {
+            throw new InvalidArgumentException('Login name must be valid UTF-8.');
+        }
+        $this->ensureSessionActiveForWebAuthn();
+        unset(
+            $_SESSION[self::KEY_USER],
+            $_SESSION[self::KEY_LOGOUT_GENERATION],
+            $_SESSION[self::KEY_QUICK_TAGS_ENABLED],
+        );
+        $this->securityService?->clear();
+        $expiresAt = $this->webAuthnExpiry();
+        $challenge = self::generateWebAuthnChallenge();
+        $this->writeWebAuthnState([
+            self::WEBAUTHN_LOGIN => [
+                'userId' => $userId,
+                'loginName' => $loginName,
+                'clientAddress' => $clientAddress,
+                'expiresAt' => $expiresAt,
+            ],
+            self::WEBAUTHN_LOGIN_CHALLENGE => [
+                'challenge' => $challenge,
+                'expiresAt' => $expiresAt,
+                'userId' => $userId,
+            ],
+        ]);
+        return $challenge;
+    }
+
+    /** Returns the unexpired pending login context, or null when absent or expired. */
+    public function getPendingWebAuthnLogin(): ?WebAuthnPendingLogin
+    {
+        $state = $this->readWebAuthnState();
+        $entry = $state[self::WEBAUTHN_LOGIN] ?? null;
+        $pending = $this->validateWebAuthnPendingLogin($entry);
+        if ($pending === null) {
+            if (array_key_exists(self::WEBAUTHN_LOGIN, $state)
+                || array_key_exists(self::WEBAUTHN_LOGIN_CHALLENGE, $state)) {
+                unset($state[self::WEBAUTHN_LOGIN], $state[self::WEBAUTHN_LOGIN_CHALLENGE]);
+                $this->writeWebAuthnState($state);
+            }
+            return null;
+        }
+        return $pending;
+    }
+
+    /**
+     * Issues a fresh assertion challenge for an unexpired pending login,
+     * replacing the previous login challenge and refreshing the pending TTL.
+     */
+    public function refreshWebAuthnLoginChallenge(): ?string
+    {
+        $state = $this->readWebAuthnState();
+        $pending = $this->validateWebAuthnPendingLogin($state[self::WEBAUTHN_LOGIN] ?? null);
+        if ($pending === null) {
+            unset($state[self::WEBAUTHN_LOGIN], $state[self::WEBAUTHN_LOGIN_CHALLENGE]);
+            $this->writeWebAuthnState($state);
+            return null;
+        }
+        $expiresAt = $this->webAuthnExpiry();
+        $challenge = self::generateWebAuthnChallenge();
+        $state[self::WEBAUTHN_LOGIN]['expiresAt'] = $expiresAt;
+        $state[self::WEBAUTHN_LOGIN_CHALLENGE] = [
+            'challenge' => $challenge,
+            'expiresAt' => $expiresAt,
+            'userId' => $pending->userId,
+        ];
+        $this->writeWebAuthnState($state);
+        return $challenge;
+    }
+
+    /**
+     * Consumes the pending login assertion challenge for an attempt while
+     * leaving the unexpired pending login context so options can be refreshed.
+     */
+    public function consumeWebAuthnLoginChallenge(
+        int $userId,
+        #[SensitiveParameter] ?string $presentedChallenge = null,
+    ): ?string {
+        $state = $this->readWebAuthnState();
+        $pending = $this->validateWebAuthnPendingLogin($state[self::WEBAUTHN_LOGIN] ?? null);
+        if ($pending === null) {
+            unset($state[self::WEBAUTHN_LOGIN], $state[self::WEBAUTHN_LOGIN_CHALLENGE]);
+            $this->writeWebAuthnState($state);
+            return null;
+        }
+        $entry = $state[self::WEBAUTHN_LOGIN_CHALLENGE] ?? null;
+        unset($state[self::WEBAUTHN_LOGIN_CHALLENGE]);
+        $this->writeWebAuthnState($state);
+        if ($pending->userId !== $userId) {
+            return null;
+        }
+        return $this->validateWebAuthnChallengeEntry($entry, $userId, null, $presentedChallenge);
+    }
+
+    public function clearWebAuthnPendingLogin(): void
+    {
+        $state = $this->readWebAuthnState();
+        unset($state[self::WEBAUTHN_LOGIN], $state[self::WEBAUTHN_LOGIN_CHALLENGE]);
+        $this->writeWebAuthnState($state);
+    }
+
+    /** Stores a fresh re-authentication assertion challenge for the authenticated user. */
+    public function beginWebAuthnReauth(int $userId): string
+    {
+        if ($userId < 1) {
+            throw new InvalidArgumentException('User ID must be a positive integer.');
+        }
+        $this->ensureSessionActiveForWebAuthn();
+        $challenge = self::generateWebAuthnChallenge();
+        $state = $this->readWebAuthnState();
+        $state[self::WEBAUTHN_REAUTH] = [
+            'challenge' => $challenge,
+            'expiresAt' => $this->webAuthnExpiry(),
+            'userId' => $userId,
+            'logoutGeneration' => $this->currentSessionLogoutGeneration(),
+        ];
+        $this->writeWebAuthnState($state);
+        return $challenge;
+    }
+
+    /**
+     * Consumes the re-authentication challenge for an attempt. The stored state
+     * is removed even when the user, time, generation, or challenge mismatches.
+     */
+    public function consumeWebAuthnReauthChallenge(
+        int $userId,
+        #[SensitiveParameter] ?string $presentedChallenge = null,
+    ): ?string {
+        $state = $this->readWebAuthnState();
+        $entry = $state[self::WEBAUTHN_REAUTH] ?? null;
+        unset($state[self::WEBAUTHN_REAUTH]);
+        $this->writeWebAuthnState($state);
+        if (!$this->matchesAuthenticatedUser($userId)) {
+            return null;
+        }
+        return $this->validateWebAuthnChallengeEntry(
+            $entry,
+            $userId,
+            $this->currentSessionLogoutGeneration(),
+            $presentedChallenge,
+        );
+    }
+
+    public function clearWebAuthnReauthChallenge(): void
+    {
+        $state = $this->readWebAuthnState();
+        unset($state[self::WEBAUTHN_REAUTH]);
+        $this->writeWebAuthnState($state);
+    }
+
+    /** Grants a single-use re-authentication confirmation bound to user and logout generation. */
+    public function setWebAuthnReauthConfirmation(int $userId): void
+    {
+        if ($userId < 1) {
+            throw new InvalidArgumentException('User ID must be a positive integer.');
+        }
+        $this->ensureSessionActiveForWebAuthn();
+        $state = $this->readWebAuthnState();
+        $state[self::WEBAUTHN_REAUTH_CONFIRMATION] = [
+            'userId' => $userId,
+            'expiresAt' => $this->webAuthnExpiry(),
+            'logoutGeneration' => $this->currentSessionLogoutGeneration(),
+        ];
+        $this->writeWebAuthnState($state);
+    }
+
+    public function hasValidWebAuthnReauthConfirmation(int $userId): bool
+    {
+        $state = $this->readWebAuthnState();
+        if (!array_key_exists(self::WEBAUTHN_REAUTH_CONFIRMATION, $state)) {
+            return false;
+        }
+        $valid = $this->validateWebAuthnReauthConfirmation(
+            $state[self::WEBAUTHN_REAUTH_CONFIRMATION],
+            $userId,
+        );
+        if (!$valid) {
+            unset($state[self::WEBAUTHN_REAUTH_CONFIRMATION]);
+            $this->writeWebAuthnState($state);
+        }
+        return $valid;
+    }
+
+    public function consumeWebAuthnReauthConfirmation(int $userId): bool
+    {
+        $state = $this->readWebAuthnState();
+        $entry = $state[self::WEBAUTHN_REAUTH_CONFIRMATION] ?? null;
+        unset($state[self::WEBAUTHN_REAUTH_CONFIRMATION]);
+        $this->writeWebAuthnState($state);
+        return $this->validateWebAuthnReauthConfirmation($entry, $userId);
+    }
+
+    /** Clears every pending WebAuthn challenge, login, and confirmation state. */
+    public function clearWebAuthnState(): void
+    {
+        unset($_SESSION[self::KEY_WEBAUTHN]);
+    }
+
+    private function ensureSessionActiveForWebAuthn(): void
+    {
+        $restart = $this->securityService?->isInvalidated() === true;
+        if ($restart) {
+            if ($this->isSessionActive()) {
+                $this->destroySession();
+            }
+            $this->securityService?->clear();
+        }
+        if ($this->isSessionActive()) {
+            return;
+        }
+        if ($restart) {
+            session_id('');
+        }
+        session_start($this->getSessionOptions());
+        $this->initializeSecurityContext();
+        $this->ensureAbsoluteExpiry();
+    }
+
+    private function generateWebAuthnChallenge(): string
+    {
+        return Base64Url::encode(random_bytes(WebAuthnLimits::CHALLENGE_BYTES));
+    }
+
+    private function webAuthnExpiry(): int
+    {
+        return $this->clock->now()->getTimestamp() + WebAuthnLimits::CEREMONY_STATE_TTL_SECONDS;
+    }
+
+    private function currentSessionLogoutGeneration(): int
+    {
+        if ($this->securityService?->isAuthenticated() === true) {
+            return $this->securityService->getLogoutGeneration();
+        }
+        $generation = $_SESSION[self::KEY_LOGOUT_GENERATION] ?? 0;
+        return is_int($generation) && $generation >= 0 ? $generation : 0;
+    }
+
+    private function matchesAuthenticatedUser(int $userId): bool
+    {
+        return $this->getUserData()?->id === $userId;
+    }
+
+    /** @return array<string, mixed> */
+    private function readWebAuthnState(): array
+    {
+        if ($this->securityService?->isInvalidated() === true) {
+            $this->clearWebAuthnState();
+            return [];
+        }
+        $state = $_SESSION[self::KEY_WEBAUTHN] ?? [];
+        if (!is_array($state)) {
+            $this->clearWebAuthnState();
+            return [];
+        }
+        return $state;
+    }
+
+    /** @param array<string, mixed> $state */
+    private function writeWebAuthnState(array $state): void
+    {
+        if ($state === []) {
+            unset($_SESSION[self::KEY_WEBAUTHN]);
+            return;
+        }
+        $_SESSION[self::KEY_WEBAUTHN] = $state;
+    }
+
+    private function validateWebAuthnChallengeEntry(
+        mixed $entry,
+        int $userId,
+        ?int $expectedLogoutGeneration,
+        #[SensitiveParameter] ?string $presentedChallenge,
+    ): ?string {
+        if (!is_array($entry)) {
+            return null;
+        }
+        $challenge = $entry['challenge'] ?? null;
+        $expiresAt = $entry['expiresAt'] ?? null;
+        $entryUserId = $entry['userId'] ?? null;
+        if (!is_string($challenge)
+            || $challenge === ''
+            || !is_int($expiresAt)
+            || !is_int($entryUserId)
+            || $entryUserId !== $userId) {
+            return null;
+        }
+        if ($expiresAt <= $this->clock->now()->getTimestamp()) {
+            return null;
+        }
+        if ($expectedLogoutGeneration !== null) {
+            $generation = $entry['logoutGeneration'] ?? null;
+            if (!is_int($generation) || $generation !== $expectedLogoutGeneration) {
+                return null;
+            }
+        }
+        if ($presentedChallenge !== null
+            && !hash_equals($challenge, $presentedChallenge)) {
+            return null;
+        }
+        return $challenge;
+    }
+
+    private function validateWebAuthnPendingLogin(mixed $entry): ?WebAuthnPendingLogin
+    {
+        if (!is_array($entry)) {
+            return null;
+        }
+        $userId = $entry['userId'] ?? null;
+        $loginName = $entry['loginName'] ?? null;
+        $clientAddress = $entry['clientAddress'] ?? null;
+        $expiresAt = $entry['expiresAt'] ?? null;
+        if (!is_int($userId)
+            || $userId < 1
+            || !is_string($loginName)
+            || !is_int($expiresAt)
+            || ($clientAddress !== null && !is_string($clientAddress))) {
+            return null;
+        }
+        if ($expiresAt <= $this->clock->now()->getTimestamp()) {
+            return null;
+        }
+        return new WebAuthnPendingLogin($userId, $loginName, $clientAddress, $expiresAt);
+    }
+
+    private function validateWebAuthnReauthConfirmation(mixed $entry, int $userId): bool
+    {
+        if (!is_array($entry)) {
+            return false;
+        }
+        $entryUserId = $entry['userId'] ?? null;
+        $expiresAt = $entry['expiresAt'] ?? null;
+        $logoutGeneration = $entry['logoutGeneration'] ?? null;
+        if (!is_int($entryUserId)
+            || $entryUserId !== $userId
+            || !is_int($expiresAt)
+            || !is_int($logoutGeneration)) {
+            return false;
+        }
+        if (!$this->matchesAuthenticatedUser($userId)) {
+            return false;
+        }
+        if ($expiresAt <= $this->clock->now()->getTimestamp()) {
+            return false;
+        }
+        return $logoutGeneration === $this->currentSessionLogoutGeneration();
     }
 
     private function isSessionActive(): bool
