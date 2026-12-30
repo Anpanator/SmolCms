@@ -69,6 +69,9 @@ async function mountProfile({
         if (url === RoutePath.API_SHARE_LINKS && method === 'GET') {
             return shareLinksHandler !== null ? shareLinksHandler(options) : shareLinks;
         }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN && method === 'GET') {
+            return {status: 200, body: {credentials: []}};
+        }
         if (url.startsWith(`${RoutePath.API_SHARE_LINKS}/`) && method === 'DELETE') {
             const id = Number(url.slice(`${RoutePath.API_SHARE_LINKS}/`.length));
             return deleteHandler !== null ? deleteHandler(id, options) : {status: 204, body: null};

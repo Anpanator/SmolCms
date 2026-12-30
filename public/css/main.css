@@ -2550,6 +2550,107 @@ h3 {
     opacity: 0.75;
 }
 
+.profile-webauthn {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    margin-top: var(--space-6);
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.profile-webauthn-title {
+    font-size: 1.2rem;
+}
+
+.profile-webauthn-note {
+    margin: 0;
+    color: var(--color-muted);
+}
+
+.profile-webauthn-status,
+.profile-webauthn-empty {
+    margin: 0;
+    color: var(--color-muted);
+}
+
+.profile-webauthn-status[hidden],
+.profile-webauthn-empty[hidden],
+.profile-webauthn-load-error[hidden],
+.profile-webauthn-table-wrap[hidden] {
+    display: none;
+}
+
+.profile-webauthn-load-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2);
+}
+
+.profile-webauthn-load-error-text {
+    flex: 1 1 14rem;
+    min-width: 0;
+    margin: 0;
+}
+
+.profile-webauthn-add-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-2);
+}
+
+.profile-webauthn-add-form .field {
+    flex: 1 1 14rem;
+    min-width: 0;
+}
+
+.profile-webauthn-add-form .button {
+    flex: 0 0 auto;
+    align-self: flex-end;
+}
+
+.profile-webauthn-table {
+    min-width: 36rem;
+    font-size: 0.9rem;
+}
+
+.profile-webauthn-table th {
+    white-space: nowrap;
+}
+
+.profile-webauthn-table td {
+    vertical-align: top;
+}
+
+.profile-webauthn-name {
+    overflow-wrap: anywhere;
+}
+
+.profile-webauthn-nowrap {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.profile-webauthn-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.profile-webauthn-actions .button {
+    padding: var(--space-1) var(--space-2);
+}
+
+.profile-webauthn-row--pending {
+    opacity: 0.75;
+}
+
 .profile-recent-uploads {
     display: flex;
     flex-direction: column;

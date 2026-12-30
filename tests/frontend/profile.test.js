@@ -1,4 +1,4 @@
-import {assertEqual, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertFalse, assertNotEqual, assertTrue, settle} from './assert.js';
 import {
     assertInertAttributes,
     assertNoMarkup,
@@ -12,12 +12,16 @@ import {
 } from './mocks.js';
 import {createSession} from '../../public/js/session.js';
 import {createProfileView} from '../../public/js/views/profile.js';
+import {RoutePath} from '../../public/js/routes.js';
+import {LIMITS} from '../../public/js/validation.js';
+import {bytesToBase64Url} from '../../public/js/webauthn.js';
 
 async function createLoggedInSession(
     user = testUser(),
     profileResponse = {status: 200, body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: false}},
     apiKeyResponses = {},
     shareLinksResponseData = shareLinksResponse(),
+    webauthnResponse = {status: 200, body: {credentials: []}},
 ) {
     const fetchMock = mockFetch((url, options) => {
         if (url === '/api/session') {
@@ -28,6 +32,9 @@ async function createLoggedInSession(
         }
         if (url === '/api/share-links') {
             return shareLinksResponseData;
+        }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN) {
+            return webauthnResponse;
         }
         if (url === '/api/profile/api-key') {
             return apiKeyResponses[options.method]
@@ -276,6 +283,9 @@ export async function testProfileApiKeyActionIsLockedUntilProfileStateIsKnown() 
         if (url === '/api/share-links') {
             return shareLinksResponse();
         }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN) {
+            return {status: 200, body: {credentials: []}};
+        }
         if (url === '/api/profile/api-key') {
             return {status: 201, body: {apiKey: 'generated-secret-key'}};
         }
@@ -331,6 +341,9 @@ export async function testProfileApiKeyActionStaysLockedWhenProfileStateFails() 
         }
         if (url === '/api/share-links') {
             return shareLinksResponse();
+        }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN) {
+            return {status: 200, body: {credentials: []}};
         }
         if (url === '/settings') {
             return {status: 200, body: {user: testUser({accessLevel: 400})}};
@@ -402,6 +415,9 @@ export async function testProfileSaveRetryKeepsApiKeyLockedUntilProfileReloadSuc
         }
         if (url === '/api/share-links') {
             return shareLinksResponse();
+        }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN) {
+            return {status: 200, body: {credentials: []}};
         }
         if (url === '/settings') {
             settingsAttempts++;
@@ -478,6 +494,9 @@ export async function testProfileSaveRetryIgnoresDuplicateSubmits() {
         if (url === '/api/share-links') {
             return shareLinksResponse();
         }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN) {
+            return {status: 200, body: {credentials: []}};
+        }
         if (url === '/settings') {
             settingsAttempts++;
             return {status: 200, body: {user: testUser({accessLevel: 400})}};
@@ -531,6 +550,9 @@ export async function testProfileSaveRetriesFailedProfileDataWithoutApiKeySectio
         }
         if (url === '/api/share-links') {
             return shareLinksResponse();
+        }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN) {
+            return {status: 200, body: {credentials: []}};
         }
         if (url === '/settings') {
             return {status: 200, body: {user: testUser()}};
@@ -896,8 +918,8 @@ export async function testInvalidDisplayNameShowsErrorWithoutFetching() {
         assertTrue(!error.hidden, 'empty display name should show an error');
         assertEqual(
             fetchMock.calls.length,
-            3,
-            'only the session, profile data, and share links should have been fetched',
+            4,
+            'only the session, profile data, share links, and security keys should have been fetched',
         );
     } finally {
         restore();
@@ -980,7 +1002,8 @@ export async function testAnonymousProfileShowsLoginNotice() {
         assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null, 'anonymous users have no count to display');
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'anonymous users have no recent uploads section');
         assertEqual(view.querySelector('.profile-share-links'), null, 'anonymous users have no share links section');
-        assertEqual(fetchMock.calls.length, 1, 'anonymous profiles should not fetch the approved count or share links');
+        assertEqual(view.querySelector('.profile-webauthn'), null, 'anonymous users have no security keys section');
+        assertEqual(fetchMock.calls.length, 1, 'anonymous profiles should not fetch profile data or sections');
     } finally {
         session.dispose();
         restore();
@@ -1026,6 +1049,1303 @@ export async function testHostileProfileValuesAndApiKeyRenderAsText() {
         assertNoMarkup(view, 'profile view must not inject hostile markup', ['.tile-image']);
         assertInertAttributes(view);
         assertEqual(window.__hostileProfile, undefined, 'hostile profile values must not execute');
+    } finally {
+        restore();
+    }
+}
+
+function makeCredential(overrides = {}) {
+    return {
+        id: 'credential-1',
+        name: 'Laptop key',
+        createdAt: '2026-12-29 10:00:00',
+        lastUsedAt: null,
+        transports: ['usb'],
+        ...overrides,
+    };
+}
+
+function registrationCredential(id = 'new-credential') {
+    return {
+        id,
+        rawId: Uint8Array.from([1, 2, 3]).buffer,
+        type: 'public-key',
+        response: {
+            clientDataJSON: Uint8Array.from([4, 5, 6]).buffer,
+            attestationObject: Uint8Array.from([7, 8, 9]).buffer,
+            getTransports: () => ['usb'],
+        },
+    };
+}
+
+function assertionCredential(id = 'credential-1') {
+    return {
+        id,
+        rawId: Uint8Array.from([10, 11, 12]).buffer,
+        type: 'public-key',
+        response: {
+            clientDataJSON: Uint8Array.from([1, 2]).buffer,
+            authenticatorData: Uint8Array.from([3, 4]).buffer,
+            signature: Uint8Array.from([5, 6]).buffer,
+            userHandle: null,
+        },
+    };
+}
+
+function webauthnRegistrationOptions(challenge = 'AQIDBA') {
+    return {
+        challenge,
+        rp: {name: 'SmolCms', id: 'localhost'},
+        user: {id: 'BwgJ', name: 'test', displayName: 'Test User'},
+        pubKeyCredParams: [
+            {type: 'public-key', alg: -7},
+            {type: 'public-key', alg: -257},
+        ],
+        timeout: 60000,
+        attestation: 'none',
+        authenticatorSelection: {
+            residentKey: 'discouraged',
+            requireResidentKey: false,
+            userVerification: 'preferred',
+        },
+        excludeCredentials: [],
+    };
+}
+
+function createFakeCredentialProvider({onCreate = null, onGet = null} = {}) {
+    const createCalls = [];
+    const getCalls = [];
+    const provider = {
+        create(options) {
+            createCalls.push(options);
+            if (onCreate === null) {
+                return registrationCredential();
+            }
+            return onCreate(options, createCalls.length);
+        },
+        get(options) {
+            getCalls.push(options);
+            if (onGet === null) {
+                throw new Error('unexpected credentials.get call');
+            }
+            return onGet(options, getCalls.length);
+        },
+    };
+    return {createCalls, getCalls, provider};
+}
+
+async function mountWebAuthnProfile({
+    user = testUser(),
+    profile = {status: 200, body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: false}},
+    shareLinks = shareLinksResponse(),
+    webauthn = {status: 200, body: {credentials: []}},
+    webauthnHandler = null,
+    optionsHandler = null,
+    registerHandler = null,
+    deleteHandler = null,
+    reauthOptions = {status: 200, body: {secondFactorRequired: false}},
+    reauthHandler = null,
+    credentialProvider = null,
+    signal = null,
+} = {}) {
+    const fetchMock = mockFetch((url, options = {}) => {
+        const method = options.method ?? 'GET';
+        if (url === RoutePath.API_SESSION) {
+            return sessionResponse(user);
+        }
+        if (url === RoutePath.API_PROFILE && method === 'GET') {
+            return profile;
+        }
+        if (url === RoutePath.API_SHARE_LINKS && method === 'GET') {
+            return shareLinks;
+        }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN && method === 'GET') {
+            return webauthnHandler !== null ? webauthnHandler(options) : webauthn;
+        }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN_OPTIONS && method === 'POST') {
+            return optionsHandler !== null
+                ? optionsHandler(options)
+                : {status: 200, body: webauthnRegistrationOptions()};
+        }
+        if (url === RoutePath.API_PROFILE_WEBAUTHN_POST && method === 'POST') {
+            if (registerHandler !== null) {
+                return registerHandler(options);
+            }
+            const payload = JSON.parse(options.body);
+            return {
+                status: 201,
+                body: {credential: makeCredential({id: payload.credential.id, name: payload.name})},
+            };
+        }
+        if (url.startsWith(`${RoutePath.API_PROFILE_WEBAUTHN}/`) && method === 'DELETE') {
+            const id = decodeURIComponent(url.slice(`${RoutePath.API_PROFILE_WEBAUTHN}/`.length));
+            return deleteHandler !== null ? deleteHandler(id, options) : {status: 204, body: null};
+        }
+        if (url === RoutePath.API_REAUTH_OPTIONS && method === 'POST') {
+            return typeof reauthOptions === 'function' ? reauthOptions(options) : reauthOptions;
+        }
+        if (url === RoutePath.API_REAUTH && method === 'POST') {
+            return reauthHandler !== null ? reauthHandler(options) : {status: 204, body: null};
+        }
+        throw new Error(`unexpected fetch of ${method} ${url}`);
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const session = createSession();
+    await session.load();
+    const view = createProfileView({
+        session,
+        signal,
+        navigate: () => {},
+        ...(credentialProvider === null ? {} : {credentialProvider}),
+    });
+    return {
+        view,
+        session,
+        fetchMock,
+        restore() {
+            session.dispose();
+            restoreFetch();
+        },
+    };
+}
+
+function webAuthnSection(view) {
+    const section = view.querySelector('.profile-webauthn');
+    assertTrue(section !== null, 'expected the two-factor authentication section');
+    return section;
+}
+
+function webAuthnRows(section) {
+    return [...section.querySelectorAll('tbody tr[data-credential-id]')];
+}
+
+function webAuthnRow(section, id) {
+    return webAuthnRows(section).find((row) => row.getAttribute('data-credential-id') === id) ?? null;
+}
+
+function webAuthnMessage(section) {
+    return section.querySelector('[data-webauthn-feedback="action"]');
+}
+
+function webAuthnCellText(row, field) {
+    return row.querySelector(`td[data-field="${field}"]`)?.textContent;
+}
+
+function deletePath(credentialId) {
+    return RoutePath.API_PROFILE_WEBAUTHN_DELETE.replace('{credentialId}', encodeURIComponent(credentialId));
+}
+
+async function deleteConfirmDialog() {
+    await settle(2);
+    const dialog = document.querySelector('.confirm-dialog');
+    assertTrue(dialog !== null, 'expected the delete confirmation dialog');
+    return {
+        dialog,
+        message: dialog.querySelector('.modal-message')?.textContent ?? '',
+        cancelButton: dialog.querySelector('.modal-cancel'),
+        confirmButton: dialog.querySelector('.modal-actions .button--primary'),
+    };
+}
+
+async function waitForReauthModal() {
+    for (let attempt = 0; attempt < 50; attempt++) {
+        const modal = document.querySelector('.modal-backdrop');
+        if (modal !== null) {
+            return modal;
+        }
+        await settle(1);
+    }
+    throw new Error('re-authentication modal was not opened');
+}
+
+async function submitReauthPassword(modal, password = 'correct-password-123') {
+    const input = modal.querySelector('input[name="password"]');
+    assertTrue(input !== null, 'expected the re-authentication password field');
+    input.value = password;
+    await submitForm(modal.querySelector('form.reauth-form'));
+    await settle(30);
+}
+
+export async function testProfileWebAuthnSectionLoadsAndListsCredentials() {
+    const pending = deferred();
+    const mounted = await mountWebAuthnProfile({
+        webauthnHandler: () => pending.promise,
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        const section = webAuthnSection(view);
+        assertEqual(section.querySelector('h2')?.textContent, 'Two-factor authentication');
+        assertTrue(
+            section.querySelector('.profile-webauthn-note')?.textContent
+                .includes('Removing your last key disables two-factor authentication for future logins.'),
+            'the section should warn about removing the last key',
+        );
+        const status = section.querySelector('.profile-webauthn-status');
+        const tableWrap = section.querySelector('.profile-webauthn-table-wrap');
+        const empty = section.querySelector('.profile-webauthn-empty');
+        const loadError = section.querySelector('.profile-webauthn-load-error');
+        const addButton = section.querySelector('.profile-webauthn-add');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        assertTrue(input !== null, 'the add form should have a security key name field');
+        assertEqual(addButton?.textContent, 'Add security key');
+        assertEqual(status?.textContent, 'Loading security keys…');
+        assertFalse(status?.hidden);
+        assertTrue(empty?.hidden);
+        assertTrue(loadError?.hidden);
+        assertTrue(tableWrap?.hidden);
+        assertTrue(webAuthnMessage(section)?.hidden);
+        assertTrue(addButton?.disabled, 'adding a key should wait for the list load');
+        assertTrue(input?.disabled, 'the name field should be disabled while loading');
+        assertEqual(webAuthnRows(section).length, 0);
+
+        pending.resolve({
+            status: 200,
+            body: {
+                credentials: [
+                    makeCredential({
+                        id: 'key-2',
+                        name: 'Backup key',
+                        createdAt: '2026-12-30 08:00:00',
+                        lastUsedAt: '2026-12-30 09:15:00',
+                    }),
+                    makeCredential({
+                        id: 'key-1',
+                        name: 'Laptop key',
+                        createdAt: '2026-12-29 10:00:00',
+                        lastUsedAt: null,
+                    }),
+                    {id: '', name: 'Invalid key', createdAt: '2026-12-30 08:00:00', lastUsedAt: null},
+                ],
+            },
+        });
+        await settle();
+
+        assertTrue(status?.hidden);
+        assertTrue(empty?.hidden);
+        assertTrue(loadError?.hidden);
+        assertFalse(tableWrap?.hidden);
+        assertFalse(addButton?.disabled);
+        assertFalse(input?.disabled);
+        const table = section.querySelector('table.profile-webauthn-table');
+        assertEqual(table?.getAttribute('aria-label'), 'Registered security keys');
+        const headers = [...section.querySelectorAll('thead th')];
+        assertDeepEqual(
+            headers.map((header) => header.textContent),
+            ['Name', 'Created', 'Last used', 'Actions'],
+        );
+        for (const header of headers) {
+            assertEqual(header.getAttribute('scope'), 'col');
+        }
+        const rows = webAuthnRows(section);
+        assertDeepEqual(
+            rows.map((row) => row.getAttribute('data-credential-id')),
+            ['key-2', 'key-1'],
+            'credentials should render in server order and skip invalid entries',
+        );
+        const first = webAuthnRow(section, 'key-2');
+        assertEqual(webAuthnCellText(first, 'name'), 'Backup key');
+        assertEqual(webAuthnCellText(first, 'created'), '2026-12-30 08:00:00');
+        assertEqual(webAuthnCellText(first, 'lastUsed'), '2026-12-30 09:15:00');
+        const second = webAuthnRow(section, 'key-1');
+        assertEqual(webAuthnCellText(second, 'name'), 'Laptop key');
+        assertEqual(webAuthnCellText(second, 'lastUsed'), 'Never');
+        for (const row of rows) {
+            const deleteButton = row.querySelector('.profile-webauthn-delete');
+            assertEqual(deleteButton?.textContent, 'Delete');
+            assertEqual(deleteButton?.getAttribute('type'), 'button');
+            assertTrue(deleteButton?.classList.contains('button--danger'));
+        }
+        assertEqual(
+            fetchMock.calls.filter(
+                (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN
+                    && (call.options.method ?? 'GET') === 'GET',
+            ).length,
+            1,
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileWebAuthnSectionShowsEmptyState() {
+    const mounted = await mountWebAuthnProfile();
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        assertTrue(section.querySelector('.profile-webauthn-status')?.hidden);
+        assertTrue(section.querySelector('.profile-webauthn-load-error')?.hidden);
+        assertTrue(section.querySelector('.profile-webauthn-table-wrap')?.hidden);
+        const empty = section.querySelector('.profile-webauthn-empty');
+        assertFalse(empty?.hidden);
+        assertEqual(empty?.textContent, 'No security keys registered.');
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+        assertEqual(webAuthnRows(section).length, 0);
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileWebAuthnLoadErrorShowsRetryAndRecovers() {
+    let attempts = 0;
+    const retryDeferred = deferred();
+    const mounted = await mountWebAuthnProfile({
+        webauthnHandler: () => {
+            attempts++;
+            if (attempts === 1) {
+                return {status: 500, body: null};
+            }
+            return retryDeferred.promise;
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const status = section.querySelector('.profile-webauthn-status');
+        const error = section.querySelector('.profile-webauthn-load-error');
+        const errorText = section.querySelector('.profile-webauthn-load-error-text');
+        const retry = section.querySelector('.profile-webauthn-retry');
+        assertTrue(status?.hidden);
+        assertFalse(error?.hidden);
+        assertEqual(errorText?.textContent, 'Something went wrong on the server. Please try again later.');
+        assertEqual(retry?.textContent, 'Retry');
+        assertFalse(retry?.disabled);
+        assertTrue(section.querySelector('.profile-webauthn-empty')?.hidden);
+        assertTrue(section.querySelector('.profile-webauthn-table-wrap')?.hidden);
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+
+        retry.click();
+        await settle(2);
+        assertEqual(attempts, 2);
+        assertTrue(error?.hidden);
+        assertFalse(status?.hidden);
+        assertEqual(status?.textContent, 'Loading security keys…');
+        assertTrue(retry?.disabled);
+        retry.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        await settle(2);
+        assertEqual(attempts, 2, 'duplicate Retry clicks while loading must not send another request');
+
+        retryDeferred.resolve({
+            status: 200,
+            body: {credentials: [makeCredential({id: 'key-1', name: 'Recovered key'})]},
+        });
+        await settle();
+        assertTrue(status?.hidden);
+        assertTrue(error?.hidden);
+        assertFalse(section.querySelector('.profile-webauthn-table-wrap')?.hidden);
+        assertEqual(webAuthnRows(section).length, 1);
+        assertEqual(webAuthnCellText(webAuthnRow(section, 'key-1'), 'name'), 'Recovered key');
+    } finally {
+        restore();
+    }
+}
+
+export async function testMalformedWebAuthnResponseShowsErrorAndRetryRecovers() {
+    let malformed = true;
+    const mounted = await mountWebAuthnProfile({
+        webauthnHandler: () => malformed
+            ? {status: 200, body: {credentials: 'invalid'}}
+            : {status: 200, body: {credentials: [makeCredential({id: 'key-31', name: 'Recovered'})]}},
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        assertTrue(section.querySelector('.profile-webauthn-status')?.hidden);
+        assertFalse(section.querySelector('.profile-webauthn-load-error')?.hidden);
+        assertEqual(
+            section.querySelector('.profile-webauthn-load-error-text')?.textContent,
+            'Something went wrong. Please try again.',
+        );
+        assertTrue(section.querySelector('.profile-webauthn-empty')?.hidden);
+        assertTrue(section.querySelector('.profile-webauthn-table-wrap')?.hidden);
+
+        malformed = false;
+        section.querySelector('.profile-webauthn-retry').click();
+        await settle();
+        assertTrue(section.querySelector('.profile-webauthn-load-error')?.hidden);
+        assertTrue(section.querySelector('.profile-webauthn-status')?.hidden);
+        assertEqual(webAuthnRows(section).length, 1);
+        assertEqual(webAuthnCellText(webAuthnRow(section, 'key-31'), 'name'), 'Recovered');
+    } finally {
+        restore();
+    }
+}
+
+export async function testAddingSecurityKeyRequiresValidNameWithinLimit() {
+    const fake = createFakeCredentialProvider();
+    let optionsRequests = 0;
+    let registerRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        credentialProvider: fake.provider,
+        optionsHandler: () => {
+            optionsRequests++;
+            return {status: 200, body: webauthnRegistrationOptions()};
+        },
+        registerHandler: () => {
+            registerRequests++;
+            return {status: 201, body: {credential: makeCredential({id: 'new-key'})}};
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        const error = section.querySelector('.field-error');
+
+        input.value = '   ';
+        await submitForm(form);
+        assertFalse(error?.hidden);
+        assertEqual(error?.textContent, 'Security key name is required.');
+        assertEqual(input?.getAttribute('aria-invalid'), 'true');
+        assertEqual(optionsRequests, 0, 'blank names must not request registration options');
+        assertEqual(fake.createCalls.length, 0);
+        assertEqual(registerRequests, 0);
+
+        input.value = 'a'.repeat(LIMITS.webauthnCredentialNameMax + 1);
+        await submitForm(form);
+        assertFalse(error?.hidden);
+        assertEqual(
+            error?.textContent,
+            `Security key name must be at most ${LIMITS.webauthnCredentialNameMax} characters.`,
+        );
+        assertEqual(optionsRequests, 0, 'overlong names must not request registration options');
+        assertEqual(fake.createCalls.length, 0);
+        assertEqual(registerRequests, 0);
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+        assertFalse(input?.disabled);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAddingMultipleSecurityKeysRunsCeremonyAndUpdatesList() {
+    const fake = createFakeCredentialProvider({
+        onCreate: (options, callNumber) => registrationCredential(`new-key-${callNumber}`),
+    });
+    const pendingFirstRegister = deferred();
+    let optionsRequests = 0;
+    let registerRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        webauthn: {status: 200, body: {credentials: [makeCredential({id: 'key-existing', name: 'Existing key'})]}},
+        credentialProvider: fake.provider,
+        optionsHandler: () => {
+            optionsRequests++;
+            return {
+                status: 200,
+                body: webauthnRegistrationOptions(optionsRequests === 1 ? 'AQIDBA' : 'BQYHCA'),
+            };
+        },
+        registerHandler: (options) => {
+            registerRequests++;
+            const payload = JSON.parse(options.body);
+            if (registerRequests === 1) {
+                return pendingFirstRegister.promise;
+            }
+            return {
+                status: 201,
+                body: {
+                    credential: makeCredential({
+                        id: payload.credential.id,
+                        name: payload.name,
+                        createdAt: '2026-12-30 11:00:00',
+                    }),
+                },
+            };
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        const addButton = section.querySelector('.profile-webauthn-add');
+        const existingDelete = webAuthnRow(section, 'key-existing').querySelector('.profile-webauthn-delete');
+
+        input.value = '  Office key  ';
+        await submitForm(form);
+        await settle(2);
+        assertEqual(optionsRequests, 1);
+        assertEqual(registerRequests, 1);
+        assertEqual(fake.createCalls.length, 1);
+        assertTrue(addButton.disabled, 'the add button should be disabled while registering');
+        assertTrue(input.disabled, 'the name field should be disabled while registering');
+        assertTrue(existingDelete.disabled, 'row actions should be disabled while registering');
+        const optionsCall = fetchMock.calls.find(
+            (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN_OPTIONS && call.options.method === 'POST',
+        );
+        assertDeepEqual(JSON.parse(optionsCall.options.body), {});
+        const publicKey = fake.createCalls[0].publicKey;
+        assertTrue(publicKey.challenge instanceof ArrayBuffer);
+        assertDeepEqual([...new Uint8Array(publicKey.challenge)], [1, 2, 3, 4]);
+        const firstRegister = fetchMock.calls.find(
+            (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN_POST && call.options.method === 'POST',
+        );
+        assertDeepEqual(JSON.parse(firstRegister.options.body), {
+            name: 'Office key',
+            credential: {
+                id: 'new-key-1',
+                rawId: bytesToBase64Url(Uint8Array.from([1, 2, 3])),
+                type: 'public-key',
+                response: {
+                    clientDataJSON: bytesToBase64Url(Uint8Array.from([4, 5, 6])),
+                    attestationObject: bytesToBase64Url(Uint8Array.from([7, 8, 9])),
+                    transports: ['usb'],
+                },
+            },
+        });
+
+        pendingFirstRegister.resolve({
+            status: 201,
+            body: {
+                credential: makeCredential({
+                    id: 'new-key-1',
+                    name: 'Office key',
+                    createdAt: '2026-12-30 10:30:00',
+                }),
+            },
+        });
+        await settle(30);
+        assertEqual(input.value, '', 'successful add should clear the name field');
+        assertTrue(section.querySelector('.field-error')?.hidden);
+        assertEqual(webAuthnMessage(section)?.textContent, 'Security key added.');
+        assertTrue(webAuthnMessage(section)?.classList.contains('form-message--success'));
+        assertFalse(webAuthnMessage(section)?.hidden);
+        assertDeepEqual(
+            webAuthnRows(section).map((row) => row.getAttribute('data-credential-id')),
+            ['new-key-1', 'key-existing'],
+        );
+        assertFalse(addButton.disabled);
+        assertFalse(input.disabled);
+        assertFalse(webAuthnRow(section, 'key-existing').querySelector('.profile-webauthn-delete').disabled);
+
+        input.value = 'Backup key';
+        await submitForm(form);
+        await settle(30);
+        assertEqual(optionsRequests, 2);
+        assertEqual(fake.createCalls.length, 2);
+        assertDeepEqual([...new Uint8Array(fake.createCalls[1].publicKey.challenge)], [5, 6, 7, 8]);
+        assertEqual(registerRequests, 2);
+        const registerCalls = fetchMock.calls.filter(
+            (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN_POST && call.options.method === 'POST',
+        );
+        const secondPayload = JSON.parse(registerCalls[1].options.body);
+        assertEqual(secondPayload.name, 'Backup key');
+        assertEqual(secondPayload.credential.id, 'new-key-2');
+        assertDeepEqual(
+            webAuthnRows(section).map((row) => row.getAttribute('data-credential-id')),
+            ['new-key-2', 'new-key-1', 'key-existing'],
+            'adding multiple named keys should keep every key in the list',
+        );
+        assertEqual(input.value, '');
+        assertEqual(webAuthnMessage(section)?.textContent, 'Security key added.');
+        assertEqual(
+            fetchMock.calls.filter((call) => call.url === RoutePath.API_REAUTH_OPTIONS).length,
+            0,
+            'a fresh session should not need re-authentication',
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testAddingSecurityKeyRetriesAfter428WithSameCredential() {
+    const fake = createFakeCredentialProvider({
+        onCreate: () => registrationCredential('new-key-1'),
+        onGet: () => assertionCredential('credential-1'),
+    });
+    let registerRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        credentialProvider: fake.provider,
+        registerHandler: (options) => {
+            registerRequests++;
+            if (registerRequests === 1) {
+                return {status: 428, body: null};
+            }
+            const payload = JSON.parse(options.body);
+            return {
+                status: 201,
+                body: {
+                    credential: makeCredential({
+                        id: payload.credential.id,
+                        name: payload.name,
+                        createdAt: '2026-12-30 12:00:00',
+                    }),
+                },
+            };
+        },
+        reauthOptions: {
+            status: 200,
+            body: {
+                secondFactorRequired: true,
+                publicKey: {
+                    challenge: 'CgsM',
+                    rpId: 'localhost',
+                    timeout: 60000,
+                    userVerification: 'preferred',
+                    allowCredentials: [{id: 'AQID', type: 'public-key', transports: ['usb']}],
+                },
+            },
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        input.value = 'Work key';
+        await submitForm(form);
+        await settle(5);
+        assertEqual(registerRequests, 1);
+        assertEqual(fake.createCalls.length, 1);
+        assertTrue(webAuthnRow(section, 'new-key-1') === null);
+        assertTrue(section.querySelector('.profile-webauthn-add')?.disabled);
+
+        const modal = await waitForReauthModal();
+        await submitReauthPassword(modal);
+
+        assertEqual(registerRequests, 2, 're-authentication should retry the registration once');
+        assertEqual(fake.createCalls.length, 1, 'the browser registration response must be reused');
+        assertEqual(fake.getCalls.length, 1, 'second-factor re-authentication should request an assertion');
+        assertTrue(fake.getCalls[0].publicKey.challenge instanceof ArrayBuffer);
+        const reauthCall = fetchMock.calls.find(
+            (call) => call.url === RoutePath.API_REAUTH && call.options.method === 'POST',
+        );
+        assertTrue(reauthCall !== undefined);
+        const reauthPayload = JSON.parse(reauthCall.options.body);
+        assertEqual(reauthPayload.password, 'correct-password-123');
+        assertDeepEqual(reauthPayload.credential, {
+            id: 'credential-1',
+            rawId: bytesToBase64Url(Uint8Array.from([10, 11, 12])),
+            type: 'public-key',
+            response: {
+                clientDataJSON: bytesToBase64Url(Uint8Array.from([1, 2])),
+                authenticatorData: bytesToBase64Url(Uint8Array.from([3, 4])),
+                signature: bytesToBase64Url(Uint8Array.from([5, 6])),
+            },
+        });
+        const registerCalls = fetchMock.calls.filter(
+            (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN_POST && call.options.method === 'POST',
+        );
+        assertEqual(registerCalls.length, 2);
+        assertEqual(registerCalls[0].options.body, registerCalls[1].options.body);
+        assertEqual(input.value, '');
+        assertEqual(webAuthnMessage(section)?.textContent, 'Security key added.');
+        assertDeepEqual(
+            webAuthnRows(section).map((row) => row.getAttribute('data-credential-id')),
+            ['new-key-1'],
+        );
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAddingSecurityKeyRestartsFlowAfterExpiredChallenge() {
+    const fake = createFakeCredentialProvider({
+        onCreate: (options, callNumber) => registrationCredential(`new-key-${callNumber}`),
+    });
+    let optionsRequests = 0;
+    let registerRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        credentialProvider: fake.provider,
+        optionsHandler: () => {
+            optionsRequests++;
+            return {status: 200, body: webauthnRegistrationOptions()};
+        },
+        registerHandler: (options) => {
+            registerRequests++;
+            if (registerRequests === 1) {
+                return {status: 428, body: null};
+            }
+            if (registerRequests === 2) {
+                return {status: 400, body: null};
+            }
+            const payload = JSON.parse(options.body);
+            return {
+                status: 201,
+                body: {credential: makeCredential({id: payload.credential.id, name: payload.name})},
+            };
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        const message = webAuthnMessage(section);
+        input.value = 'Travel key';
+        await submitForm(form);
+        await settle(5);
+
+        const modal = await waitForReauthModal();
+        await submitReauthPassword(modal);
+
+        assertEqual(optionsRequests, 1);
+        assertEqual(fake.createCalls.length, 1);
+        assertEqual(registerRequests, 2);
+        assertEqual(webAuthnRows(section).length, 0);
+        assertFalse(message.hidden);
+        assertTrue(message.classList.contains('form-message--error'));
+        assertEqual(
+            message.textContent,
+            'The security key registration expired or was invalid. Please try again.',
+        );
+        assertEqual(input.value, 'Travel key');
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+
+        await submitForm(form);
+        await settle(30);
+        assertEqual(optionsRequests, 2, 'retrying after an expired challenge must request fresh options');
+        assertEqual(fake.createCalls.length, 2, 'retrying should create a new credential response');
+        assertEqual(registerRequests, 3);
+        assertEqual(input.value, '');
+        assertTrue(message.classList.contains('form-message--success'));
+        assertEqual(message.textContent, 'Security key added.');
+        assertDeepEqual(
+            webAuthnRows(section).map((row) => row.getAttribute('data-credential-id')),
+            ['new-key-2'],
+        );
+    } finally {
+        restore();
+    }
+}
+
+export async function testAddingSecurityKeyShowsDuplicateCredentialError() {
+    const fake = createFakeCredentialProvider();
+    let conflict = true;
+    const mounted = await mountWebAuthnProfile({
+        credentialProvider: fake.provider,
+        registerHandler: (options) => {
+            if (conflict) {
+                return {status: 409, body: null};
+            }
+            const payload = JSON.parse(options.body);
+            return {
+                status: 201,
+                body: {credential: makeCredential({id: payload.credential.id, name: payload.name})},
+            };
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        const message = webAuthnMessage(section);
+        input.value = 'Duplicate key';
+        await submitForm(form);
+        await settle(30);
+
+        assertEqual(webAuthnRows(section).length, 0);
+        assertFalse(message.hidden);
+        assertTrue(message.classList.contains('form-message--error'));
+        assertEqual(message.textContent, 'This security key is already registered.');
+        assertEqual(input.value, 'Duplicate key');
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+        assertEqual(fake.createCalls.length, 1);
+
+        conflict = false;
+        await submitForm(form);
+        await settle(30);
+        assertEqual(fake.createCalls.length, 2);
+        assertEqual(input.value, '');
+        assertTrue(message.classList.contains('form-message--success'));
+        assertEqual(webAuthnRows(section).length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAddingSecurityKeyShowsCancelledAndUnsupportedErrors() {
+    const cancelledFake = createFakeCredentialProvider({
+        onCreate: () => Promise.reject(new DOMException('cancelled', 'NotAllowedError')),
+    });
+    const cancelled = await mountWebAuthnProfile({credentialProvider: cancelledFake.provider});
+    try {
+        await settle();
+        const section = webAuthnSection(cancelled.view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        const message = webAuthnMessage(section);
+        input.value = 'Cancelled key';
+        await submitForm(form);
+        await settle(30);
+        assertEqual(cancelledFake.createCalls.length, 1);
+        assertEqual(
+            cancelled.fetchMock.calls.filter(
+                (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN_POST && call.options.method === 'POST',
+            ).length,
+            0,
+            'cancelled registration must not post a credential',
+        );
+        assertFalse(message.hidden);
+        assertTrue(message.classList.contains('form-message--error'));
+        assertEqual(message.textContent, 'Security key registration was cancelled.');
+        assertEqual(input.value, 'Cancelled key');
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+        assertFalse(input.disabled);
+    } finally {
+        cancelled.restore();
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'PublicKeyCredential');
+    const unsupported = await mountWebAuthnProfile();
+    try {
+        await settle();
+        Object.defineProperty(globalThis, 'PublicKeyCredential', {
+            value: undefined,
+            configurable: true,
+            writable: true,
+        });
+        const section = webAuthnSection(unsupported.view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        const message = webAuthnMessage(section);
+        input.value = 'Unsupported key';
+        await submitForm(form);
+        await settle(30);
+        assertEqual(
+            unsupported.fetchMock.calls.filter(
+                (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN_POST && call.options.method === 'POST',
+            ).length,
+            0,
+            'unsupported browsers must not post a credential',
+        );
+        assertFalse(message.hidden);
+        assertTrue(message.classList.contains('form-message--error'));
+        assertEqual(message.textContent, 'Security keys are not supported in this browser.');
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+    } finally {
+        if (descriptor === undefined) {
+            delete globalThis.PublicKeyCredential;
+        } else {
+            Object.defineProperty(globalThis, 'PublicKeyCredential', descriptor);
+        }
+        unsupported.restore();
+    }
+}
+
+export async function testDeletingSecurityKeysConfirmsHandlesPendingAnd404() {
+    const pendingDelete = deferred();
+    const deleteRequests = [];
+    const mounted = await mountWebAuthnProfile({
+        webauthn: {
+            status: 200,
+            body: {
+                credentials: [
+                    makeCredential({id: 'key-1', name: 'First key'}),
+                    makeCredential({id: 'key-2', name: 'Second key'}),
+                ],
+            },
+        },
+        deleteHandler: (id, options) => {
+            deleteRequests.push({id, options});
+            if (id === 'key-1') {
+                return pendingDelete.promise;
+            }
+            return {status: 404, body: null};
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        assertEqual(webAuthnRows(section).length, 2);
+
+        webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').click();
+        let confirm = await deleteConfirmDialog();
+        assertTrue(confirm.message.includes('First key'), 'the confirmation should identify the key');
+        assertTrue(confirm.message.includes('can no longer be used to sign in'));
+        assertFalse(confirm.message.includes('last security key'));
+        assertEqual(confirm.confirmButton.textContent, 'Delete security key');
+        assertEqual(confirm.cancelButton.textContent, 'Keep security key');
+        assertTrue(webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').disabled);
+        assertTrue(webAuthnRow(section, 'key-2').querySelector('.profile-webauthn-delete').disabled);
+        assertTrue(section.querySelector('.profile-webauthn-add').disabled);
+        assertEqual(deleteRequests.length, 0, 'confirmation must precede DELETE');
+        confirm.cancelButton.click();
+        await settle();
+        assertEqual(document.querySelector('.confirm-dialog'), null);
+        assertEqual(deleteRequests.length, 0, 'cancelling must not delete');
+        assertFalse(webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').disabled);
+        assertFalse(webAuthnRow(section, 'key-2').querySelector('.profile-webauthn-delete').disabled);
+        assertFalse(section.querySelector('.profile-webauthn-add').disabled);
+
+        webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').click();
+        confirm = await deleteConfirmDialog();
+        confirm.confirmButton.click();
+        await settle(2);
+        assertEqual(deleteRequests.length, 1);
+        assertEqual(deleteRequests[0].id, 'key-1');
+        const pendingRow = webAuthnRow(section, 'key-1');
+        assertTrue(pendingRow.querySelector('.profile-webauthn-delete').disabled);
+        assertEqual(pendingRow.getAttribute('aria-busy'), 'true');
+        assertTrue(webAuthnRow(section, 'key-2').querySelector('.profile-webauthn-delete').disabled);
+        assertTrue(section.querySelector('.profile-webauthn-add').disabled);
+        pendingRow.querySelector('.profile-webauthn-delete')
+            .dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        await settle(2);
+        assertEqual(document.querySelector('.confirm-dialog'), null, 'double delete must not open another confirm');
+        assertEqual(deleteRequests.length, 1, 'double delete must not send another request');
+        assertEqual(webAuthnRow(section, 'key-1'), pendingRow, 'the row stays until delete completes');
+
+        pendingDelete.resolve({status: 204, body: null});
+        await settle(30);
+        assertEqual(webAuthnRow(section, 'key-1'), null, '204 must remove the deleted row');
+        assertEqual(webAuthnRows(section).length, 1);
+        assertEqual(webAuthnMessage(section)?.textContent, 'Security key deleted.');
+        assertTrue(webAuthnMessage(section)?.classList.contains('form-message--success'));
+        assertFalse(webAuthnRow(section, 'key-2').querySelector('.profile-webauthn-delete').disabled);
+        assertFalse(section.querySelector('.profile-webauthn-add').disabled);
+        const deleteCall = fetchMock.calls.find(
+            (call) => call.url === deletePath('key-1') && call.options.method === 'DELETE',
+        );
+        assertTrue(deleteCall !== undefined);
+        assertEqual(new URL(deleteCall.url, 'http://localhost').pathname, deletePath('key-1'));
+
+        webAuthnRow(section, 'key-2').querySelector('.profile-webauthn-delete').click();
+        confirm = await deleteConfirmDialog();
+        assertTrue(
+            confirm.message.includes('last security key')
+                && confirm.message.includes('disables two-factor authentication for future logins'),
+            'deleting the last key must warn that 2FA will be disabled for future logins',
+        );
+        confirm.confirmButton.click();
+        await settle(30);
+        assertEqual(deleteRequests.length, 2);
+        assertEqual(deleteRequests[1].id, 'key-2');
+        assertEqual(webAuthnRow(section, 'key-2'), null, '404 must also remove the row');
+        assertEqual(webAuthnRows(section).length, 0);
+        assertTrue(section.querySelector('.profile-webauthn-table-wrap')?.hidden);
+        assertFalse(section.querySelector('.profile-webauthn-empty')?.hidden);
+        assertEqual(section.querySelector('.profile-webauthn-empty')?.textContent, 'No security keys registered.');
+        assertEqual(webAuthnMessage(section)?.textContent, 'Security key deleted.');
+        assertTrue(webAuthnMessage(section)?.classList.contains('form-message--success'));
+    } finally {
+        restore();
+    }
+}
+
+export async function testDeletingSecurityKeyErrorsKeepRowAndReenableActions() {
+    let behavior = '500';
+    const deleteRequests = [];
+    const mounted = await mountWebAuthnProfile({
+        webauthn: {status: 200, body: {credentials: [makeCredential({id: 'key-1'})]}},
+        deleteHandler: (id) => {
+            deleteRequests.push(id);
+            if (behavior === 'network') {
+                throw new Error('offline');
+            }
+            return {status: Number(behavior), body: null};
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const message = webAuthnMessage(section);
+        for (const [mode, expectedMessage] of [
+            ['500', 'Something went wrong on the server. Please try again later.'],
+            ['403', 'You do not have permission to do that.'],
+            ['network', 'Something went wrong. Please try again.'],
+        ]) {
+            behavior = mode;
+            const deleteButton = webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete');
+            assertFalse(deleteButton.disabled);
+            deleteButton.click();
+            const confirm = await deleteConfirmDialog();
+            confirm.confirmButton.click();
+            await settle(30);
+            assertTrue(webAuthnRow(section, 'key-1') !== null, `${mode} must keep the row`);
+            assertFalse(message.hidden);
+            assertTrue(message.classList.contains('form-message--error'));
+            assertEqual(message.textContent, expectedMessage);
+            assertTrue(section.querySelector('.profile-webauthn-load-error')?.hidden);
+            assertFalse(section.querySelector('.profile-webauthn-table-wrap')?.hidden);
+            assertFalse(webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').disabled);
+            assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+            assertEqual(webAuthnRow(section, 'key-1').getAttribute('aria-busy'), null);
+        }
+        assertEqual(deleteRequests.length, 3);
+
+        behavior = '204';
+        webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').click();
+        const confirm = await deleteConfirmDialog();
+        confirm.confirmButton.click();
+        await settle(30);
+        assertEqual(deleteRequests.length, 4);
+        assertEqual(webAuthnRow(section, 'key-1'), null);
+        assertFalse(section.querySelector('.profile-webauthn-empty')?.hidden);
+        assertEqual(message.textContent, 'Security key deleted.');
+        assertTrue(message.classList.contains('form-message--success'));
+    } finally {
+        restore();
+    }
+}
+
+export async function testDeletingSecurityKeyHandles428CancelAndReauthRetry() {
+    let deleteRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        webauthn: {status: 200, body: {credentials: [makeCredential({id: 'key-1', name: 'Remove me'})]}},
+        deleteHandler: () => {
+            deleteRequests++;
+            if (deleteRequests <= 2) {
+                return {status: 428, body: null};
+            }
+            return {status: 204, body: null};
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const message = webAuthnMessage(section);
+        webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').click();
+        let confirm = await deleteConfirmDialog();
+        confirm.confirmButton.click();
+        await settle(5);
+        assertEqual(deleteRequests, 1);
+        let modal = await waitForReauthModal();
+        modal.querySelector('.modal-cancel').click();
+        await settle(30);
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        assertEqual(deleteRequests, 1, 'cancelled re-authentication must not retry DELETE');
+        assertTrue(webAuthnRow(section, 'key-1') !== null);
+        assertFalse(message.hidden);
+        assertEqual(message.textContent, 'Re-authentication was cancelled.');
+        assertFalse(webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').disabled);
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+
+        webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').click();
+        confirm = await deleteConfirmDialog();
+        confirm.confirmButton.click();
+        await settle(5);
+        assertEqual(deleteRequests, 2);
+        modal = await waitForReauthModal();
+        await submitReauthPassword(modal);
+
+        assertEqual(deleteRequests, 3, 're-authentication should retry DELETE once');
+        const reauthCall = fetchMock.calls.find(
+            (call) => call.url === RoutePath.API_REAUTH && call.options.method === 'POST',
+        );
+        assertEqual(JSON.parse(reauthCall.options.body).password, 'correct-password-123');
+        assertEqual(webAuthnRow(section, 'key-1'), null);
+        assertFalse(section.querySelector('.profile-webauthn-empty')?.hidden);
+        assertEqual(message.textContent, 'Security key deleted.');
+        assertTrue(message.classList.contains('form-message--success'));
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAbortingWebAuthnLoadIgnoresStaleResponse() {
+    const controller = new AbortController();
+    const loadDeferred = deferred();
+    let seenSignal = null;
+    const mounted = await mountWebAuthnProfile({
+        signal: controller.signal,
+        webauthnHandler: (options) => {
+            seenSignal = options.signal;
+            return new Promise((resolve, reject) => {
+                options.signal?.addEventListener('abort', () => {
+                    reject(new DOMException('The operation was aborted.', 'AbortError'));
+                });
+                void loadDeferred.promise.then(resolve, reject);
+            });
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        assertEqual(seenSignal, controller.signal, 'security key reads must forward the view signal');
+        const section = webAuthnSection(view);
+        assertFalse(section.querySelector('.profile-webauthn-status')?.hidden);
+
+        controller.abort();
+        await settle();
+        loadDeferred.resolve({
+            status: 200,
+            body: {credentials: [makeCredential({id: 'key-1', name: 'Stale key'})]},
+        });
+        await settle();
+        assertEqual(webAuthnRows(section).length, 0, 'stale response after abort must not render rows');
+        assertTrue(section.querySelector('.profile-webauthn-load-error')?.hidden);
+        assertTrue(section.querySelector('.profile-webauthn-empty')?.hidden);
+        assertTrue(section.querySelector('.profile-webauthn-table-wrap')?.hidden);
+        assertTrue(webAuthnMessage(section)?.hidden);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAbortingWebAuthnConfirmAndDeleteIgnoresStaleResponses() {
+    const confirmController = new AbortController();
+    const confirmDeletes = [];
+    const confirmation = await mountWebAuthnProfile({
+        signal: confirmController.signal,
+        webauthn: {status: 200, body: {credentials: [makeCredential({id: 'key-1'})]}},
+        deleteHandler: (id) => {
+            confirmDeletes.push(id);
+            return {status: 204, body: null};
+        },
+    });
+    try {
+        await settle();
+        const section = webAuthnSection(confirmation.view);
+        webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').click();
+        await deleteConfirmDialog();
+        assertTrue(document.querySelector('.modal-backdrop') !== null);
+        confirmController.abort();
+        await settle();
+        assertEqual(document.querySelector('.confirm-dialog'), null, 'abort must close the confirmation dialog');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        assertEqual(confirmDeletes.length, 0, 'aborted confirmation must not send DELETE');
+    } finally {
+        confirmation.restore();
+    }
+
+    const deleteController = new AbortController();
+    const pendingDelete = deferred();
+    const deleteRequests = [];
+    const pendingMount = await mountWebAuthnProfile({
+        signal: deleteController.signal,
+        webauthn: {status: 200, body: {credentials: [makeCredential({id: 'key-1'})]}},
+        deleteHandler: (id) => {
+            deleteRequests.push(id);
+            return pendingDelete.promise;
+        },
+    });
+    try {
+        await settle();
+        const section = webAuthnSection(pendingMount.view);
+        webAuthnRow(section, 'key-1').querySelector('.profile-webauthn-delete').click();
+        const confirm = await deleteConfirmDialog();
+        confirm.confirmButton.click();
+        await settle(2);
+        assertEqual(deleteRequests.length, 1);
+        deleteController.abort();
+        await settle();
+        pendingDelete.resolve({status: 204, body: null});
+        await settle(30);
+        assertTrue(webAuthnRow(section, 'key-1') !== null, 'stale delete response must not remove the row');
+        assertTrue(webAuthnMessage(section)?.hidden, 'stale delete response must not show feedback');
+        assertTrue(section.querySelector('.profile-webauthn-empty')?.hidden);
+    } finally {
+        pendingMount.restore();
+    }
+}
+
+export async function testAbortingWebAuthnAddIgnoresStaleResponse() {
+    const controller = new AbortController();
+    const registerDeferred = deferred();
+    const fake = createFakeCredentialProvider();
+    const mounted = await mountWebAuthnProfile({
+        signal: controller.signal,
+        credentialProvider: fake.provider,
+        registerHandler: () => registerDeferred.promise,
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        input.value = 'Aborted key';
+        await submitForm(form);
+        await settle(2);
+        assertEqual(fake.createCalls.length, 1);
+        assertTrue(section.querySelector('.profile-webauthn-add')?.disabled);
+
+        controller.abort();
+        await settle();
+        registerDeferred.resolve({
+            status: 201,
+            body: {credential: makeCredential({id: 'new-key-1', name: 'Aborted key'})},
+        });
+        await settle(30);
+        assertEqual(webAuthnRows(section).length, 0, 'stale register response must not update the list');
+        assertEqual(input.value, 'Aborted key', 'stale register response must not clear the form');
+        assertTrue(webAuthnMessage(section)?.hidden);
+    } finally {
+        restore();
+    }
+}
+
+export async function testHostileWebAuthnValuesRenderAsText() {
+    const hostileName = '<script>window.__hostileWebAuthn = 1</script>'
+        + '<img src=x onerror="window.__hostileWebAuthn = 1">Key';
+    const mounted = await mountWebAuthnProfile({
+        webauthn: {
+            status: 200,
+            body: {
+                credentials: [
+                    makeCredential({id: 'key-1', name: hostileName}),
+                    {id: 'key-invalid', name: '', createdAt: '2026-12-29 10:00:00', lastUsedAt: null},
+                ],
+            },
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        assertEqual(webAuthnRows(section).length, 1);
+        const row = webAuthnRow(section, 'key-1');
+        assertEqual(webAuthnCellText(row, 'name'), hostileName);
+        assertEqual(webAuthnCellText(row, 'lastUsed'), 'Never');
+        assertEqual(row.querySelector('.profile-webauthn-delete')?.textContent, 'Delete');
+        assertNoMarkup(section);
+        assertInertAttributes(view);
+        assertEqual(window.__hostileWebAuthn, undefined, 'hostile security key names must not execute');
+    } finally {
+        delete window.__hostileWebAuthn;
+        restore();
+    }
+}
+
+export async function testWebAuthnSectionUsesThemeStylesAndHiddenRules(fixture) {
+    const pending = deferred();
+    const mounted = await mountWebAuthnProfile({
+        webauthnHandler: () => pending.promise,
+    });
+    const {view, restore} = mounted;
+    try {
+        fixture.append(view);
+        const section = webAuthnSection(view);
+        const status = section.querySelector('.profile-webauthn-status');
+        const tableWrap = section.querySelector('.profile-webauthn-table-wrap');
+        const style = getComputedStyle(section);
+        assertEqual(style.display, 'flex', 'the security keys section should use the profile card layout');
+        assertEqual(style.flexDirection, 'column');
+        assertNotEqual(style.borderTopColor, 'rgba(0, 0, 0, 0)', 'the section should have a visible border');
+        assertNotEqual(getComputedStyle(status).display, 'none');
+        assertEqual(getComputedStyle(tableWrap).display, 'none', 'hidden table state must not take space');
+        assertEqual(getComputedStyle(section.querySelector('.profile-webauthn-empty')).display, 'none');
+        assertEqual(getComputedStyle(section.querySelector('.profile-webauthn-load-error')).display, 'none');
+        assertEqual(getComputedStyle(section.querySelector('.profile-webauthn-add-form')).display, 'flex');
+
+        pending.resolve({
+            status: 200,
+            body: {credentials: [makeCredential({id: 'key-1'})]},
+        });
+        await settle();
+        assertEqual(getComputedStyle(status).display, 'none');
+        assertEqual(getComputedStyle(section.querySelector('.profile-webauthn-empty')).display, 'none');
+        assertEqual(getComputedStyle(section.querySelector('.profile-webauthn-load-error')).display, 'none');
+        assertEqual(getComputedStyle(tableWrap).overflowX, 'auto');
+        assertNotEqual(getComputedStyle(tableWrap).display, 'none');
+        const table = section.querySelector('.profile-webauthn-table');
+        assertNotEqual(getComputedStyle(table).display, 'none');
+        view.remove();
     } finally {
         restore();
     }

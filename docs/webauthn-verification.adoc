@@ -85,6 +85,27 @@ returns `204`; malformed, unknown, or foreign IDs return an empty `404`. Removin
 the last key keeps the current session and disables WebAuthn second-factor login
 for future logins; password-only login then applies.
 
+=== Profile key management UI
+
+The Settings page renders a *Two-factor authentication* section that loads
+registered keys with loading, error/retry, empty, and table states; each row
+shows the key name, creation time, last-used time (`Never` when unused), and a
+Delete action. Adding a key validates a trimmed 1-100 character name, obtains
+registration options from `POST /api/profile/webauthn/options`, runs
+`credentials.create()` through `public/js/webauthn.js`, and posts `{name,
+credential}` to `POST /api/profile/webauthn`; successful adds update the list
+and several named keys can be registered.
+
+Registration and deletion use the shared re-authentication helper: an empty
+`428` opens the re-authentication prompt and retries the same mutation once,
+reusing the registration response when adding a key. An expired or invalid
+registration challenge (`400`) reports an error and the next add starts a fresh
+options/creation flow; duplicate credentials (`409`) and cancelled or unsupported
+WebAuthn prompts show user-safe messages. Deletion asks for confirmation and
+warns when removing the last key that future logins will no longer require a
+second factor; `404` is treated as already deleted. Pending actions are disabled,
+and aborted views discard stale load and mutation responses.
+
 == User management reset and re-authentication
 
 `POST /api/users/webauthn/reset?id=<userId>` is a session-only `MOD` endpoint;

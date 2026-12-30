@@ -24,17 +24,26 @@ import {
     formatShareLinkTimestamp,
     shareLinkTargetLabel,
 } from '../shareLinks.js';
-import {validateDisplayName} from '../validation.js';
-import {RoutePath} from '../routes.js';
+import {executeWithReauth, ReauthError} from '../reauth.js';
+import {projectApiPath, RoutePath} from '../routes.js';
+import {validateDisplayName, validateWebAuthnCredentialName} from '../validation.js';
+import {
+    WebAuthnError,
+    WebAuthnErrorCode,
+    createWebAuthnCredential,
+    defaultCredentialProvider,
+} from '../webauthn.js';
 
 const RECENT_UPLOADS_LIMIT = 15;
 const API_KEY_STATE_UNKNOWN = 'unknown';
 const API_KEY_STATE_NONE = 'none';
 const API_KEY_STATE_PRESENT = 'present';
 const SHARE_LINK_COLUMNS = ['Name', 'Target', 'Created', 'Validity', 'Last used', 'Use count', 'Actions'];
+const WEBAUTHN_COLUMNS = ['Name', 'Created', 'Last used', 'Actions'];
 let nextShareLinksTitleId = 1;
+let nextWebAuthnTitleId = 1;
 
-export function createProfileView({session, signal = null}) {
+export function createProfileView({session, signal = null, credentialProvider = defaultCredentialProvider}) {
     const user = session.getUser();
     const fields = {
         displayName: createField({
@@ -53,6 +62,9 @@ export function createProfileView({session, signal = null}) {
         : null;
     const recentUploadsSection = user ? createRecentUploadsSection() : null;
     const shareLinksSection = user ? createShareLinksSection({signal}) : null;
+    const webauthnSection = user
+        ? createWebAuthnSection({session, signal, credentialProvider})
+        : null;
     const apiKeySection = hasAccessLevel(user, AccessLevel.WIZARD)
         ? createApiKeySection({signal})
         : null;
@@ -77,6 +89,9 @@ export function createProfileView({session, signal = null}) {
     children.push(form);
     if (apiKeySection !== null) {
         children.push(apiKeySection.element);
+    }
+    if (webauthnSection !== null) {
+        children.push(webauthnSection.element);
     }
     if (recentUploadsSection !== null) {
         children.push(recentUploadsSection.element);
@@ -142,6 +157,7 @@ export function createProfileView({session, signal = null}) {
     if (user !== null) {
         loadProfileData();
         shareLinksSection.load();
+        webauthnSection.load();
     }
 
     form.addEventListener('submit', async (event) => {
@@ -699,6 +715,470 @@ function createShareLinksSection({signal}) {
     });
 
     return {element, load: loadShareLinks};
+}
+
+function createWebAuthnSection({session, signal, credentialProvider}) {
+    const titleId = `profile-webauthn-title-${nextWebAuthnTitleId++}`;
+    const message = createMessageBox();
+    message.dataset.webauthnFeedback = 'action';
+    const field = createField({label: 'Security key name', name: 'webauthnKeyName'});
+    const addButton = el('button', {
+        className: 'button button--primary profile-webauthn-add',
+        attributes: {type: 'submit'},
+        children: 'Add security key',
+    });
+    const addForm = el('form', {
+        className: 'profile-webauthn-add-form',
+        attributes: {
+            action: RoutePath.API_PROFILE_WEBAUTHN_POST,
+            method: 'post',
+            novalidate: 'novalidate',
+        },
+        children: [field.wrapper, addButton],
+    });
+    const status = el('p', {
+        className: 'profile-webauthn-status',
+        attributes: {role: 'status'},
+        children: 'Loading security keys…',
+    });
+    const loadErrorText = el('p', {
+        className: 'form-message form-message--error profile-webauthn-load-error-text',
+        attributes: {role: 'alert'},
+    });
+    const retryButton = el('button', {
+        className: 'button profile-webauthn-retry',
+        attributes: {type: 'button'},
+        children: 'Retry',
+    });
+    const loadError = el('div', {
+        className: 'profile-webauthn-load-error',
+        attributes: {hidden: 'hidden'},
+        children: [loadErrorText, retryButton],
+    });
+    const empty = el('p', {
+        className: 'profile-webauthn-empty',
+        attributes: {hidden: 'hidden'},
+        children: 'No security keys registered.',
+    });
+    const tbody = el('tbody');
+    const table = el('table', {
+        className: 'data-table profile-webauthn-table',
+        attributes: {'aria-label': 'Registered security keys'},
+        children: [
+            el('thead', {
+                children: el('tr', {
+                    children: WEBAUTHN_COLUMNS.map((label) => el('th', {
+                        attributes: {scope: 'col'},
+                        children: label,
+                    })),
+                }),
+            }),
+            tbody,
+        ],
+    });
+    const tableWrap = el('div', {
+        className: 'data-table-wrap profile-webauthn-table-wrap',
+        attributes: {hidden: 'hidden'},
+        children: table,
+    });
+    const element = el('section', {
+        className: 'profile-webauthn',
+        attributes: {'aria-labelledby': titleId},
+        children: [
+            el('h2', {
+                className: 'profile-webauthn-title',
+                attributes: {id: titleId},
+                children: 'Two-factor authentication',
+            }),
+            el('p', {
+                className: 'profile-webauthn-note',
+                children: 'Registered security keys can be used to log in and confirm sensitive changes. '
+                    + 'Removing your last key disables two-factor authentication for future logins.',
+            }),
+            addForm,
+            message,
+            status,
+            loadError,
+            empty,
+            tableWrap,
+        ],
+    });
+
+    let credentials = [];
+    let loadVersion = 0;
+    let loading = false;
+    let adding = false;
+    let confirmingDelete = false;
+    let deletingId = null;
+    let activeConfirmDialog = null;
+
+    function isStale() {
+        return signal?.aborted === true;
+    }
+
+    function closeActiveConfirmDialog() {
+        if (activeConfirmDialog === null) {
+            return;
+        }
+        const dialog = activeConfirmDialog;
+        activeConfirmDialog = null;
+        dialog.close();
+    }
+
+    function handleAbort() {
+        loadVersion++;
+        closeActiveConfirmDialog();
+    }
+
+    if (signal !== null) {
+        if (!signal.aborted) {
+            signal.addEventListener('abort', handleAbort, {once: true});
+        }
+    }
+
+    function isBusy() {
+        return loading || adding || confirmingDelete || deletingId !== null;
+    }
+
+    function syncBusyState() {
+        const busy = isBusy();
+        addButton.disabled = busy;
+        field.input.disabled = busy;
+        retryButton.disabled = busy;
+        for (const row of tbody.querySelectorAll('tr[data-credential-id]')) {
+            const pending = deletingId !== null
+                && row.getAttribute('data-credential-id') === deletingId;
+            const deleteButton = row.querySelector('.profile-webauthn-delete');
+            if (deleteButton !== null) {
+                deleteButton.disabled = busy;
+            }
+            row.classList.toggle('profile-webauthn-row--pending', pending);
+            if (pending) {
+                row.setAttribute('aria-busy', 'true');
+            } else {
+                row.removeAttribute('aria-busy');
+            }
+        }
+    }
+
+    function renderCredentials() {
+        if (credentials.length === 0) {
+            tbody.replaceChildren();
+            tableWrap.hidden = true;
+            empty.hidden = false;
+            syncBusyState();
+            return;
+        }
+        empty.hidden = true;
+        tableWrap.hidden = false;
+        tbody.replaceChildren(...credentials.map(buildCredentialRow));
+        syncBusyState();
+    }
+
+    function buildCredentialRow(credential) {
+        const deleteButton = el('button', {
+            className: 'button button--danger profile-webauthn-delete',
+            attributes: {
+                type: 'button',
+                'data-credential-id': credential.id,
+                'aria-label': `Delete security key ${credential.name}`,
+            },
+            children: 'Delete',
+        });
+        deleteButton.addEventListener('click', () => {
+            void confirmAndDelete(credential);
+        });
+        return el('tr', {
+            attributes: {'data-credential-id': credential.id},
+            children: [
+                createCredentialCell('name', credential.name, 'profile-webauthn-name'),
+                createCredentialCell('created', formatCredentialTimestamp(credential.createdAt), 'profile-webauthn-nowrap'),
+                createCredentialCell(
+                    'lastUsed',
+                    credential.lastUsedAt === null ? 'Never' : formatCredentialTimestamp(credential.lastUsedAt),
+                    'profile-webauthn-nowrap',
+                ),
+                el('td', {
+                    attributes: {'data-field': 'actions'},
+                    children: el('div', {
+                        className: 'profile-webauthn-actions',
+                        children: deleteButton,
+                    }),
+                }),
+            ],
+        });
+    }
+
+    async function loadCredentials() {
+        if (isStale() || loading) {
+            return;
+        }
+        loading = true;
+        const requestVersion = ++loadVersion;
+        clearMessage(message);
+        loadError.hidden = true;
+        loadErrorText.textContent = '';
+        empty.hidden = true;
+        tableWrap.hidden = true;
+        tbody.replaceChildren();
+        status.hidden = false;
+        status.textContent = 'Loading security keys…';
+        syncBusyState();
+        try {
+            const loaded = await fetchWebAuthnCredentials(signal);
+            if (isStale() || requestVersion !== loadVersion) {
+                return;
+            }
+            credentials = loaded;
+            status.hidden = true;
+            renderCredentials();
+        } catch (error) {
+            if (isStale() || isAbortError(error) || requestVersion !== loadVersion) {
+                return;
+            }
+            credentials = [];
+            status.hidden = true;
+            empty.hidden = true;
+            tableWrap.hidden = true;
+            tbody.replaceChildren();
+            loadErrorText.textContent = messageForStatus(error?.status ?? 0);
+            loadError.hidden = false;
+        } finally {
+            loading = false;
+            if (!isStale() && requestVersion === loadVersion) {
+                syncBusyState();
+            }
+        }
+    }
+
+    async function addCredential() {
+        if (isStale() || isBusy()) {
+            return;
+        }
+        clearMessage(message);
+        const rawName = field.input.value;
+        const validationError = validateWebAuthnCredentialName(rawName);
+        setFieldErrors({webauthnKeyName: field}, {webauthnKeyName: validationError});
+        if (validationError !== null) {
+            field.input.focus();
+            return;
+        }
+        const name = rawName.trim();
+        adding = true;
+        syncBusyState();
+        try {
+            const options = await postJson(RoutePath.API_PROFILE_WEBAUTHN_OPTIONS, {});
+            if (isStale()) {
+                return;
+            }
+            const credential = await createWebAuthnCredential(options, {
+                provider: credentialProvider,
+                signal,
+            });
+            if (isStale()) {
+                return;
+            }
+            const result = await executeWithReauth(
+                () => postJson(RoutePath.API_PROFILE_WEBAUTHN_POST, {name, credential}),
+                {session, credentialProvider, signal},
+            );
+            if (isStale()) {
+                return;
+            }
+            const created = normalizeWebAuthnCredential(result?.credential);
+            if (created === null) {
+                const loaded = await fetchWebAuthnCredentials(signal);
+                if (isStale()) {
+                    return;
+                }
+                credentials = loaded;
+            } else {
+                credentials = [created, ...credentials.filter((entry) => entry.id !== created.id)];
+            }
+            loadError.hidden = true;
+            loadErrorText.textContent = '';
+            status.hidden = true;
+            renderCredentials();
+            field.input.value = '';
+            setFieldErrors({webauthnKeyName: field}, {webauthnKeyName: null});
+            showMessage(message, 'Security key added.', 'success');
+        } catch (error) {
+            if (isStale() || isAbortError(error)) {
+                return;
+            }
+            showMessage(message, registrationErrorMessage(error));
+        } finally {
+            adding = false;
+            if (!isStale()) {
+                syncBusyState();
+            }
+        }
+    }
+
+    async function confirmAndDelete(credential) {
+        if (isStale() || isBusy()) {
+            return;
+        }
+        confirmingDelete = true;
+        syncBusyState();
+        let dialog = null;
+        let confirmed = false;
+        const isLastKey = credentials.length === 1;
+        try {
+            dialog = createConfirmDialog({
+                message: isLastKey
+                    ? `Delete the security key "${credential.name}"? This is your last security key; `
+                        + 'removing it disables two-factor authentication for future logins.'
+                    : `Delete the security key "${credential.name}"? It can no longer be used to sign in.`,
+                confirmLabel: 'Delete security key',
+                cancelLabel: 'Keep security key',
+            });
+            activeConfirmDialog = dialog;
+            confirmed = await dialog.result;
+        } finally {
+            if (dialog !== null && activeConfirmDialog === dialog) {
+                activeConfirmDialog = null;
+            }
+            confirmingDelete = false;
+            if (!isStale()) {
+                syncBusyState();
+            }
+        }
+        if (!confirmed || isStale()) {
+            return;
+        }
+
+        clearMessage(message);
+        const requestVersion = loadVersion;
+        deletingId = credential.id;
+        syncBusyState();
+        let removed = false;
+        try {
+            await executeWithReauth(
+                () => request(credentialDeletePath(credential.id), {method: 'DELETE'}),
+                {session, credentialProvider, signal},
+            );
+            removed = true;
+        } catch (error) {
+            if (error?.status === 404) {
+                removed = true;
+            } else if (!isStale() && !isAbortError(error)) {
+                showMessage(message, deletionErrorMessage(error));
+            }
+        } finally {
+            deletingId = null;
+            if (!isStale() && requestVersion === loadVersion) {
+                syncBusyState();
+            }
+        }
+        if (!removed || isStale() || requestVersion !== loadVersion) {
+            return;
+        }
+        credentials = credentials.filter((entry) => entry.id !== credential.id);
+        renderCredentials();
+        showMessage(message, 'Security key deleted.', 'success');
+    }
+
+    retryButton.addEventListener('click', () => {
+        void loadCredentials();
+    });
+    addForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        void addCredential();
+    });
+
+    syncBusyState();
+
+    return {element, load: loadCredentials};
+}
+
+function createCredentialCell(field, value, className = '') {
+    return el('td', {
+        className,
+        attributes: {'data-field': field},
+        children: value,
+    });
+}
+
+function credentialDeletePath(credentialId) {
+    return projectApiPath(RoutePath.API_PROFILE_WEBAUTHN_DELETE, {credentialId});
+}
+
+function formatCredentialTimestamp(value) {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+function normalizeWebAuthnCredential(value) {
+    if (!isPlainObject(value)
+        || typeof value.id !== 'string'
+        || value.id === ''
+        || typeof value.name !== 'string'
+        || value.name.trim() === ''
+        || typeof value.createdAt !== 'string'
+        || value.createdAt.trim() === ''
+        || (value.lastUsedAt !== null
+            && (typeof value.lastUsedAt !== 'string' || value.lastUsedAt.trim() === ''))) {
+        return null;
+    }
+    return {
+        id: value.id,
+        name: value.name,
+        createdAt: value.createdAt,
+        lastUsedAt: value.lastUsedAt,
+    };
+}
+
+function normalizeWebAuthnCredentialsResponse(data) {
+    if (!isPlainObject(data) || !Array.isArray(data.credentials)) {
+        return null;
+    }
+    return data.credentials
+        .map(normalizeWebAuthnCredential)
+        .filter((credential) => credential !== null);
+}
+
+async function fetchWebAuthnCredentials(signal = null) {
+    const data = await get(RoutePath.API_PROFILE_WEBAUTHN, {signal});
+    const credentials = normalizeWebAuthnCredentialsResponse(data);
+    if (credentials === null) {
+        throw new Error('The server returned an invalid security keys response.');
+    }
+    return credentials;
+}
+
+function registrationErrorMessage(error) {
+    if (error instanceof ReauthError) {
+        return error.message;
+    }
+    if (error instanceof WebAuthnError) {
+        switch (error.code) {
+            case WebAuthnErrorCode.CANCELLED:
+                return 'Security key registration was cancelled.';
+            case WebAuthnErrorCode.UNSUPPORTED:
+                return 'Security keys are not supported in this browser.';
+            default:
+                return 'Security key registration failed. Please try again.';
+        }
+    }
+    switch (error?.status) {
+        case 400:
+            return 'The security key registration expired or was invalid. Please try again.';
+        case 409:
+            return 'This security key is already registered.';
+        default:
+            return messageForStatus(error?.status ?? 0);
+    }
+}
+
+function deletionErrorMessage(error) {
+    if (error instanceof ReauthError) {
+        return error.message;
+    }
+    return messageForStatus(error?.status ?? 0);
+}
+
+function isPlainObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function createShareLinkCell(field, value, className = '') {
