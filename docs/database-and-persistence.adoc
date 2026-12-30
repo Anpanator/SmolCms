@@ -1,9 +1,10 @@
 == Database and persistence
 
 SQLite is the runtime database (`private/db/smolcms.sq3`). The schema defines
-users, sessions, API keys, images, tags and categories, tag usage and
-suggestions, audit entries, global setting overrides, projects, tasks, comments,
-expense calculations and transactions, share links, and rate-limit counters.
+users, sessions, API keys, WebAuthn credentials, images, tags and categories,
+tag usage and suggestions, audit entries, global setting overrides, projects,
+tasks, comments, expense calculations and transactions, share links, and
+rate-limit counters.
 `APP_TIMEZONE` (UTC by default) governs persisted and API date-times.
 
 === Initialization and migrations
@@ -72,6 +73,17 @@ optional name, expiry, internal signing secret, and usage counters. Links
 cascade with their owning user: deleting the user deletes their links. Expiry
 is evaluated when links are listed and resolved, and usage counters update when
 a shared detail access succeeds; see <<_share_links>>.
+
+=== WebAuthn credential persistence
+
+WebAuthn credentials belong to their user and cascade when the user is deleted.
+Each row stores the raw credential ID and its SHA-256 lookup hash, the
+Base64url-encoded public key, the COSE algorithm (`-7` ES256 or `-257` RS256),
+signature counter, display name, optional transports, and creation and
+last-used timestamps. Credential hashes are globally unique; registration
+treats a duplicate hash race as an already-registered credential. Signature
+counter and last-used updates apply only while the stored counter matches the
+caller's expected value, preventing lost updates.
 
 === QueryCriteria
 

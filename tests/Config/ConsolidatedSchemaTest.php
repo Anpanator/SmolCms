@@ -49,6 +49,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'task_field_value',
             'user',
             'user_tag_usage',
+            'user_webauthn_credential',
         ], $tables);
         self::assertNotContains('article', $tables);
 
@@ -114,6 +115,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'idx_task_title',
             'idx_user_tag_usage_user_count',
             'idx_user_tag_usage_user_recent',
+            'idx_user_webauthn_credential_user',
         ], $indexes);
 
         foreach ([
@@ -138,6 +140,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'task_dependency',
             'task_field_value',
             'user_tag_usage',
+            'user_webauthn_credential',
         ] as $table) {
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");

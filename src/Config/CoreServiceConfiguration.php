@@ -66,6 +66,7 @@ use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\ShareLinkEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\DB\WebAuthnCredentialEntityService;
 use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorService;
 use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
 use SmolCms\Service\ShareLink\ExpenseCalculatorShareLinkPolicy;
@@ -476,6 +477,9 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: ShareLinkEntityService::class,
+            ),
+            new Service(
+                identifier: WebAuthnCredentialEntityService::class,
             ),
             new Service(
                 identifier: ShareLinkSignatureService::class,

@@ -187,6 +187,9 @@ export async function testAuditLogLabelsEveryActionTypeAndShowsAnonymousUsers() 
         [25, 'Global setting reset'],
         [26, 'Share link created'],
         [27, 'Share link deleted'],
+        [28, 'WebAuthn credential registered'],
+        [29, 'WebAuthn credential removed'],
+        [30, 'WebAuthn credentials reset'],
     ];
     assertTrue(AUDIT_ACTION_LABELS instanceof Map, 'the generated module should export a label Map');
     assertDeepEqual(

@@ -6476,3 +6476,20 @@ CREATE TABLE share_link
     KEY idx_share_link_owner (owner_id),
     KEY idx_share_link_owner_page (owner_id, page_key)
 ) ENGINE = InnoDB;
+
+CREATE TABLE user_webauthn_credential
+(
+    id                 INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id            INT UNSIGNED NOT NULL,
+    credential_id      TEXT NOT NULL,
+    credential_id_hash CHAR(64) NOT NULL UNIQUE KEY,
+    public_key         TEXT NOT NULL,
+    algorithm          INT NOT NULL CHECK (algorithm IN (-7, -257)),
+    sign_count         INT NOT NULL DEFAULT 0 CHECK (sign_count >= 0),
+    name               VARCHAR(100) NOT NULL,
+    transports         VARCHAR(255) NULL,
+    created_at         DATETIME NOT NULL,
+    last_used_at       DATETIME NULL,
+    CONSTRAINT fk_user_webauthn_credential_user FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE,
+    KEY idx_user_webauthn_credential_user (user_id)
+) ENGINE = InnoDB;

@@ -36,6 +36,16 @@ final class AuditActionLabelContractTest extends SimpleTestCase
         self::assertSame('Share link deleted', AuditActionType::SHARE_LINK_DELETED->label());
     }
 
+    public function testWebAuthnActionValuesAndLabels(): void
+    {
+        self::assertSame(28, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED->value);
+        self::assertSame(29, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED->value);
+        self::assertSame(30, AuditActionType::WEBAUTHN_CREDENTIAL_RESET->value);
+        self::assertSame('WebAuthn credential registered', AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED->label());
+        self::assertSame('WebAuthn credential removed', AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED->label());
+        self::assertSame('WebAuthn credentials reset', AuditActionType::WEBAUTHN_CREDENTIAL_RESET->label());
+    }
+
     public function testLabelsCoverEveryAuditActionType(): void
     {
         $labels = (new AuditActionLabelContract())->labels();

@@ -33,6 +33,9 @@ enum AuditActionType: int
     case GLOBAL_SETTING_RESET = 25;
     case SHARE_LINK_CREATED = 26;
     case SHARE_LINK_DELETED = 27;
+    case WEBAUTHN_CREDENTIAL_REGISTERED = 28;
+    case WEBAUTHN_CREDENTIAL_REMOVED = 29;
+    case WEBAUTHN_CREDENTIAL_RESET = 30;
 
     /** Human-readable label shown in the audit log; exported to public/js/auditActionLabels.js. */
     public function label(): string
@@ -65,6 +68,9 @@ enum AuditActionType: int
             self::GLOBAL_SETTING_RESET => 'Global setting reset',
             self::SHARE_LINK_CREATED => 'Share link created',
             self::SHARE_LINK_DELETED => 'Share link deleted',
+            self::WEBAUTHN_CREDENTIAL_REGISTERED => 'WebAuthn credential registered',
+            self::WEBAUTHN_CREDENTIAL_REMOVED => 'WebAuthn credential removed',
+            self::WEBAUTHN_CREDENTIAL_RESET => 'WebAuthn credentials reset',
         };
     }
 }

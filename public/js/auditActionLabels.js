@@ -27,4 +27,7 @@ export const AUDIT_ACTION_LABELS = new Map([
     [25, "Global setting reset"],
     [26, "Share link created"],
     [27, "Share link deleted"],
+    [28, "WebAuthn credential registered"],
+    [29, "WebAuthn credential removed"],
+    [30, "WebAuthn credentials reset"],
 ]);
