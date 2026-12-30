@@ -5,9 +5,10 @@
 import {get, postJson} from '../api.js';
 import {AccessLevel, accessLevelName, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
-import {createModal} from '../modal.js';
+import {createConfirmDialog, createModal} from '../modal.js';
 import {createPagination} from '../pagination.js';
 import {createPaginatedTable, parsePositiveInteger} from '../paginatedTable.js';
+import {executeWithReauth, ReauthError} from '../reauth.js';
 import {createSearchBox} from '../searchBox.js';
 import {
     clearMessage,
@@ -20,10 +21,12 @@ import {
     showMessage,
 } from '../forms.js';
 import {validateDisplayName, validateLoginName} from '../validation.js';
+import {defaultCredentialProvider} from '../webauthn.js';
 import {RoutePath, userProfileHref} from '../routes.js';
 
 const USERS_URL = RoutePath.API_USERS;
 const UPDATE_USER_URL = RoutePath.API_USERS_UPDATE;
+const RESET_WEBAUTHN_URL = RoutePath.API_USERS_WEBAUTHN_RESET;
 const PER_PAGE = 30;
 const ACCESS_LEVELS = [
     AccessLevel.NOVICE,
@@ -39,6 +42,7 @@ const ACCESS_LEVELS = [
  *   session: *,
  *   query?: URLSearchParams|string,
  *   signal?: AbortSignal|null,
+ *   credentialProvider?: *,
  *   onCleanup?: (cleanup: () => void) => void,
  * }} [context]
  */
@@ -46,6 +50,7 @@ export function createUsersView({
     session,
     query = new URLSearchParams(window.location.search),
     signal = null,
+    credentialProvider = defaultCredentialProvider,
 } = {}) {
     const currentUser = session?.getUser?.() ?? null;
     if (!hasAccessLevel(currentUser, AccessLevel.MOD)) {
@@ -189,11 +194,7 @@ export function createUsersView({
             ],
         });
         const actions = el('td', {className: 'users-actions-cell'});
-        const currentUserId = currentUser?.id ?? currentUser?.userId;
-        const isSelf = currentUserId !== undefined
-            && user?.id !== undefined
-            && String(user.id) === String(currentUserId);
-        if (!isSelf && Number(user?.accessLevel ?? 0) < Number(currentUser?.accessLevel ?? 0)) {
+        if (canEditUser(currentUser, user)) {
             const editButton = el('button', {
                 className: 'button users-edit-button',
                 attributes: {
@@ -211,11 +212,15 @@ export function createUsersView({
     }
 
     function openEditModal(user) {
+        if (!canEditUser(currentUser, user)) {
+            return;
+        }
         const titleId = `edit-user-title-${user.id}`;
+        const originalLoginName = String(user.loginName ?? '');
         const loginNameField = createField({
             label: 'Login name',
             name: 'loginName',
-            value: user.loginName ?? '',
+            value: originalLoginName,
         });
         const displayNameField = createField({
             label: 'Display name',
@@ -223,6 +228,29 @@ export function createUsersView({
             value: user.displayName ?? '',
         });
         const accessLevelField = createAccessLevelField(user.accessLevel, currentUser?.accessLevel);
+        const securityTitleId = `user-edit-security-title-${user.id}`;
+        const resetButton = el('button', {
+            className: 'button button--danger user-edit-reset-keys-button',
+            attributes: {type: 'button'},
+            children: 'Reset security keys',
+        });
+        const securitySection = el('section', {
+            className: 'user-edit-security',
+            attributes: {'aria-labelledby': securityTitleId},
+            children: [
+                el('h3', {
+                    className: 'user-edit-security-title',
+                    attributes: {id: securityTitleId},
+                    children: 'Security keys',
+                }),
+                el('p', {
+                    className: 'user-edit-security-note',
+                    children: 'Resetting removes all registered security keys for this user and disables '
+                        + 'two-factor authentication for future logins.',
+                }),
+                resetButton,
+            ],
+        });
         const modalMessage = createMessageBox();
         const saveButton = el('button', {
             className: 'button button--primary',
@@ -243,6 +271,7 @@ export function createUsersView({
                 createReadOnlyField('Register date', 'registerDate', user.registerDate),
                 displayNameField.wrapper,
                 accessLevelField.wrapper,
+                securitySection,
                 modalMessage,
                 el('div', {className: 'modal-actions', children: [cancelButton, saveButton]}),
             ],
@@ -262,12 +291,106 @@ export function createUsersView({
             labelledBy: titleId,
         });
         let savePending = false;
+        let resetConfirming = false;
+        let resetPending = false;
+        let activeConfirmDialog = null;
 
+        function syncPendingState() {
+            const pending = savePending || resetConfirming || resetPending;
+            saveButton.disabled = pending;
+            resetButton.disabled = pending;
+            resetButton.setAttribute('aria-busy', resetPending ? 'true' : 'false');
+        }
+
+        function closeActiveConfirmDialog() {
+            if (activeConfirmDialog === null) {
+                return;
+            }
+            const dialog = activeConfirmDialog;
+            activeConfirmDialog = null;
+            dialog.close();
+        }
+
+        function handleAbort() {
+            closeActiveConfirmDialog();
+        }
+
+        if (signal !== null) {
+            if (!signal.aborted) {
+                signal.addEventListener('abort', handleAbort, {once: true});
+            }
+        }
+        modal.element.addEventListener('modalclose', () => {
+            if (signal !== null) {
+                signal.removeEventListener('abort', handleAbort);
+            }
+            closeActiveConfirmDialog();
+        }, {once: true});
+
+        async function handleResetSecurityKeys() {
+            if (signal?.aborted || savePending || resetConfirming || resetPending) {
+                return;
+            }
+            clearMessage(modalMessage);
+            resetConfirming = true;
+            syncPendingState();
+            let dialog = null;
+            let confirmed = false;
+            try {
+                dialog = createConfirmDialog({
+                    message: `Reset all registered security keys for user #${user.id} (${originalLoginName})? `
+                        + 'Every registered security key will be removed and the user will no longer be able '
+                        + 'to use one to sign in or confirm sensitive changes. This cannot be undone.',
+                    confirmLabel: 'Reset security keys',
+                    cancelLabel: 'Cancel',
+                });
+                activeConfirmDialog = dialog;
+                confirmed = await dialog.result;
+            } finally {
+                if (dialog !== null && activeConfirmDialog === dialog) {
+                    activeConfirmDialog = null;
+                }
+                resetConfirming = false;
+                if (!signal?.aborted) {
+                    syncPendingState();
+                }
+            }
+            if (!confirmed || signal?.aborted) {
+                return;
+            }
+            resetPending = true;
+            syncPendingState();
+            try {
+                await executeWithReauth(
+                    () => postJson(`${RESET_WEBAUTHN_URL}?id=${user.id}`),
+                    {session, credentialProvider, signal},
+                );
+                if (signal?.aborted) {
+                    return;
+                }
+                showMessage(listMessage, `Security keys reset for user #${user.id}.`, 'success');
+                modal.close();
+            } catch (error) {
+                if (signal?.aborted) {
+                    return;
+                }
+                showMessage(modalMessage, resetErrorMessage(error));
+            } finally {
+                resetPending = false;
+                if (!signal?.aborted) {
+                    syncPendingState();
+                }
+            }
+        }
+
+        resetButton.addEventListener('click', () => {
+            void handleResetSecurityKeys();
+        });
         loginNameField.input.focus();
         cancelButton.addEventListener('click', () => modal.close());
         form.addEventListener('submit', async (event) => {
             event.preventDefault();
-            if (savePending) {
+            if (savePending || resetConfirming || resetPending) {
                 return;
             }
             clearMessage(modalMessage);
@@ -291,9 +414,15 @@ export function createUsersView({
             }
 
             savePending = true;
-            saveButton.disabled = true;
+            syncPendingState();
             try {
-                const data = await postJson(`${UPDATE_USER_URL}?id=${user.id}`, {loginName, displayName, accessLevel});
+                const updateUser = () => postJson(
+                    `${UPDATE_USER_URL}?id=${user.id}`,
+                    {loginName, displayName, accessLevel},
+                );
+                const data = loginName !== originalLoginName
+                    ? await executeWithReauth(updateUser, {session, credentialProvider, signal})
+                    : await updateUser();
                 if (signal?.aborted) {
                     return;
                 }
@@ -317,6 +446,10 @@ export function createUsersView({
                 if (signal?.aborted) {
                     return;
                 }
+                if (error instanceof ReauthError) {
+                    showMessage(modalMessage, error.message);
+                    return;
+                }
                 if (error?.status === 409) {
                     showMessage(modalMessage, messageForStatus(409, LOGIN_NAME_TAKEN_MESSAGE));
                     return;
@@ -336,11 +469,26 @@ export function createUsersView({
             } finally {
                 savePending = false;
                 if (!signal?.aborted) {
-                    saveButton.disabled = false;
+                    syncPendingState();
                 }
             }
         });
     }
+}
+
+function canEditUser(currentUser, user) {
+    const currentUserId = currentUser?.id ?? currentUser?.userId;
+    const isSelf = currentUserId !== undefined
+        && user?.id !== undefined
+        && String(user.id) === String(currentUserId);
+    return !isSelf && Number(user?.accessLevel ?? 0) < Number(currentUser?.accessLevel ?? 0);
+}
+
+function resetErrorMessage(error) {
+    if (error instanceof ReauthError) {
+        return error.message;
+    }
+    return messageForStatus(error?.status ?? 0);
 }
 
 function createReadOnlyField(label, name, value) {

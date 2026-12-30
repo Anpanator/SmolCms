@@ -1026,6 +1026,32 @@ h3 {
     color: var(--color-muted);
 }
 
+.user-edit-security {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--color-surface-alt);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.user-edit-security-title {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.user-edit-security-note {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: 0.9rem;
+}
+
+.user-edit-reset-keys-button {
+    flex: 0 0 auto;
+}
+
 .expense-calculator-page-title {
     margin: 0;
     text-align: left;

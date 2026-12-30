@@ -125,6 +125,16 @@ omit or keep the current login name need no confirmation. A successful login
 name change consumes the confirmation; validation, policy, conflict, not-found,
 and audit behaviour are otherwise unchanged.
 
+The User Management edit dialog shows a *Reset security keys* action only for
+targets the actor can edit (never the actor or a user at or above the actor's
+access level). Confirming warns that all registered keys are removed, then
+calls `POST /api/users/webauthn/reset?id=<userId>` through
+`executeWithReauth()`; success closes the dialog with a list message, while
+`403`, `404`, `429`, re-authentication cancellation, and other errors stay in
+the dialog. Saving a changed login name also runs `POST /api/users/update`
+through `executeWithReauth()`, so a `428` prompts and retries once; unchanged
+login-name, display-name-only, and access-level-only saves skip re-auth.
+
 == Second-factor login
 
 Password login for a user without registered credentials is unchanged. When
