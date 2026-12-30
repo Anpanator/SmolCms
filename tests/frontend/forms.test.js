@@ -24,6 +24,7 @@ export function testMessageForStatusMapping() {
     assertEqual(messageForStatus(409, LOGIN_NAME_TAKEN_MESSAGE), 'This login name is already taken.');
     assertEqual(messageForStatus(409, 'This image has already been uploaded.'), 'This image has already been uploaded.');
     assertEqual(messageForStatus(413), 'The request is too large. Uploads are limited to 100 MB total per request, and each image is limited to 100 MB.');
+    assertEqual(messageForStatus(429), 'Too many attempts. Please wait and try again.');
     assertEqual(messageForStatus(500), 'Something went wrong on the server. Please try again later.');
     assertEqual(messageForStatus(503), 'Something went wrong. Please try again.');
     assertEqual(messageForStatus(0), 'Something went wrong. Please try again.');

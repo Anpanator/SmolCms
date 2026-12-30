@@ -78,6 +78,15 @@ single redirect to the login view while closing open modals. A `401` from the
 login request is a rejected credential and does not redirect. Views may show
 their own context-specific message but must not redirect on `401`.
 
+When a password login requires a WebAuthn second factor, the login view keeps
+the session anonymous and switches to a second-factor step. The *Use security
+key* action obtains an assertion through `webauthn.js`, posts it to
+`POST /api/login/webauthn`, and only then refreshes the session and navigates
+home. Rejected assertions show a generic message and the next retry loads
+fresh options from `POST /api/login/webauthn/options`; rate limits, cancelled
+prompts, unsupported browsers, pending controls, aborts, and returning to the
+password form are handled without exposing user data or navigating early.
+
 When `SMOLCMS_COMMIT_HASH` is configured, `AssetService` injects
 `<meta name="smolcms-commit-hash" content="...">` into the HTML shell.
 `api.js` reads that meta tag and sends `X-SmolCms-Commit-Hash` on every fetch

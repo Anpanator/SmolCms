@@ -2698,6 +2698,50 @@ h3 {
     box-shadow: var(--shadow);
 }
 
+.login-password-form[hidden],
+.login-second-factor[hidden],
+.login-second-factor [hidden] {
+    display: none;
+}
+
+.login-second-factor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.login-second-factor-title {
+    font-size: 1.2rem;
+}
+
+.login-second-factor-text {
+    color: var(--color-muted);
+    overflow-wrap: anywhere;
+}
+
+.login-second-factor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.login-back-to-password {
+    border-color: var(--color-border);
+    background: var(--color-surface-alt);
+    color: var(--color-text);
+}
+
+.login-back-to-password:hover,
+.login-back-to-password:focus-visible {
+    background: var(--color-surface-hover);
+}
+
 .page.upload-page {
     max-width: 64rem;
 }

@@ -91,6 +91,17 @@ client rate-limit buckets with `LOGIN_FAILED`, and return an empty `401`; a
 blocked attempt returns `429` with `Retry-After`. Neither the pending endpoints
 nor login second-factor accepts API-key authentication.
 
+The login view in `public/js/views/login.js` detects the
+`{twoFactorRequired: true, publicKey}` response and keeps the session anonymous
+while showing a second-factor step. The *Use security key* button calls
+`getWebAuthnAssertion()` from `public/js/webauthn.js` during the user gesture
+and posts the serialized assertion to `POST /api/login/webauthn`; only a
+successful assertion refreshes the session and navigates home. Rejected
+assertions show a generic message, and retrying obtains a fresh challenge from
+`POST /api/login/webauthn/options`. Cancellation, rate limiting, unsupported
+browsers, pending controls, aborts, and the *Back to password* path stay in the
+login view.
+
 == Step-up re-authentication
 
 Sensitive account-login changes require a fresh re-authentication confirmation.
