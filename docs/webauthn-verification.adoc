@@ -90,3 +90,21 @@ expired, consumed, or wrong-user confirmation returns an empty `428 Precondition
 Required`. Each confirmation authorizes at most one successful mutation.
 Confirmations are also cleared by logout, user changes, and session security
 invalidation.
+
+=== Frontend re-authentication prompt
+
+Sensitive UI mutations use `executeWithReauth()` from `public/js/reauth.js`. An
+empty `428` opens an accessible modal that loads `POST /api/reauth/options`,
+asks for the current password, and requires a WebAuthn assertion when
+`secondFactorRequired` is true; once `POST /api/reauth` succeeds, the mutation
+is retried once. A second `428` is returned to the caller unchanged. Cancelling
+rejects with `ReauthError`; aborting the view signal closes the modal and rejects
+with `ApiAbortError`.
+
+[source,javascript]
+----
+const result = await executeWithReauth(
+    () => postJson(url, payload),
+    {session, signal},
+);
+----

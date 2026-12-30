@@ -3150,6 +3150,37 @@ pre.wysiwyg-code-block code {
     background: var(--color-surface-hover);
 }
 
+.reauth-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.reauth-intro,
+.reauth-status {
+    color: var(--color-muted);
+    overflow-wrap: anywhere;
+}
+
+.reauth-status[hidden] {
+    display: none;
+}
+
+.reauth-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.reauth-form[hidden],
+.reauth-form [hidden] {
+    display: none;
+}
+
+.modal-actions.reauth-actions {
+    margin-top: var(--space-2);
+}
+
 /* ------------------------------------------------------------------ */
 /* Messages                                                            */
 /* ------------------------------------------------------------------ */

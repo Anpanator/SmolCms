@@ -17,7 +17,7 @@ Client-page GET routes return this shell, so deep links survive reloads.
 * `session.js` owns session state, CSRF, theme, and quick-tags settings;
   `theme.js` applies `data-theme` and `color-scheme`.
 * View modules live in `views/`. Shared helpers include `paginatedTable.js`,
-  `moderationQueue.js`, `forms.js`, `modal.js`, `autoSuggest.js`,
+  `moderationQueue.js`, `forms.js`, `modal.js`, `reauth.js`, `autoSuggest.js`,
   `searchBox.js`, `tagNames.js`, `tagLinks.js`, `hotkeys.js`, `shareLinks.js`,
   and `expenseCalculator/{money,transactionModal,shareLinkModal}.js`.
 * `validation.js` mirrors server field rules using the generated
