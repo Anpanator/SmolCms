@@ -24,7 +24,7 @@ RUN apt-get update \
         --with-jpeg \
         --with-webp \
     && docker-php-ext-install -j"$(nproc)" gd mbstring \
-    && php -r 'foreach (["mbstring", "pdo_sqlite"] as $extension) { if (!extension_loaded($extension)) { fwrite(STDERR, "Missing PHP extension: {$extension}\n"); exit(1); } }' \
+    && php -r 'foreach (["mbstring", "pdo_sqlite", "openssl"] as $extension) { if (!extension_loaded($extension)) { fwrite(STDERR, "Missing PHP extension: {$extension}\n"); exit(1); } }' \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer

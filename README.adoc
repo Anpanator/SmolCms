@@ -10,7 +10,8 @@ recurring transactions and weekly, monthly, and annual views, and page-scoped
 read-only share links.
 
 It requires PHP 8.6 or newer, the extensions listed in `composer.json` (`pdo`,
-`mbstring`, `pdo_sqlite`, `gd`, `ctype`), and SQLite as its runtime database.
+`mbstring`, `pdo_sqlite`, `gd`, `ctype`, `openssl`), and SQLite as its runtime
+database.
 No license file is included; review licensing before reuse.
 
 == Quick start
@@ -67,6 +68,8 @@ include::docs/project-management.adoc[]
 include::docs/expense-calculator.adoc[]
 
 include::docs/share-links.adoc[]
+
+include::docs/webauthn-verification.adoc[]
 
 include::docs/testing.adoc[]
 

@@ -1,0 +1,29 @@
+== WebAuthn verification
+
+The WebAuthn verification core validates registration and assertion responses
+using PHP and OpenSSL only. It supports ES256 (`-7`, EC2/P-256) and RS256
+(`-257`, RSA) credentials; unsupported algorithms, curves, key types, and key
+sizes are rejected. Public keys are stored as canonical SPKI DER encoded with
+unpadded base64url.
+
+All browser-supplied fields are bounded and decoded strictly:
+
+* Base64url accepts the URL-safe alphabet without padding and rejects invalid
+  lengths, characters, and non-canonical trailing bits.
+* The CBOR decoder accepts the WebAuthn subset (integers, byte and text
+  strings, arrays, maps, booleans, and null) with definite or valid indefinite
+  lengths, rejects tags, floats, duplicate map keys, and trailing data, and
+  enforces input-size, nesting-depth, and item-count limits.
+* Client data must match the expected ceremony type, challenge, origin, and
+  relying party ID, and must not be cross-origin.
+* Registration requires user presence and attested credential data and accepts
+  the attestation object without validating attestation statements.
+* Assertions require user presence, reject attested credential data, and verify
+  the signature over `authenticatorData || SHA-256(clientDataJSON)` with
+  ECDSA P-256 DER (ES256) or RSA PKCS#1 v1.5 SHA-256 (RS256). User verification
+  is accepted but not required.
+
+Assertion sign counters accept both zero and otherwise require a strictly
+increasing counter; equal or lower counters are rejected as replays or clones.
+Verification failures raise a safe exception without key material, signatures,
+or raw client data.
