@@ -16,6 +16,7 @@ use SmolCms\Controller\ProfileWebAuthnController;
 use SmolCms\Controller\ReauthController;
 use SmolCms\Controller\Shared\SharedExpenseCalculatorController;
 use SmolCms\Controller\ShareLink\ShareLinkController;
+use SmolCms\Controller\UserManagementController;
 use SmolCms\Controller\UserProfileController;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
@@ -259,6 +260,24 @@ class RoutingConfigurationTest extends SimpleTestCase
             );
             self::assertFalse($metadata->isApiEnabled($route->controller, $handler), $key);
         }
+    }
+
+    public function testUserManagementWebAuthnResetRouteIsSessionOnlyModApi(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $route = $routes[RouteEnum::API_USERS_WEBAUTHN_RESET->name] ?? null;
+        self::assertNotNull($route);
+        self::assertSame('/api/users/webauthn/reset', $route->path);
+        self::assertSame(HttpMethod::POST, $route->method);
+        self::assertSame(UserManagementController::class, $route->controller);
+        self::assertSame('resetWebAuthnAction', $route->getHandlerOrDefault());
+
+        $metadata = new HandlerMetadata();
+        self::assertSame(
+            AccessLevel::MOD,
+            $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+        );
+        self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
     }
 
     public function testGlobalSettingsRoutesUseInternalPageAndModApi(): void

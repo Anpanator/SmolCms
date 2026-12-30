@@ -99,4 +99,34 @@ class UserManagementPolicyTest extends SimpleTestCase
             $policy->canUpdate($actorId, $actorLevel, $targetId, $targetLevel, $requestedLevel),
         );
     }
+
+    /** @return array<string, array{int, AccessLevel, int, AccessLevel, bool}> */
+    public static function resetCases(): array
+    {
+        return [
+            'moderator resets lower-level user' => [10, AccessLevel::MOD, 20, AccessLevel::FELLOW, true],
+            'admin resets a moderator' => [10, AccessLevel::ADMIN, 20, AccessLevel::MOD, true],
+            'actor cannot reset themself' => [10, AccessLevel::MOD, 10, AccessLevel::NOVICE, false],
+            'actor cannot reset a same-level target' => [10, AccessLevel::MOD, 20, AccessLevel::MOD, false],
+            'actor cannot reset a higher-level target' => [10, AccessLevel::MOD, 20, AccessLevel::ADMIN, false],
+            'novice cannot reset another novice' => [10, AccessLevel::NOVICE, 20, AccessLevel::NOVICE, false],
+        ];
+    }
+
+    #[DataProvider('resetCases')]
+    public function testCanReset(
+        int         $actorId,
+        AccessLevel $actorLevel,
+        int         $targetId,
+        AccessLevel $targetLevel,
+        bool        $expected,
+    ): void
+    {
+        $policy = new UserManagementPolicy();
+
+        self::assertSame(
+            $expected,
+            $policy->canReset($actorId, $actorLevel, $targetId, $targetLevel),
+        );
+    }
 }

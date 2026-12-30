@@ -385,6 +385,12 @@ class RoutingConfiguration
                 controller: UserManagementController::class,
                 handler: 'updateAction',
             ),
+            RouteEnum::API_USERS_WEBAUTHN_RESET->name => new Route(
+                path: RouteEnum::API_USERS_WEBAUTHN_RESET->path(),
+                method: HttpMethod::POST,
+                controller: UserManagementController::class,
+                handler: 'resetWebAuthnAction',
+            ),
             RouteEnum::API_PROFILE->name => new Route(
                 path: RouteEnum::API_PROFILE->path(),
                 method: HttpMethod::GET,

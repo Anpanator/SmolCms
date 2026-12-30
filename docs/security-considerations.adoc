@@ -81,6 +81,16 @@ these controls and limitations before deploying it.
   unknown, or foreign credential IDs return `404`. Removing the last key
   disables future 2FA logins only and keeps the current session. See
   <<_webauthn_verification>>.
+* User-management WebAuthn reset is a session-only `MOD` endpoint that rejects
+  API keys, applies the same target policy as user updates (no self or
+  same-or-higher targets), and requires a fresh re-authentication confirmation
+  (empty `428` without it). Success deletes only the target's credentials with
+  `WEBAUTHN_CREDENTIAL_RESET` audited for the acting administrator in one
+  transaction, consumes the confirmation, and returns `204` idempotently;
+  target sessions and pending login state stay intact. Changing a user's login
+  name through user management requires the same confirmation, while display
+  name, access level, state-only, and unchanged login-name updates do not. See
+  <<_webauthn_verification>>.
 * Uploads are checked by signature detection, GD decode validation, file count
   (10), total size (100 MiB), per-side dimension (16,384 px), and total pixels
   (20 million). See <<_image_uploads>>.

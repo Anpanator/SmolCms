@@ -6,22 +6,27 @@ namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Request\IdRequest;
 use SmolCms\Data\Request\UserListRequest;
 use SmolCms\Data\Request\UserManagementUpdateRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\Attribute\Authenticated;
+use SmolCms\Service\Core\Authentication\ReauthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\User\UserManagementPolicy;
+use SmolCms\Service\WebAuthn\WebAuthnCeremonyService;
 
 readonly class UserManagementController
 {
     public function __construct(
-        private UserService             $userService,
-        private RequestIdentityService  $requestIdentityService,
-        private UserManagementPolicy    $userManagementPolicy,
+        private UserService               $userService,
+        private RequestIdentityService    $requestIdentityService,
+        private UserManagementPolicy      $userManagementPolicy,
+        private ReauthenticationService   $reauthenticationService,
+        private WebAuthnCeremonyService   $webAuthnCeremonyService,
     )
     {
     }
@@ -76,6 +81,13 @@ readonly class UserManagementController
                 return new Response(HttpStatus::CONFLICT);
             }
         }
+        $loginNameChanged = $loginName !== null && $loginName !== $target->getLoginName();
+        if ($loginNameChanged) {
+            $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
+            if ($confirmationRequired !== null) {
+                return $confirmationRequired;
+            }
+        }
 
         try {
             $updated = $this->userService->updateUser(
@@ -92,6 +104,9 @@ readonly class UserManagementController
         if ($updated === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
+        if ($loginNameChanged) {
+            $this->reauthenticationService->consumeConfirmation();
+        }
         return new JsonResponse([
             'user' => [
                 'id' => $updated->getId(),
@@ -100,6 +115,32 @@ readonly class UserManagementController
                 'accessLevel' => $updated->getAccessLevel()->value,
             ],
         ]);
+    }
+
+    #[Authenticated(AccessLevel::MOD)]
+    public function resetWebAuthnAction(IdRequest $request): Response
+    {
+        $id = (int)$request->id;
+        $target = $this->userService->findOneById($id);
+        if ($target === null) {
+            return new Response(HttpStatus::NOT_FOUND);
+        }
+        $actor = $this->requestIdentityService->requireUserData();
+        if (!$this->userManagementPolicy->canReset(
+            $actor->id,
+            $actor->accessLevel,
+            $id,
+            $target->getAccessLevel(),
+        )) {
+            return new Response(HttpStatus::FORBIDDEN);
+        }
+        $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
+        if ($confirmationRequired !== null) {
+            return $confirmationRequired;
+        }
+        $this->webAuthnCeremonyService->resetCredentialsForUser($actor->id, $id);
+        $this->reauthenticationService->consumeConfirmation();
+        return new JsonResponse(status: HttpStatus::NO_CONTENT);
     }
 
 }

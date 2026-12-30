@@ -85,6 +85,25 @@ returns `204`; malformed, unknown, or foreign IDs return an empty `404`. Removin
 the last key keeps the current session and disables WebAuthn second-factor login
 for future logins; password-only login then applies.
 
+== User management reset and re-authentication
+
+`POST /api/users/webauthn/reset?id=<userId>` is a session-only `MOD` endpoint;
+API keys are not accepted and unsafe requests require same-origin checks and
+CSRF. Existing user-management rules apply: the actor cannot target themself or
+a user at or above their access level (`403`), and unknown targets return `404`.
+A fresh re-authentication confirmation is required (`428` otherwise, before any
+mutation). Success deletes every credential of the target and records
+`WEBAUTHN_CREDENTIAL_RESET` with the acting administrator in one transaction,
+consumes the confirmation, and returns `204`; resetting an existing target with
+no keys is idempotent. Target sessions and pending login state are unchanged.
+
+`POST /api/users/update` requires the same fresh confirmation only when the
+trimmed `loginName` differs from the target's current login name (`428` before
+the update). Display name, access level, state-only updates, and requests that
+omit or keep the current login name need no confirmation. A successful login
+name change consumes the confirmation; validation, policy, conflict, not-found,
+and audit behaviour are otherwise unchanged.
+
 == Second-factor login
 
 Password login for a user without registered credentials is unchanged. When

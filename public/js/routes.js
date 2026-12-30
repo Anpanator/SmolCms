@@ -63,6 +63,7 @@ export const RoutePath = Object.freeze({
     API_GLOBAL_SETTINGS_POST: '/api/global-settings',
     API_USERS: '/api/users',
     API_USERS_UPDATE: '/api/users/update',
+    API_USERS_WEBAUTHN_RESET: '/api/users/webauthn/reset',
     API_PROFILE: '/api/profile',
     API_PROFILE_THEME: '/api/profile/theme',
     API_PROFILE_API_KEY_POST: '/api/profile/api-key',

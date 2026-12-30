@@ -287,6 +287,8 @@ class TextSafetyFunctionalTest extends FunctionalTestCase
         $newLogin = '<svg/onload=alert(1)>\' OR 1=1;--' . $token;
         $newDisplay = '<script>alert(1)</script>" updated "';
         self::assertLessThanOrEqual(69, mb_strlen($newDisplay));
+        $actorId = IdTestUtils::requireId($this->sessionService->getUserData()?->id);
+        $this->sessionService->setWebAuthnReauthConfirmation($actorId);
         $userUpdate = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/users/update'),
             method: HttpMethod::POST,
@@ -395,6 +397,8 @@ class TextSafetyFunctionalTest extends FunctionalTestCase
         $targetLogin = 'trim-target-' . $token;
         $target = $this->createUserFixture($targetLogin, 'Trim Target', AccessLevel::NOVICE);
         $updatedLogin = 'trim-target-updated-' . $token;
+        $actorId = IdTestUtils::requireId($this->sessionService->getUserData()?->id);
+        $this->sessionService->setWebAuthnReauthConfirmation($actorId);
         $response = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/users/update'),
             method: HttpMethod::POST,

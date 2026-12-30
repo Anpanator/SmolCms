@@ -25,8 +25,28 @@ final readonly class UserManagementPolicy
         AccessLevel $requestedLevel,
     ): bool
     {
-        return $actorId !== $targetId
-            && $targetLevel->value < $actorLevel->value
+        return $this->canManageTarget($actorId, $actorLevel, $targetId, $targetLevel)
             && $requestedLevel->value < $actorLevel->value;
+    }
+
+    public function canReset(
+        int         $actorId,
+        AccessLevel $actorLevel,
+        int         $targetId,
+        AccessLevel $targetLevel,
+    ): bool
+    {
+        return $this->canManageTarget($actorId, $actorLevel, $targetId, $targetLevel);
+    }
+
+    private function canManageTarget(
+        int         $actorId,
+        AccessLevel $actorLevel,
+        int         $targetId,
+        AccessLevel $targetLevel,
+    ): bool
+    {
+        return $actorId !== $targetId
+            && $targetLevel->value < $actorLevel->value;
     }
 }

@@ -56,7 +56,10 @@ for `POST /register` and `POST /upload-image`, `204` for `POST /logout`.
 `POST /api/profile/webauthn` returns `201 {credential}` and deleting a
 credential returns `204`; registration or ceremony failures return an empty
 `400`, duplicate credentials `409`, and missing or expired re-authentication
-confirmations `428`.
+confirmations `428`. `POST /api/users/webauthn/reset` returns `204` idempotently
+when the target rules pass, including when the target has no credentials;
+`POST /api/users/update` returns an empty `428` for a login-name change without
+a fresh re-authentication confirmation.
 `POST /login` returns `{user, theme}` for password-only login or
 `{twoFactorRequired: true, publicKey}` when the user has registered WebAuthn
 keys and must complete `POST /api/login/webauthn`. Second-factor failures return
