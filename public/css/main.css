@@ -2731,14 +2731,14 @@ h3 {
     gap: var(--space-2);
 }
 
-.login-back-to-password {
+.button.login-back-to-password {
     border-color: var(--color-border);
     background: var(--color-surface-alt);
     color: var(--color-text);
 }
 
-.login-back-to-password:hover,
-.login-back-to-password:focus-visible {
+.button.login-back-to-password:hover,
+.button.login-back-to-password:focus-visible {
     background: var(--color-surface-hover);
 }
 

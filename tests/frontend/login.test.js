@@ -25,6 +25,14 @@ function fillCredentials(view, loginName = 'amy', password = 'long-enough-pass')
     inputs.password.value = password;
 }
 
+function hexToRgbString(hex) {
+    const value = hex.replace('#', '');
+    const red = parseInt(value.slice(0, 2), 16);
+    const green = parseInt(value.slice(2, 4), 16);
+    const blue = parseInt(value.slice(4, 6), 16);
+    return `rgb(${red}, ${green}, ${blue})`;
+}
+
 function buffer(...values) {
     return Uint8Array.from(values).buffer;
 }
@@ -846,14 +854,22 @@ export async function testLoginSecondFactorStylesUseThemeAndRespectHidden(fixtur
     const form = document.createElement('form');
     form.className = 'form login-password-form';
     form.hidden = true;
-    fixture.append(panel, form);
+    const backButton = document.createElement('button');
+    backButton.type = 'button';
+    backButton.className = 'button login-back-to-password';
+    backButton.textContent = 'Back to password';
+    fixture.append(panel, form, backButton);
     try {
         assertEqual(getComputedStyle(panel).display, 'none');
         assertEqual(getComputedStyle(form).display, 'none');
         panel.hidden = false;
         assertEqual(getComputedStyle(panel).display, 'flex');
+        const borderColor = getComputedStyle(document.documentElement).getPropertyValue('--color-border').trim();
+        assertEqual(getComputedStyle(backButton).borderTopColor, hexToRgbString(borderColor),
+            'the back button should render with the theme border color');
     } finally {
         panel.remove();
         form.remove();
+        backButton.remove();
     }
 }
