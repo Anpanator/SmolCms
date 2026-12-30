@@ -269,10 +269,11 @@ metadata and a copyable absolute URL, supports Copy and confirmed Delete, and
 generates new links with an optional name and 1-day or Permanent validity.
 `shareLinks.js` strictly normalizes owner payloads and builds absolute display
 and copy URLs from the current browser origin while stored links stay relative.
-The Settings page (`/settings`) includes a central Share links table that loads
-all active links, shows Name, Target, Created, Validity, Last used, Use count,
-and Actions with the URL, Copy, and confirmed Delete, and offers Retry on a
-failed load without blocking profile saving or API-key actions.
+The Settings page (`/settings`) shows a *Share links* column (the third
+column) with a table that loads all active links, shows Name, Target, Created,
+Validity, Last used, Use count, and Actions with the URL, Copy, and confirmed
+Delete, and offers Retry on a failed load without blocking profile saving or
+API-key actions.
 
 Opening `/expense-calculator` with a non-empty `share` query parameter switches
 the view to read-only shared mode using the public
