@@ -53,6 +53,12 @@ optional or no fields may still succeed.
 
 Common success statuses: `200` for `POST /login` and `POST /settings`, `201`
 for `POST /register` and `POST /upload-image`, `204` for `POST /logout`.
+`POST /login` returns `{user, theme}` for password-only login or
+`{twoFactorRequired: true, publicKey}` when the user has registered WebAuthn
+keys and must complete `POST /api/login/webauthn`. Second-factor failures return
+an empty `401` (or `429` with `Retry-After` when rate limited); the public
+`POST /api/login/webauthn/options` endpoint returns an empty `401` without an
+unexpired pending login.
 `GET /api/session` returns four fields: `user` (`null` for anonymous sessions;
 otherwise `{id, displayName, accessLevel}`), `quickTagsEnabled` (boolean;
 `false` for anonymous sessions), `csrfToken` (the session CSRF token when

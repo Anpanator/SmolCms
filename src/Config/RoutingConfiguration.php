@@ -92,6 +92,18 @@ class RoutingConfiguration
                 controller: AuthController::class,
                 handler: 'setQuickTagsAction',
             ),
+            RouteEnum::API_LOGIN_WEBAUTHN_OPTIONS->name => new Route(
+                path: RouteEnum::API_LOGIN_WEBAUTHN_OPTIONS->path(),
+                method: HttpMethod::POST,
+                controller: AuthController::class,
+                handler: 'webAuthnOptionsAction',
+            ),
+            RouteEnum::API_LOGIN_WEBAUTHN->name => new Route(
+                path: RouteEnum::API_LOGIN_WEBAUTHN->path(),
+                method: HttpMethod::POST,
+                controller: AuthController::class,
+                handler: 'webAuthnLoginAction',
+            ),
             RouteEnum::API_REAUTH_OPTIONS->name => new Route(
                 path: RouteEnum::API_REAUTH_OPTIONS->path(),
                 method: HttpMethod::POST,

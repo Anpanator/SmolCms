@@ -7,6 +7,7 @@ use ReflectionClass;
 use ReflectionException;
 use ReflectionNamedType;
 use RuntimeException;
+use SmolCms\Data\Request\Attribute\FromBody;
 use SmolCms\Data\Request\Attribute\FromFiles;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\Request;
@@ -79,6 +80,10 @@ readonly class RequestMapper
             }
             if ($paramToMap->getAttributes(FromFiles::class) !== []) {
                 $mappedParams[$name] = $request->files;
+                continue;
+            }
+            if ($paramToMap->getAttributes(FromBody::class) !== []) {
+                $mappedParams[$name] = $request->postParams;
                 continue;
             }
             if ($paramToMap->getAttributes(FromQuery::class) !== []) {

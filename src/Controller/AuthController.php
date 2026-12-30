@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Controller;
 
+use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
@@ -11,11 +12,14 @@ use SmolCms\Data\Constant\UserTheme;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\LoginRequest;
+use SmolCms\Data\Request\LoginWebAuthnRequest;
 use SmolCms\Data\Request\SetQuickTagsRequest;
+use SmolCms\Data\Request\WebAuthn\WebAuthnAssertionPayload;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Core\Authentication\WebAuthnLoginService;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\GlobalSettingsService;
@@ -33,6 +37,7 @@ readonly class AuthController
         private RateLimitService      $rateLimitService,
         private RequestIdentityService $requestIdentityService,
         private GlobalSettingsService $globalSettingsService,
+        private WebAuthnLoginService $webAuthnLoginService,
     )
     {
     }
@@ -71,10 +76,22 @@ readonly class AuthController
             return new Response(HttpStatus::UNAUTHORIZED);
         }
 
+        $userId = (int)$user->getId();
+        $publicKey = $this->webAuthnLoginService->beginSecondFactor(
+            $request->rawRequest->url,
+            $user,
+            $clientAddress,
+        );
+        if ($publicKey !== null) {
+            return new JsonResponse([
+                'twoFactorRequired' => true,
+                'publicKey' => $publicKey,
+            ]);
+        }
+
         // Reload and validate the current account before creating a session. The
         // service returns that same fresh row after its targeted last-login write;
         // never fall back to the stale entity loaded before authentication.
-        $userId = (int)$user->getId();
         $user = $this->userService->recordSuccessfulLogin($userId, $clientAddress);
         if ($user === null || $user->getState() !== self::ACTIVE_USER_STATE) {
             $this->recordLoginFailure(
@@ -112,6 +129,35 @@ readonly class AuthController
         return new JsonResponse([
             'user' => $this->serializeUser($sessionUserData),
             'theme' => $user->getTheme(),
+        ]);
+    }
+
+    public function webAuthnOptionsAction(EmptyRequest $request): Response
+    {
+        $options = $this->webAuthnLoginService->refreshOptions($request->rawRequest->url);
+        if ($options === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        return new JsonResponse([
+            'twoFactorRequired' => true,
+            'publicKey' => $options,
+        ]);
+    }
+
+    public function webAuthnLoginAction(LoginWebAuthnRequest $request): Response
+    {
+        $assertion = WebAuthnAssertionPayload::parse($request->assertion)
+            ?? throw new LogicException('A validated WebAuthn assertion payload cannot be absent.');
+        $result = $this->webAuthnLoginService->verify($request->rawRequest->url, $assertion);
+        if ($result->isRateLimited()) {
+            return $this->tooManyRequests((int)$result->retryAfterSeconds);
+        }
+        if (!$result->succeeded || $result->user === null || $result->theme === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        return new JsonResponse([
+            'user' => $this->serializeUser($result->user),
+            'theme' => $result->theme,
         ]);
     }
 

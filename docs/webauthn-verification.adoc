@@ -57,6 +57,40 @@ Owner-scoped removal and administrator reset record
 `WEBAUTHN_CREDENTIAL_REMOVED` or `WEBAUTHN_CREDENTIAL_RESET` in the same
 transaction as the row changes.
 
+== Second-factor login
+
+Password login for a user without registered credentials is unchanged. When
+the user has registered keys, a successful password check starts an anonymous
+pending login with a fresh five-minute challenge instead of an authenticated
+session. The response is
+`{"twoFactorRequired": true, "publicKey": ...}` with the user's credentials
+allowed; no last-login update, `LOGIN_SUCCEEDED` audit entry, or login-name
+rate-limit reset happens yet, and any existing session identity is cleared.
+Pending login state never authenticates protected endpoints, and logout,
+account changes, or session invalidation clear it.
+
+The public `POST /api/login/webauthn/options` endpoint refreshes the challenge
+and assertion options for an unexpired pending login and returns
+`{"twoFactorRequired": true, "publicKey": ...}`; a missing or expired pending
+login returns an empty `401`. `POST /api/login/webauthn` accepts a
+WebAuthn assertion JSON body (nested or flat browser shape with `type:
+public-key`, `rawId`/`id`, `clientDataJSON`, `authenticatorData`, `signature`,
+and optional `userHandle`) and requires the same session and pending login.
+Before verification it rechecks the login-name/client rate limits and that the
+user is still active; a disabled or deleted user clears the pending state and
+returns `401`.
+
+Successful assertions consume the pending state and, in one transaction,
+apply the sign-counter rule, update `sign_count` and `last_used_at`, update
+`last_login_date`, and record `LOGIN_SUCCEEDED`. The authenticated session is
+then started with a rotated session ID and CSRF token, quick-tags off, and the
+login-name rate-limit counter reset, returning the same `{user, theme}` body as
+ordinary login. Invalid, expired, replayed, wrong-credential, or wrong-user
+assertions consume the challenge, record a failure in the same login-name and
+client rate-limit buckets with `LOGIN_FAILED`, and return an empty `401`; a
+blocked attempt returns `429` with `Retry-After`. Neither the pending endpoints
+nor login second-factor accepts API-key authentication.
+
 == Step-up re-authentication
 
 Sensitive account-login changes require a fresh re-authentication confirmation.

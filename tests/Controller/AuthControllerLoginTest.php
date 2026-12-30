@@ -16,6 +16,7 @@ use SmolCms\Data\Request\LoginRequest;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Core\Authentication\WebAuthnLoginService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\GlobalSettingsService;
 use SmolCms\Service\DB\RateLimitService;
@@ -46,6 +47,9 @@ class AuthControllerLoginTest extends SimpleTestCase
     #[Stub(GlobalSettingsService::class)]
     private GlobalSettingsService|\PHPUnit\Framework\MockObject\Stub $globalSettingsService;
 
+    #[Stub(WebAuthnLoginService::class)]
+    private WebAuthnLoginService|\PHPUnit\Framework\MockObject\Stub $webAuthnLoginService;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -60,6 +64,7 @@ class AuthControllerLoginTest extends SimpleTestCase
             $this->rateLimitService,
             $this->requestIdentityService,
             $this->globalSettingsService,
+            $this->webAuthnLoginService,
         );
     }
 

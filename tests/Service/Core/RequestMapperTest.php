@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Core;
 use RuntimeException;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpMethod;
+use SmolCms\Data\Request\Attribute\FromBody;
 use SmolCms\Data\Request\Attribute\FromFiles;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\EmptyRequest;
@@ -122,6 +123,34 @@ class RequestMapperTest extends SimpleTestCase
 
         self::assertInstanceOf(FilesTestRequest::class, $result);
         self::assertNull($result->files);
+    }
+
+    public function testMapRequest_mapsTheWholePostBodyIntoAFromBodyParameter(): void
+    {
+        $body = [
+            'rawId' => 'credential-id',
+            'type' => 'public-key',
+            'response' => ['signature' => 'signature'],
+        ];
+        $request = $this->createRequest(
+            postParams: $body,
+            getParams: ['payload' => ['from' => 'query']],
+        );
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'bodyAction');
+
+        self::assertInstanceOf(BodyTestRequest::class, $result);
+        self::assertSame($body, $result->payload);
+    }
+
+    public function testMapRequest_mapsNullFromBodyWhenThereIsNoPostBody(): void
+    {
+        $request = $this->createRequest(getParams: ['payload' => ['from' => 'query']]);
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'bodyAction');
+
+        self::assertInstanceOf(BodyTestRequest::class, $result);
+        self::assertNull($result->payload);
     }
 
     public function testMapRequest_doesNotMapFilesToAnUnmarkedParameterNamedFiles(): void
@@ -309,6 +338,17 @@ readonly class QueryOnlyTestRequest extends ValidatedRequest
     }
 }
 
+readonly class BodyTestRequest extends ValidatedRequest
+{
+    public function __construct(
+        Request $rawRequest,
+        #[FromBody]
+        public ?array $payload,
+    ) {
+        parent::__construct($rawRequest);
+    }
+}
+
 class PlainObject
 {
 }
@@ -348,6 +388,10 @@ class TestController
     }
 
     public function queryAction(QueryOnlyTestRequest $request): void
+    {
+    }
+
+    public function bodyAction(BodyTestRequest $request): void
     {
     }
 

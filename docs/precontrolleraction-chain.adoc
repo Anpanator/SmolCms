@@ -37,8 +37,9 @@ are checked both before lookups and inside the write transaction. See
 
 The content-type check rejects non-JSON API bodies with `415`. Request mapping
 prefers POST values over query values; `#[FromQuery]` restricts a parameter to
-the query string and `#[FromFiles]` maps the upload array. Mapping or
-validation failures return `400`.
+the query string, `#[FromFiles]` maps the upload array, and `#[FromBody]` maps
+the whole parsed request body array. Mapping or validation failures return
+`400`.
 
 When changing the order, update both
 `CoreServiceConfiguration` and the list above.

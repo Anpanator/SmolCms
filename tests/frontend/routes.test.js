@@ -40,6 +40,11 @@ export function testThemeEndpointUsesTheSharedRouteConstant() {
     assertEqual(RoutePath.API_PROFILE_THEME, '/api/profile/theme');
 }
 
+export function testWebAuthnLoginRoutesUseSharedRouteConstants() {
+    assertEqual(RoutePath.API_LOGIN_WEBAUTHN_OPTIONS, '/api/login/webauthn/options');
+    assertEqual(RoutePath.API_LOGIN_WEBAUTHN, '/api/login/webauthn');
+}
+
 export function testGlobalSettingsRoutesUseDistinctInternalPaths() {
     assertEqual(RoutePath.GLOBAL_SETTINGS, '/internal/settings');
     assertEqual(RoutePath.API_GLOBAL_SETTINGS, '/api/global-settings');

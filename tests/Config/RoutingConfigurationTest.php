@@ -6,6 +6,7 @@ namespace SmolCms\Test\Config;
 
 use ReflectionMethod;
 use SmolCms\Config\RoutingConfiguration;
+use SmolCms\Controller\AuthController;
 use SmolCms\Controller\ClientIpController;
 use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
@@ -162,6 +163,35 @@ class RoutingConfigurationTest extends SimpleTestCase
             $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
         );
         self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+    }
+
+    public function testWebAuthnLoginRoutesArePublicPostEndpoints(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $expected = [
+            RouteEnum::API_LOGIN_WEBAUTHN_OPTIONS->name => [
+                '/api/login/webauthn/options',
+                'webAuthnOptionsAction',
+            ],
+            RouteEnum::API_LOGIN_WEBAUTHN->name => [
+                '/api/login/webauthn',
+                'webAuthnLoginAction',
+            ],
+        ];
+        $metadata = new HandlerMetadata();
+        foreach ($expected as $key => [$path, $handler]) {
+            $route = $routes[$key] ?? null;
+            self::assertNotNull($route, $key);
+            self::assertSame($path, $route->path, $key);
+            self::assertSame(HttpMethod::POST, $route->method, $key);
+            self::assertSame(AuthController::class, $route->controller, $key);
+            self::assertSame($handler, $route->getHandlerOrDefault(), $key);
+            self::assertNull(
+                $metadata->getAuthenticated($route->controller, $handler),
+                "$key must be reachable without an authenticated session.",
+            );
+            self::assertFalse($metadata->isApiEnabled($route->controller, $handler), $key);
+        }
     }
 
     public function testReauthRoutesAreSessionAuthenticatedNoviceApis(): void

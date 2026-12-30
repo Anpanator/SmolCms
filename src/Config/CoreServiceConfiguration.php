@@ -13,6 +13,7 @@ use SmolCms\Service\Asset\AssetVersioningService;
 use SmolCms\Service\Asset\JavaScriptIntegrityService;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\Authentication\ReauthenticationService;
+use SmolCms\Service\Core\Authentication\WebAuthnLoginService;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
@@ -490,6 +491,9 @@ class CoreServiceConfiguration
             ),
             new Service(
                 identifier: ReauthenticationService::class,
+            ),
+            new Service(
+                identifier: WebAuthnLoginService::class,
             ),
             new Service(
                 identifier: ShareLinkSignatureService::class,

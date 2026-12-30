@@ -48,6 +48,17 @@ these controls and limitations before deploying it.
   exceed the configured threshold. `RATE_LIMIT_*` constants provide defaults;
   moderators can override the effective limits in Internal > Global Settings,
   and changes are audit-logged.
+* Password login for users with registered WebAuthn keys requires a second
+  factor: the password step stores only an anonymous five-minute pending login
+  and challenge, refuses to authenticate protected endpoints, and does not
+  update last-login or reset login-name limits. Only a fresh assertion for a
+  registered key of the pending user completes login and rotates the session
+  and CSRF token. Second-factor failures consume the challenge and count in the
+  same login-name and client rate-limit buckets with `LOGIN_FAILED`; blocked
+  attempts return `429` with `Retry-After`. Pending state clears on logout,
+  disabled or deleted accounts, failures of account checks, and successful
+  login. API keys are not accepted for login second factor. See
+  <<_webauthn_verification>>.
 * Step-up re-authentication for sensitive account-login changes is session-only
   and requires the current password plus a fresh WebAuthn assertion when the
   actor has registered keys. `POST /api/reauth/options` and `POST /api/reauth`
