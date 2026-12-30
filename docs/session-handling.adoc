@@ -27,17 +27,24 @@ login. Each user also has a persistent `theme` (`light` or `dark`, default
 `PATCH /api/profile/theme`. Logout keeps the theme preference.
 
 WebAuthn ceremony state is stored server-side in the session. Registration,
-login, and re-authentication challenges expire after five minutes, are
-single-use per attempt, and are replaced by fresh options. A password login
-for a user with registered keys stores pending second-factor login state that
-records the user and login context but leaves `GET /api/session` anonymous
-(`user: null`); completing the assertion starts the authenticated session with
-a rotated session ID and CSRF token. Logout, user changes, successful login,
-and security-context invalidation clear pending, registration, and
-re-authentication state; re-authentication confirmations are single-use, expire
-after five minutes, and are bound to the user and logout generation. Sensitive
-mutations require a valid confirmation before running (empty `428` otherwise)
-and consume it on success; see <<_security_considerations>>.
+login, and re-authentication challenges use 32 random bytes encoded as
+unpadded base64url, expire after five minutes, are single-use per attempt (a
+ceremony attempt removes the stored challenge even when verification fails),
+and are replaced by fresh options. A password login for a user with registered
+keys stores a five-minute pending second-factor login recording the user and
+login context, replaces any authenticated identity, and leaves
+`GET /api/session` anonymous (`user: null`) and protected endpoints
+unauthenticated; refreshing options renews the pending expiry and replaces the
+challenge. Completing the assertion clears pending state and starts the
+authenticated session with a rotated session ID and CSRF token. Confirmations
+are single-use, expire after five minutes, and are bound to the user and
+logout generation. Sensitive mutations require a valid confirmation before
+running (empty `428` otherwise) and consume it on success. Logout, user
+changes, successful login, session rotation, account disablement or deletion,
+and security-context invalidation clear pending login, registration,
+re-authentication challenge, and confirmation state. WebAuthn ceremonies and
+management use session state only; API-key identities never satisfy them. See
+<<_security_considerations>>.
 
 `RequestIdentityService` holds the request actor resolved from the session or
 an allowed Bearer API key; `SessionService` owns cookie sessions (login,

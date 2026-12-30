@@ -18,10 +18,11 @@ include the exception trace. Logging escapes control characters and truncates
 oversized messages.
 
 `428 Precondition Required` is returned by sensitive-action gates when a fresh
-step-up re-authentication confirmation is missing or expired. Failed
-re-authentication attempts return an empty `403` (not `401`, so the client does
-not treat them as a lost login session), and rate-limited attempts return `429`
-with `Retry-After`. See <<_security_considerations>>.
+step-up re-authentication confirmation is missing, expired, consumed, or bound
+to another user. Failed re-authentication attempts return an empty `403` while
+keeping the session valid; rate-limited attempts return an empty `429` with
+`Retry-After`. Passwords, assertions, signatures, and keys are never logged.
+See <<_security_considerations>>.
 
 Startup failures from startup actions are caught by `ApplicationCore::init()`,
 logged once through `ExceptionResponseService`, and returned as the framework
@@ -49,23 +50,37 @@ For `application/json` requests, `RequestFactory` reads at most
 `413`. `ContentTypePreControllerAction` rejects non-JSON bodies on `/api`
 routes with `415`. Malformed JSON yields no mapped parameters; validated
 handlers reject missing required fields with `400`, while handlers with only
-optional or no fields may still succeed.
+optional or no fields may still succeed. WebAuthn assertion and registration
+payload validation rejects malformed shapes, oversized fields, and
+non-canonical base64url with an empty `400` before consuming ceremony
+challenges, confirmations, or rate-limit buckets.
 
-Common success statuses: `200` for `POST /login` and `POST /settings`, `201`
-for `POST /register` and `POST /upload-image`, `204` for `POST /logout`.
-`POST /api/profile/webauthn` returns `201 {credential}` and deleting a
-credential returns `204`; registration or ceremony failures return an empty
-`400`, duplicate credentials `409`, and missing or expired re-authentication
-confirmations `428`. `POST /api/users/webauthn/reset` returns `204` idempotently
-when the target rules pass, including when the target has no credentials;
-`POST /api/users/update` returns an empty `428` for a login-name change without
-a fresh re-authentication confirmation.
+Common success statuses: `200` for `POST /login`, `POST /settings`, and
+WebAuthn options endpoints (`POST /api/login/webauthn/options`,
+`POST /api/reauth/options`, `POST /api/profile/webauthn/options`); `201` for
+`POST /register`, `POST /upload-image`, and `POST /api/profile/webauthn`;
+`204` for `POST /logout`, `POST /api/reauth`,
+`DELETE /api/profile/webauthn/{credentialId}`, and
+`POST /api/users/webauthn/reset`.
+`POST /api/profile/webauthn` returns `201 {credential}` with safe metadata;
+registration or ceremony failures return an empty `400`, duplicate credentials
+`409`, malformed, unknown, or foreign deletion IDs `404`, and missing,
+expired, consumed, or wrong-user re-authentication confirmations `428`.
+`POST /api/users/webauthn/reset` returns `204` idempotently when the target
+rules pass, including when the target has no credentials, and empty `403` or
+`404` for policy or target failures; `POST /api/users/update` returns an empty
+`428` for a login-name change without a fresh re-authentication confirmation.
 `POST /login` returns `{user, theme}` for password-only login or
 `{twoFactorRequired: true, publicKey}` when the user has registered WebAuthn
-keys and must complete `POST /api/login/webauthn`. Second-factor failures return
-an empty `401` (or `429` with `Retry-After` when rate limited); the public
+keys and must complete `POST /api/login/webauthn`; successful second-factor
+login returns `{user, theme}`. Second-factor failures return an empty `401` (or
+empty `429` with `Retry-After` when rate limited); the public
 `POST /api/login/webauthn/options` endpoint returns an empty `401` without an
 unexpired pending login.
+`POST /api/reauth/options` returns `{secondFactorRequired: false}` or
+`{secondFactorRequired: true, publicKey}`; `POST /api/reauth` returns `204` on
+success, an empty `403` for a wrong password or assertion, and an empty `429`
+with `Retry-After` when rate limited.
 `GET /api/session` returns four fields: `user` (`null` for anonymous sessions;
 otherwise `{id, displayName, accessLevel}`), `quickTagsEnabled` (boolean;
 `false` for anonymous sessions), `csrfToken` (the session CSRF token when

@@ -5,16 +5,20 @@
 This reference documents the API-key-enabled HTTP endpoints. The project and
 task endpoints under `/api/projects` also accept API keys and are documented by
 the generated OpenAPI reference at `/public/openapi/projects.json`. Other
-endpoints (login, registration, profile, session, image queries, tagging,
+endpoints (login, WebAuthn login second factor, registration, profile and
+WebAuthn key management, session, re-authentication, image queries, tagging,
 review, API-key management, expense calculator, and share-link management) do
 not enable `apiEnabled` and do not accept API keys; they are outside this
 reference and may use session authentication or be public. The owner expense
 calculator endpoints under `/api/expense-calculator` and the share-link
 management endpoints under `/api/share-links` are session-authenticated only;
 see link:../expense-calculator.adoc[the expense calculator documentation] and
-link:../share-links.adoc[the share links documentation]. The shared read-only
-Expense Calculator endpoints under `/api/shared/expense-calculator` are public
-`GET` endpoints that require no session or API key.
+link:../share-links.adoc[the share links documentation]. WebAuthn ceremonies
+and management use session state only; see
+link:../webauthn-verification.adoc[the WebAuthn verification documentation].
+The shared read-only Expense Calculator endpoints under
+`/api/shared/expense-calculator` are public `GET` endpoints that require no
+session or API key.
 
 toc::[]
 

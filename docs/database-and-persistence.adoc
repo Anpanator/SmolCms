@@ -77,13 +77,16 @@ a shared detail access succeeds; see <<_share_links>>.
 === WebAuthn credential persistence
 
 WebAuthn credentials belong to their user and cascade when the user is deleted.
-Each row stores the raw credential ID and its SHA-256 lookup hash, the
-Base64url-encoded public key, the COSE algorithm (`-7` ES256 or `-257` RS256),
-signature counter, display name, optional transports, and creation and
-last-used timestamps. Credential hashes are globally unique; registration
-treats a duplicate hash race as an already-registered credential. Signature
-counter and last-used updates apply only while the stored counter matches the
-caller's expected value, preventing lost updates.
+Each stored credential keeps the user's public key and algorithm (ES256 or
+RS256), a user-chosen name, optional transport hints, creation and last-used
+times, and a signature counter. Multiple named credentials can belong to one
+user, while a credential cannot be registered to two users; duplicate
+registration races resolve as conflicts. Successful assertions update the
+signature counter and last-used time; the counter update is conditional on the
+previously stored count so concurrent assertions cannot lose updates. Fresh
+databases include the credential table, and existing databases receive it from
+the forward migration in `private/sql` when `--migrations` runs; see
+<<_cli_commands>>.
 
 === QueryCriteria
 

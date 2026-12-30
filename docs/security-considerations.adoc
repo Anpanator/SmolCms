@@ -48,49 +48,6 @@ these controls and limitations before deploying it.
   exceed the configured threshold. `RATE_LIMIT_*` constants provide defaults;
   moderators can override the effective limits in Internal > Global Settings,
   and changes are audit-logged.
-* Password login for users with registered WebAuthn keys requires a second
-  factor: the password step stores only an anonymous five-minute pending login
-  and challenge, refuses to authenticate protected endpoints, and does not
-  update last-login or reset login-name limits. Only a fresh assertion for a
-  registered key of the pending user completes login and rotates the session
-  and CSRF token. Second-factor failures consume the challenge and count in the
-  same login-name and client rate-limit buckets with `LOGIN_FAILED`; blocked
-  attempts return `429` with `Retry-After`. Pending state clears on logout,
-  disabled or deleted accounts, failures of account checks, and successful
-  login. API keys are not accepted for login second factor. See
-  <<_webauthn_verification>>.
-* Step-up re-authentication for sensitive account-login changes is session-only
-  and requires the current password plus a fresh WebAuthn assertion when the
-  actor has registered keys. `POST /api/reauth/options` and `POST /api/reauth`
-  reject API-key-only requests and use the login rate-limit settings keyed per
-  re-authentication user and client address. Failures return `403`, keep the
-  session valid, consume the challenge, and audit `LOGIN_FAILED` with
-  `endpoint=reauth`; blocked attempts return `429` with `Retry-After`. A
-  successful confirmation is single-use, lasts five minutes, is bound to the
-  user and logout generation, and clears on logout or user change. Gated
-  handlers return an empty `428` without it. Passwords, assertions, and keys
-  are never logged. See <<_webauthn_verification>>.
-* Profile WebAuthn key management is session-only for the current user and
-  rejects API keys. Listing exposes only safe credential metadata; registration
-  and deletion require a fresh re-authentication confirmation (empty `428`
-  without it, before consuming a registration challenge or touching a key) and
-  consume it on success. Registration verifies the ceremony against the
-  session-bound five-minute challenge, maps invalid input or ceremony failures
-  to `400` and a globally duplicate credential ID to `409`, and records the
-  insertion audit entry transactionally. Deletion is owner-scoped; malformed,
-  unknown, or foreign credential IDs return `404`. Removing the last key
-  disables future 2FA logins only and keeps the current session. See
-  <<_webauthn_verification>>.
-* User-management WebAuthn reset is a session-only `MOD` endpoint that rejects
-  API keys, applies the same target policy as user updates (no self or
-  same-or-higher targets), and requires a fresh re-authentication confirmation
-  (empty `428` without it). Success deletes only the target's credentials with
-  `WEBAUTHN_CREDENTIAL_RESET` audited for the acting administrator in one
-  transaction, consumes the confirmation, and returns `204` idempotently;
-  target sessions and pending login state stay intact. Changing a user's login
-  name through user management requires the same confirmation, while display
-  name, access level, state-only, and unchanged login-name updates do not. See
-  <<_webauthn_verification>>.
 * Uploads are checked by signature detection, GD decode validation, file count
   (10), total size (100 MiB), per-side dimension (16,384 px), and total pixels
   (20 million). See <<_image_uploads>>.
@@ -99,6 +56,81 @@ these controls and limitations before deploying it.
   The profile route and user-profile API are public.
 * Direct tagging is open to every registered user; tag suggestions require
   `FELLOW` and enter moderation.
+
+=== WebAuthn and step-up re-authentication
+
+* WebAuthn/FIDO2 is an optional second factor only: every login still requires
+  the password first, and sensitive confirmations always verify the current
+  password. Hardware security keys and platform authenticators are accepted;
+  only the browser WebAuthn API is used, not the legacy U2F API. Registration
+  requests attestation `none` and accepts attestation objects without
+  validating attestation statements; supported credentials use ES256 (P-256)
+  or RS256 (RSA) keys stored in canonical SPKI DER form.
+* The relying party ID and exact expected origin are derived from the validated
+  request URL (an allowed host, HTTPS except on localhost), never from client
+  data. Client data must match the ceremony type, 32-byte challenge, exact
+  origin, and non-cross-origin flag; authenticator data must match the relying
+  party ID hash. Input sizes, JSON, CBOR, base64url, COSE keys, signatures, and
+  transports are strictly bounded and validated. Verification failures do not
+  expose key material, signatures, or raw client data, and passwords,
+  assertions, and keys are never logged.
+* Assertions require user presence; user verification is accepted but not
+  required. Sign counters accept only both-zero state or a strictly increasing
+  asserted count; equal or lower counts are rejected as replays or clones. The
+  counter and last-used update is an atomic conditional update on the expected
+  stored counter, rejecting concurrent stale updates; login completion records
+  the counter, last-login, and `LOGIN_SUCCEEDED` audit change in one
+  transaction.
+* Password login for users with registered WebAuthn keys requires a second
+  factor: the password step stores only an anonymous five-minute pending login
+  and challenge, refuses to authenticate protected endpoints, and does not
+  update last-login or reset login-name limits. Only a fresh assertion for a
+  registered key of the pending user completes login and rotates the session
+  and CSRF token. Second-factor failures consume the challenge and count in the
+  same login-name and client rate-limit buckets with `LOGIN_FAILED`; blocked
+  attempts return `429` with `Retry-After` and audit `RATE_LIMITED`. Pending
+  state clears on logout, disabled or deleted accounts, failures of account
+  checks, and successful login. API keys are never accepted for login second
+  factor. See <<_webauthn_verification>>.
+* Step-up re-authentication is a shared session-only gate reusable by other
+  account-login changes such as a password change. It requires the current
+  password plus a fresh WebAuthn assertion when the actor has registered keys.
+  `POST /api/reauth/options` and `POST /api/reauth` reject API-key-only
+  requests, use the login rate-limit settings keyed separately for the user
+  and client address, and never accept API-key identities. Failures return an
+  empty `403`, keep the session valid, clear or consume the challenge, and
+  audit `LOGIN_FAILED` with `endpoint=reauth`; blocked attempts return an empty
+  `429` with `Retry-After` and audit `RATE_LIMITED`. A successful confirmation
+  is single-use, lasts five minutes, is bound to the user and logout
+  generation, and clears on logout or user change. Gated handlers return an
+  empty `428` without it. Currently the gate protects profile key registration
+  and deletion, administrator key reset, and login-name changes through user
+  management. See <<_webauthn_verification>>.
+* Profile WebAuthn key management is session-only for the current user and
+  rejects API keys. Multiple named keys can be registered per user; listing
+  exposes only safe credential metadata. Registration and deletion require a
+  fresh re-authentication confirmation (empty `428` without it, before
+  consuming a registration challenge or touching a key) and consume it on
+  success. Registration verifies the ceremony against the session-bound
+  five-minute challenge, maps invalid input or ceremony failures to `400` and a
+  globally duplicate credential ID to `409`, and records
+  `WEBAUTHN_CREDENTIAL_REGISTERED` transactionally. Deletion is owner-scoped,
+  records `WEBAUTHN_CREDENTIAL_REMOVED`, and returns `404` for malformed,
+  unknown, or foreign credential IDs. Removing the last key disables future
+  2FA logins only and keeps the current session. See
+  <<_webauthn_verification>>.
+* User-management WebAuthn reset is a session-only `MOD` endpoint that rejects
+  API keys, applies the same target policy as user updates (no self or
+  same-or-higher targets), and requires a fresh re-authentication confirmation
+  (empty `428` without it). Success deletes only the target's credentials with
+  `WEBAUTHN_CREDENTIAL_RESET` audited for the acting administrator in one
+  transaction, consumes the confirmation, and returns `204` idempotently;
+  target sessions and pending login state stay intact. Reset is the recovery
+  path for a lost or replaced authenticator: the target can log in with a
+  password until new keys are registered. Changing a user's login name through
+  user management requires the same confirmation, while display name, access
+  level, state-only, and unchanged login-name updates do not. See
+  <<_webauthn_verification>>.
 
 === Data and output safety
 

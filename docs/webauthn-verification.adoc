@@ -1,10 +1,14 @@
 == WebAuthn verification
 
 The WebAuthn verification core validates registration and assertion responses
-using PHP and OpenSSL only. It supports ES256 (`-7`, EC2/P-256) and RS256
-(`-257`, RSA) credentials; unsupported algorithms, curves, key types, and key
-sizes are rejected. Public keys are stored as canonical SPKI DER encoded with
-unpadded base64url.
+using PHP and OpenSSL only. WebAuthn/FIDO2 is a password-required second factor,
+never passwordless login; hardware security keys and platform authenticators
+are accepted, and only the browser WebAuthn API is used, not legacy U2F.
+Registration requests attestation `none`, and attestation statements are
+accepted without validation. Supported credentials use ES256 (`-7`, EC2/P-256)
+or RS256 (`-257`, RSA 2048-4096 bits); unsupported algorithms, curves, key
+types, and key sizes are rejected. Public keys are stored as canonical SPKI DER
+encoded with unpadded base64url.
 
 All browser-supplied fields are bounded and decoded strictly:
 
@@ -17,19 +21,21 @@ All browser-supplied fields are bounded and decoded strictly:
   preserved: COSE labels must be integers, key parameters and authenticator
   data must be byte strings, and formats, attestation fields, and extension
   keys must use text strings, with maps distinct from arrays even when empty.
-* Client data must match the expected ceremony type, challenge, origin, and
-  relying party ID, and must not be cross-origin.
-* Registration requires user presence and attested credential data and accepts
-  the attestation object without validating attestation statements.
-* Assertions require user presence, reject attested credential data, and verify
-  the signature over `authenticatorData || SHA-256(clientDataJSON)` with
-  ECDSA P-256 DER (ES256) or RSA PKCS#1 v1.5 SHA-256 (RS256). User verification
-  is accepted but not required.
+* Client data must match the expected ceremony type, 32-byte challenge, and
+  exact origin, and must not be cross-origin; authenticator data must match
+  the expected relying party ID hash.
+* Registration requires user presence and attested credential data; assertions
+  require user presence and reject attested credential data. Neither requires
+  user verification, though the UV flag is accepted. Registration accepts the
+  attestation object without validating attestation statements, and assertions
+  verify the signature over `authenticatorData || SHA-256(clientDataJSON)` with
+  ECDSA P-256 DER (ES256) or RSA PKCS#1 v1.5 SHA-256 (RS256).
 
-Assertion sign counters accept both zero and otherwise require a strictly
-increasing counter; equal or lower counters are rejected as replays or clones.
-Verification failures raise a safe exception without key material, signatures,
-or raw client data.
+Only the both-zero counter state (`stored=0` and `asserted=0`) skips comparison;
+otherwise the asserted sign counter must strictly exceed the stored counter,
+and equal or lower counters are rejected as replays or clones. Verification
+failures raise a safe exception without key material, signatures, or raw client
+data.
 
 == Ceremony state and credentials
 
@@ -38,14 +44,15 @@ Ceremony context comes from the validated request URL, never from client data:
 scheme, host, and port. HTTPS is required except for `http://localhost`.
 
 Registration requests ES256 and RS256 credentials with attestation `none`,
-resident keys discouraged, and existing credentials excluded. Login and
-re-authentication assertion options list the user's credentials with their
-stored transports. Challenges are at least 32 random bytes encoded as unpadded
-base64url, stored server-side in the session for five minutes, single-use per
-attempt, and replaced by fresh options. Pending second-factor login state
-records the user and login context without authenticating the session; logout,
-user changes, and security-context invalidation clear pending, registration,
-and re-authentication state.
+resident keys discouraged, user verification preferred, and existing
+credentials excluded. Login and re-authentication assertion options list the
+user's credentials with their stored transports. Challenges are 32 random
+bytes encoded as unpadded base64url, stored server-side in the session for five
+minutes, single-use per attempt (removed even when verification fails), and
+replaced by fresh options. Pending second-factor login state records the user
+and login context without authenticating the session; logout, user changes,
+successful login, and security-context invalidation clear pending,
+registration, re-authentication challenge, and confirmation state.
 
 Completing registration verifies the response and session challenge, rejects a
 credential ID already registered to any user, and inserts the credential with
@@ -72,11 +79,13 @@ keys excluded. `POST /api/profile/webauthn` accepts `{name, credential}` where
 `name` is trimmed and 1 to 100 characters and `credential` is the browser
 registration JSON in nested or flat shape. It requires a fresh
 re-authentication confirmation (empty `428` otherwise, before the challenge is
-consumed), verifies the ceremony and session challenge, rejects malformed input
-and verification failures with an empty `400`, rejects a globally duplicate
-credential ID with an empty `409`, records `WEBAUTHN_CREDENTIAL_REGISTERED` in
-the insertion transaction, and returns `201 {credential}` with safe metadata.
-Success consumes both the challenge and the re-authentication confirmation.
+consumed); request validation and a missing confirmation do not consume the
+challenge. A ceremony attempt consumes the session challenge even when
+verification fails and returns an empty `400` for invalid ceremony data; a
+globally duplicate credential ID returns an empty `409` without consuming the
+confirmation. Success consumes the confirmation, records
+`WEBAUTHN_CREDENTIAL_REGISTERED` in the insertion transaction, and returns
+`201 {credential}` with safe metadata.
 
 `DELETE /api/profile/webauthn/{credentialId}` requires a fresh re-authentication
 confirmation (`428` otherwise), removes an owner-scoped credential with
@@ -92,9 +101,9 @@ registered keys with loading, error/retry, empty, and table states; each row
 shows the key name, creation time, last-used time (`Never` when unused), and a
 Delete action. Adding a key validates a trimmed 1-100 character name, obtains
 registration options from `POST /api/profile/webauthn/options`, runs
-`credentials.create()` through `public/js/webauthn.js`, and posts `{name,
-credential}` to `POST /api/profile/webauthn`; successful adds update the list
-and several named keys can be registered.
+`createWebAuthnCredential()` through `public/js/webauthn.js`, and posts
+`{name, credential}` to `POST /api/profile/webauthn`; successful adds update
+the list and several named keys can be registered.
 
 Registration and deletion use the shared re-authentication helper: an empty
 `428` opens the re-authentication prompt and retries the same mutation once,
@@ -116,7 +125,8 @@ A fresh re-authentication confirmation is required (`428` otherwise, before any
 mutation). Success deletes every credential of the target and records
 `WEBAUTHN_CREDENTIAL_RESET` with the acting administrator in one transaction,
 consumes the confirmation, and returns `204`; resetting an existing target with
-no keys is idempotent. Target sessions and pending login state are unchanged.
+no keys is idempotent. Target sessions and pending login state are unchanged,
+and the target can log in with a password only until new keys are registered.
 
 `POST /api/users/update` requires the same fresh confirmation only when the
 trimmed `loginName` differs from the target's current login name (`428` before
@@ -166,8 +176,10 @@ login-name rate-limit counter reset, returning the same `{user, theme}` body as
 ordinary login. Invalid, expired, replayed, wrong-credential, or wrong-user
 assertions consume the challenge, record a failure in the same login-name and
 client rate-limit buckets with `LOGIN_FAILED`, and return an empty `401`; a
-blocked attempt returns `429` with `Retry-After`. Neither the pending endpoints
-nor login second-factor accepts API-key authentication.
+blocked attempt consumes the challenge and returns an empty `429` with
+`Retry-After`. Malformed assertion payloads fail validation with an empty `400`
+before consuming the challenge or recording failures. Neither the pending
+endpoints nor login second-factor accepts API-key authentication.
 
 The login view in `public/js/views/login.js` detects the
 `{twoFactorRequired: true, publicKey}` response and keeps the session anonymous
@@ -196,17 +208,19 @@ single-use assertion challenge bound to the session and returns
 verifies the current password. When the user has registered keys, a valid
 assertion from one of those keys is also required; successful assertions apply
 the sign-counter rule and update `sign_count` and `last_used_at`. Without keys,
-the password alone suffices. Every attempt consumes the pending challenge.
+the password alone suffices. Every attempt clears or consumes the pending
+challenge; malformed requests fail validation before reaching verification.
 Success stores a single-use confirmation bound to the user and logout
 generation with a five-minute expiry and returns `204`; it does not rotate or
 replace the session identity, update `last_login`, or record a successful
 login.
 
-Invalid passwords or assertions return an empty `403`, consume the challenge,
-and count against login-style rate limits keyed separately for the user and
-client address with `LOGIN_FAILED` context `endpoint=reauth`. Blocked attempts
-return `429` with `Retry-After` and record a `RATE_LIMITED` audit entry.
-Passwords, assertions, signatures, and credential keys are never logged.
+Invalid passwords or assertions return an empty `403`, remove the pending
+challenge, and count against login-style rate limits keyed separately for the
+user and client address with `LOGIN_FAILED` context `endpoint=reauth`. Blocked
+attempts return an empty `429` with `Retry-After` and record a `RATE_LIMITED`
+audit entry. Passwords, assertions, signatures, and credential keys are never
+logged.
 
 A sensitive mutation requires a fresh confirmation before it runs; a missing,
 expired, consumed, or wrong-user confirmation returns an empty `428 Precondition
