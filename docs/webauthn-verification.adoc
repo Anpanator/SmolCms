@@ -56,3 +56,37 @@ listings expose only ID, name, created and last-used times, and transports.
 Owner-scoped removal and administrator reset record
 `WEBAUTHN_CREDENTIAL_REMOVED` or `WEBAUTHN_CREDENTIAL_RESET` in the same
 transaction as the row changes.
+
+== Step-up re-authentication
+
+Sensitive account-login changes require a fresh re-authentication confirmation.
+The session-only endpoints `POST /api/reauth/options` and `POST /api/reauth`
+require an authenticated `NOVICE` web session, same-origin checks, and CSRF; API
+keys are not accepted.
+
+`POST /api/reauth/options` returns `{"secondFactorRequired": false}` when the
+user has no registered keys. Otherwise it stores a fresh five-minute
+single-use assertion challenge bound to the session and returns
+`{"secondFactorRequired": true, "publicKey": ...}` for the user's credentials.
+
+`POST /api/reauth` accepts `{"password": "...", "credential": ...}` and always
+verifies the current password. When the user has registered keys, a valid
+assertion from one of those keys is also required; successful assertions apply
+the sign-counter rule and update `sign_count` and `last_used_at`. Without keys,
+the password alone suffices. Every attempt consumes the pending challenge.
+Success stores a single-use confirmation bound to the user and logout
+generation with a five-minute expiry and returns `204`; it does not rotate or
+replace the session identity, update `last_login`, or record a successful
+login.
+
+Invalid passwords or assertions return an empty `403`, consume the challenge,
+and count against login-style rate limits keyed separately for the user and
+client address with `LOGIN_FAILED` context `endpoint=reauth`. Blocked attempts
+return `429` with `Retry-After` and record a `RATE_LIMITED` audit entry.
+Passwords, assertions, signatures, and credential keys are never logged.
+
+A sensitive mutation requires a fresh confirmation before it runs; a missing,
+expired, consumed, or wrong-user confirmation returns an empty `428 Precondition
+Required`. Each confirmation authorizes at most one successful mutation.
+Confirmations are also cleared by logout, user changes, and session security
+invalidation.

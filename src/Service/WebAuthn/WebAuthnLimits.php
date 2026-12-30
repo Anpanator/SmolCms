@@ -12,6 +12,7 @@ final class WebAuthnLimits
     public const int MAX_ATTESTATION_OBJECT_BYTES = 131072;
     public const int MAX_SIGNATURE_BYTES = 1024;
     public const int MAX_CREDENTIAL_ID_BYTES = 1023;
+    public const int MAX_USER_HANDLE_BYTES = 64;
     public const int MAX_CHALLENGE_BYTES = 128;
     public const int MAX_ORIGIN_BYTES = 1024;
     public const int MAX_RP_ID_BYTES = 253;

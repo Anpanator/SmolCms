@@ -18,6 +18,7 @@ use SmolCms\Data\Request\Project\TaskCommentRequest;
 use SmolCms\Data\Request\Project\TaskCommentUpdateRequest;
 use SmolCms\Data\Request\Project\TaskCreateRequest;
 use SmolCms\Data\Request\Project\TaskUpdateRequest;
+use SmolCms\Data\Request\ReauthRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\ShareLink\CreateShareLinkRequest;
 use SmolCms\Data\Request\ValidatedRequest;
@@ -203,6 +204,7 @@ final class ValidationContractTest extends SimpleTestCase
             );
         }
         self::assertFalse(self::stringSize(LoginRequest::class, 'password')->trim());
+        self::assertFalse(self::stringSize(ReauthRequest::class, 'password')->trim());
     }
 
     /** @return list<class-string<ValidatedRequest>> */

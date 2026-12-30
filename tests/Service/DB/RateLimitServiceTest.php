@@ -207,6 +207,79 @@ class RateLimitServiceTest extends FunctionalTestCase
         );
     }
 
+    public function testRecordReauthFailuresAndBlockedAttemptRecordEndpointReauthAudits(): void
+    {
+        $userId = 42;
+        $clientAddress = '198.51.100.70';
+        $userKey = 'reauth:user:' . $userId . ':' . bin2hex(random_bytes(4));
+        $clientKey = 'reauth:client:' . $clientAddress . ':' . bin2hex(random_bytes(4));
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $this->rateLimitService->recordReauthFailures(
+                [$userKey, $clientKey],
+                2,
+                60,
+                60,
+                3600,
+                $userId,
+                $clientAddress,
+            );
+        }
+        self::assertSame(2, $this->rateLimitService->getCounter($userKey));
+        self::assertSame(2, $this->rateLimitService->getCounter($clientKey));
+
+        $failedEntries = $this->auditEntriesForUser($userId, AuditActionType::LOGIN_FAILED);
+        self::assertCount(2, $failedEntries);
+        self::assertSame(
+            "endpoint=reauth;user_id=$userId;client=$clientAddress",
+            $failedEntries[0]['context'],
+        );
+
+        $retryAfter = $this->rateLimitService->recordReauthRateLimitIfBlocked(
+            [$userKey, $clientKey],
+            $userId,
+            $clientAddress,
+        );
+        self::assertIsInt($retryAfter);
+        self::assertGreaterThan(0, $retryAfter);
+        $rateLimitedEntries = $this->auditEntriesForUser($userId, AuditActionType::RATE_LIMITED);
+        self::assertCount(1, $rateLimitedEntries);
+        self::assertSame(
+            "endpoint=reauth;user_id=$userId;client=$clientAddress;limit=login;retry_after=$retryAfter",
+            $rateLimitedEntries[0]['context'],
+        );
+    }
+
+    public function testRecordReauthFailuresRollsBackCountersAndAuditWhenAuditWriteFails(): void
+    {
+        $userId = 77;
+        $key = 'reauth:rollback:' . bin2hex(random_bytes(4));
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
+
+        try {
+            $this->rateLimitService->recordReauthFailures(
+                [$key],
+                2,
+                60,
+                60,
+                3600,
+                $userId,
+                '203.0.113.99',
+            );
+            self::fail('Recording a reauth failure must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the counter transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertSame(0, $this->rateLimitService->getCounter($key));
+        self::assertSame([], $this->auditEntriesForUser($userId, AuditActionType::LOGIN_FAILED));
+    }
+
     public function testRecordLoginFailuresRollsBackCountersAndAuditWhenAuditWriteFails(): void
     {
         $key = 'test:audit-login-rollback:' . bin2hex(random_bytes(4));
@@ -247,6 +320,14 @@ class RateLimitServiceTest extends FunctionalTestCase
     private function auditEntriesFor(AuditActionType $actionType): array
     {
         return $this->auditLogQueryService->getRecentEntriesForUser(null, 50)
+            |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
+            |> array_values(...);
+    }
+
+    /** @return list<array{id: int, actionType: int, context: string, time: string}> */
+    private function auditEntriesForUser(int $userId, AuditActionType $actionType): array
+    {
+        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 50)
             |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === $actionType->value)
             |> array_values(...);
     }

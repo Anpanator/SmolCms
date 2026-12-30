@@ -24,7 +24,8 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 `trim: true` trims surrounding whitespace (not used for passwords).
 `ValidateTagName` and `ValidateCategoryName` share their rules with the tag
 services through `TagName`. `ValidateEnumValue(MyEnum::class)` validates enum
-backing values.
+backing values. `ValidateWebAuthnAssertion` validates optional WebAuthn
+assertion JSON shapes, field sizes, and canonical base64url encoding.
 
 === Rules that need context or services
 

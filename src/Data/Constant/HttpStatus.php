@@ -23,6 +23,7 @@ enum HttpStatus: int
     case PAYLOAD_TOO_LARGE = 413;
     case UNSUPPORTED_MEDIA_TYPE = 415;
     case UPGRADE_REQUIRED = 426;
+    case PRECONDITION_REQUIRED = 428;
     case TOO_MANY_REQUESTS = 429;
 
     case INTERNAL_SERVER_ERROR = 500;

@@ -32,8 +32,10 @@ single-use per attempt, and are replaced by fresh options. Pending
 second-factor login state records the user and login context but leaves
 `GET /api/session` anonymous (`user: null`). Logout, user changes, and
 security-context invalidation clear pending, registration, and re-authentication
-state; re-authentication confirmations are single-use and bound to the user and
-logout generation.
+state; re-authentication confirmations are single-use, expire after five
+minutes, and are bound to the user and logout generation. Sensitive mutations
+require a valid confirmation before running (empty `428` otherwise) and consume
+it on success; see <<_security_considerations>>.
 
 `RequestIdentityService` holds the request actor resolved from the session or
 an allowed Bearer API key; `SessionService` owns cookie sessions (login,

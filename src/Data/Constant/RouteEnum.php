@@ -37,6 +37,8 @@ enum RouteEnum
     case GLOBAL_SETTINGS;
     case API_SESSION;
     case API_SESSION_QUICK_TAGS;
+    case API_REAUTH_OPTIONS;
+    case API_REAUTH;
     case API_IMAGES;
     case API_IMAGE_DETAIL;
     case API_IMAGE_NEIGHBOR;
@@ -150,6 +152,8 @@ enum RouteEnum
             self::GLOBAL_SETTINGS => '/internal/settings',
             self::API_SESSION => '/api/session',
             self::API_SESSION_QUICK_TAGS => '/api/session/quick-tags',
+            self::API_REAUTH_OPTIONS => '/api/reauth/options',
+            self::API_REAUTH => '/api/reauth',
             self::API_IMAGES => '/api/images',
             self::API_IMAGE_DETAIL => '/api/image/detail',
             self::API_IMAGE_NEIGHBOR => '/api/image/neighbor',

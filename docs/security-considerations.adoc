@@ -48,6 +48,17 @@ these controls and limitations before deploying it.
   exceed the configured threshold. `RATE_LIMIT_*` constants provide defaults;
   moderators can override the effective limits in Internal > Global Settings,
   and changes are audit-logged.
+* Step-up re-authentication for sensitive account-login changes is session-only
+  and requires the current password plus a fresh WebAuthn assertion when the
+  actor has registered keys. `POST /api/reauth/options` and `POST /api/reauth`
+  reject API-key-only requests and use the login rate-limit settings keyed per
+  re-authentication user and client address. Failures return `403`, keep the
+  session valid, consume the challenge, and audit `LOGIN_FAILED` with
+  `endpoint=reauth`; blocked attempts return `429` with `Retry-After`. A
+  successful confirmation is single-use, lasts five minutes, is bound to the
+  user and logout generation, and clears on logout or user change. Gated
+  handlers return an empty `428` without it. Passwords, assertions, and keys
+  are never logged. See <<_webauthn_verification>>.
 * Uploads are checked by signature detection, GD decode validation, file count
   (10), total size (100 MiB), per-side dimension (16,384 px), and total pixels
   (20 million). See <<_image_uploads>>.

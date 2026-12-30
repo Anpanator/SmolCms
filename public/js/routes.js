@@ -28,6 +28,8 @@ export const RoutePath = Object.freeze({
     GLOBAL_SETTINGS: '/internal/settings',
     API_SESSION: '/api/session',
     API_SESSION_QUICK_TAGS: '/api/session/quick-tags',
+    API_REAUTH_OPTIONS: '/api/reauth/options',
+    API_REAUTH: '/api/reauth',
     API_IMAGES: '/api/images',
     API_IMAGE_DETAIL: '/api/image/detail',
     API_IMAGE_NEIGHBOR: '/api/image/neighbor',

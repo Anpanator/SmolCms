@@ -215,6 +215,7 @@ class FunctionalTestCase extends SimpleTestCase
             HttpStatus::FORBIDDEN,
             HttpStatus::NOT_FOUND,
             HttpStatus::CONFLICT,
+            HttpStatus::PRECONDITION_REQUIRED,
             HttpStatus::INTERNAL_SERVER_ERROR,
         ], true)) {
             self::assertNull(

@@ -10,12 +10,18 @@ include `BadRequestException` (`400`), `UserUpdateForbiddenException` (`403`),
 paths with another method return `405` with an `Allow` header.
 
 Framework error responses (`400`, `401`, `403`, `404`, `405`, `409`, `413`,
-`415`, `426`, `429`, `500`, `503`) have empty bodies and never include stack
-traces or hash values. Each handled error is logged once per request with a
-`request_id=<hex>` correlation value (`request_id=-` for CLI work). Client
+`415`, `426`, `428`, `429`, `500`, `503`) have empty bodies and never include
+stack traces or hash values. Each handled error is logged once per request with
+a `request_id=<hex>` correlation value (`request_id=-` for CLI work). Client
 errors are logged at info level (warning for `404`/`405`); server errors
 include the exception trace. Logging escapes control characters and truncates
 oversized messages.
+
+`428 Precondition Required` is returned by sensitive-action gates when a fresh
+step-up re-authentication confirmation is missing or expired. Failed
+re-authentication attempts return an empty `403` (not `401`, so the client does
+not treat them as a lost login session), and rate-limited attempts return `429`
+with `Retry-After`. See <<_security_considerations>>.
 
 Startup failures from startup actions are caught by `ApplicationCore::init()`,
 logged once through `ExceptionResponseService`, and returned as the framework

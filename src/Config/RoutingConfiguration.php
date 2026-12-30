@@ -20,6 +20,7 @@ use SmolCms\Controller\ImageUploadController;
 use SmolCms\Controller\IndexController;
 use SmolCms\Controller\ProfileController;
 use SmolCms\Controller\Project\ProjectController;
+use SmolCms\Controller\ReauthController;
 use SmolCms\Controller\Project\TaskController;
 use SmolCms\Controller\RegisterController;
 use SmolCms\Controller\Shared\SharedExpenseCalculatorController;
@@ -90,6 +91,18 @@ class RoutingConfiguration
                 method: HttpMethod::POST,
                 controller: AuthController::class,
                 handler: 'setQuickTagsAction',
+            ),
+            RouteEnum::API_REAUTH_OPTIONS->name => new Route(
+                path: RouteEnum::API_REAUTH_OPTIONS->path(),
+                method: HttpMethod::POST,
+                controller: ReauthController::class,
+                handler: 'optionsAction',
+            ),
+            RouteEnum::API_REAUTH->name => new Route(
+                path: RouteEnum::API_REAUTH->path(),
+                method: HttpMethod::POST,
+                controller: ReauthController::class,
+                handler: 'postAction',
             ),
             RouteEnum::LOGIN_POST->name => new Route(
                 path: RouteEnum::LOGIN_POST->path(),

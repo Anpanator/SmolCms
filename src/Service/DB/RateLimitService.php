@@ -175,6 +175,87 @@ readonly class RateLimitService extends EntityService
     }
 
     /**
+     * Records one failed re-authentication attempt under every reauth
+     * rate-limit key and writes the LOGIN_FAILED audit entry with endpoint=reauth
+     * in the same transaction.
+     *
+     * @param list<string> $rateKeys
+     */
+    public function recordReauthFailures(
+        array $rateKeys,
+        int $maxFailures,
+        int $windowSeconds,
+        int $baseCooldownSeconds,
+        int $maxCooldownSeconds,
+        int $userId,
+        ?string $clientAddress,
+    ): void {
+        self::assertPositive('maxFailures', $maxFailures);
+        self::assertPositive('windowSeconds', $windowSeconds);
+        self::assertPositive('baseCooldownSeconds', $baseCooldownSeconds);
+        self::assertPositive('maxCooldownSeconds', $maxCooldownSeconds);
+
+        $this->withinTransaction(function () use (
+            $rateKeys,
+            $maxFailures,
+            $windowSeconds,
+            $baseCooldownSeconds,
+            $maxCooldownSeconds,
+            $userId,
+            $clientAddress,
+        ): void {
+            foreach ($rateKeys as $rateKey) {
+                $this->recordFailureWithinTransaction(
+                    $rateKey,
+                    $maxFailures,
+                    $windowSeconds,
+                    $baseCooldownSeconds,
+                    $maxCooldownSeconds,
+                );
+            }
+            $this->auditLogService->record(
+                $userId,
+                AuditActionType::LOGIN_FAILED,
+                self::reauthAuditContext($userId, $clientAddress),
+            );
+        });
+    }
+
+    /**
+     * Returns the longest active re-authentication block and records the
+     * RATE_LIMITED audit entry when the attempt is rejected.
+     *
+     * @param list<string> $rateKeys
+     */
+    public function recordReauthRateLimitIfBlocked(
+        array $rateKeys,
+        int $userId,
+        ?string $clientAddress,
+    ): ?int {
+        $retryAfter = null;
+        foreach ($rateKeys as $rateKey) {
+            $keyRetryAfter = $this->getRetryAfterSeconds($rateKey);
+            if ($keyRetryAfter !== null) {
+                $retryAfter = max($retryAfter ?? 0, $keyRetryAfter);
+            }
+        }
+        if ($retryAfter === null) {
+            return null;
+        }
+
+        $this->withinTransaction(function () use ($retryAfter, $userId, $clientAddress): void {
+            $this->auditLogService->record(
+                $userId,
+                AuditActionType::RATE_LIMITED,
+                self::reauthAuditContext($userId, $clientAddress)
+                    . ';limit=login;retry_after=' . $retryAfter,
+            );
+        });
+
+        return $retryAfter;
+    }
+
+    /**
      * Atomically records one request against a fixed-window limit.
      *
      * @return int|null Seconds to wait when the key is blocked, null when the
@@ -294,6 +375,11 @@ readonly class RateLimitService extends EntityService
     private static function loginAuditContext(string $loginName, ?string $clientAddress): string
     {
         return 'login_name=' . $loginName . ';client=' . ($clientAddress ?? 'unknown');
+    }
+
+    private static function reauthAuditContext(int $userId, ?string $clientAddress): string
+    {
+        return 'endpoint=reauth;user_id=' . $userId . ';client=' . ($clientAddress ?? 'unknown');
     }
 
     private function findOneByKey(string $rateKey): ?RateLimitEntity

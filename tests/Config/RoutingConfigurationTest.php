@@ -11,6 +11,7 @@ use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\IndexController;
+use SmolCms\Controller\ReauthController;
 use SmolCms\Controller\Shared\SharedExpenseCalculatorController;
 use SmolCms\Controller\ShareLink\ShareLinkController;
 use SmolCms\Controller\UserProfileController;
@@ -161,6 +162,30 @@ class RoutingConfigurationTest extends SimpleTestCase
             $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
         );
         self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+    }
+
+    public function testReauthRoutesAreSessionAuthenticatedNoviceApis(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $expected = [
+            RouteEnum::API_REAUTH_OPTIONS->name => ['/api/reauth/options', 'optionsAction'],
+            RouteEnum::API_REAUTH->name => ['/api/reauth', 'postAction'],
+        ];
+        $metadata = new HandlerMetadata();
+        foreach ($expected as $key => [$path, $handler]) {
+            $route = $routes[$key] ?? null;
+            self::assertNotNull($route, $key);
+            self::assertSame($path, $route->path, $key);
+            self::assertSame(HttpMethod::POST, $route->method, $key);
+            self::assertSame(ReauthController::class, $route->controller, $key);
+            self::assertSame($handler, $route->getHandlerOrDefault(), $key);
+            self::assertSame(
+                AccessLevel::NOVICE,
+                $metadata->getRequiredAccessLevel($route->controller, $handler),
+                $key,
+            );
+            self::assertFalse($metadata->isApiEnabled($route->controller, $handler), $key);
+        }
     }
 
     public function testGlobalSettingsRoutesUseInternalPageAndModApi(): void
