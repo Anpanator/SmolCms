@@ -155,7 +155,9 @@ session. The response is
 allowed; no last-login update, `LOGIN_SUCCEEDED` audit entry, or login-name
 rate-limit reset happens yet, and any existing session identity is cleared.
 Pending login state never authenticates protected endpoints, and logout,
-account changes, or session invalidation clear it.
+successful login, expiry, session invalidation, or detection of a disabled or
+deleted account clear it; profile, login-name, and access-level changes do not
+clear pending login state.
 
 The public `POST /api/login/webauthn/options` endpoint refreshes the challenge
 and assertion options for an unexpired pending login and returns
@@ -166,19 +168,22 @@ public-key`, `rawId`/`id`, `clientDataJSON`, `authenticatorData`, `signature`,
 and optional `userHandle`) and requires the same session and pending login.
 Before verification it rechecks the login-name/client rate limits and that the
 user is still active; a disabled or deleted user clears the pending state and
-returns `401`.
+returns `401` without failure accounting or audit.
 
 Successful assertions consume the pending state and, in one transaction,
 apply the sign-counter rule, update `sign_count` and `last_used_at`, update
 `last_login_date`, and record `LOGIN_SUCCEEDED`. The authenticated session is
 then started with a rotated session ID and CSRF token, quick-tags off, and the
 login-name rate-limit counter reset, returning the same `{user, theme}` body as
-ordinary login. Invalid, expired, replayed, wrong-credential, or wrong-user
-assertions consume the challenge, record a failure in the same login-name and
-client rate-limit buckets with `LOGIN_FAILED`, and return an empty `401`; a
-blocked attempt consumes the challenge and returns an empty `429` with
-`Retry-After`. Malformed assertion payloads fail validation with an empty `400`
-before consuming the challenge or recording failures. Neither the pending
+ordinary login. For a live pending login, invalid or mismatched (including
+expired-challenge), wrong-credential, or wrong-user assertions consume the
+challenge, record a failure in the same login-name and client rate-limit
+buckets and audit `LOGIN_FAILED`, and return an empty `401`; a blocked attempt
+consumes the challenge and returns an empty `429` with `Retry-After` and audits
+`RATE_LIMITED`. A missing or expired pending login, including replaying an
+assertion after a successful login, returns an empty `401` without failure
+accounting or audit. Malformed assertion payloads fail validation with an empty
+`400` before consuming the challenge or recording failures. Neither the pending
 endpoints nor login second-factor accepts API-key authentication.
 
 The login view in `public/js/views/login.js` detects the
@@ -203,6 +208,7 @@ keys are not accepted.
 user has no registered keys. Otherwise it stores a fresh five-minute
 single-use assertion challenge bound to the session and returns
 `{"secondFactorRequired": true, "publicKey": ...}` for the user's credentials.
+The options endpoint is not rate-limited.
 
 `POST /api/reauth` accepts `{"password": "...", "credential": ...}` and always
 verifies the current password. When the user has registered keys, a valid

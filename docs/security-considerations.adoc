@@ -86,26 +86,30 @@ these controls and limitations before deploying it.
   and challenge, refuses to authenticate protected endpoints, and does not
   update last-login or reset login-name limits. Only a fresh assertion for a
   registered key of the pending user completes login and rotates the session
-  and CSRF token. Second-factor failures consume the challenge and count in the
-  same login-name and client rate-limit buckets with `LOGIN_FAILED`; blocked
-  attempts return `429` with `Retry-After` and audit `RATE_LIMITED`. Pending
-  state clears on logout, disabled or deleted accounts, failures of account
-  checks, and successful login. API keys are never accepted for login second
-  factor. See <<_webauthn_verification>>.
+  and CSRF token. Assertion verification failures against a live pending login
+  consume the challenge, count in the same login-name and client rate-limit
+  buckets, return `401`, and audit `LOGIN_FAILED`; blocked live attempts return
+  `429` with `Retry-After` and audit `RATE_LIMITED`. Missing or expired pending
+  logins, disabled or deleted accounts, and account-check failures return `401`
+  without failure accounting. Pending state clears on logout, session
+  invalidation, detection of a disabled or deleted account, and successful
+  login. API keys are never accepted for login second factor. See
+  <<_webauthn_verification>>.
 * Step-up re-authentication is a shared session-only gate reusable by other
   account-login changes such as a password change. It requires the current
   password plus a fresh WebAuthn assertion when the actor has registered keys.
   `POST /api/reauth/options` and `POST /api/reauth` reject API-key-only
-  requests, use the login rate-limit settings keyed separately for the user
-  and client address, and never accept API-key identities. Failures return an
-  empty `403`, keep the session valid, clear or consume the challenge, and
-  audit `LOGIN_FAILED` with `endpoint=reauth`; blocked attempts return an empty
-  `429` with `Retry-After` and audit `RATE_LIMITED`. A successful confirmation
-  is single-use, lasts five minutes, is bound to the user and logout
-  generation, and clears on logout or user change. Gated handlers return an
-  empty `428` without it. Currently the gate protects profile key registration
-  and deletion, administrator key reset, and login-name changes through user
-  management. See <<_webauthn_verification>>.
+  requests and never accept API-key identities; the options endpoint is not
+  rate-limited. Verification failures on `POST /api/reauth` use the login
+  rate-limit settings keyed separately for the user and client address, return
+  an empty `403`, keep the session valid, clear or consume the challenge, and
+  audit `LOGIN_FAILED` with `endpoint=reauth`; blocked `POST /api/reauth`
+  attempts return an empty `429` with `Retry-After` and audit `RATE_LIMITED`.
+  A successful confirmation is single-use, lasts five minutes, is bound to the
+  user and logout generation, and clears on logout or user change. Gated
+  handlers return an empty `428` without it. Currently the gate protects profile
+  key registration and deletion, administrator key reset, and login-name changes
+  through user management. See <<_webauthn_verification>>.
 * Profile WebAuthn key management is session-only for the current user and
   rejects API keys. Multiple named keys can be registered per user; listing
   exposes only safe credential metadata. Registration and deletion require a
