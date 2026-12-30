@@ -797,7 +797,7 @@ export async function testShareLinksFailureDoesNotBlockProfileSaveOrApiKeyAction
         );
         assertFalse(shareRetryButton(section).disabled);
         assertEqual(view.querySelector('input[name="displayName"]').value, 'Amy Pond');
-        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]').value, '3');
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null);
         assertEqual(profileGets, 1);
 
         const generateButton = view.querySelector('.profile-api-key-generate-button');

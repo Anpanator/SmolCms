@@ -215,12 +215,22 @@ edits skip re-authentication, and errors stay in the modal. Global Settings is
 a grouped form under the Internal navigation entry; its Save action retries a
 failed settings load.
 Settings (`/settings`) uses a full-width three-column layout with Profile
-changes, Authentication, and Share links columns. The Authentication column
-holds the API key section when available and the *Two-factor authentication*
-section; Recent Uploads remains on public profiles. The *Two-factor
-authentication* section loads, retries, and lists registered keys with name,
-creation time, last-used time (`Never` when unused), and deletion. Users can
-register multiple named keys through
+changes, Authentication, and Share links columns. It has no page heading and
+no read-only access-level or approved-suggestion fields; those remain on
+public profiles. The Profile column holds the display-name form and, for
+signed-in users only, a *Change password* section. The password form validates
+new-password rules and matching repetition with `validation.js`, posts
+`{newPassword, newPasswordRepeat}` to `POST /api/profile/password` through
+`executeWithReauth()`, shows the shared `428` re-authentication prompt
+(including WebAuthn when required) and retries once, disables controls while
+pending, prevents duplicate submits, clears both inputs and shows
+*Password changed.* on success, and renders user-safe cancel and server errors
+without echoing passwords. Aborted views discard stale responses. The
+Authentication column holds the API key section when available and the
+*Two-factor authentication* section; Recent Uploads remains on public
+profiles. The *Two-factor authentication* section loads, retries, and lists
+registered keys with name, creation time, last-used time (`Never` when
+unused), and deletion. Users can register multiple named keys through
 `createWebAuthnCredential()` and `POST /api/profile/webauthn`; deletion
 confirms, warns when removing the last key, and treats `404` as already
 deleted. Registration and deletion run through `executeWithReauth()`, retry

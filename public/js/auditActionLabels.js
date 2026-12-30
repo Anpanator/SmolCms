@@ -30,4 +30,5 @@ export const AUDIT_ACTION_LABELS = new Map([
     [28, "WebAuthn credential registered"],
     [29, "WebAuthn credential removed"],
     [30, "WebAuthn credentials reset"],
+    [31, "Password changed"],
 ]);

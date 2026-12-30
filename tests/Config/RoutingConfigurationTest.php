@@ -12,6 +12,7 @@ use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\IndexController;
+use SmolCms\Controller\ProfilePasswordController;
 use SmolCms\Controller\ProfileWebAuthnController;
 use SmolCms\Controller\ReauthController;
 use SmolCms\Controller\Shared\SharedExpenseCalculatorController;
@@ -260,6 +261,24 @@ class RoutingConfigurationTest extends SimpleTestCase
             );
             self::assertFalse($metadata->isApiEnabled($route->controller, $handler), $key);
         }
+    }
+
+    public function testProfilePasswordRouteIsSessionOnlyNoviceApi(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $route = $routes[RouteEnum::API_PROFILE_PASSWORD->name] ?? null;
+        self::assertNotNull($route);
+        self::assertSame('/api/profile/password', $route->path);
+        self::assertSame(HttpMethod::POST, $route->method);
+        self::assertSame(ProfilePasswordController::class, $route->controller);
+        self::assertSame('postAction', $route->getHandlerOrDefault());
+
+        $metadata = new HandlerMetadata();
+        self::assertSame(
+            AccessLevel::NOVICE,
+            $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+        );
+        self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
     }
 
     public function testUserManagementWebAuthnResetRouteIsSessionOnlyModApi(): void

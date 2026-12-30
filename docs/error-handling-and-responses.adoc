@@ -59,13 +59,17 @@ Common success statuses: `200` for `POST /login`, `POST /settings`, and
 WebAuthn options endpoints (`POST /api/login/webauthn/options`,
 `POST /api/reauth/options`, `POST /api/profile/webauthn/options`); `201` for
 `POST /register`, `POST /upload-image`, and `POST /api/profile/webauthn`;
-`204` for `POST /logout`, `POST /api/reauth`,
+`204` for `POST /logout`, `POST /api/reauth`, `POST /api/profile/password`,
 `DELETE /api/profile/webauthn/{credentialId}`, and
 `POST /api/users/webauthn/reset`.
 `POST /api/profile/webauthn` returns `201 {credential}` with safe metadata;
 registration or ceremony failures return an empty `400`, duplicate credentials
 `409`, malformed, unknown, or foreign deletion IDs `404`, and missing,
 expired, consumed, or wrong-user re-authentication confirmations `428`.
+`POST /api/profile/password` returns `204` on success, an empty `428` without
+a fresh re-authentication confirmation, an empty `409` when the password
+changed concurrently or the conditional update fails, and an empty `400` for
+invalid or mismatched new passwords.
 `POST /api/users/webauthn/reset` returns `204` idempotently when the target
 rules pass, including when the target has no credentials, and empty `403` or
 `404` for policy or target failures; `POST /api/users/update` returns an empty

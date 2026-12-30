@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\ExpenseCalculatorLimits;
 use SmolCms\Data\Constant\ShareLinkLimits;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
+use SmolCms\Data\Request\ChangePasswordRequest;
 use SmolCms\Data\Request\ExpenseCalculator\CalculationCreateRequest;
 use SmolCms\Data\Request\ExpenseCalculator\TransactionInputRequest;
 use SmolCms\Data\Request\GlobalSettingsUpdateRequest;
@@ -217,6 +218,12 @@ final class ValidationContractTest extends SimpleTestCase
         foreach (['password', 'passwordRepeat'] as $field) {
             self::assertFalse(
                 self::stringSize(RegisterRequest::class, $field)->trim(),
+                "Whitespace is significant in $field.",
+            );
+        }
+        foreach (['newPassword', 'newPasswordRepeat'] as $field) {
+            self::assertFalse(
+                self::stringSize(ChangePasswordRequest::class, $field)->trim(),
                 "Whitespace is significant in $field.",
             );
         }

@@ -243,6 +243,18 @@ export function testProfileApiKeyActionRowStylesExist() {
     );
 }
 
+export function testProfilePasswordSectionStylesExist() {
+    const rules = collectRules(findMainStylesheet());
+    const sectionRule = findRule(rules, '.profile-password', 'display:flex');
+    assertTrue(sectionRule !== undefined, 'the Change password section should use the profile card layout');
+    assertTrue(sectionRule.text.includes('flex-direction:column'));
+    assertTrue(findRule(rules, '.profile-password-form', 'display:flex') !== undefined);
+    assertTrue(
+        findRule(rules, '.profile-password-message[hidden]', 'display:none') !== undefined,
+        'hidden password messages must not take space',
+    );
+}
+
 export function testProfileSettingsUsesFullWidthThreeColumnLayout() {
     const rules = collectRules(findMainStylesheet());
     assertTrue(

@@ -36,6 +36,7 @@ enum AuditActionType: int
     case WEBAUTHN_CREDENTIAL_REGISTERED = 28;
     case WEBAUTHN_CREDENTIAL_REMOVED = 29;
     case WEBAUTHN_CREDENTIAL_RESET = 30;
+    case USER_PASSWORD_CHANGED = 31;
 
     /** Human-readable label shown in the audit log; exported to public/js/auditActionLabels.js. */
     public function label(): string
@@ -71,6 +72,7 @@ enum AuditActionType: int
             self::WEBAUTHN_CREDENTIAL_REGISTERED => 'WebAuthn credential registered',
             self::WEBAUTHN_CREDENTIAL_REMOVED => 'WebAuthn credential removed',
             self::WEBAUTHN_CREDENTIAL_RESET => 'WebAuthn credentials reset',
+            self::USER_PASSWORD_CHANGED => 'Password changed',
         };
     }
 }

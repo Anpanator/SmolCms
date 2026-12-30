@@ -46,6 +46,12 @@ final class AuditActionLabelContractTest extends SimpleTestCase
         self::assertSame('WebAuthn credentials reset', AuditActionType::WEBAUTHN_CREDENTIAL_RESET->label());
     }
 
+    public function testPasswordChangeActionValueAndLabel(): void
+    {
+        self::assertSame(31, AuditActionType::USER_PASSWORD_CHANGED->value);
+        self::assertSame('Password changed', AuditActionType::USER_PASSWORD_CHANGED->label());
+    }
+
     public function testLabelsCoverEveryAuditActionType(): void
     {
         $labels = (new AuditActionLabelContract())->labels();

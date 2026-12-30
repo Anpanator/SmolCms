@@ -247,8 +247,8 @@ final class NetworkFailureTest extends SimpleTestCase
     const deleteButton = apiKey?.querySelector('.profile-api-key-delete-button');
     const retry = apiKey?.querySelector('.profile-api-key-retry-button');
     const save = profile?.querySelector('form.form button[type="submit"]');
-    const suggestions = profile?.querySelector('input[name="approvedTagSuggestions"]');
-    if (!apiKey || !message || !generate || !deleteButton || !save || !suggestions) return null;
+    if (!apiKey || !message || !generate || !deleteButton || !save) return null;
+    if (profile?.querySelector('input[name="approvedTagSuggestions"]') !== null) return null;
     if (profile?.querySelector('.profile-recent-uploads') !== null) return null;
     if (retry !== null) return null;
     if (message.hidden || save.disabled) return null;
@@ -258,7 +258,6 @@ final class NetworkFailureTest extends SimpleTestCase
         generateText: generate.textContent,
         generateDisabled: generate.disabled,
         deleteHidden: deleteButton.hidden,
-        suggestionsValue: suggestions.value,
         recentUploadsAbsent: true,
         saveDisabled: save.disabled,
         retryPresent: retry !== null,
@@ -273,17 +272,16 @@ JS,
     const generate = apiKey?.querySelector('.profile-api-key-generate-button');
     const deleteButton = apiKey?.querySelector('.profile-api-key-delete-button');
     const retry = apiKey?.querySelector('.profile-api-key-retry-button');
-    const suggestions = profile?.querySelector('input[name="approvedTagSuggestions"]');
-    if (!apiKey || !message || !generate || !deleteButton || !suggestions) return null;
+    if (!apiKey || !message || !generate || !deleteButton) return null;
+    if (profile?.querySelector('input[name="approvedTagSuggestions"]') !== null) return null;
     if (profile?.querySelector('.profile-recent-uploads') !== null) return null;
     if (retry !== null || !message.hidden || generate.disabled) return null;
-    if (generate.textContent !== 'Generate API key' || suggestions.value !== '4') return null;
+    if (generate.textContent !== 'Generate API key') return null;
     return {
         messageHidden: message.hidden,
         generateText: generate.textContent,
         generateDisabled: generate.disabled,
         deleteHidden: deleteButton.hidden,
-        suggestionsValue: suggestions.value,
         recentUploadsAbsent: true,
         retryPresent: retry !== null,
     };
@@ -308,7 +306,6 @@ JS,
         self::assertSame('API key status unavailable', $state['generateText']);
         self::assertTrue($state['generateDisabled']);
         self::assertTrue($state['deleteHidden']);
-        self::assertSame('Unavailable', $state['suggestionsValue']);
         self::assertTrue($state['recentUploadsAbsent']);
         self::assertFalse($state['saveDisabled']);
         self::assertFalse($state['retryPresent']);
@@ -323,7 +320,6 @@ JS,
         self::assertSame('Generate API key', $state['generateText']);
         self::assertFalse($state['generateDisabled']);
         self::assertTrue($state['deleteHidden']);
-        self::assertSame('4', $state['suggestionsValue']);
         self::assertTrue($state['recentUploadsAbsent']);
         self::assertFalse($state['retryPresent']);
         return $state;

@@ -77,6 +77,7 @@ enum RouteEnum
     case API_PROFILE_THEME;
     case API_PROFILE_API_KEY_POST;
     case API_PROFILE_API_KEY_DELETE;
+    case API_PROFILE_PASSWORD;
     case API_PROFILE_WEBAUTHN;
     case API_PROFILE_WEBAUTHN_OPTIONS;
     case API_PROFILE_WEBAUTHN_POST;
@@ -199,6 +200,7 @@ enum RouteEnum
             self::API_PROFILE_THEME => '/api/profile/theme',
             self::API_PROFILE_API_KEY_POST,
             self::API_PROFILE_API_KEY_DELETE => '/api/profile/api-key',
+            self::API_PROFILE_PASSWORD => '/api/profile/password',
             self::API_PROFILE_WEBAUTHN,
             self::API_PROFILE_WEBAUTHN_POST => '/api/profile/webauthn',
             self::API_PROFILE_WEBAUTHN_OPTIONS => '/api/profile/webauthn/options',

@@ -39,7 +39,9 @@ challenge. Completing the assertion clears pending state and starts the
 authenticated session with a rotated session ID and CSRF token. Confirmations
 are single-use, expire after five minutes, and are bound to the user and
 logout generation. Sensitive mutations require a valid confirmation before
-running (empty `428` otherwise) and consume it on success. Logout, session
+running (empty `428` otherwise) and consume it on success; a password change
+keeps the current session authenticated and requires a new confirmation for a
+later change. Logout, session
 user changes, successful login, session rotation, account disablement or
 deletion, and security-context invalidation clear pending login, registration,
 re-authentication challenge, and confirmation state. WebAuthn ceremonies and

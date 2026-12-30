@@ -449,6 +449,93 @@ class UserServiceTest extends FunctionalTestCase
         self::assertSame('new-password-hash', $updated->getPassword());
     }
 
+    public function testChangePasswordUpdatesOnlyPasswordRecordsAuditAndRejectsStaleHash(): void
+    {
+        $user = $this->createUserFixture(
+            'password-change-' . bin2hex(random_bytes(4)),
+            'Password Change User',
+            AccessLevel::FELLOW,
+            password: 'original-password-hash',
+        );
+        $userId = IdTestUtils::requireId($user->getId());
+        $stale = $this->userService->findOneById($userId);
+        self::assertNotNull($stale);
+
+        $concurrent = $this->userService->findOneById($userId);
+        self::assertNotNull($concurrent);
+        $concurrent->setPassword('concurrent-password-hash');
+        $concurrent->setDisplayName('Concurrent Name');
+        $concurrent->setAccessLevel(AccessLevel::NOVICE);
+        $concurrent->setState('disabled');
+        $this->userService->update($concurrent);
+
+        self::assertFalse($this->userService->changePassword(
+            $userId,
+            'new-password-hash',
+            $stale->getPassword(),
+            $userId,
+        ));
+        self::assertFalse($this->userService->changePassword(
+            PHP_INT_MAX,
+            'new-password-hash',
+            'original-password-hash',
+            $userId,
+        ));
+        $rejected = $this->userService->findOneById($userId);
+        self::assertNotNull($rejected);
+        self::assertSame('concurrent-password-hash', $rejected->getPassword());
+        self::assertSame([], $this->auditEntriesFor($userId, AuditActionType::USER_PASSWORD_CHANGED));
+
+        $fresh = $this->userService->findOneById($userId);
+        self::assertNotNull($fresh);
+        self::assertTrue($this->userService->changePassword(
+            $userId,
+            'new-password-hash',
+            $fresh->getPassword(),
+            $userId,
+        ));
+        $updated = $this->userService->findOneById($userId);
+        self::assertNotNull($updated);
+        self::assertSame('new-password-hash', $updated->getPassword());
+        self::assertSame('Concurrent Name', $updated->getDisplayName());
+        self::assertSame(AccessLevel::NOVICE, $updated->getAccessLevel());
+        self::assertSame('disabled', $updated->getState());
+        $entries = $this->auditEntriesFor($userId, AuditActionType::USER_PASSWORD_CHANGED);
+        self::assertCount(1, $entries);
+        self::assertSame(sprintf('target_user_id=%d', $userId), $entries[0]['context']);
+    }
+
+    public function testChangePasswordRollsBackWhenAuditWriteFails(): void
+    {
+        $user = $this->createUserFixture(
+            'password-change-rollback-' . bin2hex(random_bytes(4)),
+            'Password Rollback User',
+            password: 'original-password-hash',
+        );
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->pdo->exec(
+            "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit write failure'); END"
+        );
+
+        try {
+            $this->userService->changePassword(
+                $userId,
+                'new-password-hash',
+                'original-password-hash',
+                $userId,
+            );
+            self::fail('Changing the password must fail when its audit entry cannot be written.');
+        } catch (PersistenceException) {
+            // Expected: the audit failure aborts the update transaction.
+        } finally {
+            $this->pdo->exec('DROP TRIGGER fail_audit_insert');
+        }
+
+        self::assertSame('original-password-hash', $this->userService->findOneById($userId)?->getPassword());
+        self::assertSame([], $this->auditEntriesFor($userId, AuditActionType::USER_PASSWORD_CHANGED));
+    }
+
     public function testRecordSuccessfulLoginRejectsAConcurrentlyDisabledAccount(): void
     {
         $user = $this->createUserFixture('disabled-before-login-record', 'Disabled Before Login');

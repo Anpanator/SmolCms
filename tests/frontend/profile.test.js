@@ -71,16 +71,21 @@ export async function testProfilePrefillsDisplayName() {
     }
 }
 
-export async function testProfileDisplaysAccessLevelReadOnly() {
+export async function testProfileSettingsOmitsHeadingAccessLevelAndApprovedTagSuggestions() {
     const {session, restore} = await createLoggedInSession(testUser({accessLevel: 300}));
     try {
         const view = createProfileView({
             session, navigate: () => {
             }
         });
-        const accessLevel = view.querySelector('input[name="accessLevel"]');
-        assertEqual(accessLevel?.value, 'Master', 'profile should display the named access level');
-        assertTrue(accessLevel?.readOnly, 'access level should be read-only');
+        assertEqual(view.querySelector('h1.page-title'), null, 'Settings should not render a Profile heading');
+        assertEqual(view.querySelector('input[name="accessLevel"]'), null, 'Settings should not show the access level');
+        assertEqual(
+            view.querySelector('input[name="approvedTagSuggestions"]'),
+            null,
+            'Settings should not show approved tag suggestions',
+        );
+        assertTrue(view.querySelector('input[name="displayName"]') !== null, 'Settings keeps the display name field');
     } finally {
         restore();
     }
@@ -138,12 +143,18 @@ export async function testProfileSettingsUsesThreeColumns(fixture) {
 
         assertTrue(profileColumn.querySelector('form.form') !== null, 'the Profile column should hold the form');
         assertTrue(profileColumn.querySelector('input[name="displayName"]') !== null);
-        assertTrue(profileColumn.querySelector('input[name="accessLevel"]') !== null);
-        assertTrue(profileColumn.querySelector('input[name="approvedTagSuggestions"]') !== null);
+        assertEqual(profileColumn.querySelector('input[name="accessLevel"]'), null);
+        assertEqual(profileColumn.querySelector('input[name="approvedTagSuggestions"]'), null);
         assertTrue(
-            profileColumn.querySelector('button[type="submit"]') !== null,
+            profileColumn.querySelector('form.form button[type="submit"]') !== null,
             'the Profile column should keep the Save action',
         );
+        const passwordSection = profileColumn.querySelector('.profile-password');
+        assertTrue(passwordSection !== null, 'the Profile column should hold the Change password section');
+        assertEqual(passwordSection?.parentElement, profileColumn);
+        assertEqual(passwordSection?.previousElementSibling, profileColumn.querySelector('form.form'));
+        assertTrue(profileColumn.querySelector('input[name="newPassword"]') !== null);
+        assertTrue(profileColumn.querySelector('input[name="newPasswordRepeat"]') !== null);
         assertTrue(
             authenticationColumn.querySelector('.profile-api-key') !== null,
             'the Authentication column should hold the API key section',
@@ -672,12 +683,12 @@ export async function testProfileSaveRetriesFailedProfileDataWithoutApiKeySectio
         const view = createProfileView({session, navigate: () => {}});
         await settle();
         assertEqual(view.querySelector('.profile-api-key'), null);
-        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, 'Unavailable');
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null);
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'settings must not render recent uploads');
 
         await submitForm(view.querySelector('form'));
         assertEqual(profileAttempts, 2, 'Save should retry failed profile data without an API key section');
-        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, '4');
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null);
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'settings keep recent uploads hidden after Save');
     } finally {
         session.dispose();
@@ -920,20 +931,22 @@ export async function testUnauthorizedApiKeyDeletionClearsTheSessionWithoutViewN
     }
 }
 
-export async function testProfileDisplaysApprovedTagSuggestionCount() {
+export async function testProfileSettingsHidesApprovedTagSuggestionsAndStillLoadsProfileData() {
     const {session, fetchMock, restore} = await createLoggedInSession();
     try {
         const view = createProfileView({session, navigate: () => {}});
         await settle();
 
-        const count = view.querySelector('input[name="approvedTagSuggestions"]');
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null);
         assertEqual(
-            view.querySelector('label[for="field-approvedTagSuggestions"]')?.textContent,
-            'Approved tag suggestions',
+            view.querySelector('label[for="field-approvedTagSuggestions"]'),
+            null,
+            'Settings should not render the approved tag suggestion field label',
         );
-        assertEqual(count?.value, '3', 'profile should display the approved tag suggestion count');
-        assertTrue(count?.readOnly, 'approved tag suggestion count should be read-only');
-        assertTrue(fetchMock.calls.some((call) => call.url === '/api/profile'), 'profile should fetch its approved count');
+        assertTrue(
+            fetchMock.calls.some((call) => call.url === '/api/profile'),
+            'Settings still loads profile data for API key status',
+        );
     } finally {
         restore();
     }
@@ -961,24 +974,20 @@ export async function testProfileSettingsDoesNotRenderRecentUploads() {
             'settings must not include a Recent Uploads heading',
         );
         assertEqual(view.querySelectorAll('.tile').length, 0, 'settings must not render upload tiles');
-        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, '2');
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null);
     } finally {
         restore();
     }
 }
 
-export async function testProfileRendersWhenApprovedTagSuggestionFetchFails() {
+export async function testProfileRendersWhenProfileDataFetchFails() {
     const {session, restore} = await createLoggedInSession(testUser(), {status: 500, body: null});
     try {
         const view = createProfileView({session, navigate: () => {}});
         await settle();
 
         assertTrue(view.querySelector('input[name="displayName"]') !== null, 'profile form should render on fetch failure');
-        assertEqual(
-            view.querySelector('input[name="approvedTagSuggestions"]')?.value,
-            'Unavailable',
-            'failed count requests should display an unavailable state',
-        );
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null);
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'failed profile data adds no recent uploads');
     } finally {
         restore();
@@ -1077,10 +1086,13 @@ export async function testAnonymousProfileShowsLoginNotice() {
             session, navigate: () => {
             }
         });
+        assertEqual(view.querySelector('h1.page-title'), null, 'anonymous Settings should not render a Profile heading');
         assertTrue(view.querySelector('.notice--warning') !== null, 'anonymous users should see a login hint');
         assertTrue(view.querySelector('input[name="displayName"]') !== null, 'form should still render');
         assertEqual(view.querySelector('input[name="accessLevel"]'), null, 'anonymous users have no access level to display');
         assertEqual(view.querySelector('input[name="approvedTagSuggestions"]'), null, 'anonymous users have no count to display');
+        assertEqual(view.querySelector('.profile-password'), null, 'anonymous users must not see Change password');
+        assertEqual(view.querySelector('input[name="newPassword"]'), null);
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'anonymous users have no recent uploads section');
         assertEqual(view.querySelector('.profile-share-links'), null, 'anonymous users have no share links section');
         assertEqual(view.querySelector('.profile-webauthn'), null, 'anonymous users have no security keys section');
@@ -1224,6 +1236,7 @@ async function mountWebAuthnProfile({
     deleteHandler = null,
     reauthOptions = {status: 200, body: {secondFactorRequired: false}},
     reauthHandler = null,
+    passwordHandler = null,
     credentialProvider = null,
     signal = null,
 } = {}) {
@@ -1265,6 +1278,9 @@ async function mountWebAuthnProfile({
         }
         if (url === RoutePath.API_REAUTH && method === 'POST') {
             return reauthHandler !== null ? reauthHandler(options) : {status: 204, body: null};
+        }
+        if (url === RoutePath.API_PROFILE_PASSWORD && method === 'POST') {
+            return passwordHandler !== null ? passwordHandler(options) : {status: 204, body: null};
         }
         throw new Error(`unexpected fetch of ${method} ${url}`);
     });
@@ -2425,6 +2441,373 @@ export async function testWebAuthnSectionUsesThemeStylesAndHiddenRules(fixture) 
         const table = section.querySelector('.profile-webauthn-table');
         assertNotEqual(getComputedStyle(table).display, 'none');
         view.remove();
+    } finally {
+        restore();
+    }
+}
+
+function passwordSection(view) {
+    const section = view.querySelector('.profile-password');
+    assertTrue(section !== null, 'expected the Change password section');
+    return section;
+}
+
+function passwordMessage(section) {
+    return section.querySelector('[data-password-feedback="action"]');
+}
+
+function passwordRequests(fetchMock) {
+    return fetchMock.calls.filter(
+        (call) => call.url === RoutePath.API_PROFILE_PASSWORD && call.options.method === 'POST',
+    );
+}
+
+async function fillPasswordForm(section, newPassword, newPasswordRepeat = newPassword) {
+    section.querySelector('input[name="newPassword"]').value = newPassword;
+    section.querySelector('input[name="newPasswordRepeat"]').value = newPasswordRepeat;
+    await submitForm(section.querySelector('.profile-password-form'));
+}
+
+export async function testPasswordSectionSitsInLeftColumnBelowProfileForm() {
+    const mounted = await mountWebAuthnProfile();
+    const {view, restore} = mounted;
+    try {
+        const section = passwordSection(view);
+        const profileColumn = view.querySelector('.profile-column--profile');
+        assertEqual(section.parentElement, profileColumn);
+        assertEqual(profileColumn?.children[0], view.querySelector('form.form'));
+        assertEqual(profileColumn?.children[1], section, 'Change password should sit below the profile form');
+        assertEqual(section.querySelector('h2')?.textContent, 'Change password');
+        const newPassword = section.querySelector('input[name="newPassword"]');
+        const repeat = section.querySelector('input[name="newPasswordRepeat"]');
+        assertEqual(newPassword?.getAttribute('type'), 'password');
+        assertEqual(newPassword?.getAttribute('autocomplete'), 'new-password');
+        assertEqual(repeat?.getAttribute('type'), 'password');
+        assertEqual(repeat?.getAttribute('autocomplete'), 'new-password');
+        assertEqual(section.querySelector('.profile-password-submit')?.textContent, 'Change password');
+        assertTrue(passwordMessage(section)?.hidden);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPasswordValidationShowsFieldErrorsWithoutRequest() {
+    const mounted = await mountWebAuthnProfile();
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        const newPasswordInput = section.querySelector('input[name="newPassword"]');
+        const repeatInput = section.querySelector('input[name="newPasswordRepeat"]');
+        await fillPasswordForm(section, 'short');
+        assertEqual(passwordRequests(fetchMock).length, 0, 'invalid passwords must not send a request');
+        const newPasswordError = newPasswordInput.closest('.field').querySelector('.field-error');
+        assertFalse(newPasswordError.hidden);
+        assertTrue(newPasswordError.textContent.includes('10'));
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+
+        await fillPasswordForm(section, 'secure-password-123', 'secure-password-124');
+        assertEqual(passwordRequests(fetchMock).length, 0, 'mismatched passwords must not send a request');
+        const repeatError = repeatInput.closest('.field').querySelector('.field-error');
+        assertFalse(repeatError.hidden);
+        assertEqual(repeatError.textContent, 'Passwords do not match.');
+        assertTrue(passwordMessage(section).hidden);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPasswordChangeSuccessClearsFieldsAndShowsMessage() {
+    const requests = [];
+    const mounted = await mountWebAuthnProfile({
+        passwordHandler: (options) => {
+            requests.push(JSON.parse(options.body));
+            return {status: 204, body: null};
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        await fillPasswordForm(section, 'new-secure-password-456');
+        await settle(30);
+
+        assertEqual(requests.length, 1);
+        assertDeepEqual(requests[0], {
+            newPassword: 'new-secure-password-456',
+            newPasswordRepeat: 'new-secure-password-456',
+        });
+        assertEqual(section.querySelector('input[name="newPassword"]').value, '');
+        assertEqual(section.querySelector('input[name="newPasswordRepeat"]').value, '');
+        const message = passwordMessage(section);
+        assertEqual(message.textContent, 'Password changed.');
+        assertTrue(message.classList.contains('form-message--success'));
+        assertFalse(message.hidden);
+        assertFalse(section.querySelector('.profile-password-submit').disabled);
+        assertFalse(section.querySelector('input[name="newPassword"]').disabled);
+        assertFalse(section.querySelector('input[name="newPasswordRepeat"]').disabled);
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        assertEqual(passwordRequests(fetchMock).length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPasswordChangeShowsServerErrorAndKeepsInputs() {
+    const mounted = await mountWebAuthnProfile({
+        passwordHandler: () => ({status: 500, body: null}),
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        await fillPasswordForm(section, 'new-secure-password-456');
+        await settle(30);
+
+        const message = passwordMessage(section);
+        assertEqual(message.textContent, 'Something went wrong on the server. Please try again later.');
+        assertTrue(message.classList.contains('form-message--error'));
+        assertFalse(message.textContent.includes('new-secure-password-456'));
+        assertEqual(section.querySelector('input[name="newPassword"]').value, 'new-secure-password-456');
+        assertEqual(section.querySelector('input[name="newPasswordRepeat"]').value, 'new-secure-password-456');
+        assertFalse(section.querySelector('.profile-password-submit').disabled);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPasswordChangePendingDisablesControlsAndIgnoresDuplicateSubmits() {
+    const pending = deferred();
+    const mounted = await mountWebAuthnProfile({
+        passwordHandler: () => pending.promise,
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        const form = section.querySelector('.profile-password-form');
+        const newPasswordInput = section.querySelector('input[name="newPassword"]');
+        const repeatInput = section.querySelector('input[name="newPasswordRepeat"]');
+        const submit = section.querySelector('.profile-password-submit');
+        newPasswordInput.value = 'new-secure-password-456';
+        repeatInput.value = 'new-secure-password-456';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(passwordRequests(fetchMock).length, 1);
+        assertTrue(submit.disabled, 'the Change password button should be disabled while pending');
+        assertTrue(newPasswordInput.disabled);
+        assertTrue(repeatInput.disabled);
+        assertEqual(form.getAttribute('aria-busy'), 'true');
+
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        await settle();
+        assertEqual(passwordRequests(fetchMock).length, 1, 'a duplicate submit must not send another request');
+
+        pending.resolve({status: 204, body: null});
+        await settle(30);
+        assertEqual(passwordMessage(section).textContent, 'Password changed.');
+        assertFalse(submit.disabled);
+        assertFalse(newPasswordInput.disabled);
+        assertFalse(repeatInput.disabled);
+        assertEqual(form.getAttribute('aria-busy'), 'false');
+    } finally {
+        restore();
+    }
+}
+
+export async function testPasswordChange428OpensReauthAndRetriesOnce() {
+    let passwordAttempts = 0;
+    const mounted = await mountWebAuthnProfile({
+        passwordHandler: () => {
+            passwordAttempts++;
+            return passwordAttempts === 1
+                ? {status: 428, body: null}
+                : {status: 204, body: null};
+        },
+        reauthOptions: {status: 200, body: {secondFactorRequired: false}},
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        await fillPasswordForm(section, 'new-secure-password-456');
+        await settle(5);
+        assertEqual(passwordAttempts, 1);
+        const modal = await waitForReauthModal();
+        await submitReauthPassword(modal);
+
+        assertEqual(passwordAttempts, 2, 're-authentication should retry the password change once');
+        const reauthPayloads = fetchMock.calls
+            .filter((call) => call.url === RoutePath.API_REAUTH && call.options.method === 'POST')
+            .map((call) => JSON.parse(call.options.body));
+        assertEqual(reauthPayloads.length, 1);
+        assertEqual(reauthPayloads[0].password, 'correct-password-123');
+        assertEqual(
+            fetchMock.calls.filter(
+                (call) => call.url === RoutePath.API_REAUTH_OPTIONS && call.options.method === 'POST',
+            ).length,
+            1,
+        );
+        assertEqual(section.querySelector('input[name="newPassword"]').value, '');
+        assertEqual(passwordMessage(section).textContent, 'Password changed.');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPasswordChange428CancelShowsMessageAndDoesNotRetry() {
+    let passwordAttempts = 0;
+    const mounted = await mountWebAuthnProfile({
+        passwordHandler: () => {
+            passwordAttempts++;
+            return {status: 428, body: null};
+        },
+        reauthOptions: {status: 200, body: {secondFactorRequired: false}},
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        await fillPasswordForm(section, 'new-secure-password-456');
+        await settle(5);
+        const modal = await waitForReauthModal();
+        modal.querySelector('.modal-cancel').click();
+        await settle(30);
+
+        assertEqual(passwordAttempts, 1, 'cancelled re-authentication must not retry the password change');
+        const message = passwordMessage(section);
+        assertFalse(message.hidden);
+        assertEqual(message.textContent, 'Re-authentication was cancelled.');
+        assertTrue(message.classList.contains('form-message--error'));
+        assertEqual(section.querySelector('input[name="newPassword"]').value, 'new-secure-password-456');
+        assertFalse(section.querySelector('.profile-password-submit').disabled);
+        assertFalse(section.querySelector('input[name="newPassword"]').disabled);
+        assertFalse(section.querySelector('input[name="newPasswordRepeat"]').disabled);
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testPasswordChange428WithSecondFactorUsesWebAuthnAssertion() {
+    const fake = createFakeCredentialProvider({
+        onGet: () => assertionCredential('credential-1'),
+    });
+    let passwordAttempts = 0;
+    const mounted = await mountWebAuthnProfile({
+        credentialProvider: fake.provider,
+        passwordHandler: () => {
+            passwordAttempts++;
+            return passwordAttempts === 1
+                ? {status: 428, body: null}
+                : {status: 204, body: null};
+        },
+        reauthOptions: {
+            status: 200,
+            body: {
+                secondFactorRequired: true,
+                publicKey: {
+                    challenge: 'CgsM',
+                    rpId: 'localhost',
+                    timeout: 60000,
+                    userVerification: 'preferred',
+                    allowCredentials: [{id: 'AQID', type: 'public-key', transports: ['usb']}],
+                },
+            },
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        await fillPasswordForm(section, 'new-secure-password-456');
+        await settle(5);
+        const modal = await waitForReauthModal();
+        await submitReauthPassword(modal);
+
+        assertEqual(passwordAttempts, 2);
+        assertEqual(fake.getCalls.length, 1, 'second-factor re-authentication should request an assertion');
+        const reauthCall = fetchMock.calls.find(
+            (call) => call.url === RoutePath.API_REAUTH && call.options.method === 'POST',
+        );
+        assertTrue(reauthCall !== undefined);
+        const payload = JSON.parse(reauthCall.options.body);
+        assertEqual(payload.password, 'correct-password-123');
+        assertDeepEqual(payload.credential, {
+            id: 'credential-1',
+            rawId: bytesToBase64Url(Uint8Array.from([10, 11, 12])),
+            type: 'public-key',
+            response: {
+                clientDataJSON: bytesToBase64Url(Uint8Array.from([1, 2])),
+                authenticatorData: bytesToBase64Url(Uint8Array.from([3, 4])),
+                signature: bytesToBase64Url(Uint8Array.from([5, 6])),
+            },
+        });
+        assertEqual(passwordMessage(section).textContent, 'Password changed.');
+        assertEqual(section.querySelector('input[name="newPassword"]').value, '');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAbortingPasswordChangeIgnoresStaleResponse() {
+    const controller = new AbortController();
+    const pending = deferred();
+    const mounted = await mountWebAuthnProfile({
+        signal: controller.signal,
+        passwordHandler: () => pending.promise,
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        const form = section.querySelector('.profile-password-form');
+        const newPasswordInput = section.querySelector('input[name="newPassword"]');
+        const repeatInput = section.querySelector('input[name="newPasswordRepeat"]');
+        newPasswordInput.value = 'new-secure-password-456';
+        repeatInput.value = 'new-secure-password-456';
+        await submitForm(form);
+        assertTrue(section.querySelector('.profile-password-submit').disabled);
+
+        controller.abort();
+        await settle();
+        pending.resolve({status: 204, body: null});
+        await settle(30);
+        assertEqual(newPasswordInput.value, 'new-secure-password-456', 'stale success must not clear the form');
+        assertEqual(repeatInput.value, 'new-secure-password-456');
+        assertTrue(passwordMessage(section).hidden, 'stale success must not show a message');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testAbortingPasswordReauthClosesModalWithoutRetry() {
+    const controller = new AbortController();
+    let passwordAttempts = 0;
+    const mounted = await mountWebAuthnProfile({
+        signal: controller.signal,
+        passwordHandler: () => {
+            passwordAttempts++;
+            return {status: 428, body: null};
+        },
+        reauthOptions: () => new Promise(() => {}),
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        const section = passwordSection(view);
+        await fillPasswordForm(section, 'new-secure-password-456');
+        await settle(5);
+        await waitForReauthModal();
+
+        controller.abort();
+        await settle(30);
+        assertEqual(passwordAttempts, 1, 'aborted re-authentication must not retry the password change');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        assertTrue(passwordMessage(section).hidden);
     } finally {
         restore();
     }

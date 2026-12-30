@@ -108,8 +108,9 @@ these controls and limitations before deploying it.
   A successful confirmation is single-use, lasts five minutes, is bound to the
   user and logout generation, and clears on logout or user change. Gated
   handlers return an empty `428` without it. Currently the gate protects profile
-  key registration and deletion, administrator key reset, and login-name changes
-  through user management. See <<_webauthn_verification>>.
+  password changes and key registration and deletion, administrator key reset,
+  and login-name changes through user management. See
+  <<_webauthn_verification>>.
 * Profile WebAuthn key management is session-only for the current user and
   rejects API keys. Multiple named keys can be registered per user; listing
   exposes only safe credential metadata. Registration and deletion require a
@@ -143,7 +144,13 @@ these controls and limitations before deploying it.
   `/api` routes reject non-JSON bodies with `415`; multipart uploads remain
   accepted. Values are stored literally via bound SQL parameters. Login and
   display names are trimmed consistently; LIKE filters escape wildcards.
-* Passwords are hashed and never returned or logged. API key plaintext appears
+* Passwords are hashed and never returned or logged. Changing the password is a
+  session-only endpoint that rejects API keys, requires a fresh re-authentication
+  confirmation (including a WebAuthn assertion for users with registered keys),
+  validates the same rules as registration, updates only the password column
+  conditionally on the previously loaded hash, keeps the current session signed
+  in, and records `USER_PASSWORD_CHANGED` without logging either password; a
+  concurrent change returns `409`. API key plaintext appears
   only in the one-time `201` response. Login failures log the login name and
   client address, not the password. Log records escape control characters and
   truncate oversized messages.

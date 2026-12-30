@@ -2430,6 +2430,31 @@ h3 {
     margin-top: var(--space-4);
 }
 
+.profile-password {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.profile-password-title {
+    font-size: 1.2rem;
+}
+
+.profile-password-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.profile-password-message[hidden] {
+    display: none;
+}
+
 .profile-api-key {
     display: flex;
     flex-direction: column;

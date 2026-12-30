@@ -251,6 +251,39 @@ readonly class UserService extends EntityService
     }
 
     /**
+     * Changes only the password hash after re-checking the expected hash inside
+     * the write transaction. A missing user or a concurrent password change
+     * returns false without writing or recording an audit entry.
+     */
+    public function changePassword(
+        int $id,
+        string $newPassword,
+        string $expectedPassword,
+        int $actorId,
+    ): bool {
+        return $this->withinTransaction(function () use (
+            $id,
+            $newPassword,
+            $expectedPassword,
+            $actorId,
+        ): bool {
+            $user = $this->findOneById($id);
+            if ($user === null || $user->getPassword() !== $expectedPassword) {
+                return false;
+            }
+            if (!$this->updatePassword($id, $newPassword, $expectedPassword)) {
+                return false;
+            }
+            $this->auditLogService->record(
+                $actorId,
+                AuditActionType::USER_PASSWORD_CHANGED,
+                sprintf('target_user_id=%d', $id),
+            );
+            return true;
+        });
+    }
+
+    /**
      * Changes only the actor's theme preference. The targeted UPDATE is
      * intentionally independent of the authorization entity snapshot so a
      * concurrent role, state, profile, or password change cannot be reverted.

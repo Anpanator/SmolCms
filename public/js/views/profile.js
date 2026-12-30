@@ -1,15 +1,15 @@
 /**
- * Profile view: prefills the current display name from the session and
- * POSTs JSON to the settings endpoint. The global session handler owns the
- * 401 redirect. Importing this module has no side effects.
+ * Settings view: prefills the current display name from the session, POSTs
+ * profile changes to the settings endpoint, and offers session-only password,
+ * API key, WebAuthn, and share-link management. The global session handler owns
+ * the 401 redirect. Importing this module has no side effects.
  */
 import {get, isAbortError, postJson, request} from '../api.js';
 import {el} from '../dom.js';
 import {createConfirmDialog} from '../modal.js';
-import {AccessLevel, accessLevelName, hasAccessLevel} from '../accessLevel.js';
+import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {
     clearMessage,
-    createControlField,
     createField,
     createMessageBox,
     messageForStatus,
@@ -26,7 +26,12 @@ import {
 } from '../shareLinks.js';
 import {executeWithReauth, ReauthError} from '../reauth.js';
 import {projectApiPath, RoutePath} from '../routes.js';
-import {validateDisplayName, validateWebAuthnCredentialName} from '../validation.js';
+import {
+    validateDisplayName,
+    validatePassword,
+    validatePasswordMatch,
+    validateWebAuthnCredentialName,
+} from '../validation.js';
 import {
     WebAuthnError,
     WebAuthnErrorCode,
@@ -41,6 +46,7 @@ const SHARE_LINK_COLUMNS = ['Name', 'Target', 'Created', 'Validity', 'Last used'
 const WEBAUTHN_COLUMNS = ['Name', 'Created', 'Last used', 'Actions'];
 let nextShareLinksTitleId = 1;
 let nextWebAuthnTitleId = 1;
+let nextPasswordTitleId = 1;
 
 export function createProfileView({session, signal = null, credentialProvider = defaultCredentialProvider}) {
     const user = session.getUser();
@@ -53,11 +59,8 @@ export function createProfileView({session, signal = null, credentialProvider = 
     };
     const message = createMessageBox();
     const submit = el('button', {className: 'button button--primary', attributes: {type: 'submit'}, children: 'Save'});
-    const accessLevelField = user
-        ? createReadOnlyField('Access level', 'accessLevel', accessLevelName(user.accessLevel))
-        : null;
-    const approvedTagSuggestionsField = user
-        ? createReadOnlyField('Approved tag suggestions', 'approvedTagSuggestions', 'Loading…')
+    const passwordSection = user
+        ? createPasswordSection({session, signal, credentialProvider})
         : null;
     const shareLinksSection = user ? createShareLinksSection({signal}) : null;
     const webauthnSection = user
@@ -70,13 +73,17 @@ export function createProfileView({session, signal = null, credentialProvider = 
     const form = el('form', {
         className: 'form',
         attributes: {action: RoutePath.SETTINGS_POST, method: 'post', novalidate: 'novalidate'},
-        children: [fields.displayName.wrapper, accessLevelField, approvedTagSuggestionsField, message, submit],
+        children: [fields.displayName.wrapper, message, submit],
     });
 
+    const profileColumnChildren = [form];
+    if (passwordSection !== null) {
+        profileColumnChildren.push(passwordSection.element);
+    }
     const columns = [
         el('div', {
             className: 'profile-column profile-column--profile',
-            children: [form],
+            children: profileColumnChildren,
         }),
     ];
     const authenticationSections = [];
@@ -99,7 +106,7 @@ export function createProfileView({session, signal = null, credentialProvider = 
         }));
     }
 
-    const children = [el('h1', {className: 'page-title', children: 'Profile'})];
+    const children = [];
     if (!user) {
         children.push(el('p', {
             className: 'notice notice--warning',
@@ -115,7 +122,6 @@ export function createProfileView({session, signal = null, credentialProvider = 
         children: columns,
     }));
 
-    const approvedTagSuggestionsInput = approvedTagSuggestionsField?.querySelector('input') ?? null;
     let profileLoadPromise = null;
     let profileDataFailed = false;
     let savePending = false;
@@ -130,12 +136,6 @@ export function createProfileView({session, signal = null, credentialProvider = 
                     return;
                 }
                 profileDataFailed = false;
-                const count = data?.approvedTagSuggestions;
-                if (approvedTagSuggestionsInput !== null) {
-                    approvedTagSuggestionsInput.value = Number.isSafeInteger(count) && count >= 0
-                        ? String(count)
-                        : 'Unavailable';
-                }
                 if (apiKeySection !== null) {
                     if (typeof data?.hasApiKey === 'boolean') {
                         apiKeySection.setHasApiKey(data.hasApiKey, true);
@@ -150,9 +150,6 @@ export function createProfileView({session, signal = null, credentialProvider = 
                     return;
                 }
                 profileDataFailed = true;
-                if (approvedTagSuggestionsInput !== null) {
-                    approvedTagSuggestionsInput.value = 'Unavailable';
-                }
                 apiKeySection?.setApiKeyUnavailable();
             })
             .finally(() => {
@@ -209,6 +206,109 @@ export function createProfileView({session, signal = null, credentialProvider = 
     });
 
     return el('section', {className: 'page profile-page', children});
+}
+
+function createPasswordSection({session, signal, credentialProvider}) {
+    const titleId = `profile-password-title-${nextPasswordTitleId++}`;
+    const message = createMessageBox();
+    message.classList.add('profile-password-message');
+    message.dataset.passwordFeedback = 'action';
+    const fields = {
+        newPassword: createField({label: 'New password', name: 'newPassword', type: 'password'}),
+        newPasswordRepeat: createField({label: 'Repeat new password', name: 'newPasswordRepeat', type: 'password'}),
+    };
+    fields.newPassword.input.setAttribute('autocomplete', 'new-password');
+    fields.newPasswordRepeat.input.setAttribute('autocomplete', 'new-password');
+    const submit = el('button', {
+        className: 'button button--primary profile-password-submit',
+        attributes: {type: 'submit'},
+        children: 'Change password',
+    });
+    const form = el('form', {
+        className: 'profile-password-form',
+        attributes: {
+            action: RoutePath.API_PROFILE_PASSWORD,
+            method: 'post',
+            novalidate: 'novalidate',
+        },
+        children: [
+            fields.newPassword.wrapper,
+            fields.newPasswordRepeat.wrapper,
+            message,
+            submit,
+        ],
+    });
+    const element = el('section', {
+        className: 'profile-password',
+        attributes: {'aria-labelledby': titleId},
+        children: [
+            el('h2', {
+                className: 'profile-password-title',
+                attributes: {id: titleId},
+                children: 'Change password',
+            }),
+            form,
+        ],
+    });
+
+    let pending = false;
+
+    function setPending(nextPending) {
+        pending = nextPending;
+        fields.newPassword.input.disabled = nextPending;
+        fields.newPasswordRepeat.input.disabled = nextPending;
+        submit.disabled = nextPending;
+        form.setAttribute('aria-busy', nextPending ? 'true' : 'false');
+    }
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (pending) {
+            return;
+        }
+        clearMessage(message);
+        const newPassword = fields.newPassword.input.value;
+        const newPasswordRepeat = fields.newPasswordRepeat.input.value;
+        const errors = {
+            newPassword: validatePassword(newPassword),
+            newPasswordRepeat: validatePasswordMatch(newPassword, newPasswordRepeat),
+        };
+        setFieldErrors(fields, errors);
+        if (Object.values(errors).some(Boolean)) {
+            return;
+        }
+
+        setPending(true);
+        try {
+            await executeWithReauth(
+                () => postJson(RoutePath.API_PROFILE_PASSWORD, {newPassword, newPasswordRepeat}),
+                {session, credentialProvider, signal},
+            );
+            if (signal?.aborted) {
+                return;
+            }
+            fields.newPassword.input.value = '';
+            fields.newPasswordRepeat.input.value = '';
+            setFieldErrors(fields, {newPassword: null, newPasswordRepeat: null});
+            showMessage(message, 'Password changed.', 'success');
+        } catch (error) {
+            if (signal?.aborted || isAbortError(error)) {
+                return;
+            }
+            if (error instanceof ReauthError) {
+                showMessage(message, error.message);
+                return;
+            }
+            showMessage(message, messageForStatus(error?.status ?? 0));
+        } finally {
+            pending = false;
+            if (signal?.aborted !== true) {
+                setPending(false);
+            }
+        }
+    });
+
+    return {element};
 }
 
 function createApiKeySection({signal}) {
@@ -1194,13 +1294,4 @@ function createShareLinkCell(field, value, className = '') {
         attributes: {'data-field': field},
         children: value,
     });
-}
-
-function createReadOnlyField(label, name, value) {
-    const input = el('input', {
-        className: 'field-input',
-        attributes: {name, type: 'text', readonly: 'readonly', 'aria-readonly': 'true'},
-    });
-    input.value = value;
-    return createControlField({label, name, control: input}).wrapper;
 }

@@ -19,6 +19,7 @@ use SmolCms\Controller\ImageTagController;
 use SmolCms\Controller\ImageUploadController;
 use SmolCms\Controller\IndexController;
 use SmolCms\Controller\ProfileController;
+use SmolCms\Controller\ProfilePasswordController;
 use SmolCms\Controller\ProfileWebAuthnController;
 use SmolCms\Controller\Project\ProjectController;
 use SmolCms\Controller\ReauthController;
@@ -414,6 +415,12 @@ class RoutingConfiguration
                 method: HttpMethod::DELETE,
                 controller: ProfileController::class,
                 handler: 'deleteApiKeyAction',
+            ),
+            RouteEnum::API_PROFILE_PASSWORD->name => new Route(
+                path: RouteEnum::API_PROFILE_PASSWORD->path(),
+                method: HttpMethod::POST,
+                controller: ProfilePasswordController::class,
+                handler: 'postAction',
             ),
             RouteEnum::API_PROFILE_WEBAUTHN->name => new Route(
                 path: RouteEnum::API_PROFILE_WEBAUTHN->path(),

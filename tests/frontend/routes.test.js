@@ -45,6 +45,10 @@ export function testWebAuthnLoginRoutesUseSharedRouteConstants() {
     assertEqual(RoutePath.API_LOGIN_WEBAUTHN, '/api/login/webauthn');
 }
 
+export function testProfilePasswordRouteUsesSharedRouteConstant() {
+    assertEqual(RoutePath.API_PROFILE_PASSWORD, '/api/profile/password');
+}
+
 export function testProfileWebAuthnRoutesUseSharedRouteConstants() {
     assertEqual(RoutePath.API_PROFILE_WEBAUTHN, '/api/profile/webauthn');
     assertEqual(RoutePath.API_PROFILE_WEBAUTHN_OPTIONS, '/api/profile/webauthn/options');
