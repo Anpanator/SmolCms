@@ -57,6 +57,34 @@ Owner-scoped removal and administrator reset record
 `WEBAUTHN_CREDENTIAL_REMOVED` or `WEBAUTHN_CREDENTIAL_RESET` in the same
 transaction as the row changes.
 
+== Profile key management
+
+Web-session users manage their own credentials through session-only endpoints;
+API keys are not accepted and unsafe requests require same-origin checks and
+CSRF. `GET /api/profile/webauthn` returns
+`{credentials: [{id, name, createdAt, lastUsedAt, transports}]}` for the
+current user, newest first. Credential IDs are unpadded base64url strings;
+public keys, counters, user IDs, and numeric row IDs are never exposed.
+
+`POST /api/profile/webauthn/options` stores a fresh five-minute registration
+challenge bound to the session and returns registration options with existing
+keys excluded. `POST /api/profile/webauthn` accepts `{name, credential}` where
+`name` is trimmed and 1 to 100 characters and `credential` is the browser
+registration JSON in nested or flat shape. It requires a fresh
+re-authentication confirmation (empty `428` otherwise, before the challenge is
+consumed), verifies the ceremony and session challenge, rejects malformed input
+and verification failures with an empty `400`, rejects a globally duplicate
+credential ID with an empty `409`, records `WEBAUTHN_CREDENTIAL_REGISTERED` in
+the insertion transaction, and returns `201 {credential}` with safe metadata.
+Success consumes both the challenge and the re-authentication confirmation.
+
+`DELETE /api/profile/webauthn/{credentialId}` requires a fresh re-authentication
+confirmation (`428` otherwise), removes an owner-scoped credential with
+`WEBAUTHN_CREDENTIAL_REMOVED` in one transaction, consumes the confirmation, and
+returns `204`; malformed, unknown, or foreign IDs return an empty `404`. Removing
+the last key keeps the current session and disables WebAuthn second-factor login
+for future logins; password-only login then applies.
+
 == Second-factor login
 
 Password login for a user without registered credentials is unchanged. When

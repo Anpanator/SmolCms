@@ -11,6 +11,7 @@ import {
     normalizeTagName,
     validateTagCategoryName,
     validateTagName,
+    validateWebAuthnCredentialName,
 } from '../../public/js/validation.js';
 import {VALIDATION_CONTRACT} from '../../public/js/validationContract.js';
 import {assertDeepEqual, assertEqual, assertTrue} from './assert.js';
@@ -73,6 +74,24 @@ export function testShareLinkNameValidationUsesTheGeneratedLimit() {
     assertEqual(validateShareLinkName('😀'.repeat(max + 1)), `Name must be at most ${max} characters.`);
 }
 
+export function testWebAuthnCredentialNameValidationUsesTheGeneratedLimit() {
+    const max = LIMITS.webauthnCredentialNameMax;
+    assertEqual(validateWebAuthnCredentialName(''), 'Security key name is required.');
+    assertEqual(validateWebAuthnCredentialName('   '), 'Security key name is required.');
+    assertEqual(validateWebAuthnCredentialName('Home key'), null);
+    assertEqual(validateWebAuthnCredentialName('a'.repeat(max)), null);
+    assertEqual(validateWebAuthnCredentialName(`  ${'a'.repeat(max)}  `), null, 'surrounding whitespace is not measured');
+    assertEqual(validateWebAuthnCredentialName('😀'.repeat(max)), null, 'Unicode code points count once each');
+    assertEqual(
+        validateWebAuthnCredentialName('a'.repeat(max + 1)),
+        `Security key name must be at most ${max} characters.`,
+    );
+    assertEqual(
+        validateWebAuthnCredentialName('😀'.repeat(max + 1)),
+        `Security key name must be at most ${max} characters.`,
+    );
+}
+
 export function testTagNameValidationMatchesBackendNormalization() {
     assertEqual(validateTagName(''), 'Tag name is required.');
     assertEqual(validateTagName(' \t\n '), 'Tag name is required.');
@@ -132,6 +151,7 @@ export function testLimitsComeFromTheGeneratedContract() {
         'taskDescriptionMax',
         'taskTextFieldMax',
         'taskTitleMax',
+        'webauthnCredentialNameMax',
     ]);
     for (const [name, limit] of Object.entries(LIMITS)) {
         assertTrue(Number.isSafeInteger(limit) && limit > 0, `${name} must be a positive integer`);

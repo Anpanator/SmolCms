@@ -25,7 +25,11 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 `ValidateTagName` and `ValidateCategoryName` share their rules with the tag
 services through `TagName`. `ValidateEnumValue(MyEnum::class)` validates enum
 backing values. `ValidateWebAuthnAssertion` validates WebAuthn assertion JSON
-shapes, field sizes, and canonical base64url encoding.
+shapes, field sizes, and canonical base64url encoding. `ValidateWebAuthnRegistration`
+validates browser registration credential JSON shapes, field sizes, canonical
+base64url encoding, and transports. Credential names are trimmed and limited to
+1..100 characters through the shared `WebAuthnLimits::MAX_CREDENTIAL_NAME_LENGTH`
+constant, exported to the browser contract as `webauthnCredentialNameMax`.
 
 === Rules that need context or services
 

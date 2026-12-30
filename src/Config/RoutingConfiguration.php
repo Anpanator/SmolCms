@@ -19,6 +19,7 @@ use SmolCms\Controller\ImageTagController;
 use SmolCms\Controller\ImageUploadController;
 use SmolCms\Controller\IndexController;
 use SmolCms\Controller\ProfileController;
+use SmolCms\Controller\ProfileWebAuthnController;
 use SmolCms\Controller\Project\ProjectController;
 use SmolCms\Controller\ReauthController;
 use SmolCms\Controller\Project\TaskController;
@@ -407,6 +408,30 @@ class RoutingConfiguration
                 method: HttpMethod::DELETE,
                 controller: ProfileController::class,
                 handler: 'deleteApiKeyAction',
+            ),
+            RouteEnum::API_PROFILE_WEBAUTHN->name => new Route(
+                path: RouteEnum::API_PROFILE_WEBAUTHN->path(),
+                method: HttpMethod::GET,
+                controller: ProfileWebAuthnController::class,
+                handler: 'getAction',
+            ),
+            RouteEnum::API_PROFILE_WEBAUTHN_OPTIONS->name => new Route(
+                path: RouteEnum::API_PROFILE_WEBAUTHN_OPTIONS->path(),
+                method: HttpMethod::POST,
+                controller: ProfileWebAuthnController::class,
+                handler: 'optionsAction',
+            ),
+            RouteEnum::API_PROFILE_WEBAUTHN_POST->name => new Route(
+                path: RouteEnum::API_PROFILE_WEBAUTHN_POST->path(),
+                method: HttpMethod::POST,
+                controller: ProfileWebAuthnController::class,
+                handler: 'registerAction',
+            ),
+            RouteEnum::API_PROFILE_WEBAUTHN_DELETE->name => new Route(
+                path: RouteEnum::API_PROFILE_WEBAUTHN_DELETE->path(),
+                method: HttpMethod::DELETE,
+                controller: ProfileWebAuthnController::class,
+                handler: 'deleteAction',
             ),
             RouteEnum::API_USER_PROFILE->name => new Route(
                 path: RouteEnum::API_USER_PROFILE->path(),

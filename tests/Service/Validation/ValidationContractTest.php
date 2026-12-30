@@ -22,11 +22,13 @@ use SmolCms\Data\Request\ReauthRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\ShareLink\CreateShareLinkRequest;
 use SmolCms\Data\Request\ValidatedRequest;
+use SmolCms\Data\Request\WebAuthn\WebAuthnRegistrationRequest;
 use SmolCms\Service\Project\ProjectFieldValueRules;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 use SmolCms\Service\Validation\Attribute\ValidateStringSizeBytes;
 use SmolCms\Service\Validation\ValidationContract;
+use SmolCms\Service\WebAuthn\WebAuthnLimits;
 use SmolCms\TestUtils\SimpleTestCase;
 
 /**
@@ -83,6 +85,11 @@ final class ValidationContractTest extends SimpleTestCase
             self::stringSize(CreateShareLinkRequest::class, 'name')->maxLength(),
             $limits['shareLinkNameMax'],
         );
+        self::assertSame(WebAuthnLimits::MAX_CREDENTIAL_NAME_LENGTH, $limits['webauthnCredentialNameMax']);
+        self::assertSame(
+            self::stringSize(WebAuthnRegistrationRequest::class, 'name')->maxLength(),
+            $limits['webauthnCredentialNameMax'],
+        );
         self::assertSame(
             (int)(new ReflectionProperty(TransactionInputRequest::class, 'amountCents'))
                 ->getAttributes(ValidateRange::class)[0]
@@ -117,6 +124,7 @@ final class ValidationContractTest extends SimpleTestCase
                 'expenseAmountMaxCents',
                 'expenseFrequencyMax',
                 'shareLinkNameMax',
+                'webauthnCredentialNameMax',
             ],
             array_keys($limits),
             'The key names are part of the client contract; validation.js reads them.',
@@ -193,6 +201,15 @@ final class ValidationContractTest extends SimpleTestCase
                 );
             }
         }
+    }
+
+    public function testWebAuthnCredentialNameRuleMatchesTheSharedLimit(): void
+    {
+        $size = self::stringSize(WebAuthnRegistrationRequest::class, 'name');
+
+        self::assertSame(1, $size->minLength());
+        self::assertSame(WebAuthnLimits::MAX_CREDENTIAL_NAME_LENGTH, $size->maxLength());
+        self::assertTrue($size->trim());
     }
 
     public function testPasswordFieldsAreNeverTrimmed(): void

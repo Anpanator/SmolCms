@@ -70,6 +70,17 @@ these controls and limitations before deploying it.
   user and logout generation, and clears on logout or user change. Gated
   handlers return an empty `428` without it. Passwords, assertions, and keys
   are never logged. See <<_webauthn_verification>>.
+* Profile WebAuthn key management is session-only for the current user and
+  rejects API keys. Listing exposes only safe credential metadata; registration
+  and deletion require a fresh re-authentication confirmation (empty `428`
+  without it, before consuming a registration challenge or touching a key) and
+  consume it on success. Registration verifies the ceremony against the
+  session-bound five-minute challenge, maps invalid input or ceremony failures
+  to `400` and a globally duplicate credential ID to `409`, and records the
+  insertion audit entry transactionally. Deletion is owner-scoped; malformed,
+  unknown, or foreign credential IDs return `404`. Removing the last key
+  disables future 2FA logins only and keeps the current session. See
+  <<_webauthn_verification>>.
 * Uploads are checked by signature detection, GD decode validation, file count
   (10), total size (100 MiB), per-side dimension (16,384 px), and total pixels
   (20 million). See <<_image_uploads>>.

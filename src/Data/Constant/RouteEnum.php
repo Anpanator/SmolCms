@@ -76,6 +76,10 @@ enum RouteEnum
     case API_PROFILE_THEME;
     case API_PROFILE_API_KEY_POST;
     case API_PROFILE_API_KEY_DELETE;
+    case API_PROFILE_WEBAUTHN;
+    case API_PROFILE_WEBAUTHN_OPTIONS;
+    case API_PROFILE_WEBAUTHN_POST;
+    case API_PROFILE_WEBAUTHN_DELETE;
     case API_USER_PROFILE;
     case API_TAGME_RANDOM;
     case PROJECTS;
@@ -193,6 +197,10 @@ enum RouteEnum
             self::API_PROFILE_THEME => '/api/profile/theme',
             self::API_PROFILE_API_KEY_POST,
             self::API_PROFILE_API_KEY_DELETE => '/api/profile/api-key',
+            self::API_PROFILE_WEBAUTHN,
+            self::API_PROFILE_WEBAUTHN_POST => '/api/profile/webauthn',
+            self::API_PROFILE_WEBAUTHN_OPTIONS => '/api/profile/webauthn/options',
+            self::API_PROFILE_WEBAUTHN_DELETE => '/api/profile/webauthn/{credentialId}',
             self::API_USER_PROFILE => '/api/user/profile',
             self::API_TAGME_RANDOM => '/api/tagme/random',
             self::PROJECTS => '/projects',

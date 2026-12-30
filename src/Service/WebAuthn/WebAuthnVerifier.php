@@ -16,14 +16,6 @@ final readonly class WebAuthnVerifier
 {
     private const string REGISTRATION_TYPE = 'webauthn.create';
     private const string ASSERTION_TYPE = 'webauthn.get';
-    private const array ALLOWED_TRANSPORTS = [
-        'usb',
-        'nfc',
-        'ble',
-        'smart-card',
-        'hybrid',
-        'internal',
-    ];
 
     public function __construct(
         private CborDecoder $cborDecoder = new CborDecoder(),
@@ -336,7 +328,7 @@ final readonly class WebAuthnVerifier
         $seen = [];
         $normalized = [];
         foreach ($transports as $transport) {
-            if (!is_string($transport) || !in_array($transport, self::ALLOWED_TRANSPORTS, true)) {
+            if (!is_string($transport) || !in_array($transport, WebAuthnLimits::ALLOWED_TRANSPORTS, true)) {
                 throw new WebAuthnException('Unsupported WebAuthn transport.');
             }
             if (array_key_exists($transport, $seen)) {

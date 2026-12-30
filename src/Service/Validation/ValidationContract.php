@@ -16,6 +16,7 @@ use SmolCms\Data\Request\Project\TaskCommentRequest;
 use SmolCms\Data\Request\Project\TaskCreateRequest;
 use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Request\ShareLink\CreateShareLinkRequest;
+use SmolCms\Data\Request\WebAuthn\WebAuthnRegistrationRequest;
 use SmolCms\Service\Project\ProjectFieldValueRules;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
@@ -52,6 +53,7 @@ final readonly class ValidationContract
             'expenseAmountMaxCents' => self::range(TransactionInputRequest::class, 'amountCents')['max'],
             'expenseFrequencyMax' => self::range(TransactionInputRequest::class, 'frequency')['max'],
             'shareLinkNameMax' => self::maximum(CreateShareLinkRequest::class, 'name'),
+            'webauthnCredentialNameMax' => self::maximum(WebAuthnRegistrationRequest::class, 'name'),
         ];
     }
 

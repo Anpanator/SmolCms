@@ -45,6 +45,13 @@ export function testWebAuthnLoginRoutesUseSharedRouteConstants() {
     assertEqual(RoutePath.API_LOGIN_WEBAUTHN, '/api/login/webauthn');
 }
 
+export function testProfileWebAuthnRoutesUseSharedRouteConstants() {
+    assertEqual(RoutePath.API_PROFILE_WEBAUTHN, '/api/profile/webauthn');
+    assertEqual(RoutePath.API_PROFILE_WEBAUTHN_OPTIONS, '/api/profile/webauthn/options');
+    assertEqual(RoutePath.API_PROFILE_WEBAUTHN_POST, '/api/profile/webauthn');
+    assertEqual(RoutePath.API_PROFILE_WEBAUTHN_DELETE, '/api/profile/webauthn/{credentialId}');
+}
+
 export function testGlobalSettingsRoutesUseDistinctInternalPaths() {
     assertEqual(RoutePath.GLOBAL_SETTINGS, '/internal/settings');
     assertEqual(RoutePath.API_GLOBAL_SETTINGS, '/api/global-settings');

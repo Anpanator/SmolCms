@@ -8,6 +8,7 @@
  * - displayName: 1..displayNameMax characters, measured without surrounding whitespace
  * - tag/category names: 1..tagNameMax characters after whitespace normalization, no commas
  * - share link names: 0..shareLinkNameMax characters, measured without surrounding whitespace
+ * - WebAuthn credential names: 1..webauthnCredentialNameMax characters, measured without surrounding whitespace
  */
 import {VALIDATION_CONTRACT} from './validationContract.js';
 
@@ -82,6 +83,18 @@ export function validateShareLinkName(name) {
     const value = String(name ?? '').trim();
     if (codePointLength(value) > LIMITS.shareLinkNameMax) {
         return `Name must be at most ${LIMITS.shareLinkNameMax} characters.`;
+    }
+    return null;
+}
+
+/** @returns {string|null} error message or null when valid */
+export function validateWebAuthnCredentialName(name) {
+    const value = String(name ?? '').trim();
+    if (codePointLength(value) < 1) {
+        return 'Security key name is required.';
+    }
+    if (codePointLength(value) > LIMITS.webauthnCredentialNameMax) {
+        return `Security key name must be at most ${LIMITS.webauthnCredentialNameMax} characters.`;
     }
     return null;
 }

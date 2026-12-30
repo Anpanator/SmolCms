@@ -20,6 +20,14 @@ final class WebAuthnLimits
     public const int MAX_TRANSPORTS = 6;
     public const int MAX_SPKI_BYTES = 1024;
     public const int MAX_CREDENTIAL_NAME_LENGTH = 100;
+    public const array ALLOWED_TRANSPORTS = [
+        'usb',
+        'nfc',
+        'ble',
+        'smart-card',
+        'hybrid',
+        'internal',
+    ];
 
     public const int CHALLENGE_BYTES = 32;
     public const int CEREMONY_STATE_TTL_SECONDS = 300;

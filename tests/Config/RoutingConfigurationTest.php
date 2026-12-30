@@ -12,6 +12,7 @@ use SmolCms\Controller\ExpenseCalculator\ExpenseCalculatorController;
 use SmolCms\Controller\GlobalSettingsController;
 use SmolCms\Controller\HealthController;
 use SmolCms\Controller\IndexController;
+use SmolCms\Controller\ProfileWebAuthnController;
 use SmolCms\Controller\ReauthController;
 use SmolCms\Controller\Shared\SharedExpenseCalculatorController;
 use SmolCms\Controller\ShareLink\ShareLinkController;
@@ -208,6 +209,48 @@ class RoutingConfigurationTest extends SimpleTestCase
             self::assertSame($path, $route->path, $key);
             self::assertSame(HttpMethod::POST, $route->method, $key);
             self::assertSame(ReauthController::class, $route->controller, $key);
+            self::assertSame($handler, $route->getHandlerOrDefault(), $key);
+            self::assertSame(
+                AccessLevel::NOVICE,
+                $metadata->getRequiredAccessLevel($route->controller, $handler),
+                $key,
+            );
+            self::assertFalse($metadata->isApiEnabled($route->controller, $handler), $key);
+        }
+    }
+
+    public function testProfileWebAuthnRoutesAreSessionOnlyNoviceApis(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        $expected = [
+            RouteEnum::API_PROFILE_WEBAUTHN->name => [
+                '/api/profile/webauthn',
+                HttpMethod::GET,
+                'getAction',
+            ],
+            RouteEnum::API_PROFILE_WEBAUTHN_OPTIONS->name => [
+                '/api/profile/webauthn/options',
+                HttpMethod::POST,
+                'optionsAction',
+            ],
+            RouteEnum::API_PROFILE_WEBAUTHN_POST->name => [
+                '/api/profile/webauthn',
+                HttpMethod::POST,
+                'registerAction',
+            ],
+            RouteEnum::API_PROFILE_WEBAUTHN_DELETE->name => [
+                '/api/profile/webauthn/{credentialId}',
+                HttpMethod::DELETE,
+                'deleteAction',
+            ],
+        ];
+        $metadata = new HandlerMetadata();
+        foreach ($expected as $key => [$path, $method, $handler]) {
+            $route = $routes[$key] ?? null;
+            self::assertNotNull($route, $key);
+            self::assertSame($path, $route->path, $key);
+            self::assertSame($method, $route->method, $key);
+            self::assertSame(ProfileWebAuthnController::class, $route->controller, $key);
             self::assertSame($handler, $route->getHandlerOrDefault(), $key);
             self::assertSame(
                 AccessLevel::NOVICE,
