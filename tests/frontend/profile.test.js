@@ -86,6 +86,112 @@ export async function testProfileDisplaysAccessLevelReadOnly() {
     }
 }
 
+export async function testProfileSettingsUsesThreeColumns(fixture) {
+    const {session, restore} = await createLoggedInSession(
+        testUser({accessLevel: 400}),
+        {status: 200, body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: false}},
+        {},
+        {
+            status: 200,
+            body: {
+                shareLinks: [{
+                    id: 11,
+                    publicId: 'a'.repeat(32),
+                    page: 'expense_calculator',
+                    parameters: {calculation: '1'},
+                    name: 'Family budget',
+                    createdAt: '2026-12-29 10:00:00',
+                    expiresAt: '2026-12-30 10:00:00',
+                    permanent: false,
+                    lastUsedAt: null,
+                    useCount: 0,
+                    url: `/expense-calculator?calculation=1&share=${'a'.repeat(32)}.${'b'.repeat(64)}`,
+                }],
+            },
+        },
+        {
+            status: 200,
+            body: {
+                credentials: [{
+                    id: 'key-1',
+                    name: 'Laptop key',
+                    createdAt: '2026-12-29 10:00:00',
+                    lastUsedAt: null,
+                }],
+            },
+        },
+    );
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        fixture.append(view);
+        await settle();
+
+        const layout = view.querySelector('.profile-layout');
+        assertTrue(layout !== null, 'signed-in settings should use the profile layout');
+        assertTrue(!layout.classList.contains('profile-layout--single'), 'signed-in settings should show all columns');
+        const columns = [...layout.children];
+        assertEqual(columns.length, 3, 'settings should lay out three columns');
+        const [profileColumn, authenticationColumn, shareLinksColumn] = columns;
+        assertTrue(profileColumn.classList.contains('profile-column--profile'));
+        assertTrue(authenticationColumn.classList.contains('profile-column--authentication'));
+        assertTrue(shareLinksColumn.classList.contains('profile-column--share-links'));
+
+        assertTrue(profileColumn.querySelector('form.form') !== null, 'the Profile column should hold the form');
+        assertTrue(profileColumn.querySelector('input[name="displayName"]') !== null);
+        assertTrue(profileColumn.querySelector('input[name="accessLevel"]') !== null);
+        assertTrue(profileColumn.querySelector('input[name="approvedTagSuggestions"]') !== null);
+        assertTrue(
+            profileColumn.querySelector('button[type="submit"]') !== null,
+            'the Profile column should keep the Save action',
+        );
+        assertTrue(
+            authenticationColumn.querySelector('.profile-api-key') !== null,
+            'the Authentication column should hold the API key section',
+        );
+        assertTrue(
+            authenticationColumn.querySelector('.profile-webauthn') !== null,
+            'the Authentication column should hold two-factor authentication',
+        );
+        assertEqual(
+            shareLinksColumn.querySelector('.profile-share-links'),
+            view.querySelector('.profile-share-links'),
+            'the Share links column should hold the share links section',
+        );
+        assertEqual(view.querySelector('.profile-recent-uploads'), null, 'settings must not show Recent Uploads');
+
+        const style = getComputedStyle(layout);
+        assertEqual(style.display, 'grid');
+        assertEqual(style.gridTemplateColumns.split(' ').length, 3, 'the three columns should render side by side');
+        const rects = columns.map((column) => column.getBoundingClientRect());
+        assertTrue(rects[0].left < rects[1].left && rects[1].left < rects[2].left,
+            'the columns should run from Profile to Authentication to Share links');
+        assertEqual(rects[0].top, rects[1].top);
+        assertEqual(rects[1].top, rects[2].top);
+        assertTrue(
+            document.documentElement.scrollWidth <= window.innerWidth + 1,
+            'the three-column settings layout must not overflow the page horizontally',
+        );
+    } finally {
+        fixture.replaceChildren();
+        restore();
+    }
+}
+
+export async function testNonWizardSettingsKeepAuthenticationColumnWithoutApiKey() {
+    const {session, restore} = await createLoggedInSession(testUser({accessLevel: 300}));
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        await settle();
+        const authenticationColumn = view.querySelector('.profile-column--authentication');
+        assertTrue(authenticationColumn !== null, 'two-factor authentication should keep the Authentication column');
+        assertEqual(authenticationColumn.querySelector('.profile-api-key'), null);
+        assertTrue(authenticationColumn.querySelector('.profile-webauthn') !== null);
+        assertEqual(view.querySelectorAll('.profile-layout > .profile-column').length, 3);
+    } finally {
+        restore();
+    }
+}
+
 export async function testProfileApiKeySectionIsLimitedToWizardAndAbove() {
     const {session, restore} = await createLoggedInSession(testUser({accessLevel: 400}));
     try {
@@ -567,12 +673,12 @@ export async function testProfileSaveRetriesFailedProfileDataWithoutApiKeySectio
         await settle();
         assertEqual(view.querySelector('.profile-api-key'), null);
         assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, 'Unavailable');
-        assertEqual(view.querySelector('.profile-recent-uploads-status')?.textContent, 'Recent uploads are unavailable.');
+        assertEqual(view.querySelector('.profile-recent-uploads'), null, 'settings must not render recent uploads');
 
         await submitForm(view.querySelector('form'));
         assertEqual(profileAttempts, 2, 'Save should retry failed profile data without an API key section');
         assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, '4');
-        assertEqual(view.querySelector('.profile-recent-uploads-status')?.textContent, 'No uploads yet.');
+        assertEqual(view.querySelector('.profile-recent-uploads'), null, 'settings keep recent uploads hidden after Save');
     } finally {
         session.dispose();
         restoreFetch();
@@ -833,7 +939,7 @@ export async function testProfileDisplaysApprovedTagSuggestionCount() {
     }
 }
 
-export async function testProfileRendersAtMostFifteenRecentUploadsInFiveColumnGrid() {
+export async function testProfileSettingsDoesNotRenderRecentUploads() {
     const recentUploads = Array.from({length: 18}, (_, index) => ({
         id: 100 + index,
         status: index === 4 ? 'pending_review' : 'accepted',
@@ -842,42 +948,20 @@ export async function testProfileRendersAtMostFifteenRecentUploadsInFiveColumnGr
     }));
     const {session, restore} = await createLoggedInSession(testUser(), {
         status: 200,
-        body: {approvedTagSuggestions: 0, recentUploads},
+        body: {approvedTagSuggestions: 2, recentUploads, hasApiKey: false},
     });
     try {
         const view = createProfileView({session, navigate: () => {}});
         await settle();
 
-        const section = view.querySelector('.profile-recent-uploads');
-        const grid = section?.querySelector('.profile-recent-uploads-grid');
-        const tiles = Array.from(grid?.querySelectorAll('a') ?? []);
-        assertEqual(section?.querySelector('h2')?.textContent, 'Recent Uploads');
-        assertTrue(grid?.classList.contains('profile-recent-uploads-grid'), 'recent uploads should use the five-column grid class');
-        assertEqual(tiles.length, 15, 'the profile should render no more than fifteen uploads');
-        assertEqual(tiles[0]?.getAttribute('href'), '/image?id=100');
-        assertEqual(tiles[14]?.getAttribute('href'), '/image?id=114');
-        assertTrue(tiles[4]?.classList.contains('tile-unapproved'), 'pending-review uploads should use the orange-border class');
-        assertTrue(!tiles[0]?.classList.contains('tile-unapproved'), 'accepted uploads should keep the normal tile style');
-    } finally {
-        restore();
-    }
-}
-
-export async function testProfileShowsEmptyRecentUploadsState() {
-    const {session, restore} = await createLoggedInSession(testUser(), {
-        status: 200,
-        body: {approvedTagSuggestions: 0, recentUploads: []},
-    });
-    try {
-        const view = createProfileView({session, navigate: () => {}});
-        await settle();
-
-        assertEqual(
-            view.querySelector('.profile-recent-uploads-status')?.textContent,
-            'No uploads yet.',
-            'profiles without uploads should show an empty state',
+        assertEqual(view.querySelector('.profile-recent-uploads'), null, 'settings must not render Recent Uploads');
+        assertEqual(view.querySelector('.profile-recent-uploads-grid'), null);
+        assertTrue(
+            ![...view.querySelectorAll('h2')].some((heading) => heading.textContent === 'Recent Uploads'),
+            'settings must not include a Recent Uploads heading',
         );
-        assertEqual(view.querySelectorAll('.profile-recent-uploads-grid > a').length, 0);
+        assertEqual(view.querySelectorAll('.tile').length, 0, 'settings must not render upload tiles');
+        assertEqual(view.querySelector('input[name="approvedTagSuggestions"]')?.value, '2');
     } finally {
         restore();
     }
@@ -895,10 +979,7 @@ export async function testProfileRendersWhenApprovedTagSuggestionFetchFails() {
             'Unavailable',
             'failed count requests should display an unavailable state',
         );
-        assertEqual(
-            view.querySelector('.profile-recent-uploads-status')?.textContent,
-            'Recent uploads are unavailable.',
-        );
+        assertEqual(view.querySelector('.profile-recent-uploads'), null, 'failed profile data adds no recent uploads');
     } finally {
         restore();
     }
@@ -1003,6 +1084,9 @@ export async function testAnonymousProfileShowsLoginNotice() {
         assertEqual(view.querySelector('.profile-recent-uploads'), null, 'anonymous users have no recent uploads section');
         assertEqual(view.querySelector('.profile-share-links'), null, 'anonymous users have no share links section');
         assertEqual(view.querySelector('.profile-webauthn'), null, 'anonymous users have no security keys section');
+        const layout = view.querySelector('.profile-layout');
+        assertTrue(layout?.classList.contains('profile-layout--single'), 'anonymous settings use a single column');
+        assertEqual(layout?.querySelectorAll('.profile-column').length, 1, 'anonymous settings show only the Profile column');
         assertEqual(fetchMock.calls.length, 1, 'anonymous profiles should not fetch profile data or sections');
     } finally {
         session.dispose();
@@ -1013,14 +1097,12 @@ export async function testAnonymousProfileShowsLoginNotice() {
 export async function testHostileProfileValuesAndApiKeyRenderAsText() {
     const hostileDisplayName = '<script>window.__hostileProfile = 1</script><img src=x onerror="window.__hostileProfile = 1">Profile';
     const hostileKey = '"><svg/onload="window.__hostileProfile = 1"><script>window.__hostileProfile = 1</script>';
-    const hostileInvalidUploadId = '7"><svg/onload="window.__hostileProfile = 1">';
     const profileResponse = {
         status: 200,
         body: {
             approvedTagSuggestions: 3,
             recentUploads: [
                 {id: 7, status: 'pending_review', thumbSrc: '/public/img/thumb/ab/7.avif'},
-                {id: hostileInvalidUploadId, status: 'accepted', thumbSrc: '/public/img/thumb/ab/x.avif'},
             ],
             hasApiKey: false,
         },
@@ -1035,10 +1117,7 @@ export async function testHostileProfileValuesAndApiKeyRenderAsText() {
         const view = createProfileView({session, navigate: () => {}});
         await settle();
         assertEqual(view.querySelector('input[name="displayName"]')?.value, hostileDisplayName);
-        const tiles = [...view.querySelectorAll('.profile-recent-uploads-grid > a')];
-        assertEqual(tiles.length, 1, 'invalid hostile upload IDs should be skipped');
-        assertEqual(tiles[0]?.getAttribute('href'), '/image?id=7');
-        assertEqual(tiles[0]?.querySelector('img')?.getAttribute('src'), '/public/img/thumb/ab/7.avif');
+        assertEqual(view.querySelector('.profile-recent-uploads'), null, 'settings must not render recent uploads');
 
         view.querySelector('.profile-api-key-generate-button').click();
         await settle();
@@ -1046,7 +1125,7 @@ export async function testHostileProfileValuesAndApiKeyRenderAsText() {
         assertEqual(view.querySelector('.profile-api-key-output')?.hidden, false);
 
         assertNoMarkup(view.querySelector('.profile-api-key'));
-        assertNoMarkup(view, 'profile view must not inject hostile markup', ['.tile-image']);
+        assertNoMarkup(view, 'profile view must not inject hostile markup');
         assertInertAttributes(view);
         assertEqual(window.__hostileProfile, undefined, 'hostile profile values must not execute');
     } finally {

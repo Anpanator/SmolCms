@@ -96,8 +96,9 @@ for future logins; password-only login then applies.
 
 === Profile key management UI
 
-The Settings page renders a *Two-factor authentication* section that loads
-registered keys with loading, error/retry, empty, and table states; each row
+The Settings page renders a *Two-factor authentication* section in the
+Authentication column that loads registered keys with loading, error/retry,
+empty, and table states; each row
 shows the key name, creation time, last-used time (`Never` when unused), and a
 Delete action. Adding a key validates a trimmed 1-100 character name, obtains
 registration options from `POST /api/profile/webauthn/options`, runs

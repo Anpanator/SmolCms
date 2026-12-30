@@ -23,8 +23,8 @@ offers *Add calculation*, while a permanent right sidebar offers
 calculation is open. *Share link* opens the calculation's share-link modal:
 it lists the calculation's active links, generates another link with an
 optional name and 1-day or permanent validity, copies the absolute URL, and
-deletes links after confirmation. The Settings page shows a central Share
-links table for all active links; see <<_share_links>>. The main workspace
+deletes links after confirmation. The Settings page shows a Share links column
+with a table of all active links; see <<_share_links>>. The main workspace
 shows the empty, loading, add-calculation, and summary states without a page or
 calculation header. The add-calculation view asks for a Title and shows the
 fixed `EUR (€)` currency.

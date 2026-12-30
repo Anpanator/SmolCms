@@ -248,8 +248,8 @@ final class NetworkFailureTest extends SimpleTestCase
     const retry = apiKey?.querySelector('.profile-api-key-retry-button');
     const save = profile?.querySelector('form.form button[type="submit"]');
     const suggestions = profile?.querySelector('input[name="approvedTagSuggestions"]');
-    const recent = profile?.querySelector('.profile-recent-uploads-status');
-    if (!apiKey || !message || !generate || !deleteButton || !save || !suggestions || !recent) return null;
+    if (!apiKey || !message || !generate || !deleteButton || !save || !suggestions) return null;
+    if (profile?.querySelector('.profile-recent-uploads') !== null) return null;
     if (retry !== null) return null;
     if (message.hidden || save.disabled) return null;
     if (generate.textContent !== 'API key status unavailable' || !generate.disabled) return null;
@@ -259,7 +259,7 @@ final class NetworkFailureTest extends SimpleTestCase
         generateDisabled: generate.disabled,
         deleteHidden: deleteButton.hidden,
         suggestionsValue: suggestions.value,
-        recentText: recent.textContent,
+        recentUploadsAbsent: true,
         saveDisabled: save.disabled,
         retryPresent: retry !== null,
     };
@@ -274,18 +274,17 @@ JS,
     const deleteButton = apiKey?.querySelector('.profile-api-key-delete-button');
     const retry = apiKey?.querySelector('.profile-api-key-retry-button');
     const suggestions = profile?.querySelector('input[name="approvedTagSuggestions"]');
-    const recent = profile?.querySelector('.profile-recent-uploads-status');
-    if (!apiKey || !message || !generate || !deleteButton || !suggestions || !recent) return null;
+    if (!apiKey || !message || !generate || !deleteButton || !suggestions) return null;
+    if (profile?.querySelector('.profile-recent-uploads') !== null) return null;
     if (retry !== null || !message.hidden || generate.disabled) return null;
     if (generate.textContent !== 'Generate API key' || suggestions.value !== '4') return null;
-    if (recent.textContent !== 'No uploads yet.') return null;
     return {
         messageHidden: message.hidden,
         generateText: generate.textContent,
         generateDisabled: generate.disabled,
         deleteHidden: deleteButton.hidden,
         suggestionsValue: suggestions.value,
-        recentText: recent.textContent,
+        recentUploadsAbsent: true,
         retryPresent: retry !== null,
     };
 })()
@@ -310,7 +309,7 @@ JS,
         self::assertTrue($state['generateDisabled']);
         self::assertTrue($state['deleteHidden']);
         self::assertSame('Unavailable', $state['suggestionsValue']);
-        self::assertSame('Recent uploads are unavailable.', $state['recentText']);
+        self::assertTrue($state['recentUploadsAbsent']);
         self::assertFalse($state['saveDisabled']);
         self::assertFalse($state['retryPresent']);
         return $state;
@@ -325,7 +324,7 @@ JS,
         self::assertFalse($state['generateDisabled']);
         self::assertTrue($state['deleteHidden']);
         self::assertSame('4', $state['suggestionsValue']);
-        self::assertSame('No uploads yet.', $state['recentText']);
+        self::assertTrue($state['recentUploadsAbsent']);
         self::assertFalse($state['retryPresent']);
         return $state;
     }

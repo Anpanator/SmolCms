@@ -123,8 +123,9 @@ is authoritative; `session.js` does not read a localStorage theme. Bootstrap
 applies it after `session.load()` and before the first route, and resets
 per-user state on logout, `401`, or user change.
 
-Public profiles live at `/user?id=<id>`; the signed-in user's own profile links
-to `/settings`. User names in metadata and moderation views link to profiles.
+Public profiles live at `/user?id=<id>` and show profile details, Recent
+Uploads, and moderation actions; the signed-in user's own profile links to
+`/settings`. User names in metadata and moderation views link to profiles.
 
 === WYSIWYG markdown editor
 
@@ -213,10 +214,13 @@ helper. Both retry once after a `428` prompt; unchanged login names and other
 edits skip re-authentication, and errors stay in the modal. Global Settings is
 a grouped form under the Internal navigation entry; its Save action retries a
 failed settings load.
-Settings (`/settings`) manages the current user's WebAuthn security keys in a
-*Two-factor authentication* section that loads, retries, and lists registered
-keys with name, creation time, last-used time (`Never` when unused), and
-deletion. Users can register multiple named keys through
+Settings (`/settings`) uses a full-width three-column layout with Profile
+changes, Authentication, and Share links columns. The Authentication column
+holds the API key section when available and the *Two-factor authentication*
+section; Recent Uploads remains on public profiles. The *Two-factor
+authentication* section loads, retries, and lists registered keys with name,
+creation time, last-used time (`Never` when unused), and deletion. Users can
+register multiple named keys through
 `createWebAuthnCredential()` and `POST /api/profile/webauthn`; deletion
 confirms, warns when removing the last key, and treats `404` as already
 deleted. Registration and deletion run through `executeWithReauth()`, retry

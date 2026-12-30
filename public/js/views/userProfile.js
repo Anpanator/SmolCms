@@ -8,7 +8,7 @@ import {el} from '../dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
 import {RoutePath} from '../routes.js';
 import {auditActionLabel} from './auditLog.js';
-import {createRecentUploadsSection, renderRecentUploads} from './profile.js';
+import {createRecentUploadsSection, renderRecentUploads} from './recentUploads.js';
 
 const NOT_FOUND_MESSAGE = 'User not found.';
 const PERMISSION_MESSAGE = 'You do not have permission to view this profile.';

@@ -196,12 +196,52 @@ export async function testAnonymousSettingsHasNoShareLinksSectionOrRequest() {
         const view = createProfileView({session, navigate: () => {}});
         assertTrue(view.querySelector('.notice--warning') !== null, 'anonymous visitors keep the login notice');
         assertEqual(view.querySelector('.profile-share-links'), null, 'anonymous visitors must not see share links');
+        assertEqual(
+            view.querySelector('.profile-column--share-links'),
+            null,
+            'anonymous visitors must not get a Share links column',
+        );
         await settle();
         assertEqual(fetchMock.calls.length, 1, 'anonymous settings must not request share links');
         assertEqual(fetchMock.calls[0].url, RoutePath.API_SESSION);
     } finally {
         session.dispose();
         restoreFetch();
+    }
+}
+
+export async function testShareLinksSectionSitsInThirdSettingsColumn(fixture) {
+    const mounted = await mountProfile();
+    const {view, restore} = mounted;
+    try {
+        fixture.append(view);
+        await settle();
+        const layout = view.querySelector('.profile-layout');
+        assertTrue(layout !== null, 'signed-in settings should use the profile layout');
+        const columns = [...layout.children];
+        assertEqual(columns.length, 3, 'settings should have three columns');
+        const shareLinksColumn = columns[2];
+        assertTrue(
+            shareLinksColumn.classList.contains('profile-column--share-links'),
+            'the third column should be the Share links column',
+        );
+        assertEqual(
+            shareLinksColumn.querySelector('.profile-share-links'),
+            shareSection(view),
+            'the Share links section should live in the third column',
+        );
+        assertTrue(
+            shareLinksColumn.getBoundingClientRect().left > columns[1].getBoundingClientRect().left,
+            'the Share links column should render to the right of the Authentication column',
+        );
+        assertTrue(
+            columns[1].classList.contains('profile-column--authentication'),
+            'the second column should be Authentication',
+        );
+        assertTrue(columns[1].querySelector('.profile-webauthn') !== null);
+    } finally {
+        fixture.replaceChildren();
+        restore();
     }
 }
 

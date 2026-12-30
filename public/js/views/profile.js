@@ -34,7 +34,6 @@ import {
     defaultCredentialProvider,
 } from '../webauthn.js';
 
-const RECENT_UPLOADS_LIMIT = 15;
 const API_KEY_STATE_UNKNOWN = 'unknown';
 const API_KEY_STATE_NONE = 'none';
 const API_KEY_STATE_PRESENT = 'present';
@@ -60,7 +59,6 @@ export function createProfileView({session, signal = null, credentialProvider = 
     const approvedTagSuggestionsField = user
         ? createReadOnlyField('Approved tag suggestions', 'approvedTagSuggestions', 'Loading…')
         : null;
-    const recentUploadsSection = user ? createRecentUploadsSection() : null;
     const shareLinksSection = user ? createShareLinksSection({signal}) : null;
     const webauthnSection = user
         ? createWebAuthnSection({session, signal, credentialProvider})
@@ -75,6 +73,32 @@ export function createProfileView({session, signal = null, credentialProvider = 
         children: [fields.displayName.wrapper, accessLevelField, approvedTagSuggestionsField, message, submit],
     });
 
+    const columns = [
+        el('div', {
+            className: 'profile-column profile-column--profile',
+            children: [form],
+        }),
+    ];
+    const authenticationSections = [];
+    if (apiKeySection !== null) {
+        authenticationSections.push(apiKeySection.element);
+    }
+    if (webauthnSection !== null) {
+        authenticationSections.push(webauthnSection.element);
+    }
+    if (authenticationSections.length > 0) {
+        columns.push(el('div', {
+            className: 'profile-column profile-column--authentication',
+            children: authenticationSections,
+        }));
+    }
+    if (shareLinksSection !== null) {
+        columns.push(el('div', {
+            className: 'profile-column profile-column--share-links',
+            children: [shareLinksSection.element],
+        }));
+    }
+
     const children = [el('h1', {className: 'page-title', children: 'Profile'})];
     if (!user) {
         children.push(el('p', {
@@ -86,19 +110,10 @@ export function createProfileView({session, signal = null, credentialProvider = 
             ],
         }));
     }
-    children.push(form);
-    if (apiKeySection !== null) {
-        children.push(apiKeySection.element);
-    }
-    if (webauthnSection !== null) {
-        children.push(webauthnSection.element);
-    }
-    if (recentUploadsSection !== null) {
-        children.push(recentUploadsSection.element);
-    }
-    if (shareLinksSection !== null) {
-        children.push(shareLinksSection.element);
-    }
+    children.push(el('div', {
+        className: columns.length === 1 ? 'profile-layout profile-layout--single' : 'profile-layout',
+        children: columns,
+    }));
 
     const approvedTagSuggestionsInput = approvedTagSuggestionsField?.querySelector('input') ?? null;
     let profileLoadPromise = null;
@@ -121,9 +136,6 @@ export function createProfileView({session, signal = null, credentialProvider = 
                         ? String(count)
                         : 'Unavailable';
                 }
-                if (recentUploadsSection !== null) {
-                    renderRecentUploads(recentUploadsSection.grid, data?.recentUploads);
-                }
                 if (apiKeySection !== null) {
                     if (typeof data?.hasApiKey === 'boolean') {
                         apiKeySection.setHasApiKey(data.hasApiKey, true);
@@ -140,11 +152,6 @@ export function createProfileView({session, signal = null, credentialProvider = 
                 profileDataFailed = true;
                 if (approvedTagSuggestionsInput !== null) {
                     approvedTagSuggestionsInput.value = 'Unavailable';
-                }
-                if (recentUploadsSection !== null) {
-                    recentUploadsSection.grid.replaceChildren(
-                        createRecentUploadsStatus('Recent uploads are unavailable.'),
-                    );
                 }
                 apiKeySection?.setApiKeyUnavailable();
             })
@@ -1196,57 +1203,4 @@ function createReadOnlyField(label, name, value) {
     });
     input.value = value;
     return createControlField({label, name, control: input}).wrapper;
-}
-
-export function createRecentUploadsSection() {
-    const grid = el('div', {
-        className: 'profile-recent-uploads-grid',
-        attributes: {'aria-live': 'polite'},
-        children: [createRecentUploadsStatus('Loading recent uploads…')],
-    });
-    return {
-        element: el('section', {
-            className: 'profile-recent-uploads',
-            children: [
-                el('h2', {className: 'profile-recent-uploads-title', children: 'Recent Uploads'}),
-                grid,
-            ],
-        }),
-        grid,
-    };
-}
-
-export function renderRecentUploads(grid, recentUploads) {
-    const uploads = Array.isArray(recentUploads)
-        ? recentUploads.filter((image) => Number.isSafeInteger(image?.id)
-            && image.id > 0
-            && typeof image.thumbSrc === 'string'
-            && image.thumbSrc !== '').slice(0, RECENT_UPLOADS_LIMIT)
-        : [];
-
-    if (uploads.length === 0) {
-        grid.replaceChildren(createRecentUploadsStatus('No uploads yet.'));
-        return;
-    }
-
-    grid.replaceChildren(...uploads.map(createRecentUploadTile));
-}
-
-function createRecentUploadTile(image) {
-    return el('a', {
-        className: `tile tile--link${image.status === 'pending_review' ? ' tile-unapproved' : ''}`,
-        attributes: {
-            href: `${RoutePath.IMAGE_DISPLAY}?id=${encodeURIComponent(String(image.id))}`,
-            'data-image-id': image.id,
-            'aria-label': `View image ${image.id}`,
-        },
-        children: el('img', {
-            className: 'tile-image',
-            attributes: {src: image.thumbSrc, alt: '', loading: 'lazy'},
-        }),
-    });
-}
-
-function createRecentUploadsStatus(text) {
-    return el('p', {className: 'profile-recent-uploads-status', children: text});
 }

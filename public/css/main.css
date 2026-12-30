@@ -304,6 +304,10 @@ h3 {
     max-width: none;
 }
 
+.view-container:has(> .profile-page) {
+    max-width: none;
+}
+
 .layout {
     display: grid;
     grid-template-columns: var(--sidebar-width) 1fr;
@@ -2430,7 +2434,7 @@ h3 {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    margin-top: var(--space-6);
+    min-width: 0;
     padding: var(--space-4);
     background: var(--color-surface);
     border: 1px solid var(--color-border);
@@ -2471,16 +2475,33 @@ h3 {
 }
 
 .page.profile-page {
-    max-width: 64rem;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: var(--space-8) var(--space-4);
 }
 
-.page.profile-page > .form,
-.page.profile-page > .profile-api-key,
-.page.profile-page > .profile-recent-uploads {
-    width: 100%;
-    max-width: 30rem;
-    margin-right: auto;
-    margin-left: auto;
+.profile-layout {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-4);
+    align-items: start;
+    min-width: 0;
+}
+
+.profile-layout--single {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.profile-column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+    min-width: 0;
+}
+
+.profile-column > * {
+    min-width: 0;
 }
 
 .profile-share-links {
@@ -2488,7 +2509,6 @@ h3 {
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
-    margin-top: var(--space-6);
     padding: var(--space-4);
     background: var(--color-surface);
     border: 1px solid var(--color-border);
@@ -2581,7 +2601,6 @@ h3 {
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
-    margin-top: var(--space-6);
     padding: var(--space-4);
     background: var(--color-surface);
     border: 1px solid var(--color-border);
@@ -3409,6 +3428,10 @@ pre.wysiwyg-code-block code {
 
     .internal-admin-workspace,
     .upload-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .profile-layout {
         grid-template-columns: minmax(0, 1fr);
     }
 

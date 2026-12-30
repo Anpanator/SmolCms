@@ -108,6 +108,8 @@ export async function testUserProfileRendersDetailsRecentUploadsAndModerationAct
         assertTrue(view.querySelector('.user-profile-details').textContent.includes('2026-10-12 09:30:00'));
         assertTrue(view.querySelector('.user-profile-details').textContent.includes('Approved tag suggestions4'));
 
+        const recentUploads = view.querySelector('.profile-recent-uploads');
+        assertEqual(recentUploads?.querySelector('h2')?.textContent, 'Recent Uploads');
         const grid = view.querySelector('.profile-recent-uploads-grid');
         assertEqual(grid?.querySelectorAll('a').length, 2);
         assertEqual(grid?.querySelector('a')?.getAttribute('href'), '/image?id=18');
@@ -120,6 +122,24 @@ export async function testUserProfileRendersDetailsRecentUploadsAndModerationAct
         assertTrue(actions?.textContent.includes('Added tag "landscape" to image #18'));
         assertTrue(actions?.textContent.includes('Access level changed'));
         assertEqual(actions?.querySelector('time')?.getAttribute('datetime'), '2026-10-20 14:30:00');
+    } finally {
+        restore();
+    }
+}
+
+export async function testUserProfileShowsEmptyRecentUploadsState() {
+    const {view, restore} = createView({
+        response: {status: 200, body: {...PROFILE, recentUploads: []}},
+    });
+    try {
+        await settle();
+        assertEqual(view.querySelector('.profile-recent-uploads-title')?.textContent, 'Recent Uploads');
+        assertEqual(
+            view.querySelector('.profile-recent-uploads-status')?.textContent,
+            'No uploads yet.',
+            'public profiles without uploads should show the shared empty state',
+        );
+        assertEqual(view.querySelectorAll('.profile-recent-uploads-grid > a').length, 0);
     } finally {
         restore();
     }

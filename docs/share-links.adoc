@@ -78,10 +78,10 @@ actions. Its form generates another link with an optional name and validity of
 1 day (default) or Permanent. Deletion asks for confirmation and takes effect
 immediately.
 
-The Settings page (`/settings`) shows a central *Share links* table of all the
-signed-in user's active links, with Name, Target, Created, Validity, Last used,
-Use count, and Actions (URL, Copy, Delete). Expired links are not shown, and
-signed-out visitors do not see the table.
+The Settings page (`/settings`) shows a *Share links* column with a table of
+all the signed-in user's active links, with Name, Target, Created, Validity,
+Last used, Use count, and Actions (URL, Copy, Delete). Expired links are not
+shown, and signed-out visitors do not see the table.
 
 A successful shared calculation detail resolution increments `useCount` once
 and updates `lastUsedAt`. Summary reads do not change usage, and failed

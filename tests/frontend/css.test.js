@@ -243,6 +243,53 @@ export function testProfileApiKeyActionRowStylesExist() {
     );
 }
 
+export function testProfileSettingsUsesFullWidthThreeColumnLayout() {
+    const rules = collectRules(findMainStylesheet());
+    assertTrue(
+        findRule(rules, '.view-container:has(> .profile-page)', 'max-width:none') !== undefined,
+        'the Settings page should not inherit the centered view-container cap',
+    );
+    assertTrue(
+        findRule(rules, '.page.profile-page', 'max-width:none') !== undefined,
+        'the Settings page should use the full viewport width',
+    );
+    assertTrue(
+        findRule(rules, '.page.profile-page', 'padding:var(--space-8)var(--space-4)') !== undefined,
+        'the full-width Settings page should keep page padding',
+    );
+    assertTrue(
+        findRule(rules, '.page.profile-page > .form') === undefined,
+        'the removed centered Settings form cap should be cleaned up',
+    );
+    assertTrue(
+        findRule(rules, '.page.profile-page > .profile-recent-uploads') === undefined,
+        'the removed Settings Recent Uploads placement should be cleaned up',
+    );
+
+    const layoutRule = findRule(rules, '.profile-layout', 'display:grid');
+    assertTrue(layoutRule !== undefined, 'the Settings columns should use a grid');
+    assertMatches(
+        layoutRule.text,
+        /grid-template-columns:repeat\(3,minmax\(0(?:px)?,1fr\)\)/,
+        'the Settings layout should render three equal flexible columns',
+    );
+    const singleRule = findRule(rules, '.profile-layout--single', 'grid-template-columns:minmax(0');
+    assertTrue(singleRule !== undefined, 'anonymous Settings should use a single-column layout');
+
+    const columnRule = rules.find((rule) => rule.selector === '.profile-column' && rule.text.includes('display:flex'));
+    assertTrue(columnRule !== undefined, 'each Settings column should stack its sections');
+    assertTrue(columnRule.text.includes('min-width:0'), 'Settings columns must shrink without horizontal overflow');
+    assertTrue(findRule(rules, '.profile-column', 'min-width:0') !== undefined,
+        'Settings column content must allow shrinking');
+
+    const stackedRule = rules.find((rule) => (
+        rule.condition.includes('48rem')
+        && rule.selector.includes('.profile-layout')
+        && /grid-template-columns:minmax\(0(?:px)?,1fr\)/.test(rule.text)
+    ));
+    assertTrue(stackedRule !== undefined, 'the Settings columns should stack on narrow viewports');
+}
+
 export function testAnchorButtonsKeepContrastingTextOnHover() {
     const rules = collectRules(findMainStylesheet());
 
