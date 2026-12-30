@@ -8,6 +8,8 @@ use OpenSSLAsymmetricKey;
 use RuntimeException;
 use SmolCms\Service\WebAuthn\AssertionResponse;
 use SmolCms\Service\WebAuthn\Base64Url;
+use SmolCms\Service\WebAuthn\CborMapEntry;
+use SmolCms\Service\WebAuthn\CborValue;
 use SmolCms\Service\WebAuthn\RegistrationResponse;
 
 /**
@@ -163,6 +165,31 @@ PEM;
             $pairs[] = [$encodedKey, $encodedValue];
         }
         return self::encodeCborMap($pairs);
+    }
+
+    public static function coseKeyValue(string $algorithm): CborValue
+    {
+        return self::cborMapFromArray(self::coseKeyMap($algorithm));
+    }
+
+    /**
+     * @param array<array-key, mixed> $map
+     */
+    public static function cborMapFromArray(array $map): CborValue
+    {
+        $entries = [];
+        foreach ($map as $label => $value) {
+            $key = is_int($label)
+                ? CborValue::integer($label)
+                : CborValue::textString((string)$label);
+            $cborValue = $value instanceof CborValue
+                ? $value
+                : (is_int($value)
+                    ? CborValue::integer($value)
+                    : CborValue::byteString((string)$value));
+            $entries[] = new CborMapEntry($key, $cborValue);
+        }
+        return CborValue::map($entries);
     }
 
     public static function encodeCborInt(int $value): string

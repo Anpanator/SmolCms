@@ -12,13 +12,23 @@ use SensitiveParameter;
  * Tags and floating-point values are rejected. Indefinite lengths are
  * supported where CBOR allows them. Malformed input throws WebAuthnException
  * without PHP warnings or notices.
+ *
+ * Typed decoding methods preserve CBOR major types so callers can enforce
+ * WebAuthn's exact map, text, and byte-string requirements.
  */
 final class CborDecoder
 {
     private const int ADDITIONAL_INFO_INDEFINITE = 31;
     private const int BREAK_BYTE = 0xFF;
+    private const int MAJOR_TYPE_MAP = 5;
 
     public function decode(#[SensitiveParameter] string $data): mixed
+    {
+        $value = $this->decodeValue($data);
+        return $value->toNative();
+    }
+
+    public function decodeValue(#[SensitiveParameter] string $data): CborValue
     {
         $this->assertInputSize($data);
         $offset = 0;
@@ -30,30 +40,35 @@ final class CborDecoder
         return $value;
     }
 
-    /**
-     * Decodes exactly one top-level CBOR map.
-     *
-     * @return array<array-key, mixed>
-     */
-    public function decodeMap(#[SensitiveParameter] string $data): array
+    public function decodeMap(#[SensitiveParameter] string $data): CborValue
     {
         $this->assertInputSize($data);
-        if ($data === '' || (ord($data[0]) >> 5) !== 5) {
+        if ($data === '' || (ord($data[0]) >> 5) !== self::MAJOR_TYPE_MAP) {
             throw new WebAuthnException('CBOR value must be a map.');
         }
-        $value = $this->decode($data);
-        if (!is_array($value)) {
+        $value = $this->decodeValue($data);
+        if (!$value->isMap()) {
             throw new WebAuthnException('CBOR value must be a map.');
         }
         return $value;
+    }
+
+    public function decodePrefix(
+        #[SensitiveParameter] string $data,
+        int &$offset = 0,
+    ): mixed {
+        $value = $this->decodePrefixValue($data, $offset);
+        return $value->toNative();
     }
 
     /**
      * Decodes one CBOR value starting at $offset and advances $offset past it.
      * Callers that decode embedded values validate any remaining bytes.
      */
-    public function decodePrefix(#[SensitiveParameter] string $data, int &$offset = 0): mixed
-    {
+    public function decodePrefixValue(
+        #[SensitiveParameter] string $data,
+        int &$offset = 0,
+    ): CborValue {
         $this->assertInputSize($data);
         if ($offset < 0 || $offset >= strlen($data)) {
             throw new WebAuthnException('Unexpected end of CBOR input.');
@@ -64,34 +79,38 @@ final class CborDecoder
 
     /**
      * Decodes one CBOR map starting at $offset and advances $offset past it.
-     *
-     * @return array<array-key, mixed>
      */
-    public function decodeMapPrefix(#[SensitiveParameter] string $data, int &$offset = 0): array
-    {
+    public function decodeMapPrefix(
+        #[SensitiveParameter] string $data,
+        int &$offset = 0,
+    ): CborValue {
         $this->assertInputSize($data);
         if ($offset < 0 || $offset >= strlen($data)) {
             throw new WebAuthnException('Unexpected end of CBOR input.');
         }
-        if ((ord($data[$offset]) >> 5) !== 5) {
+        if ((ord($data[$offset]) >> 5) !== self::MAJOR_TYPE_MAP) {
             throw new WebAuthnException('CBOR value must be a map.');
         }
-        $value = $this->decodePrefix($data, $offset);
-        if (!is_array($value)) {
+        $value = $this->decodePrefixValue($data, $offset);
+        if (!$value->isMap()) {
             throw new WebAuthnException('CBOR value must be a map.');
         }
         return $value;
     }
 
-    private function assertInputSize(string $data): void
+    private function assertInputSize(#[SensitiveParameter] string $data): void
     {
         if (strlen($data) > WebAuthnLimits::MAX_CBOR_BYTES) {
             throw new WebAuthnException('CBOR input exceeds the maximum size.');
         }
     }
 
-    private function decodeItem(string $data, int &$offset, int $depth, int &$items): mixed
-    {
+    private function decodeItem(
+        #[SensitiveParameter] string $data,
+        int &$offset,
+        int $depth,
+        int &$items,
+    ): CborValue {
         $this->countItem($items);
         if ($offset >= strlen($data)) {
             throw new WebAuthnException('Unexpected end of CBOR input.');
@@ -103,18 +122,25 @@ final class CborDecoder
         $additional = $initial & 0x1F;
 
         return match ($majorType) {
-            0 => $this->readUnsignedArgument($data, $offset, $additional),
-            1 => -$this->readUnsignedArgument($data, $offset, $additional) - 1,
+            0 => CborValue::unsignedInteger(
+                $this->readUnsignedArgument($data, $offset, $additional),
+            ),
+            1 => CborValue::negativeInteger(
+                -$this->readUnsignedArgument($data, $offset, $additional) - 1,
+            ),
             2, 3 => $this->decodeString($data, $offset, $majorType, $additional, $items),
             4 => $this->decodeArray($data, $offset, $additional, $depth, $items),
-            5 => $this->decodeMapValue($data, $offset, $additional, $depth, $items),
+            5 => $this->decodeMapItem($data, $offset, $additional, $depth, $items),
             6 => throw new WebAuthnException('CBOR tags are not supported.'),
             7 => $this->decodeSimpleValue($additional),
         };
     }
 
-    private function readUnsignedArgument(string $data, int &$offset, int $additional): int
-    {
+    private function readUnsignedArgument(
+        #[SensitiveParameter] string $data,
+        int &$offset,
+        int $additional,
+    ): int {
         return match (true) {
             $additional < 24 => $additional,
             $additional === 24 => $this->readUnsignedBytes($data, $offset, 1),
@@ -125,8 +151,11 @@ final class CborDecoder
         };
     }
 
-    private function readUnsignedBytes(string $data, int &$offset, int $byteCount): int
-    {
+    private function readUnsignedBytes(
+        #[SensitiveParameter] string $data,
+        int &$offset,
+        int $byteCount,
+    ): int {
         if (strlen($data) - $offset < $byteCount) {
             throw new WebAuthnException('Unexpected end of CBOR input.');
         }
@@ -143,12 +172,12 @@ final class CborDecoder
     }
 
     private function decodeString(
-        string $data,
+        #[SensitiveParameter] string $data,
         int &$offset,
         int $majorType,
         int $additional,
         int &$items,
-    ): string {
+    ): CborValue {
         if ($additional === self::ADDITIONAL_INFO_INDEFINITE) {
             return $this->decodeIndefiniteString($data, $offset, $majorType, $items);
         }
@@ -159,18 +188,21 @@ final class CborDecoder
         }
         $value = substr($data, $offset, $length);
         $offset += $length;
-        if ($majorType === 3 && !mb_check_encoding($value, 'UTF-8')) {
-            throw new WebAuthnException('CBOR text string is not valid UTF-8.');
+        if ($majorType === 3) {
+            if (!mb_check_encoding($value, 'UTF-8')) {
+                throw new WebAuthnException('CBOR text string is not valid UTF-8.');
+            }
+            return CborValue::textString($value);
         }
-        return $value;
+        return CborValue::byteString($value);
     }
 
     private function decodeIndefiniteString(
-        string $data,
+        #[SensitiveParameter] string $data,
         int &$offset,
         int $majorType,
         int &$items,
-    ): string {
+    ): CborValue {
         $result = '';
         while (true) {
             if ($offset >= strlen($data)) {
@@ -202,19 +234,22 @@ final class CborDecoder
             $result .= $chunk;
         }
 
-        if ($majorType === 3 && !mb_check_encoding($result, 'UTF-8')) {
-            throw new WebAuthnException('CBOR text string is not valid UTF-8.');
+        if ($majorType === 3) {
+            if (!mb_check_encoding($result, 'UTF-8')) {
+                throw new WebAuthnException('CBOR text string is not valid UTF-8.');
+            }
+            return CborValue::textString($result);
         }
-        return $result;
+        return CborValue::byteString($result);
     }
 
     private function decodeArray(
-        string $data,
+        #[SensitiveParameter] string $data,
         int &$offset,
         int $additional,
         int $depth,
         int &$items,
-    ): array {
+    ): CborValue {
         if ($depth >= WebAuthnLimits::MAX_CBOR_DEPTH) {
             throw new WebAuthnException('CBOR nesting depth exceeds the maximum.');
         }
@@ -231,7 +266,7 @@ final class CborDecoder
                 }
                 $result[] = $this->decodeItem($data, $offset, $depth + 1, $items);
             }
-            return $result;
+            return CborValue::array($result);
         }
 
         $length = $this->readUnsignedArgument($data, $offset, $additional);
@@ -244,21 +279,21 @@ final class CborDecoder
         for ($index = 0; $index < $length; $index++) {
             $result[] = $this->decodeItem($data, $offset, $depth + 1, $items);
         }
-        return $result;
+        return CborValue::array($result);
     }
 
-    private function decodeMapValue(
-        string $data,
+    private function decodeMapItem(
+        #[SensitiveParameter] string $data,
         int &$offset,
         int $additional,
         int $depth,
         int &$items,
-    ): array {
+    ): CborValue {
         if ($depth >= WebAuthnLimits::MAX_CBOR_DEPTH) {
             throw new WebAuthnException('CBOR nesting depth exceeds the maximum.');
         }
 
-        $result = [];
+        $entries = [];
         $seenKeys = [];
         if ($additional === self::ADDITIONAL_INFO_INDEFINITE) {
             while (true) {
@@ -271,9 +306,9 @@ final class CborDecoder
                 }
                 $key = $this->decodeItem($data, $offset, $depth + 1, $items);
                 $value = $this->decodeItem($data, $offset, $depth + 1, $items);
-                $this->insertMapEntry($result, $seenKeys, $key, $value);
+                $this->insertMapEntry($entries, $seenKeys, $key, $value);
             }
-            return $result;
+            return CborValue::map($entries);
         }
 
         $length = $this->readUnsignedArgument($data, $offset, $additional);
@@ -286,34 +321,49 @@ final class CborDecoder
         for ($index = 0; $index < $length; $index++) {
             $key = $this->decodeItem($data, $offset, $depth + 1, $items);
             $value = $this->decodeItem($data, $offset, $depth + 1, $items);
-            $this->insertMapEntry($result, $seenKeys, $key, $value);
+            $this->insertMapEntry($entries, $seenKeys, $key, $value);
         }
-        return $result;
+        return CborValue::map($entries);
     }
 
     /**
-     * @param array<array-key, mixed> $map
+     * @param list<CborMapEntry> $entries
      * @param array<string, true> $seenKeys
      */
-    private function insertMapEntry(array &$map, array &$seenKeys, mixed $key, mixed $value): void
-    {
-        if (!is_int($key) && !is_string($key)) {
-            throw new WebAuthnException('Unsupported CBOR map key type.');
-        }
-        $seenKey = (is_int($key) ? 'i:' : 's:') . $key;
-        if (array_key_exists($seenKey, $seenKeys) || array_key_exists($key, $map)) {
+    private function insertMapEntry(
+        #[SensitiveParameter] array &$entries,
+        #[SensitiveParameter] array &$seenKeys,
+        #[SensitiveParameter] CborValue $key,
+        #[SensitiveParameter] CborValue $value,
+    ): void {
+        $signature = $this->mapKeySignature($key);
+        if (array_key_exists($signature, $seenKeys)) {
             throw new WebAuthnException('Duplicate CBOR map key.');
         }
-        $seenKeys[$seenKey] = true;
-        $map[$key] = $value;
+        $seenKeys[$signature] = true;
+        $entries[] = new CborMapEntry($key, $value);
     }
 
-    private function decodeSimpleValue(int $additional): bool|null
+    private function mapKeySignature(#[SensitiveParameter] CborValue $key): string
+    {
+        if ($key->isInteger()) {
+            return 'i:' . $key->intValue();
+        }
+        if ($key->isByteString()) {
+            return 'b:' . base64_encode($key->stringValue());
+        }
+        if ($key->isTextString()) {
+            return 't:' . $key->stringValue();
+        }
+        throw new WebAuthnException('Unsupported CBOR map key type.');
+    }
+
+    private function decodeSimpleValue(int $additional): CborValue
     {
         return match ($additional) {
-            20 => false,
-            21 => true,
-            22 => null,
+            20 => CborValue::simple(false),
+            21 => CborValue::simple(true),
+            22 => CborValue::simple(null),
             31 => throw new WebAuthnException('Unexpected CBOR break code.'),
             default => throw new WebAuthnException('Unsupported CBOR simple or floating-point value.'),
         };

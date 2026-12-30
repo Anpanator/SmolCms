@@ -14,7 +14,7 @@ use SensitiveParameter;
  */
 final class SpkiKeyLoader
 {
-    public function load(WebAuthnPublicKey $key): OpenSSLAsymmetricKey
+    public function load(#[SensitiveParameter] WebAuthnPublicKey $key): OpenSSLAsymmetricKey
     {
         if ($key->spkiBase64Url === ''
             || strlen($key->spkiBase64Url) > Base64Url::maxEncodedLength(WebAuthnLimits::MAX_SPKI_BYTES)) {
@@ -32,8 +32,11 @@ final class SpkiKeyLoader
             throw new WebAuthnException('Invalid WebAuthn public key.');
         }
 
+        $encodedKey = $der
+            |> base64_encode(...)
+            |> chunk_split(?, 64, "\n");
         $pem = "-----BEGIN PUBLIC KEY-----\n"
-            . chunk_split(base64_encode($der), 64, "\n")
+            . $encodedKey
             . "-----END PUBLIC KEY-----\n";
         $publicKey = openssl_pkey_get_public($pem);
         if ($publicKey === false) {

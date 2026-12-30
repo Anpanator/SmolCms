@@ -10,6 +10,7 @@ use SmolCms\Service\WebAuthn\WebAuthnException;
 use SmolCms\Service\WebAuthn\WebAuthnLimits;
 use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\WebAuthnTestUtils;
 
 class CborDecoderTest extends SimpleTestCase
 {
@@ -87,7 +88,9 @@ class CborDecoderTest extends SimpleTestCase
 
     public function testDecodeMapRequiresATopLevelMap(): void
     {
-        self::assertSame(['a' => 1], $this->decoder->decodeMap(hex2bin('a1616101')));
+        $map = $this->decoder->decodeMap(hex2bin('a1616101'));
+        self::assertTrue($map->isMap());
+        self::assertSame(['a' => 1], $map->toNative());
 
         foreach (['80', '9fff', '01'] as $hex) {
             $this->assertThrows(WebAuthnException::class, fn() => $this->decoder->decodeMap(hex2bin($hex)));
@@ -95,9 +98,64 @@ class CborDecoderTest extends SimpleTestCase
 
         $data = hex2bin('a161610180');
         $offset = 0;
-        self::assertSame(['a' => 1], $this->decoder->decodeMapPrefix($data, $offset));
+        $prefixMap = $this->decoder->decodeMapPrefix($data, $offset);
+        self::assertTrue($prefixMap->isMap());
+        self::assertSame(['a' => 1], $prefixMap->toNative());
         self::assertSame(4, $offset);
         $this->assertThrows(WebAuthnException::class, fn() => $this->decoder->decodeMapPrefix($data, $offset));
+    }
+
+    public function testTypedDecodingPreservesByteAndTextStringsAndContainerKinds(): void
+    {
+        $byteString = $this->decoder->decodeValue(WebAuthnTestUtils::encodeCborBytes("\x01"));
+        self::assertTrue($byteString->isByteString());
+        self::assertFalse($byteString->isTextString());
+        self::assertSame("\x01", $byteString->stringValue());
+
+        $textString = $this->decoder->decodeValue(WebAuthnTestUtils::encodeCborText('1'));
+        self::assertTrue($textString->isTextString());
+        self::assertFalse($textString->isByteString());
+        self::assertSame('1', $textString->stringValue());
+
+        $unsigned = $this->decoder->decodeValue(hex2bin('01'));
+        self::assertTrue($unsigned->isUnsignedInteger());
+        self::assertTrue($unsigned->isInteger());
+        self::assertSame(1, $unsigned->intValue());
+
+        $negative = $this->decoder->decodeValue(hex2bin('20'));
+        self::assertTrue($negative->isNegativeInteger());
+        self::assertSame(-1, $negative->intValue());
+
+        $array = $this->decoder->decodeValue(hex2bin('80'));
+        self::assertTrue($array->isArray());
+        self::assertFalse($array->isMap());
+        self::assertSame([], $array->toNative());
+
+        $map = $this->decoder->decodeValue(hex2bin('a0'));
+        self::assertTrue($map->isMap());
+        self::assertFalse($map->isArray());
+        self::assertSame([], $map->toNative());
+
+        $simple = $this->decoder->decodeValue(hex2bin('f6'));
+        self::assertTrue($simple->isSimple());
+        self::assertNull($simple->simpleValue());
+    }
+
+    public function testTypedMapPreservesIntegerAndTextLabelsSeparately(): void
+    {
+        $encoded = WebAuthnTestUtils::encodeCborMap([
+            [WebAuthnTestUtils::encodeCborInt(1), WebAuthnTestUtils::encodeCborText('int-key')],
+            [WebAuthnTestUtils::encodeCborText('1'), WebAuthnTestUtils::encodeCborText('text-key')],
+        ]);
+
+        $map = $this->decoder->decodeMap($encoded);
+        $entries = $map->mapEntries();
+        self::assertCount(2, $entries);
+        self::assertTrue($entries[0]->key->isInteger());
+        self::assertSame(1, $entries[0]->key->intValue());
+        self::assertTrue($entries[1]->key->isTextString());
+        self::assertSame('1', $entries[1]->key->stringValue());
+        $this->assertThrows(WebAuthnException::class, fn() => $map->toNative());
     }
 
     #[DataProvider('malformedProvider')]

@@ -24,161 +24,187 @@ final readonly class CoseKeyParser
 
     public function parse(#[SensitiveParameter] string $coseKeyBytes): WebAuthnPublicKey
     {
-        return $this->fromMap($this->cborDecoder->decodeMap($coseKeyBytes));
+        return $this->cborDecoder->decodeMap($coseKeyBytes)
+            |> $this->parseMap(...);
     }
 
-    /**
-     * @param array<array-key, mixed> $map
-     */
-    public function fromMap(#[SensitiveParameter] array $map): WebAuthnPublicKey
+    public function parseMap(#[SensitiveParameter] CborValue $map): WebAuthnPublicKey
     {
-        $keyType = $map[1] ?? null;
-        if (!is_int($keyType)) {
+        $entries = $this->extractIntegerEntries($map);
+        $keyTypeValue = $entries[1] ?? null;
+        if (!$keyTypeValue instanceof CborValue || !$keyTypeValue->isInteger()) {
             throw new WebAuthnException('Missing or invalid COSE key type.');
         }
-        return match ($keyType) {
-            2 => $this->parseEc2($map),
-            3 => $this->parseRsa($map),
+        return match ($keyTypeValue->intValue()) {
+            2 => $this->parseEc2($entries),
+            3 => $this->parseRsa($entries),
             default => throw new WebAuthnException('Unsupported COSE key type.'),
         };
     }
 
     /**
-     * @param array<array-key, mixed> $map
+     * @return array<int, CborValue>
      */
-    private function parseEc2(array $map): WebAuthnPublicKey
+    private function extractIntegerEntries(#[SensitiveParameter] CborValue $map): array
     {
-        $this->assertAllowedLabels($map, self::EC2_LABELS);
-        $algorithm = $this->requireAlgorithm($map);
+        if (!$map->isMap()) {
+            throw new WebAuthnException('COSE key must be a CBOR map.');
+        }
+        $entries = [];
+        foreach ($map->mapEntries() as $entry) {
+            if (!$entry->key->isInteger()) {
+                throw new WebAuthnException('COSE key labels must be integers.');
+            }
+            $label = $entry->key->intValue();
+            if (array_key_exists($label, $entries)) {
+                throw new WebAuthnException('Duplicate COSE key parameter.');
+            }
+            $entries[$label] = $entry->value;
+        }
+        return $entries;
+    }
+
+    /**
+     * @param array<int, CborValue> $entries
+     */
+    private function parseEc2(#[SensitiveParameter] array $entries): WebAuthnPublicKey
+    {
+        $this->assertAllowedLabels($entries, self::EC2_LABELS);
+        $algorithm = $this->requireAlgorithm($entries);
         if ($algorithm !== WebAuthnAlgorithm::ES256) {
             throw new WebAuthnException('COSE key algorithm does not match key type.');
         }
-        if ($this->requireInt($map, -1) !== 1) {
+        if ($this->requireInt($entries, -1) !== 1) {
             throw new WebAuthnException('Unsupported COSE elliptic curve.');
         }
-        $x = $this->requireBytes($map, -2);
-        $y = $this->requireBytes($map, -3);
+        $x = $this->requireBytes($entries, -2);
+        $y = $this->requireBytes($entries, -3);
         if (strlen($x) !== 32 || strlen($y) !== 32) {
             throw new WebAuthnException('Invalid P-256 coordinate length.');
         }
 
-        $der = $this->encodeDerSequence(
-            $this->encodeDerSequence(
-                hex2bin('06072a8648ce3d0201'),
-                hex2bin('06082a8648ce3d030107'),
-            ),
-            $this->encodeDerBitString("\x04" . $x . $y),
+        $algorithmIdentifier = $this->encodeDerSequence(
+            hex2bin('06072a8648ce3d0201'),
+            hex2bin('06082a8648ce3d030107'),
         );
+        $publicKeyBits = $this->encodeDerBitString("\x04" . $x . $y);
+        $der = $this->encodeDerSequence($algorithmIdentifier, $publicKeyBits);
         $this->spkiKeyLoader->loadDer($der, WebAuthnAlgorithm::ES256);
-        return new WebAuthnPublicKey(WebAuthnAlgorithm::ES256, Base64Url::encode($der));
+        $spkiBase64Url = $der |> Base64Url::encode(...);
+        return new WebAuthnPublicKey(WebAuthnAlgorithm::ES256, $spkiBase64Url);
     }
 
     /**
-     * @param array<array-key, mixed> $map
+     * @param array<int, CborValue> $entries
      */
-    private function parseRsa(array $map): WebAuthnPublicKey
+    private function parseRsa(#[SensitiveParameter] array $entries): WebAuthnPublicKey
     {
-        $this->assertAllowedLabels($map, self::RSA_LABELS);
-        $algorithm = $this->requireAlgorithm($map);
+        $this->assertAllowedLabels($entries, self::RSA_LABELS);
+        $algorithm = $this->requireAlgorithm($entries);
         if ($algorithm !== WebAuthnAlgorithm::RS256) {
             throw new WebAuthnException('COSE key algorithm does not match key type.');
         }
 
-        $modulus = ltrim($this->requireBytes($map, -1), "\x00");
-        if ($modulus === '' || (ord($modulus[strlen($modulus) - 1]) & 1) === 0) {
+        $modulus = $this->requireBytes($entries, -1) |> ltrim(?, "\x00");
+        if ($modulus === '') {
             throw new WebAuthnException('Invalid RSA modulus.');
         }
-        $modulusBits = (strlen($modulus) - 1) * 8 + self::byteBitLength(ord($modulus[0]));
+        $modulusLastByte = ord($modulus[strlen($modulus) - 1]);
+        if (($modulusLastByte & 1) === 0) {
+            throw new WebAuthnException('Invalid RSA modulus.');
+        }
+        $modulusFirstByte = ord($modulus[0]);
+        $modulusBits = (strlen($modulus) - 1) * 8 + self::byteBitLength($modulusFirstByte);
         if ($modulusBits < WebAuthnLimits::MIN_RSA_KEY_BITS
             || $modulusBits > WebAuthnLimits::MAX_RSA_KEY_BITS) {
             throw new WebAuthnException('Unsupported RSA key size.');
         }
 
-        $exponent = ltrim($this->requireBytes($map, -2), "\x00");
+        $exponent = $this->requireBytes($entries, -2) |> ltrim(?, "\x00");
         $exponentValue = self::unsignedBytesToInt($exponent);
         if ($exponentValue < 3 || ($exponentValue & 1) === 0 || $exponentValue > 0x7FFFFFFF) {
             throw new WebAuthnException('Invalid RSA public exponent.');
         }
 
-        $der = $this->encodeDerSequence(
-            $this->encodeDerSequence(
-                "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01",
-                "\x05\x00",
-            ),
-            $this->encodeDerBitString(
-                $this->encodeDerSequence(
-                    $this->encodeDerInteger($modulus),
-                    $this->encodeDerInteger($exponent),
-                ),
-            ),
+        $algorithmIdentifier = $this->encodeDerSequence(
+            "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01",
+            "\x05\x00",
         );
+        $modulusInteger = $this->encodeDerInteger($modulus);
+        $exponentInteger = $this->encodeDerInteger($exponent);
+        $rsaPublicKey = $this->encodeDerSequence($modulusInteger, $exponentInteger);
+        $publicKeyBits = $this->encodeDerBitString($rsaPublicKey);
+        $der = $this->encodeDerSequence($algorithmIdentifier, $publicKeyBits);
         $this->spkiKeyLoader->loadDer($der, WebAuthnAlgorithm::RS256);
-        return new WebAuthnPublicKey(WebAuthnAlgorithm::RS256, Base64Url::encode($der));
+        $spkiBase64Url = $der |> Base64Url::encode(...);
+        return new WebAuthnPublicKey(WebAuthnAlgorithm::RS256, $spkiBase64Url);
     }
 
     /**
-     * @param array<array-key, mixed> $map
+     * @param array<int, CborValue> $entries
      * @param list<int> $allowedLabels
      */
-    private function assertAllowedLabels(array $map, array $allowedLabels): void
-    {
-        if (count($map) !== count($allowedLabels)) {
+    private function assertAllowedLabels(
+        #[SensitiveParameter] array $entries,
+        array $allowedLabels,
+    ): void {
+        if (count($entries) !== count($allowedLabels)) {
             throw new WebAuthnException('Incomplete or unexpected COSE key parameters.');
         }
-        foreach (array_keys($map) as $label) {
-            if (!is_int($label) || !in_array($label, $allowedLabels, true)) {
+        foreach (array_keys($entries) as $label) {
+            if (!in_array($label, $allowedLabels, true)) {
                 throw new WebAuthnException('Unsupported COSE key parameter.');
             }
         }
     }
 
     /**
-     * @param array<array-key, mixed> $map
+     * @param array<int, CborValue> $entries
      */
-    private function requireInt(array $map, int $label): int
+    private function requireInt(#[SensitiveParameter] array $entries, int $label): int
     {
-        $value = $map[$label] ?? null;
-        if (!is_int($value)) {
+        $value = $entries[$label] ?? null;
+        if (!$value instanceof CborValue || !$value->isInteger()) {
             throw new WebAuthnException('Invalid COSE key parameter type.');
         }
-        return $value;
+        return $value->intValue();
     }
 
     /**
-     * @param array<array-key, mixed> $map
+     * @param array<int, CborValue> $entries
      */
-    private function requireBytes(array $map, int $label): string
+    private function requireBytes(#[SensitiveParameter] array $entries, int $label): string
     {
-        $value = $map[$label] ?? null;
-        if (!is_string($value)) {
+        $value = $entries[$label] ?? null;
+        if (!$value instanceof CborValue || !$value->isByteString()) {
             throw new WebAuthnException('Invalid COSE key parameter type.');
         }
-        return $value;
+        return $value->stringValue();
     }
 
     /**
-     * @param array<array-key, mixed> $map
+     * @param array<int, CborValue> $entries
      */
-    private function requireAlgorithm(array $map): WebAuthnAlgorithm
+    private function requireAlgorithm(#[SensitiveParameter] array $entries): WebAuthnAlgorithm
     {
-        return WebAuthnAlgorithm::tryFrom($this->requireInt($map, 3))
-            ?? throw new WebAuthnException('Unsupported COSE key algorithm.');
+        $algorithm = $this->requireInt($entries, 3) |> WebAuthnAlgorithm::tryFrom(...);
+        return $algorithm ?? throw new WebAuthnException('Unsupported COSE key algorithm.');
     }
 
-    private function encodeDerSequence(string ...$items): string
+    private function encodeDerSequence(#[SensitiveParameter] string ...$items): string
     {
         $content = implode('', $items);
         return "\x30" . $this->encodeDerLength(strlen($content)) . $content;
     }
 
-    private function encodeDerBitString(string $content): string
+    private function encodeDerBitString(#[SensitiveParameter] string $content): string
     {
         return "\x03" . $this->encodeDerLength(strlen($content) + 1) . "\x00" . $content;
     }
 
-    private function encodeDerInteger(string $unsignedBigEndian): string
+    private function encodeDerInteger(#[SensitiveParameter] string $unsignedBigEndian): string
     {
-        $value = ltrim($unsignedBigEndian, "\x00");
+        $value = $unsignedBigEndian |> ltrim(?, "\x00");
         if ($value === '') {
             throw new WebAuthnException('Invalid DER integer value.');
         }
@@ -215,7 +241,7 @@ final readonly class CoseKeyParser
         return $bits;
     }
 
-    private static function unsignedBytesToInt(string $bytes): int
+    private static function unsignedBytesToInt(#[SensitiveParameter] string $bytes): int
     {
         if ($bytes === '') {
             return 0;

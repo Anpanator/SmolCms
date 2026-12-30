@@ -388,6 +388,13 @@ class WebAuthnVerifierRegistrationTest extends SimpleTestCase
             [WebAuthnTestUtils::encodeCborInt(-2), WebAuthnTestUtils::encodeCborBytes($ecKey[-2])],
             [WebAuthnTestUtils::encodeCborInt(-3), WebAuthnTestUtils::encodeCborBytes($ecKey[-3])],
         ]);
+        $textLabeledKey = WebAuthnTestUtils::encodeCborMap([
+            [WebAuthnTestUtils::encodeCborText('1'), WebAuthnTestUtils::encodeCborInt(2)],
+            [WebAuthnTestUtils::encodeCborText('3'), WebAuthnTestUtils::encodeCborInt(-7)],
+            [WebAuthnTestUtils::encodeCborText('-1'), WebAuthnTestUtils::encodeCborInt(1)],
+            [WebAuthnTestUtils::encodeCborText('-2'), WebAuthnTestUtils::encodeCborBytes($ecKey[-2])],
+            [WebAuthnTestUtils::encodeCborText('-3'), WebAuthnTestUtils::encodeCborBytes($ecKey[-3])],
+        ]);
 
         return [
             'not cbor map' => [WebAuthnTestUtils::encodeCborInt(1)],
@@ -403,6 +410,58 @@ class WebAuthnVerifierRegistrationTest extends SimpleTestCase
                 [WebAuthnTestUtils::encodeCborText('authData'), WebAuthnTestUtils::encodeCborBytes($authData)],
                 [WebAuthnTestUtils::encodeCborText('extra'), WebAuthnTestUtils::encodeCborInt(1)],
             ])],
+            'byte-string fmt' => [WebAuthnTestUtils::encodeCborMap([
+                [WebAuthnTestUtils::encodeCborText('fmt'), WebAuthnTestUtils::encodeCborBytes('none')],
+                [WebAuthnTestUtils::encodeCborText('attStmt'), $statement],
+                [WebAuthnTestUtils::encodeCborText('authData'), WebAuthnTestUtils::encodeCborBytes($authData)],
+            ])],
+            'byte-string attestation key' => [WebAuthnTestUtils::encodeCborMap([
+                [WebAuthnTestUtils::encodeCborBytes('fmt'), WebAuthnTestUtils::encodeCborText('none')],
+                [WebAuthnTestUtils::encodeCborText('attStmt'), $statement],
+                [WebAuthnTestUtils::encodeCborText('authData'), WebAuthnTestUtils::encodeCborBytes($authData)],
+            ])],
+            'empty-array attStmt' => [WebAuthnTestUtils::encodeCborMap([
+                [WebAuthnTestUtils::encodeCborText('fmt'), WebAuthnTestUtils::encodeCborText('none')],
+                [
+                    WebAuthnTestUtils::encodeCborText('attStmt'),
+                    WebAuthnTestUtils::encodeCborArray([]),
+                ],
+                [WebAuthnTestUtils::encodeCborText('authData'), WebAuthnTestUtils::encodeCborBytes($authData)],
+            ])],
+            'integer-key attestation statement' => [WebAuthnTestUtils::encodeCborMap([
+                [WebAuthnTestUtils::encodeCborText('fmt'), WebAuthnTestUtils::encodeCborText('none')],
+                [
+                    WebAuthnTestUtils::encodeCborText('attStmt'),
+                    WebAuthnTestUtils::encodeCborMap([
+                        [WebAuthnTestUtils::encodeCborInt(1), WebAuthnTestUtils::encodeCborInt(2)],
+                    ]),
+                ],
+                [WebAuthnTestUtils::encodeCborText('authData'), WebAuthnTestUtils::encodeCborBytes($authData)],
+            ])],
+            'byte-string-key attestation statement' => [WebAuthnTestUtils::encodeCborMap([
+                [WebAuthnTestUtils::encodeCborText('fmt'), WebAuthnTestUtils::encodeCborText('none')],
+                [
+                    WebAuthnTestUtils::encodeCborText('attStmt'),
+                    WebAuthnTestUtils::encodeCborMap([
+                        [
+                            WebAuthnTestUtils::encodeCborBytes('alg'),
+                            WebAuthnTestUtils::encodeCborInt(-7),
+                        ],
+                    ]),
+                ],
+                [WebAuthnTestUtils::encodeCborText('authData'), WebAuthnTestUtils::encodeCborBytes($authData)],
+            ])],
+            'text-string authData field' => [WebAuthnTestUtils::encodeCborMap([
+                [WebAuthnTestUtils::encodeCborText('fmt'), WebAuthnTestUtils::encodeCborText('none')],
+                [WebAuthnTestUtils::encodeCborText('attStmt'), $statement],
+                [WebAuthnTestUtils::encodeCborText('authData'), WebAuthnTestUtils::encodeCborText($authData)],
+            ])],
+            'text-label credential public key' => [WebAuthnTestUtils::attestationObject(
+                WebAuthnTestUtils::registrationAuthenticatorData(
+                    WebAuthnTestUtils::CREDENTIAL_ID,
+                    $textLabeledKey,
+                ),
+            )],
             'empty fmt' => [WebAuthnTestUtils::encodeCborMap([
                 [WebAuthnTestUtils::encodeCborText('fmt'), WebAuthnTestUtils::encodeCborText('')],
                 [WebAuthnTestUtils::encodeCborText('attStmt'), $statement],

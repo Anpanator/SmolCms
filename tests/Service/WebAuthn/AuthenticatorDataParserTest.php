@@ -178,6 +178,22 @@ class AuthenticatorDataParserTest extends SimpleTestCase
             'extension data empty array' => [
                 $rpHash . chr(0x81) . pack('N', 0) . WebAuthnTestUtils::encodeCborArray([]),
             ],
+            'extension byte-string key' => [
+                $rpHash . chr(0x81) . pack('N', 0) . WebAuthnTestUtils::encodeCborMap([
+                    [
+                        WebAuthnTestUtils::encodeCborBytes('hmac-secret'),
+                        WebAuthnTestUtils::encodeCborInt(1),
+                    ],
+                ]),
+            ],
+            'extension integer key' => [
+                $rpHash . chr(0x81) . pack('N', 0) . WebAuthnTestUtils::encodeCborMap([
+                    [
+                        WebAuthnTestUtils::encodeCborInt(1),
+                        WebAuthnTestUtils::encodeCborInt(1),
+                    ],
+                ]),
+            ],
             'extension data with trailing bytes' => [
                 $rpHash . chr(0x81) . pack('N', 0) . "\xA0\x00",
             ],

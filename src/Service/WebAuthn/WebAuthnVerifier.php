@@ -40,7 +40,7 @@ final readonly class WebAuthnVerifier
         #[SensitiveParameter] string $expectedChallenge,
         string $expectedOrigin,
         string $expectedRpId,
-        RegistrationResponse $response,
+        #[SensitiveParameter] RegistrationResponse $response,
     ): RegistrationResult {
         $expectedChallengeBytes = $this->validateExpectedContext(
             $expectedChallenge,
@@ -69,11 +69,12 @@ final readonly class WebAuthnVerifier
             WebAuthnLimits::MAX_ATTESTATION_OBJECT_BYTES,
             'attestation object',
         );
-        $authenticatorData = $this->authenticatorDataParser->parse(
-            $this->extractAuthenticatorData($attestationObject),
-        );
+        $authenticatorData = $attestationObject
+            |> $this->extractAuthenticatorData(...)
+            |> $this->authenticatorDataParser->parse(...);
 
-        if (!hash_equals(hash('sha256', $expectedRpId, true), $authenticatorData->rpIdHash)) {
+        $expectedRpIdHash = $expectedRpId |> hash('sha256', ?, true);
+        if (!hash_equals($expectedRpIdHash, $authenticatorData->rpIdHash)) {
             throw new WebAuthnException('WebAuthn relying party ID hash mismatch.');
         }
         if (!$authenticatorData->isUserPresent()) {
@@ -105,8 +106,8 @@ final readonly class WebAuthnVerifier
         #[SensitiveParameter] string $expectedChallenge,
         string $expectedOrigin,
         string $expectedRpId,
-        AssertionResponse $response,
-        StoredWebAuthnCredential $credential,
+        #[SensitiveParameter] AssertionResponse $response,
+        #[SensitiveParameter] StoredWebAuthnCredential $credential,
     ): AssertionResult {
         $expectedChallengeBytes = $this->validateExpectedContext(
             $expectedChallenge,
@@ -148,7 +149,8 @@ final readonly class WebAuthnVerifier
             'authenticator data',
         );
         $authenticatorData = $this->authenticatorDataParser->parse($authenticatorDataBytes);
-        if (!hash_equals(hash('sha256', $expectedRpId, true), $authenticatorData->rpIdHash)) {
+        $expectedRpIdHash = $expectedRpId |> hash('sha256', ?, true);
+        if (!hash_equals($expectedRpIdHash, $authenticatorData->rpIdHash)) {
             throw new WebAuthnException('WebAuthn relying party ID hash mismatch.');
         }
         if (!$authenticatorData->isUserPresent()) {
@@ -163,7 +165,8 @@ final readonly class WebAuthnVerifier
             WebAuthnLimits::MAX_SIGNATURE_BYTES,
             'signature',
         );
-        $signedData = $authenticatorDataBytes . hash('sha256', $clientDataJson, true);
+        $clientDataHash = $clientDataJson |> hash('sha256', ?, true);
+        $signedData = $authenticatorDataBytes . $clientDataHash;
         $this->verifySignature($credential->publicKey, $signedData, $signature);
 
         $assertedCounter = $authenticatorData->signCount;
@@ -177,7 +180,7 @@ final readonly class WebAuthnVerifier
     }
 
     private function validateExpectedContext(
-        string $expectedChallenge,
+        #[SensitiveParameter] string $expectedChallenge,
         string $expectedOrigin,
         string $expectedRpId,
     ): string {
@@ -223,7 +226,7 @@ final readonly class WebAuthnVerifier
     private function validateClientData(
         #[SensitiveParameter] string $clientDataJson,
         string $expectedType,
-        string $expectedChallengeBytes,
+        #[SensitiveParameter] string $expectedChallengeBytes,
         string $expectedOrigin,
     ): void {
         try {
@@ -270,28 +273,51 @@ final readonly class WebAuthnVerifier
         #[SensitiveParameter] string $attestationObject,
     ): string {
         $decoded = $this->cborDecoder->decodeMap($attestationObject);
-        if (count($decoded) !== 3
-            || !array_key_exists('fmt', $decoded)
-            || !array_key_exists('attStmt', $decoded)
-            || !array_key_exists('authData', $decoded)) {
+        $fields = [];
+        foreach ($decoded->mapEntries() as $entry) {
+            if (!$entry->key->isTextString()) {
+                throw new WebAuthnException('Invalid WebAuthn attestation object structure.');
+            }
+            $label = $entry->key->stringValue();
+            if (!in_array($label, ['fmt', 'attStmt', 'authData'], true)
+                || array_key_exists($label, $fields)) {
+                throw new WebAuthnException('Invalid WebAuthn attestation object structure.');
+            }
+            $fields[$label] = $entry->value;
+        }
+        if (count($fields) !== 3
+            || !array_key_exists('fmt', $fields)
+            || !array_key_exists('attStmt', $fields)
+            || !array_key_exists('authData', $fields)) {
             throw new WebAuthnException('Invalid WebAuthn attestation object structure.');
         }
 
-        $format = $decoded['fmt'];
-        if (!is_string($format)
-            || $format === ''
-            || strlen($format) > WebAuthnLimits::MAX_ATTESTATION_FORMAT_BYTES) {
+        $formatValue = $fields['fmt'];
+        if (!$formatValue->isTextString()) {
             throw new WebAuthnException('Invalid WebAuthn attestation format.');
         }
-        $statement = $decoded['attStmt'];
-        if (!is_array($statement) || ($statement !== [] && array_is_list($statement))) {
+        $format = $formatValue->stringValue();
+        if ($format === '' || strlen($format) > WebAuthnLimits::MAX_ATTESTATION_FORMAT_BYTES) {
+            throw new WebAuthnException('Invalid WebAuthn attestation format.');
+        }
+        $statement = $fields['attStmt'];
+        if (!$statement->isMap()) {
             throw new WebAuthnException('Invalid WebAuthn attestation statement structure.');
         }
-        $authenticatorData = $decoded['authData'];
-        if (!is_string($authenticatorData) || $authenticatorData === '') {
+        foreach ($statement->mapEntries() as $entry) {
+            if (!$entry->key->isTextString()) {
+                throw new WebAuthnException('Invalid WebAuthn attestation statement structure.');
+            }
+        }
+        $authenticatorData = $fields['authData'];
+        if (!$authenticatorData->isByteString()) {
             throw new WebAuthnException('Invalid WebAuthn authenticator data field.');
         }
-        return $authenticatorData;
+        $authenticatorDataValue = $authenticatorData->stringValue();
+        if ($authenticatorDataValue === '') {
+            throw new WebAuthnException('Invalid WebAuthn authenticator data field.');
+        }
+        return $authenticatorDataValue;
     }
 
     /**
@@ -323,7 +349,7 @@ final readonly class WebAuthnVerifier
     }
 
     private function verifySignature(
-        WebAuthnPublicKey $publicKey,
+        #[SensitiveParameter] WebAuthnPublicKey $publicKey,
         #[SensitiveParameter] string $signedData,
         #[SensitiveParameter] string $signature,
     ): void {

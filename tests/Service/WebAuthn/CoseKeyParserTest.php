@@ -6,6 +6,8 @@ namespace SmolCms\Test\Service\WebAuthn;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\Service\WebAuthn\Base64Url;
+use SmolCms\Service\WebAuthn\CborMapEntry;
+use SmolCms\Service\WebAuthn\CborValue;
 use SmolCms\Service\WebAuthn\CoseKeyParser;
 use SmolCms\Service\WebAuthn\WebAuthnAlgorithm;
 use SmolCms\Service\WebAuthn\WebAuthnException;
@@ -32,7 +34,7 @@ class CoseKeyParserTest extends SimpleTestCase
         self::assertSame(WebAuthnTestUtils::expectedSpkiDer('ES256'), $key->spkiDer());
         self::assertSame(
             WebAuthnTestUtils::expectedSpkiBase64Url('ES256'),
-            $this->parser->fromMap(WebAuthnTestUtils::coseKeyMap('ES256'))->spkiBase64Url,
+            $this->parser->parseMap(WebAuthnTestUtils::coseKeyValue('ES256'))->spkiBase64Url,
         );
     }
 
@@ -45,7 +47,7 @@ class CoseKeyParserTest extends SimpleTestCase
         self::assertSame(WebAuthnTestUtils::expectedSpkiDer('RS256'), $key->spkiDer());
         self::assertSame(
             WebAuthnTestUtils::expectedSpkiBase64Url('RS256'),
-            $this->parser->fromMap(WebAuthnTestUtils::coseKeyMap('RS256'))->spkiBase64Url,
+            $this->parser->parseMap(WebAuthnTestUtils::coseKeyValue('RS256'))->spkiBase64Url,
         );
     }
 
@@ -61,6 +63,12 @@ class CoseKeyParserTest extends SimpleTestCase
         $this->parser->parse(WebAuthnTestUtils::encodeCborInt(2));
     }
 
+    public function testRejectsEmptyArrayCbor(): void
+    {
+        $this->expectException(WebAuthnException::class);
+        $this->parser->parse(WebAuthnTestUtils::encodeCborArray([]));
+    }
+
     public function testRejectsDuplicateCoseLabels(): void
     {
         $encoded = WebAuthnTestUtils::encodeCborMap([
@@ -72,15 +80,59 @@ class CoseKeyParserTest extends SimpleTestCase
         $this->parser->parse($encoded);
     }
 
+    public function testRejectsRawCborNumericTextLabels(): void
+    {
+        $ec = WebAuthnTestUtils::coseKeyMap('ES256');
+        $encoded = WebAuthnTestUtils::encodeCborMap([
+            [WebAuthnTestUtils::encodeCborText('1'), WebAuthnTestUtils::encodeCborInt(2)],
+            [WebAuthnTestUtils::encodeCborText('3'), WebAuthnTestUtils::encodeCborInt(-7)],
+            [WebAuthnTestUtils::encodeCborText('-1'), WebAuthnTestUtils::encodeCborInt(1)],
+            [WebAuthnTestUtils::encodeCborText('-2'), WebAuthnTestUtils::encodeCborBytes($ec[-2])],
+            [WebAuthnTestUtils::encodeCborText('-3'), WebAuthnTestUtils::encodeCborBytes($ec[-3])],
+        ]);
+
+        $this->expectException(WebAuthnException::class);
+        $this->parser->parse($encoded);
+    }
+
+    public function testRejectsRawCborByteStringLabels(): void
+    {
+        $ec = WebAuthnTestUtils::coseKeyMap('ES256');
+        $encoded = WebAuthnTestUtils::encodeCborMap([
+            [WebAuthnTestUtils::encodeCborBytes('1'), WebAuthnTestUtils::encodeCborInt(2)],
+            [WebAuthnTestUtils::encodeCborBytes('3'), WebAuthnTestUtils::encodeCborInt(-7)],
+            [WebAuthnTestUtils::encodeCborBytes('-1'), WebAuthnTestUtils::encodeCborInt(1)],
+            [WebAuthnTestUtils::encodeCborBytes('-2'), WebAuthnTestUtils::encodeCborBytes($ec[-2])],
+            [WebAuthnTestUtils::encodeCborBytes('-3'), WebAuthnTestUtils::encodeCborBytes($ec[-3])],
+        ]);
+
+        $this->expectException(WebAuthnException::class);
+        $this->parser->parse($encoded);
+    }
+
+    public function testRejectsRawCborTextStringRsaExponent(): void
+    {
+        $rsa = WebAuthnTestUtils::coseKeyMap('RS256');
+        $encoded = WebAuthnTestUtils::encodeCborMap([
+            [WebAuthnTestUtils::encodeCborInt(1), WebAuthnTestUtils::encodeCborInt(3)],
+            [WebAuthnTestUtils::encodeCborInt(3), WebAuthnTestUtils::encodeCborInt(-257)],
+            [WebAuthnTestUtils::encodeCborInt(-1), WebAuthnTestUtils::encodeCborBytes($rsa[-1])],
+            [WebAuthnTestUtils::encodeCborInt(-2), WebAuthnTestUtils::encodeCborText("\x01\x00\x01")],
+        ]);
+
+        $this->expectException(WebAuthnException::class);
+        $this->parser->parse($encoded);
+    }
+
     #[DataProvider('invalidMapProvider')]
-    public function testRejectsUnsupportedOrMalformedKeyMaps(array $map): void
+    public function testRejectsUnsupportedOrMalformedKeyMaps(CborValue $map): void
     {
         $this->expectException(WebAuthnException::class);
-        $this->parser->fromMap($map);
+        $this->parser->parseMap($map);
     }
 
     /**
-     * @return array<string, array{0: array<array-key, mixed>}>
+     * @return array<string, array{0: CborValue}>
      */
     public static function invalidMapProvider(): array
     {
@@ -89,56 +141,219 @@ class CoseKeyParserTest extends SimpleTestCase
         $x = $ec[-2];
         $y = $ec[-3];
 
+        $numericStringLabels = CborValue::map([
+            new CborMapEntry(CborValue::textString('1'), CborValue::integer(2)),
+            new CborMapEntry(CborValue::textString('3'), CborValue::integer(-7)),
+            new CborMapEntry(CborValue::textString('-1'), CborValue::integer(1)),
+            new CborMapEntry(CborValue::textString('-2'), CborValue::byteString($x)),
+            new CborMapEntry(CborValue::textString('-3'), CborValue::byteString($y)),
+        ]);
+        $byteStringLabels = CborValue::map([
+            new CborMapEntry(CborValue::byteString('1'), CborValue::integer(2)),
+            new CborMapEntry(CborValue::byteString('3'), CborValue::integer(-7)),
+            new CborMapEntry(CborValue::byteString('-1'), CborValue::integer(1)),
+            new CborMapEntry(CborValue::byteString('-2'), CborValue::byteString($x)),
+            new CborMapEntry(CborValue::byteString('-3'), CborValue::byteString($y)),
+        ]);
+
         return [
-            'unsupported key type' => [[1 => 1, 3 => -7]],
-            'missing key type' => [[3 => -7, -1 => 1, -2 => $x, -3 => $y]],
-            'string key type' => [[1 => '2', 3 => -7, -1 => 1, -2 => $x, -3 => $y]],
-            'unsupported ec algorithm' => [[1 => 2, 3 => -35, -1 => 1, -2 => $x, -3 => $y]],
-            'mismatched rsa algorithm on ec key' => [[1 => 2, 3 => -257, -1 => 1, -2 => $x, -3 => $y]],
-            'unsupported curve' => [[1 => 2, 3 => -7, -1 => 2, -2 => $x, -3 => $y]],
-            'missing x and y' => [[1 => 2, 3 => -7, -1 => 1]],
-            'missing y' => [[1 => 2, 3 => -7, -1 => 1, -2 => $x]],
-            'extra parameter' => [[1 => 2, 3 => -7, -1 => 1, -2 => $x, -3 => $y, 2 => 'kid']],
-            'string label' => [['kty' => 2, 3 => -7, -1 => 1, -2 => $x, -3 => $y]],
-            'x wrong length' => [[1 => 2, 3 => -7, -1 => 1, -2 => substr($x, 1), -3 => $y]],
-            'y wrong length' => [[1 => 2, 3 => -7, -1 => 1, -2 => $x, -3 => $y . "\x00"]],
-            'x not bytes' => [[1 => 2, 3 => -7, -1 => 1, -2 => 5, -3 => $y]],
-            'ec invalid point' => [[
+            'unsupported key type' => [WebAuthnTestUtils::cborMapFromArray([1 => 1, 3 => -7])],
+            'missing key type' => [WebAuthnTestUtils::cborMapFromArray([
+                3 => -7,
+                -1 => 1,
+                -2 => $x,
+                -3 => $y,
+            ])],
+            'text key type' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => CborValue::textString('2'),
+                3 => -7,
+                -1 => 1,
+                -2 => $x,
+                -3 => $y,
+            ])],
+            'numeric text labels' => [$numericStringLabels],
+            'byte string labels' => [$byteStringLabels],
+            'unsupported ec algorithm' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -35,
+                -1 => 1,
+                -2 => $x,
+                -3 => $y,
+            ])],
+            'mismatched rsa algorithm on ec key' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -257,
+                -1 => 1,
+                -2 => $x,
+                -3 => $y,
+            ])],
+            'unsupported curve' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 2,
+                -2 => $x,
+                -3 => $y,
+            ])],
+            'missing x and y' => [WebAuthnTestUtils::cborMapFromArray([1 => 2, 3 => -7, -1 => 1])],
+            'missing y' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => $x,
+            ])],
+            'extra parameter' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => $x,
+                -3 => $y,
+                2 => 'kid',
+            ])],
+            'text label' => [WebAuthnTestUtils::cborMapFromArray([
+                'kty' => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => $x,
+                -3 => $y,
+            ])],
+            'x wrong length' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => substr($x, 1),
+                -3 => $y,
+            ])],
+            'y wrong length' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => $x,
+                -3 => $y . "\x00",
+            ])],
+            'x integer instead of bytes' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => 5,
+                -3 => $y,
+            ])],
+            'x text string instead of bytes' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => CborValue::textString($x),
+                -3 => $y,
+            ])],
+            'y text string instead of bytes' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 2,
+                3 => -7,
+                -1 => 1,
+                -2 => $x,
+                -3 => CborValue::textString($y),
+            ])],
+            'ec invalid point' => [WebAuthnTestUtils::cborMapFromArray([
                 1 => 2,
                 3 => -7,
                 -1 => 1,
                 -2 => str_repeat("\x00", 32),
                 -3 => str_repeat("\x00", 32),
-            ]],
-            'unsupported rsa algorithm on rsa key' => [[1 => 3, 3 => -35, -1 => $rsa[-1], -2 => $rsa[-2]]],
-            'mismatched ec algorithm on rsa key' => [[1 => 3, 3 => -7, -1 => $rsa[-1], -2 => $rsa[-2]]],
-            'rsa missing exponent' => [[1 => 3, 3 => -257, -1 => $rsa[-1]]],
-            'rsa extra parameter' => [[1 => 3, 3 => -257, -1 => $rsa[-1], -2 => $rsa[-2], 4 => 'ops']],
-            'rsa modulus too small' => [[
+            ])],
+            'unsupported rsa algorithm on rsa key' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -35,
+                -1 => $rsa[-1],
+                -2 => $rsa[-2],
+            ])],
+            'mismatched ec algorithm on rsa key' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -7,
+                -1 => $rsa[-1],
+                -2 => $rsa[-2],
+            ])],
+            'rsa missing exponent' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+            ])],
+            'rsa extra parameter' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+                -2 => $rsa[-2],
+                4 => 'ops',
+            ])],
+            'rsa modulus text string' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => CborValue::textString($rsa[-1]),
+                -2 => $rsa[-2],
+            ])],
+            'rsa exponent text string' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+                -2 => CborValue::textString("\x01\x00\x01"),
+            ])],
+            'rsa modulus too small' => [WebAuthnTestUtils::cborMapFromArray([
                 1 => 3,
                 3 => -257,
                 -1 => "\x80" . str_repeat("\x00", 127) . "\x01",
                 -2 => $rsa[-2],
-            ]],
-            'rsa modulus too large' => [[
+            ])],
+            'rsa modulus too large' => [WebAuthnTestUtils::cborMapFromArray([
                 1 => 3,
                 3 => -257,
                 -1 => "\x80" . str_repeat("\x00", 511) . "\x01",
                 -2 => $rsa[-2],
-            ]],
-            'rsa modulus even' => [[
+            ])],
+            'rsa modulus even' => [WebAuthnTestUtils::cborMapFromArray([
                 1 => 3,
                 3 => -257,
                 -1 => substr($rsa[-1], 0, -1) . "\x02",
                 -2 => $rsa[-2],
-            ]],
-            'rsa modulus empty' => [[1 => 3, 3 => -257, -1 => '', -2 => $rsa[-2]]],
-            'rsa modulus zero' => [[1 => 3, 3 => -257, -1 => "\x00\x00", -2 => $rsa[-2]]],
-            'rsa exponent one' => [[1 => 3, 3 => -257, -1 => $rsa[-1], -2 => "\x01"]],
-            'rsa exponent even' => [[1 => 3, 3 => -257, -1 => $rsa[-1], -2 => "\x02"]],
-            'rsa exponent empty' => [[1 => 3, 3 => -257, -1 => $rsa[-1], -2 => '']],
-            'rsa exponent too long' => [[1 => 3, 3 => -257, -1 => $rsa[-1], -2 => "\x01\x00\x00\x00\x01"]],
-            'rsa exponent above bound' => [[1 => 3, 3 => -257, -1 => $rsa[-1], -2 => "\x80\x00\x00\x00"]],
+            ])],
+            'rsa modulus empty' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => '',
+                -2 => $rsa[-2],
+            ])],
+            'rsa modulus zero' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => "\x00\x00",
+                -2 => $rsa[-2],
+            ])],
+            'rsa exponent one' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+                -2 => "\x01",
+            ])],
+            'rsa exponent even' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+                -2 => "\x02",
+            ])],
+            'rsa exponent empty' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+                -2 => '',
+            ])],
+            'rsa exponent too long' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+                -2 => "\x01\x00\x00\x00\x01",
+            ])],
+            'rsa exponent above bound' => [WebAuthnTestUtils::cborMapFromArray([
+                1 => 3,
+                3 => -257,
+                -1 => $rsa[-1],
+                -2 => "\x80\x00\x00\x00",
+            ])],
         ];
     }
 
@@ -146,11 +361,16 @@ class CoseKeyParserTest extends SimpleTestCase
     {
         $ec = WebAuthnTestUtils::coseKeyMap('ES256');
         $x = $ec[-2];
-        $ec[-2] = str_repeat("\x00", 32);
-        $ec[-3] = str_repeat("\x00", 32);
+        $map = WebAuthnTestUtils::cborMapFromArray([
+            1 => 2,
+            3 => -7,
+            -1 => 2,
+            -2 => $x,
+            -3 => $ec[-3],
+        ]);
 
         try {
-            $this->parser->fromMap($ec);
+            $this->parser->parseMap($map);
             self::fail('Expected a WebAuthn key parsing failure.');
         } catch (WebAuthnException $exception) {
             self::assertStringNotContainsString(bin2hex($x), $exception->getMessage());

@@ -64,7 +64,7 @@ final readonly class AuthenticatorDataParser
             }
 
             $coseKeyMap = $this->cborDecoder->decodeMapPrefix($authenticatorData, $offset);
-            $publicKey = $this->coseKeyParser->fromMap($coseKeyMap);
+            $publicKey = $this->coseKeyParser->parseMap($coseKeyMap);
             $attestedCredentialData = new AttestedCredentialData(
                 $aaguid,
                 $credentialId,
@@ -76,9 +76,13 @@ final readonly class AuthenticatorDataParser
             if ($offset >= $length) {
                 throw new WebAuthnException('Authenticator extension data is missing.');
             }
-            $extensions = $this->cborDecoder->decodeMap(substr($authenticatorData, $offset));
-            if ($extensions !== [] && array_is_list($extensions)) {
-                throw new WebAuthnException('Authenticator extension data must be a CBOR map.');
+            $extensions = $authenticatorData
+                |> substr(?, $offset)
+                |> $this->cborDecoder->decodeMap(...);
+            foreach ($extensions->mapEntries() as $entry) {
+                if (!$entry->key->isTextString()) {
+                    throw new WebAuthnException('Authenticator extension keys must be text strings.');
+                }
             }
             $offset = $length;
         }
@@ -89,12 +93,12 @@ final readonly class AuthenticatorDataParser
         return new AuthenticatorData($rpIdHash, $flags, $signCount, $attestedCredentialData);
     }
 
-    private static function readUint16(string $data, int $offset): int
+    private static function readUint16(#[SensitiveParameter] string $data, int $offset): int
     {
         return (ord($data[$offset]) << 8) | ord($data[$offset + 1]);
     }
 
-    private static function readUint32(string $data, int $offset): int
+    private static function readUint32(#[SensitiveParameter] string $data, int $offset): int
     {
         return (ord($data[$offset]) << 24)
             | (ord($data[$offset + 1]) << 16)

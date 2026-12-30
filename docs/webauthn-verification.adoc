@@ -13,7 +13,10 @@ All browser-supplied fields are bounded and decoded strictly:
 * The CBOR decoder accepts the WebAuthn subset (integers, byte and text
   strings, arrays, maps, booleans, and null) with definite or valid indefinite
   lengths, rejects tags, floats, duplicate map keys, and trailing data, and
-  enforces input-size, nesting-depth, and item-count limits.
+  enforces input-size, nesting-depth, and item-count limits. CBOR types are
+  preserved: COSE labels must be integers, key parameters and authenticator
+  data must be byte strings, and formats, attestation fields, and extension
+  keys must use text strings, with maps distinct from arrays even when empty.
 * Client data must match the expected ceremony type, challenge, origin, and
   relying party ID, and must not be cross-origin.
 * Registration requires user presence and attested credential data and accepts
