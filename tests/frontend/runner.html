@@ -311,6 +311,10 @@
         import * as validationTests from './validation.test.js';
         window.__frontendTestModules.push(['validation', validationTests]);
     </script>
+    <script type="module" data-test-module="webauthn">
+        import * as webauthnTests from './webauthn.test.js';
+        window.__frontendTestModules.push(['webauthn', webauthnTests]);
+    </script>
     <script type="module" data-test-module="wysiwygController">
         import * as wysiwygControllerTests from './wysiwygController.test.js';
         window.__frontendTestModules.push(['wysiwygController', wysiwygControllerTests]);
