@@ -1696,6 +1696,77 @@ export async function testDependentsRenderAsLinksAndTaskLinksUseTheCallback() {
     }
 }
 
+export async function testDependencyRelationIconsExposeAccessibleTooltips() {
+    const dependents = [taskRelatedTask({
+        id: 103,
+        title: 'Blocked task',
+        projects: [taskProject({
+            projectId: 1,
+            projectName: 'Alpha',
+            slug: 'alpha',
+            projectIdValue: 'ALP-3',
+            stateId: 15,
+            stateName: 'Done',
+            stateKind: 'done',
+            position: 5,
+        })],
+    })];
+    const {panel, restore} = await mountPanel(() => ({
+        status: 200,
+        body: taskDetail({dependents}),
+    }));
+    try {
+        const cases = [
+            [
+                panel.element.querySelector('.project-task-dependency[data-task-id="102"]'),
+                '⏳',
+                'Depends on',
+                'Depends On — current task depends on this task',
+            ],
+            [
+                panel.element.querySelector('.project-task-dependency[data-task-id="103"]'),
+                '⛔',
+                'Blocked',
+                'Blocks — row task is blocked by the current task',
+            ],
+        ];
+        const tooltipIds = new Set();
+        for (const [row, glyph, tooltipText, relationLabel] of cases) {
+            assertTrue(row !== null, 'each related task row should render');
+            const icon = row.querySelector('.project-task-dependency-relation-icon');
+            assertTrue(icon !== null, 'each related task should expose a relation icon');
+            assertEqual(icon.textContent, glyph);
+            assertEqual(icon.getAttribute('tabindex'), '0',
+                'the relation icon should be keyboard focusable');
+            assertEqual(icon.getAttribute('role'), 'img');
+            const relationText = row.querySelector('.project-task-dependency-relation-text');
+            assertTrue(relationText !== null, 'the relation text should retain its accessible description');
+            assertEqual(relationText.textContent, relationLabel);
+            assertEqual(relationText.getAttribute('aria-hidden'), 'true');
+            assertEqual(icon.getAttribute('aria-label'), relationLabel);
+            const tooltip = row.querySelector('.project-task-tooltip');
+            assertTrue(tooltip !== null, 'each relation icon should have a tooltip');
+            assertEqual(tooltip.getAttribute('role'), 'tooltip');
+            assertEqual(tooltip.textContent, tooltipText);
+            assertEqual(icon.getAttribute('aria-describedby'), tooltip.id);
+            assertTrue(!tooltipIds.has(tooltip.id), 'tooltip IDs must be unique');
+            tooltipIds.add(tooltip.id);
+            assertEqual(styleFor(tooltip).display, 'none', 'the tooltip should start hidden');
+
+            icon.focus();
+            assertEqual(styleFor(tooltip).display, 'block',
+                'focusing the relation icon should reveal its tooltip');
+            icon.blur();
+            assertEqual(styleFor(tooltip).display, 'none',
+                'blurring the relation icon should hide its tooltip');
+        }
+    } finally {
+        panel.element.querySelectorAll('.project-task-dependency-relation-icon')
+            .forEach((icon) => icon.blur());
+        restore();
+    }
+}
+
 export async function testDescriptionIsNotResizableAndGrowsWithContent() {
     const {panel, restore} = await mountPanel(() => ({status: 200, body: taskDetail()}));
     try {

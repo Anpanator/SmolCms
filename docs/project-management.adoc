@@ -148,10 +148,10 @@ Description, and Comments. Task deletion lives in the header Task actions menu
 behind a confirmation. Projects shows the active Project ID, membership rows
 with per-project state selectors, and an add-project form with a draft
 combobox; state changes save immediately. Dependencies and blocked tasks share
-one relationship table with relation icons, linkable Project IDs, titles,
-states, and direction-aware remove controls. The dependency draft supports
-Depends On and Blocks relations; Blocks submits the current task as the
-dependency.
+one relationship table with focusable relation icons (⛔ Blocked, ⏳ Depends on)
+that show hover/focus tooltips, linkable Project IDs, titles, states, and
+direction-aware remove controls. The dependency draft supports Depends On and
+Blocks relations; Blocks submits the current task as the dependency.
 
 Task panel and board layouts have a 430px minimum width; above that width the
 panel and tables avoid horizontal overflow, and narrow screens wrap content.

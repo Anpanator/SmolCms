@@ -1649,6 +1649,89 @@ export function testDependencyStateBadgeUsesSemanticThemeColorsAndContrast(fixtu
     }
 }
 
+export function testDependencyTooltipUsesSemanticThemeStyles(fixture) {
+    const cell = document.createElement('td');
+    cell.className = 'project-task-dependency-relation';
+    const anchor = document.createElement('span');
+    anchor.className = 'project-task-dependency-relation-anchor';
+    const icon = document.createElement('span');
+    icon.className = 'project-task-dependency-relation-icon';
+    icon.tabIndex = 0;
+    icon.textContent = '⛔';
+    const tooltip = document.createElement('span');
+    tooltip.className = 'project-task-tooltip';
+    tooltip.setAttribute('role', 'tooltip');
+    tooltip.textContent = 'Blocked';
+    anchor.append(icon, tooltip);
+    cell.append(anchor);
+    const row = document.createElement('tr');
+    row.className = 'project-task-dependency';
+    row.append(cell);
+    const body = document.createElement('tbody');
+    body.append(row);
+    const table = document.createElement('table');
+    table.className = 'project-task-dependencies-table';
+    table.append(body);
+    fixture.append(table);
+
+    try {
+        const rules = collectRules(findMainStylesheet());
+        const tooltipRule = findRule(rules, '.project-task-tooltip', 'background:var(--color-surface)');
+        assertTrue(tooltipRule !== undefined, 'the dependency tooltip needs a semantic surface background');
+        for (const declaration of [
+            'position:absolute',
+            'border:1pxsolidvar(--color-border)',
+            'color:var(--color-text)',
+            'border-radius:var(--radius)',
+            'box-shadow:var(--shadow)',
+            'font-size:0.75rem',
+            'white-space:nowrap',
+            'pointer-events:none',
+            'display:none',
+        ]) {
+            assertTrue(tooltipRule.text.includes(declaration),
+                `the dependency tooltip should retain ${declaration}`);
+        }
+        const revealRule = rules.find((rule) => (
+            rule.selector.includes('.project-task-dependency-relation-icon:hover')
+            && rule.selector.includes('.project-task-dependency-relation-icon:focus')
+            && rule.selector.includes('.project-task-tooltip')
+            && rule.text.includes('display:block')
+        ));
+        assertTrue(revealRule !== undefined,
+            'hovering or focusing the relation icon should reveal its tooltip');
+        const focusRule = findRule(
+            rules,
+            '.project-task-dependency-relation-icon:focus-visible',
+            'outline:2pxsolidvar(--color-accent)',
+        );
+        assertTrue(focusRule !== undefined, 'the focusable relation icon needs a semantic focus outline');
+
+        for (const theme of [null, 'light', 'dark']) {
+            withRootTheme(theme, () => {
+                const label = theme ?? 'default';
+                const hiddenStyle = getComputedStyle(tooltip);
+                assertEqual(hiddenStyle.display, 'none', `${label}: the tooltip should start hidden`);
+                icon.focus();
+                const style = getComputedStyle(tooltip);
+                assertEqual(style.display, 'block', `${label}: focus should reveal the tooltip`);
+                assertEqual(style.color, hexToRgbString(readVariable('--color-text')),
+                    `${label}: the tooltip should use the semantic text color`);
+                assertEqual(style.backgroundColor, hexToRgbString(readVariable('--color-surface')),
+                    `${label}: the tooltip should use the semantic surface color`);
+                assertEqual(style.borderTopColor, hexToRgbString(readVariable('--color-border')),
+                    `${label}: the tooltip should use the semantic border color`);
+                assertContrast(style.color, style.backgroundColor, 4.5, `${label} dependency tooltip`);
+                assertEqual(style.pointerEvents, 'none', `${label}: the tooltip must stay unobtrusive`);
+                icon.blur();
+            });
+        }
+    } finally {
+        icon.blur();
+        fixture.replaceChildren();
+    }
+}
+
 export function testDependencyNoBreakRulesAreScopedAndScrollFree() {
     const rules = collectRules(findMainStylesheet());
     for (const selector of [

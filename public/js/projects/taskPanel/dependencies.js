@@ -16,6 +16,8 @@ import {
 } from './normalize.js';
 import {loadTaskSuggestions} from './suggestions.js';
 
+let nextDependencyRelationId = 1;
+
 function createDependencyStateBadge(dependency, direction = 'dependsOn', draft = false) {
     if (draft) {
         return el('span', {
@@ -382,6 +384,8 @@ export function createDependenciesController(ctx) {
         const relationLabel = blocked
             ? 'Blocks — row task is blocked by the current task'
             : 'Depends On — current task depends on this task';
+        const tooltipText = blocked ? 'Blocked' : 'Depends on';
+        const tooltipId = `project-task-dependency-tooltip-${nextDependencyRelationId++}`;
         const remove = el('button', {
             className: `button button--link project-task-dependency-remove project-task-remove-icon${blocked ? ' project-task-dependent-remove' : ''}`,
             attributes: {
@@ -413,12 +417,28 @@ export function createDependenciesController(ctx) {
                     className: 'project-task-dependency-relation',
                     children: [
                         el('span', {
-                            className: 'project-task-dependency-relation-icon',
-                            attributes: {'aria-hidden': 'true'},
-                            children: blocked ? '⛔' : '⏳',
+                            className: 'project-task-dependency-relation-anchor',
+                            children: [
+                                el('span', {
+                                    className: 'project-task-dependency-relation-icon',
+                                    attributes: {
+                                        tabindex: '0',
+                                        role: 'img',
+                                        'aria-label': relationLabel,
+                                        'aria-describedby': tooltipId,
+                                    },
+                                    children: blocked ? '⛔' : '⏳',
+                                }),
+                                el('span', {
+                                    className: 'project-task-tooltip',
+                                    attributes: {id: tooltipId, role: 'tooltip'},
+                                    children: tooltipText,
+                                }),
+                            ],
                         }),
                         el('span', {
                             className: 'project-task-sr-only project-task-dependency-relation-text',
+                            attributes: {'aria-hidden': 'true'},
                             children: relationLabel,
                         }),
                     ],
