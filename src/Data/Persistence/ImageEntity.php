@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Persistence;
 
 use DateTime;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
@@ -30,6 +31,7 @@ class ImageEntity
         private int           $processingAttempts = 0,
         private ?DateTime     $processingNextAttemptAt = null,
         private ?DateTime     $processingQuarantinedAt = null,
+        private ?ImageRating  $rating = null,
     )
     {
     }
@@ -72,6 +74,16 @@ class ImageEntity
     public function setStatus(ImageStatus $status): void
     {
         $this->status = $status;
+    }
+
+    public function getRating(): ?ImageRating
+    {
+        return $this->rating;
+    }
+
+    public function setRating(?ImageRating $rating): void
+    {
+        $this->rating = $rating;
     }
 
     public function getChecksum(): string

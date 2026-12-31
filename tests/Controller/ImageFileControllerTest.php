@@ -9,6 +9,7 @@ use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
@@ -73,6 +74,7 @@ class ImageFileControllerTest extends FunctionalTestCase
             userId: $owner->id,
             status: ImageStatus::ACCEPTED,
             sampleFilename: $sampleFilename,
+            rating: ImageRating::SAFE,
         );
         ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
         $this->sessionService->destroySession();
@@ -176,6 +178,7 @@ class ImageFileControllerTest extends FunctionalTestCase
             userId: 1,
             status: ImageStatus::ACCEPTED,
             sampleFilename: $sampleFilename,
+            rating: ImageRating::SAFE,
         );
         ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);
 
@@ -406,6 +409,7 @@ class ImageFileControllerTest extends FunctionalTestCase
             userId: 1,
             status: ImageStatus::ACCEPTED,
             sampleFilename: $sampleFilename,
+            rating: ImageRating::SAFE,
         );
         $samplePath = ImageTestUtils::imageFilePath(IMAGE_SAMPLE_DIR, $sampleFilename);
         ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $sampleFilename);

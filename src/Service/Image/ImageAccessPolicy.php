@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Image;
 
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
@@ -14,8 +15,10 @@ use SmolCms\Service\Tag\TagAssociationService;
  * Central image authorization policy.
  *
  * Product rules:
- * - Accepted images are public: detail and viewing sample are visible to
- *   anonymous visitors, while downloads still require an authenticated user.
+ * - Accepted images are public for detail and viewing sample when their
+ *   rating is safe or questionable; unrated, nudity, and hardcore accepted
+ *   images require authentication. Downloads still require an authenticated
+ *   user, and authenticated users can see every rating.
  * - Uploaders and MOD+ can view and download their own pending-review images.
  * - Generated thumbnails are intentionally public static files and are not
  *   authorized by this policy.
@@ -37,12 +40,34 @@ final readonly class ImageAccessPolicy
 {
     private const string TAGME_TAG = 'tagme';
 
+    /** Ratings anonymous visitors may see; every other rating (including null) is authenticated-only. */
+    private const array ANONYMOUS_VISIBLE_RATINGS = [
+        ImageRating::SAFE,
+        ImageRating::QUESTIONABLE,
+    ];
+
     public function __construct(
         private ImageEntityService $imageEntityService,
         private TagAssociationService $tagAssociationService,
         private ImageTagMutationPolicy $tagMutationPolicy,
     )
     {
+    }
+
+    /**
+     * Ratings accepted in public list and profile queries for anonymous viewers.
+     *
+     * @return list<ImageRating>
+     */
+    public static function anonymousVisibleRatings(): array
+    {
+        return self::ANONYMOUS_VISIBLE_RATINGS;
+    }
+
+    /** Anonymous viewers see only safe and questionable images; authenticated viewers see every rating. */
+    public static function canViewRating(?ImageRating $rating, ?int $userId): bool
+    {
+        return $userId !== null || in_array($rating, self::ANONYMOUS_VISIBLE_RATINGS, true);
     }
 
     public function findImage(int $id): ?ImageEntity
@@ -58,7 +83,7 @@ final readonly class ImageAccessPolicy
         }
 
         return match ($image->getStatus()) {
-            ImageStatus::ACCEPTED => true,
+            ImageStatus::ACCEPTED => self::canViewRating($image->getRating(), $userId),
             ImageStatus::PENDING_REVIEW => $this->isModerator($accessLevel) || $this->isOwner($image, $userId),
             ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
         };
@@ -76,7 +101,7 @@ final readonly class ImageAccessPolicy
         }
 
         return match ($image->getStatus()) {
-            ImageStatus::ACCEPTED => true,
+            ImageStatus::ACCEPTED => self::canViewRating($image->getRating(), $userId),
             ImageStatus::PENDING_REVIEW => $this->canAccessPendingReview($image, $accessLevel, $userId, includeTagme: true),
             ImageStatus::PENDING, ImageStatus::REJECTED => $this->isModerator($accessLevel),
         };
@@ -146,6 +171,17 @@ final readonly class ImageAccessPolicy
 
     /** Add or remove tags directly on an image. */
     public function canMutateTags(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    {
+        return $this->canMutateImage($image, $accessLevel, $userId);
+    }
+
+    /** Change an image's content rating; uses the same mutation scope as tag changes. */
+    public function canRate(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
+    {
+        return $this->canMutateImage($image, $accessLevel, $userId);
+    }
+
+    private function canMutateImage(ImageEntity $image, AccessLevel $accessLevel, ?int $userId = null): bool
     {
         return $this->tagMutationPolicy->canMutateTags(
             $image,

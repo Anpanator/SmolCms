@@ -176,20 +176,29 @@ is eligible. `MOD`-only review and delete-queue routes rely on
 
 Generated AVIF thumbnails under `/public/img/thumb/` are intentionally public
 static files: anyone who knows a content-addressed thumbnail URL can fetch it,
-including for pending-review, rejected, deleted, and delete-queue images while
-the file exists. Do not treat this as an authorization bypass; sample and
-download delivery remains controller-authorized.
+including for pending-review, restricted, rejected, deleted, and delete-queue
+images while the file exists. Do not treat this as an authorization bypass;
+API responses and UI metadata hide restricted and unrated accepted images from
+anonymous visitors, and sample and download delivery remains controller-authorized.
+
+Anonymous visitors see only accepted images rated `safe` or `questionable`:
+accepted `nudity`, `hardcore`, and unrated images are hidden from anonymous
+list/total/tag-cloud, detail, neighbor, sample, and public profile recent-upload
+responses. Authenticated users see every rating. Rating changes write
+`IMAGE_RATING_CHANGED` in the same transaction as the row update; unchanged
+ratings are no-op `200` responses without an audit entry.
 
 .Object-level image route matrix
 [cols="2,2,1,1,1", options="header"]
 |===
 | Route | Capability | Anonymous | Authenticated | Unknown
 
-| `GET /api/images` | `canViewAllPending` (filter) | `200` accepted | `200` own pending-review + accepted; MOD+ all pending-review | n/a
-| `GET /api/image/detail` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
-| `GET /api/image/neighbor` | `canViewDetail` | accepted `200`, else `403` | accepted, own pending-review, or MOD+ `200`; else `403` | `404`
-| `GET /api/image/sample` | `canViewSampleForTagme` | accepted `200`, else `403` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
+| `GET /api/images` | `canViewAllPending` (filter) | `200` accepted safe/questionable only | `200` own pending-review + accepted of any rating; MOD+ all pending-review | n/a
+| `GET /api/image/detail` | `canViewDetail` | accepted safe/questionable `200`, else `403` | accepted (any rating), own pending-review, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/neighbor` | `canViewDetail` | accepted safe/questionable `200`, else `403` | accepted (any rating), own pending-review, or MOD+ `200`; else `403` | `404`
+| `GET /api/image/sample` | `canViewSampleForTagme` | accepted safe/questionable `200`, else `403` | accepted (any rating), own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
 | `GET /api/image/download` | `canDownload` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
+| `POST /api/image/rating` | `canRate` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
 | `POST /api/image/tags` | `canMutateTags` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `200`; else `403` | `404`
 | `POST /api/image/tags/remove` | `canMutateTags` | `401` | accepted, own pending-review, tagme pending-review, or MOD+ `204`; else `403` | `404`
 | `POST /api/tag-suggestions` | `canSuggest` | `401` | FELLOW+ on visible image `201`; else `403` | `404`

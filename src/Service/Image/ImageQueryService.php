@@ -5,6 +5,7 @@ namespace SmolCms\Service\Image;
 
 use InvalidArgumentException;
 use SmolCms\Data\Constant\DateTimeFormat;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Image\ImageType;
@@ -42,10 +43,11 @@ readonly class ImageQueryService
      * @return array{images: list<array{id: int, thumbSrc: ?string, status: string}>, page: int, perPage: int, total: int, tags: list<array{name: string, imageCount: int}>}
      */
     public function getImagePage(
-        int $page = 1,
-        array $tagNames = [],
-        ?int $viewerId = null,
-        bool $includeAllPending = false,
+        int           $page = 1,
+        array         $tagNames = [],
+        ?int          $viewerId = null,
+        bool          $includeAllPending = false,
+        ?ImageRating  $rating = null,
     ): array
     {
         if ($page < 1 || $page > intdiv(PHP_INT_MAX, self::IMAGES_PER_PAGE) + 1) {
@@ -55,7 +57,7 @@ readonly class ImageQueryService
         $tagNames = self::deduplicateTagNames($tagNames);
         $offset = ($page - 1) * self::IMAGES_PER_PAGE;
 
-        $total = $this->imageEntityService->countVisible($tagNames, $viewerId, $includeAllPending);
+        $total = $this->imageEntityService->countVisible($tagNames, $viewerId, $includeAllPending, $rating);
         $images = [];
         foreach ($this->imageEntityService->findVisiblePage(
             self::IMAGES_PER_PAGE,
@@ -63,6 +65,7 @@ readonly class ImageQueryService
             $tagNames,
             $viewerId,
             $includeAllPending,
+            $rating,
         ) as $entity) {
             $images[] = [
                 'id' => $entity->getId(),
@@ -82,11 +85,17 @@ readonly class ImageQueryService
     }
 
     /**
-     * Recent thumbnail-ready uploads belonging to a user.
+     * Recent thumbnail-ready uploads belonging to a user. Anonymous profile
+     * viewers only see accepted images rated safe or questionable.
      *
      * @return list<array{id: int, thumbSrc: ?string, status: string, uploadDate: string}>
      */
-    public function getRecentUploadsForUser(int $userId, int $limit, bool $includePendingReview = true): array
+    public function getRecentUploadsForUser(
+        int  $userId,
+        int  $limit,
+        bool $includePendingReview = true,
+        ?int $viewerId = null,
+    ): array
     {
         $uploads = [];
         foreach ($this->imageEntityService->findRecentByUser(
@@ -95,6 +104,7 @@ readonly class ImageQueryService
             $includePendingReview
                 ? [ImageStatus::PENDING_REVIEW, ImageStatus::ACCEPTED]
                 : [ImageStatus::ACCEPTED],
+            $viewerId === null ? ImageAccessPolicy::anonymousVisibleRatings() : null,
         ) as $entity) {
             $uploads[] = [
                 'id' => $entity->getId(),
@@ -141,6 +151,7 @@ readonly class ImageQueryService
         $imageId = $entity->getId();
         return [
             'status' => $entity->getStatus()->value,
+            'rating' => $entity->getRating()?->value,
             'id' => $entity->getId(),
             'uploadDate' => $entity->getUploadDate()->format(DateTimeFormat::SQL),
             'uploaderId' => $uploader?->getId(),
@@ -160,13 +171,14 @@ readonly class ImageQueryService
      * It contains only the id and the sample/download/tag data needed by the game;
      * regular detail metadata remains restricted to the owner and moderators.
      *
-     * @return array{id: int|null, sampleSrc: ?string, downloadSrc: ?string, tags: list<string>}
+     * @return array{id: int|null, rating: ?string, sampleSrc: ?string, downloadSrc: ?string, tags: list<string>}
      */
     public function getTagmeGameForEntity(ImageEntity $entity): array
     {
         $imageId = $entity->getId();
         return [
             'id' => $imageId,
+            'rating' => $entity->getRating()?->value,
             'sampleSrc' => $this->getSampleSrc($entity),
             'downloadSrc' => $this->getDownloadSrc($entity),
             'tags' => $imageId === null ? [] : $this->tagAssociationService->getTagsForImage($imageId),

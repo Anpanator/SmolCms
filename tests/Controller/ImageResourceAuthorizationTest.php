@@ -10,6 +10,7 @@ use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Request\Request;
@@ -85,6 +86,7 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             sampleFilename: $acceptedSample,
             downloadFilename: $acceptedDownload,
+            rating: ImageRating::SAFE,
         );
         ImageTestUtils::writeImageFile(IMAGE_SAMPLE_DIR, $acceptedSample);
         ImageTestUtils::writeImageFile(IMAGE_DOWNLOAD_DIR, $acceptedDownload);
@@ -247,11 +249,13 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: 1,
             status: ImageStatus::ACCEPTED,
+            rating: ImageRating::SAFE,
         );
         $neighbor = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
             status: ImageStatus::ACCEPTED,
+            rating: ImageRating::SAFE,
         );
 
         $queryCountingPdo = $this->queryCountingPdo();

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\TestUtils;
 
 use DateTime;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
@@ -42,6 +43,7 @@ final class ImageTestUtils
         ?string            $sampleFilename = null,
         ?string            $downloadFilename = null,
         ?DateTime          $deletedAt = null,
+        ?ImageRating       $rating = null,
     ): ImageEntity
     {
         $entity = new ImageEntity(
@@ -59,6 +61,7 @@ final class ImageTestUtils
             format: 'jpeg',
             fileSize: 1234,
             deletedAt: $deletedAt,
+            rating: $rating,
         );
         $imageEntityService->saveAsNew($entity);
         return $entity;

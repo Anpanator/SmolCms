@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use SmolCms\Data\Constant\AccessLevel;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
@@ -62,6 +63,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
             'canViewSampleForTagme',
             'canDownload',
             'canMutateTags',
+            'canRate',
             'canSuggest',
         ];
 
@@ -134,6 +136,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
             checksum: str_repeat('a', 64),
             originalExtension: 'jpeg',
             deletedAt: $deleted ? new DateTime('2026-02-03 04:05:06') : null,
+            rating: ImageRating::SAFE,
         );
 
         self::assertSame(
@@ -161,6 +164,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
             status: ImageStatus::ACCEPTED,
             checksum: str_repeat('b', 64),
             originalExtension: 'jpeg',
+            rating: ImageRating::SAFE,
         );
         $this->tagAssociationService->expects(self::never())->method('getTagsForImage');
         self::assertTrue($this->policy->canViewDetail($accepted, AccessLevel::NOVICE));
@@ -193,6 +197,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
             status: ImageStatus::ACCEPTED,
             checksum: str_repeat('f', 64),
             originalExtension: 'webp',
+            rating: ImageRating::SAFE,
         );
         $queued = new ImageEntity(
             id: 44,
@@ -258,6 +263,56 @@ class ImageAccessPolicyTest extends SimpleTestCase
         self::assertFalse($this->policy->canMutateTags($foreignPending, AccessLevel::NOVICE, self::OTHER_USER_ID));
     }
 
+    public function testAnonymousAcceptedVisibilityRequiresSafeOrQuestionableRating(): void
+    {
+        $this->tagAssociationService->expects(self::never())->method('getTagsForImage');
+        foreach (ImageRating::cases() as $rating) {
+            $image = new ImageEntity(
+                id: self::IMAGE_ID,
+                userId: self::OWNER_ID,
+                uploadDate: new DateTime(),
+                status: ImageStatus::ACCEPTED,
+                checksum: str_repeat('9', 64),
+                originalExtension: 'jpeg',
+                rating: $rating,
+            );
+            $public = in_array($rating, [ImageRating::SAFE, ImageRating::QUESTIONABLE], true);
+            self::assertSame(
+                $public,
+                $this->policy->canViewDetail($image, AccessLevel::NOVICE),
+                "anonymous detail visibility for {$rating->value}",
+            );
+            self::assertSame(
+                $public,
+                $this->policy->canViewSampleForTagme($image, AccessLevel::NOVICE),
+                "anonymous sample visibility for {$rating->value}",
+            );
+            self::assertTrue(
+                $this->policy->canViewDetail($image, AccessLevel::NOVICE, self::OTHER_USER_ID),
+                "authenticated detail visibility for {$rating->value}",
+            );
+            self::assertTrue(
+                $this->policy->canViewSampleForTagme($image, AccessLevel::NOVICE, self::OTHER_USER_ID),
+                "authenticated sample visibility for {$rating->value}",
+            );
+        }
+
+        $unrated = new ImageEntity(
+            id: self::IMAGE_ID,
+            userId: self::OWNER_ID,
+            uploadDate: new DateTime(),
+            status: ImageStatus::ACCEPTED,
+            checksum: str_repeat('8', 64),
+            originalExtension: 'jpeg',
+        );
+        self::assertFalse($this->policy->canViewDetail($unrated, AccessLevel::NOVICE));
+        self::assertFalse($this->policy->canViewSampleForTagme($unrated, AccessLevel::NOVICE));
+        self::assertTrue($this->policy->canViewDetail($unrated, AccessLevel::NOVICE, self::OTHER_USER_ID));
+        self::assertTrue($this->policy->canViewSampleForTagme($unrated, AccessLevel::NOVICE, self::OTHER_USER_ID));
+        self::assertFalse($this->policy->canDownload($unrated, AccessLevel::NOVICE));
+        self::assertTrue($this->policy->canDownload($unrated, AccessLevel::NOVICE, self::OTHER_USER_ID));
+    }
+
     private static function expected(
         string $method,
         ImageStatus $status,
@@ -286,7 +341,7 @@ class ImageAccessPolicyTest extends SimpleTestCase
                 ImageStatus::PENDING_REVIEW => $pendingReviewAccess,
                 ImageStatus::PENDING, ImageStatus::REJECTED => $moderator,
             },
-            'canDownload', 'canMutateTags' => match ($status) {
+            'canDownload', 'canMutateTags', 'canRate' => match ($status) {
                 ImageStatus::ACCEPTED => $authenticated,
                 ImageStatus::PENDING_REVIEW => $pendingReviewAccess,
                 ImageStatus::PENDING, ImageStatus::REJECTED => $moderator && $authenticated,

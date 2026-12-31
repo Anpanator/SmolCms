@@ -14,6 +14,7 @@ use SmolCms\Controller\HealthController;
 use SmolCms\Controller\ImageApiController;
 use SmolCms\Controller\ImageDeleteQueueController;
 use SmolCms\Controller\ImageFileController;
+use SmolCms\Controller\ImageRatingController;
 use SmolCms\Controller\ImageReviewController;
 use SmolCms\Controller\ImageTagController;
 use SmolCms\Controller\ImageUploadController;
@@ -331,6 +332,12 @@ class RoutingConfiguration
                 method: HttpMethod::POST,
                 controller: ImageTagController::class,
                 handler: 'removeAction',
+            ),
+            RouteEnum::API_IMAGE_RATING->name => new Route(
+                path: RouteEnum::API_IMAGE_RATING->path(),
+                method: HttpMethod::POST,
+                controller: ImageRatingController::class,
+                handler: 'updateAction',
             ),
             RouteEnum::API_TAG_SUGGESTIONS->name => new Route(
                 path: RouteEnum::API_TAG_SUGGESTIONS->path(),

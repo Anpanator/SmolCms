@@ -45,7 +45,11 @@ readonly class ProfileController
         $user = $this->requestIdentityService->requireUserData();
         return new JsonResponse([
             'approvedTagSuggestions' => $this->tagApprovalService->countForUser($user->id),
-            'recentUploads' => $this->imageQueryService->getRecentUploadsForUser($user->id, self::RECENT_UPLOADS_LIMIT),
+            'recentUploads' => $this->imageQueryService->getRecentUploadsForUser(
+                $user->id,
+                self::RECENT_UPLOADS_LIMIT,
+                viewerId: $user->id,
+            ),
             'hasApiKey' => $this->apiKeyService->hasForUser($user->id),
         ]);
     }
@@ -117,6 +121,7 @@ readonly class ProfileController
                 $targetId,
                 self::RECENT_UPLOADS_LIMIT,
                 $viewerIsTarget,
+                $viewer?->getId(),
             ),
             'modActions' => $canSeeModActions
                 ? $this->auditLogQueryService->getRecentEntriesForUser($targetId, self::RECENT_UPLOADS_LIMIT)

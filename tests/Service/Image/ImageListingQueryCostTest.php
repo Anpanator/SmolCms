@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\Image;
 use DateTime;
 use PDO;
 use SmolCms\Data\Business\Service;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
@@ -102,7 +103,7 @@ class ImageListingQueryCostTest extends FunctionalTestCase
     {
         $images = $this->seedImages();
 
-        $expected = $this->expectedVisibleIds($images, viewerId: null, includeAllPending: true);
+        $expected = $this->expectedVisibleIds($images, viewerId: 1, includeAllPending: true);
         $expectedPage = array_slice($expected, self::DEEP_PAGE_OFFSET, self::PAGE_SIZE);
 
         $this->queryCountingPdo()->resetQueries();
@@ -110,7 +111,7 @@ class ImageListingQueryCostTest extends FunctionalTestCase
             self::PAGE_SIZE,
             self::DEEP_PAGE_OFFSET,
             [],
-            null,
+            1,
             true,
         );
 
@@ -129,6 +130,7 @@ class ImageListingQueryCostTest extends FunctionalTestCase
                 status: ImageStatus::ACCEPTED,
                 uploadDate: $uploadDate,
                 thumbFilename: ImageTestUtils::storedFileName('listing-' . $index, 'avif'),
+                rating: ImageRating::SAFE,
             );
         }
 

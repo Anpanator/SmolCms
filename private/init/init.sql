@@ -51,6 +51,7 @@ CREATE TABLE image
     user_id            INT UNSIGNED NOT NULL,
     upload_date        DATETIME NOT NULL,
     status             ENUM ('pending', 'pending_review', 'accepted', 'rejected') NOT NULL DEFAULT 'pending',
+    rating             ENUM ('safe', 'questionable', 'nudity', 'hardcore') NULL,
     checksum           VARCHAR(64) NOT NULL,
     original_extension VARCHAR(16) NOT NULL,
     thumb_filename     VARCHAR(255) NULL,
@@ -71,6 +72,7 @@ CREATE TABLE image
     KEY idx_image_status_upload_date (status, upload_date DESC, id DESC),
     KEY idx_image_user_upload_date (user_id, upload_date DESC, id DESC),
     KEY idx_image_visible_upload_date (deleted_at, upload_date DESC, id DESC),
+    KEY idx_image_rating_upload_date (rating, upload_date DESC, id DESC),
     KEY idx_image_sample_filename (sample_filename),
     KEY idx_image_download_filename (download_filename)
 ) ENGINE = InnoDB;

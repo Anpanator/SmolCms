@@ -61,13 +61,38 @@ records. Variant files referenced by any row (including queued rows) are kept.
 Originals are removed once processing completes and retained only for queued or
 unprocessed rows.
 
+=== Ratings
+
+Images can be rated `safe`, `questionable`, `nudity`, or `hardcore`; an unrated
+image stores `null`. New uploads start unrated. `GET /api/image/detail` and
+`GET /api/tagme/random` include the current `rating` value or `null`.
+
+Authenticated `NOVICE` users can change a rating with:
+
+[source,json]
+----
+POST /api/image/rating
+{"imageId": 123, "rating": "questionable"}
+----
+
+The response is `{"rating":"questionable"}`. An unchanged rating returns the
+same success response without writing an audit entry. Invalid input returns
+`400`, an unknown image returns `404`, and the existing image mutation rules
+(accepted images, own pending-review images, tagme-tagged pending-review images,
+or `MOD`+) apply with `403` otherwise. A real change updates the row and writes
+an `IMAGE_RATING_CHANGED` audit entry in one transaction. Rating changes are
+separate from tag changes.
+
 === Delivery and access
 
 The processing worker moves images to the accepted collection or moderation
 queue according to the uploader's role. Access rules:
 
-* Accepted images are public for detail and viewing sample; downloads require
-  authentication.
+* Accepted images rated `safe` or `questionable` are public for detail and
+  viewing sample. Accepted images rated `nudity`, `hardcore`, or left unrated
+  are visible only to authenticated users on those paths.
+* Downloads require authentication; authenticated users can view and download
+  any rating of an accepted image.
 * The uploader and `MOD` or higher can view and download a pending-review image.
 * A pending-review image tagged `tagme` is available to authenticated users
   for its sample, download, and tag mutations; anonymous users only receive
@@ -78,14 +103,22 @@ queue according to the uploader's role. Access rules:
 * Queued-for-deletion, unprocessed, and rejected images are `MOD`-only on every
   protected path.
 
+Anonymous visitors only see `safe` and `questionable` accepted images in image
+lists, totals, page tag clouds, detail, neighbor navigation, samples, and public
+profile recent-upload entries. Authenticated users see every rating on those
+paths. The tagme game returns the rating on both its full detail and minimal
+game responses.
+
 Generated thumbnails are content-addressed AVIF files served as public static
 files from `/public/img/thumb/<first-two-hex>/<file>.avif`. Thumbnail delivery
-is intentionally public and independent of image status: anyone who knows the
-content-addressed URL can fetch the thumbnail, including for pending-review,
-rejected, deleted, and delete-queue images while the file exists. This is not
-an authorization bypass; sample and download delivery remains protected.
-`GET /api/images`, review queues, and profile responses return these direct
-thumbnail URLs.
+is intentionally public and independent of image status and rating: anyone who
+knows the content-addressed URL can fetch the thumbnail, including for
+pending-review, restricted, rejected, deleted, and delete-queue images while the
+file exists. This is not an authorization bypass; API responses and UI metadata
+hide restricted and unrated accepted images from anonymous visitors, and sample
+and download delivery remains protected. `GET /api/images`, review queues, and
+profile responses return these direct thumbnail URLs only for entries the
+viewer may see.
 
 Protected sample and download filenames may be shared by several image rows,
 so their variant routes authorize against all referencing rows and serve the
@@ -94,17 +127,22 @@ variant names must match `<sha-256>.<extension>`.
 
 Endpoints:
 
-* `GET /api/images` lists accepted images anonymously plus the viewer's
-  pending-review images; `MOD`+ sees all pending-review images.
-  `GET /api/image/detail` and `GET /api/image/neighbor` follow detail
-  visibility.
+* `GET /api/images` lists accepted images rated `safe` or `questionable`
+  anonymously; authenticated viewers also see accepted `nudity`, `hardcore`,
+  and unrated images plus their own pending-review images; `MOD`+ sees all
+  pending-review images. `GET /api/image/detail` and `GET /api/image/neighbor`
+  follow detail visibility, including the anonymous rating rule.
+* `POST /api/image/rating` sets an image rating for an authenticated `NOVICE`
+  user and follows the image mutation rules; see <<_image_uploads>> for the
+  request, response, and audit behavior.
 * Generated thumbnail files are served directly at
   `/public/img/thumb/<first-two-hex>/<file>.avif` with immutable cache
   headers; only generated sharded AVIF paths are served and other paths below
   `/public/img/thumb/` return `404`.
-* `GET /api/image/sample` follows sample access; `GET /api/image/download`
-  returns an attachment and requires authentication. Protected files are
-  delivered through internal Nginx locations with `X-Accel-Redirect`.
+* `GET /api/image/sample` follows sample access, including the anonymous
+  rating rule; `GET /api/image/download` returns an attachment and requires
+  authentication. Protected files are delivered through internal Nginx
+  locations with `X-Accel-Redirect`.
 * `POST /api/image/tags` adds tags and `POST /api/image/tags/remove` removes
   tags. Tagging is open to every registered user; suggestions require `FELLOW`
   and enter moderation. Tag input is capped at 2,048 characters, 20 names, and

@@ -8,9 +8,11 @@ use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageFileVariant;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImageProcessingPolicy;
 use SmolCms\Service\Tag\TagAssociationService;
 
@@ -277,48 +279,58 @@ readonly class ImageEntityService extends EntityService
 
     /**
      * Page of accepted images, newest first. Optionally restricted to images that
-     * carry every requested tag.
+     * carry every requested tag and/or have the given rating.
      *
      * @param list<string> $tagNames
      * @return array<ImageEntity>
      */
-    public function findAcceptedPage(int $limit, int $offset, array $tagNames = []): array
+    public function findAcceptedPage(
+        int             $limit,
+        int             $offset,
+        array           $tagNames = [],
+        ?ImageRating    $rating = null,
+    ): array
     {
-        $qc = new QueryCriteria();
-        $qc->select(ImageEntity::class)
-            ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
-            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
-            ->maxResults($limit)
-            ->skipResults($offset);
-        self::applyAcceptedFilter($qc, $tagNames);
-        return $this->execute($qc) ?? [];
+        $ratings = self::resolveRatings($rating, null);
+        if ($ratings === []) {
+            return [];
+        }
+        return $this->findAcceptedPageWithRatings($limit, $offset, $tagNames, $ratings);
     }
 
     /**
      * Page of accepted images and pending-review images visible to this viewer,
      * newest first. MOD+ viewers can include all pending-review images; other
-     * viewers can include only their own.
+     * viewers can include only their own. Anonymous viewers only see accepted
+     * images rated safe or questionable.
      *
-     * The accepted-only case reuses the status/date index. When pending-review
-     * rows join the page, one ordered query uses idx_image_visible_upload_date
-     * and returns only the requested page; the status/user predicate is applied
-     * while the index order is scanned, so no rows are merged or sorted in PHP.
+     * The accepted-only case reuses the status/date or rating/date index. When
+     * pending-review rows join the page, one ordered query uses
+     * idx_image_visible_upload_date and returns only the requested page; the
+     * status/user predicate is applied while the index order is scanned, so no
+     * rows are merged or sorted in PHP.
      *
      * @param list<string> $tagNames
      * @return array<ImageEntity>
      */
     public function findVisiblePage(
-        int $limit,
-        int $offset,
-        array $tagNames = [],
-        ?int $viewerId = null,
-        bool $includeAllPending = false,
+        int          $limit,
+        int          $offset,
+        array        $tagNames = [],
+        ?int         $viewerId = null,
+        bool         $includeAllPending = false,
+        ?ImageRating $rating = null,
     ): array {
         if ($limit < 1 || $offset > PHP_INT_MAX - $limit) {
             return [];
         }
+        $visibleRatings = $viewerId === null ? ImageAccessPolicy::anonymousVisibleRatings() : null;
+        $ratings = self::resolveRatings($rating, $visibleRatings);
+        if ($ratings === []) {
+            return [];
+        }
         if (!$includeAllPending && $viewerId === null) {
-            return $this->findAcceptedPage($limit, $offset, $tagNames);
+            return $this->findAcceptedPageWithRatings($limit, $offset, $tagNames, $ratings);
         }
 
         $qc = new QueryCriteria();
@@ -328,7 +340,7 @@ readonly class ImageEntityService extends EntityService
             ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit)
             ->skipResults($offset);
-        self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending);
+        self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending, $ratings);
         return $this->execute($qc) ?? [];
     }
 
@@ -336,11 +348,17 @@ readonly class ImageEntityService extends EntityService
      * Recent processed images belonging to one user, newest first.
      *
      * @param list<ImageStatus> $statuses
+     * @param list<ImageRating>|null $allowedRatings Optional rating restriction (anonymous profiles).
      * @return list<ImageEntity>
      */
-    public function findRecentByUser(int $userId, int $limit, array $statuses): array
+    public function findRecentByUser(
+        int           $userId,
+        int           $limit,
+        array         $statuses,
+        ?array        $allowedRatings = null,
+    ): array
     {
-        if ($limit < 1 || $statuses === []) {
+        if ($limit < 1 || $statuses === [] || $allowedRatings === []) {
             return [];
         }
 
@@ -358,44 +376,53 @@ readonly class ImageEntityService extends EntityService
             ->andWhereColumn('thumb_filename', QueryCriteria::OPERATOR_IS_NOT_NULL)
             ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
             ->andWhereRaw('status IN (' . implode(', ', $statusPlaceholders) . ')')
-            ->withParameters($parameters)
             ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
             ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit);
+        self::applyRatingFilter($qc, $allowedRatings, $parameters);
+        $qc->withParameters($parameters);
 
         return $this->execute($qc) ?? [];
     }
 
     /**
      * Total number of accepted images, optionally restricted to images that carry
-     * every requested tag.
+     * every requested tag and/or have the given rating.
      *
      * @param list<string> $tagNames
      */
-    public function countAccepted(array $tagNames = []): int
+    public function countAccepted(array $tagNames = [], ?ImageRating $rating = null): int
     {
-        $qc = new QueryCriteria();
-        $qc->select(ImageEntity::class);
-        self::applyAcceptedFilter($qc, $tagNames);
-        return $this->countResults($qc);
+        $ratings = self::resolveRatings($rating, null);
+        if ($ratings === []) {
+            return 0;
+        }
+        return $this->countAcceptedWithRatings($tagNames, $ratings);
     }
 
     /**
      * Total accepted and visible pending-review images, optionally restricted to
-     * images that carry every requested tag.
+     * images that carry every requested tag and/or have the given rating.
+     * Anonymous viewers only count accepted images rated safe or questionable.
      *
      * @param list<string> $tagNames
      */
     public function countVisible(
-        array $tagNames = [],
-        ?int $viewerId = null,
-        bool $includeAllPending = false,
+        array        $tagNames = [],
+        ?int         $viewerId = null,
+        bool         $includeAllPending = false,
+        ?ImageRating $rating = null,
     ): int {
-        $total = $this->countAccepted($tagNames);
+        $visibleRatings = $viewerId === null ? ImageAccessPolicy::anonymousVisibleRatings() : null;
+        $ratings = self::resolveRatings($rating, $visibleRatings);
+        if ($ratings === []) {
+            return 0;
+        }
+        $total = $this->countAcceptedWithRatings($tagNames, $ratings);
         if ($includeAllPending) {
-            $total += $this->countPending($tagNames, null);
+            $total += $this->countPending($tagNames, null, $ratings);
         } elseif ($viewerId !== null) {
-            $total += $this->countPending($tagNames, $viewerId);
+            $total += $this->countPending($tagNames, $viewerId, $ratings);
         }
         return $total;
     }
@@ -453,6 +480,9 @@ readonly class ImageEntityService extends EntityService
                 $parameters['pending_review_status'] = ImageStatus::PENDING_REVIEW->value;
                 $parameters['viewer_id'] = $viewerId;
             }
+        }
+        if ($viewerId === null) {
+            self::applyRatingFilter($qc, ImageAccessPolicy::anonymousVisibleRatings(), $parameters);
         }
         $qc->withParameters($parameters);
 
@@ -623,12 +653,14 @@ readonly class ImageEntityService extends EntityService
      * all pending-review rows or only the viewer's own pending-review rows.
      *
      * @param list<string> $tagNames
+     * @param list<ImageRating>|null $ratings
      */
     private static function applyVisibleFilter(
         QueryCriteria $qc,
         array $tagNames,
         ?int $viewerId,
         bool $includeAllPending,
+        ?array $ratings,
     ): void {
         $parameters = [
             'accepted_status' => ImageStatus::ACCEPTED->value,
@@ -649,23 +681,30 @@ readonly class ImageEntityService extends EntityService
             $parameters['viewer_id'] = $viewerId;
         }
         self::applyTagFilter($qc, $tagNames, $parameters);
+        self::applyRatingFilter($qc, $ratings, $parameters);
         $qc->withParameters($parameters);
     }
 
-    private static function applyAcceptedFilter(QueryCriteria $qc, array $tagNames): void
+    /** @param list<ImageRating>|null $ratings */
+    private static function applyAcceptedFilter(QueryCriteria $qc, array $tagNames, ?array $ratings): void
     {
         $parameters = ['status' => ImageStatus::ACCEPTED->value];
         $qc->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
             ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL);
         self::applyTagFilter($qc, $tagNames, $parameters);
+        self::applyRatingFilter($qc, $ratings, $parameters);
         $qc->withParameters($parameters);
     }
 
-    /** @param list<string> $tagNames */
+    /**
+     * @param list<string> $tagNames
+     * @param list<ImageRating>|null $ratings
+     */
     private static function applyPendingFilter(
         QueryCriteria $qc,
         array $tagNames,
         ?int $viewerId,
+        ?array $ratings,
     ): void {
         $parameters = ['status' => ImageStatus::PENDING_REVIEW->value];
         $qc->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
@@ -675,7 +714,77 @@ readonly class ImageEntityService extends EntityService
             $parameters['viewer_id'] = $viewerId;
         }
         self::applyTagFilter($qc, $tagNames, $parameters);
+        self::applyRatingFilter($qc, $ratings, $parameters);
         $qc->withParameters($parameters);
+    }
+
+    /**
+     * Resolves an explicit rating filter against optional viewer visibility
+     * restrictions. Null means no rating predicate, an empty list means no row
+     * can match.
+     *
+     * @param list<ImageRating>|null $allowedRatings
+     * @return list<ImageRating>|null
+     */
+    private static function resolveRatings(?ImageRating $rating, ?array $allowedRatings): ?array
+    {
+        if ($rating !== null && $allowedRatings !== null) {
+            return in_array($rating, $allowedRatings, true) ? [$rating] : [];
+        }
+        if ($rating !== null) {
+            return [$rating];
+        }
+        return $allowedRatings;
+    }
+
+    /**
+     * @param list<ImageRating>|null $ratings
+     * @param array<string, mixed> $parameters
+     */
+    private static function applyRatingFilter(QueryCriteria $qc, ?array $ratings, array &$parameters): void
+    {
+        if ($ratings === null) {
+            return;
+        }
+        if (count($ratings) === 1) {
+            $qc->andWhereColumn('rating', QueryCriteria::OPERATOR_EQUALS, 'rating');
+            $parameters['rating'] = $ratings[0]->value;
+            return;
+        }
+
+        $placeholders = [];
+        foreach (array_values($ratings) as $index => $rating) {
+            $parameterName = 'rating_' . $index;
+            $placeholders[] = ':' . $parameterName;
+            $parameters[$parameterName] = $rating->value;
+        }
+        $qc->andWhereRaw('rating IN (' . implode(', ', $placeholders) . ')');
+    }
+
+    /** @param list<ImageRating>|null $ratings */
+    private function findAcceptedPageWithRatings(
+        int $limit,
+        int $offset,
+        array $tagNames,
+        ?array $ratings,
+    ): array {
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class)
+            ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
+            ->orderByColumn('id', QueryCriteria::ORDER_DESC)
+            ->maxResults($limit)
+            ->skipResults($offset);
+        self::applyAcceptedFilter($qc, $tagNames, $ratings);
+        return $this->execute($qc) ?? [];
+    }
+
+    /** @param list<ImageRating>|null $ratings */
+    private function countAcceptedWithRatings(array $tagNames, ?array $ratings): int
+    {
+        $qc = new QueryCriteria();
+        $qc->select(ImageEntity::class);
+        self::applyAcceptedFilter($qc, $tagNames, $ratings);
+        return $this->countResults($qc);
     }
 
     /**
@@ -703,12 +812,12 @@ readonly class ImageEntityService extends EntityService
             . ')');
     }
 
-    /** @param list<string> $tagNames */
-    private function countPending(array $tagNames, ?int $viewerId): int
+    /** @param list<string> $tagNames @param list<ImageRating>|null $ratings */
+    private function countPending(array $tagNames, ?int $viewerId, ?array $ratings = null): int
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class);
-        self::applyPendingFilter($qc, $tagNames, $viewerId);
+        self::applyPendingFilter($qc, $tagNames, $viewerId, $ratings);
         return $this->countResults($qc);
     }
 

@@ -10,6 +10,7 @@ use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
@@ -197,6 +198,7 @@ class ImageTagApiControllerTest extends FunctionalTestCase
             userId: 1,
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime($uploadDate),
+            rating: ImageRating::SAFE,
         );
     }
 

@@ -11,6 +11,7 @@ use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Request\Request;
@@ -79,6 +80,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-19 09:00:00'),
             thumbFilename: $olderThumbFilename,
+            rating: ImageRating::SAFE,
         );
         $newerThumbFilename = ImageTestUtils::randomChecksum() . '.avif';
         $newerAccepted = ImageTestUtils::createImageEntity(
@@ -87,6 +89,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-19 11:00:00'),
             thumbFilename: $newerThumbFilename,
+            rating: ImageRating::QUESTIONABLE,
         );
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $olderThumbFilename);
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $newerThumbFilename);
@@ -363,6 +366,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: $owner->id,
             status: ImageStatus::ACCEPTED,
+            rating: ImageRating::SAFE,
         );
         $this->sessionService->destroySession();
 
@@ -372,6 +376,7 @@ class ImageApiControllerTest extends FunctionalTestCase
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertSame($image->getId(), $body['image']['id']);
         self::assertSame('accepted', $body['image']['status']);
+        self::assertSame('safe', $body['image']['rating']);
     }
 
     public function testGetImageDetailAction_AnonymousCannotAccessPendingImage(): void
@@ -421,6 +426,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             [
                 'image' => [
                     'status' => 'accepted',
+                    'rating' => null,
                     'id' => $entity->getId(),
                     'uploadDate' => '2026-10-19 10:30:00',
                     'uploaderId' => $uploader->id,
@@ -507,6 +513,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: $uploader->id,
             status: ImageStatus::ACCEPTED,
+            rating: ImageRating::SAFE,
         );
         $foreignPendingReview = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
@@ -517,6 +524,7 @@ class ImageApiControllerTest extends FunctionalTestCase
             $this->imageEntityService,
             userId: $uploader->id,
             status: ImageStatus::ACCEPTED,
+            rating: ImageRating::QUESTIONABLE,
         );
         $this->sessionService->destroySession();
 

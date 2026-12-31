@@ -5,6 +5,7 @@ namespace SmolCms\Test\Service\DB;
 
 use DateTime;
 use SmolCms\Data\Constant\ImageFileVariant;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
@@ -33,6 +34,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
         ?string $thumbFilename = null,
         ?DateTime $deletedAt = null,
         string $originalExtension = 'png',
+        ?ImageRating $rating = null,
     ): ImageEntity
     {
         return new ImageEntity(
@@ -50,6 +52,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
             format: 'png',
             fileSize: 1234,
             deletedAt: $deletedAt,
+            rating: $rating,
         );
     }
 
@@ -77,6 +80,34 @@ class ImageEntityServiceTest extends FunctionalTestCase
         self::assertSame(50, $reloaded->getHeight());
         self::assertSame('png', $reloaded->getFormat());
         self::assertSame(1234, $reloaded->getFileSize());
+        self::assertNull($reloaded->getRating());
+    }
+
+    public function testRatingRoundTripsAndDefaultsToNull(): void
+    {
+        $unrated = $this->makeEntity();
+        $this->imageEntityService->saveAsNew($unrated);
+        $reloadedUnrated = $this->imageEntityService->findOneById($unrated->getId());
+        self::assertNotNull($reloadedUnrated);
+        self::assertNull($reloadedUnrated->getRating());
+
+        $rated = $this->makeEntity(rating: ImageRating::QUESTIONABLE);
+        $this->imageEntityService->saveAsNew($rated);
+        $reloadedRated = $this->imageEntityService->findOneById($rated->getId());
+        self::assertNotNull($reloadedRated);
+        self::assertSame(ImageRating::QUESTIONABLE, $reloadedRated->getRating());
+
+        $rated->setRating(ImageRating::HARDCORE);
+        $this->imageEntityService->update($rated);
+        $updated = $this->imageEntityService->findOneById($rated->getId());
+        self::assertNotNull($updated);
+        self::assertSame(ImageRating::HARDCORE, $updated->getRating());
+
+        $rated->setRating(null);
+        $this->imageEntityService->update($rated);
+        $cleared = $this->imageEntityService->findOneById($rated->getId());
+        self::assertNotNull($cleared);
+        self::assertNull($cleared->getRating());
     }
 
     public function testProcessingRetryFieldsRoundTrip(): void
@@ -399,6 +430,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-01-01 10:00:00'),
             userId: $otherUserId,
+            rating: ImageRating::SAFE,
         );
         $ownPending = $this->makeEntity(
             status: ImageStatus::PENDING_REVIEW,
@@ -605,6 +637,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
             uploadDate: new DateTime('2026-01-01 10:00:00'),
             userId: $viewerId,
             thumbFilename: 'active-thumb.avif',
+            rating: ImageRating::SAFE,
         );
         $queued = $this->makeEntity(
             status: ImageStatus::ACCEPTED,
@@ -659,13 +692,22 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     public function testAccessibleNeighborIdsSkipQueuedImagesForEveryViewer(): void
     {
-        $first = $this->makeEntity(status: ImageStatus::ACCEPTED, uploadDate: new DateTime('2026-02-01 10:00:00'));
+        $first = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-02-01 10:00:00'),
+            rating: ImageRating::SAFE,
+        );
         $queued = $this->makeEntity(
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-02-01 11:00:00'),
             deletedAt: new DateTime('2026-02-02 10:00:00'),
+            rating: ImageRating::SAFE,
         );
-        $last = $this->makeEntity(status: ImageStatus::ACCEPTED, uploadDate: new DateTime('2026-02-01 12:00:00'));
+        $last = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-02-01 12:00:00'),
+            rating: ImageRating::SAFE,
+        );
         foreach ([$first, $queued, $last] as $image) {
             $this->imageEntityService->saveAsNew($image);
         }
@@ -684,13 +726,28 @@ class ImageEntityServiceTest extends FunctionalTestCase
     {
         $viewerId = 5555;
         $otherUserId = 6666;
-        $acceptedFirst = $this->makeEntity(status: ImageStatus::ACCEPTED, uploadDate: new DateTime('2026-02-01 10:00:00'), userId: $otherUserId);
+        $acceptedFirst = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-02-01 10:00:00'),
+            userId: $otherUserId,
+            rating: ImageRating::SAFE,
+        );
         $foreignPendingReview = $this->makeEntity(status: ImageStatus::PENDING_REVIEW, uploadDate: new DateTime('2026-02-01 11:00:00'), userId: $otherUserId);
-        $acceptedSecond = $this->makeEntity(status: ImageStatus::ACCEPTED, uploadDate: new DateTime('2026-02-01 12:00:00'), userId: $otherUserId);
+        $acceptedSecond = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-02-01 12:00:00'),
+            userId: $otherUserId,
+            rating: ImageRating::QUESTIONABLE,
+        );
         $ownUnprocessed = $this->makeEntity(status: ImageStatus::PENDING, uploadDate: new DateTime('2026-02-01 13:00:00'), userId: $viewerId);
         $ownRejected = $this->makeEntity(status: ImageStatus::REJECTED, uploadDate: new DateTime('2026-02-01 14:00:00'), userId: $viewerId);
         $ownPendingReview = $this->makeEntity(status: ImageStatus::PENDING_REVIEW, uploadDate: new DateTime('2026-02-01 15:00:00'), userId: $viewerId);
-        $acceptedLast = $this->makeEntity(status: ImageStatus::ACCEPTED, uploadDate: new DateTime('2026-02-01 16:00:00'), userId: $otherUserId);
+        $acceptedLast = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-02-01 16:00:00'),
+            userId: $otherUserId,
+            rating: ImageRating::SAFE,
+        );
         foreach ([$acceptedFirst, $foreignPendingReview, $acceptedSecond, $ownUnprocessed, $ownRejected, $ownPendingReview, $acceptedLast] as $image) {
             $this->imageEntityService->saveAsNew($image);
         }
@@ -757,5 +814,79 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
         self::assertSame([], $this->imageEntityService->findReviewQueue(0));
         self::assertSame([], $this->imageEntityService->findDeletionQueue(0));
+    }
+
+    public function testRatingFilterSupportsExactEqualityForVisiblePagesAndCounts(): void
+    {
+        $viewerId = 4444;
+        $safe = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-01-01 01:00:00'),
+            rating: ImageRating::SAFE,
+        );
+        $questionable = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-01-01 02:00:00'),
+            rating: ImageRating::QUESTIONABLE,
+        );
+        $nudity = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-01-01 03:00:00'),
+            rating: ImageRating::NUDITY,
+        );
+        $hardcore = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-01-01 04:00:00'),
+            rating: ImageRating::HARDCORE,
+        );
+        $unrated = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-01-01 05:00:00'),
+            rating: null,
+        );
+        $ownPendingNudity = $this->makeEntity(
+            status: ImageStatus::PENDING_REVIEW,
+            uploadDate: new DateTime('2026-01-01 06:00:00'),
+            userId: $viewerId,
+            rating: ImageRating::NUDITY,
+        );
+        foreach ([$safe, $questionable, $nudity, $hardcore, $unrated, $ownPendingNudity] as $image) {
+            $this->imageEntityService->saveAsNew($image);
+        }
+
+        self::assertSame(
+            [$questionable->getId()],
+            self::imageIds($this->imageEntityService->findAcceptedPage(10, 0, [], ImageRating::QUESTIONABLE)),
+        );
+        self::assertSame(1, $this->imageEntityService->countAccepted([], ImageRating::QUESTIONABLE));
+        self::assertSame(
+            [$ownPendingNudity->getId(), $nudity->getId()],
+            self::imageIds($this->imageEntityService->findVisiblePage(10, 0, [], $viewerId, false, ImageRating::NUDITY)),
+        );
+        self::assertSame(2, $this->imageEntityService->countVisible([], $viewerId, false, ImageRating::NUDITY));
+
+        // Anonymous viewers intersect the explicit filter with safe/questionable.
+        self::assertSame([], $this->imageEntityService->findVisiblePage(10, 0, [], null, false, ImageRating::NUDITY));
+        self::assertSame(0, $this->imageEntityService->countVisible([], null, false, ImageRating::NUDITY));
+        self::assertSame(
+            [$questionable->getId()],
+            self::imageIds($this->imageEntityService->findVisiblePage(10, 0, [], null, false, ImageRating::QUESTIONABLE)),
+        );
+        self::assertSame(
+            [$questionable->getId(), $safe->getId()],
+            self::imageIds($this->imageEntityService->findVisiblePage(10, 0, [], null, false)),
+        );
+        self::assertSame(2, $this->imageEntityService->countVisible([], null, false));
+        self::assertSame(6, $this->imageEntityService->countVisible([], $viewerId, false));
+    }
+
+    /** @param list<ImageEntity> $images @return list<int|null> */
+    private static function imageIds(array $images): array
+    {
+        $ids = [];
+        foreach ($images as $image) {
+            $ids[] = $image->getId();
+        }
+        return $ids;
     }
 }

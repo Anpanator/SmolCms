@@ -54,6 +54,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
         self::assertNotContains('article', $tables);
 
         self::assertContains('deleted_at', $this->columnNames($pdo, 'image'));
+        self::assertContains('rating', $this->columnNames($pdo, 'image'));
         self::assertContains('processing_attempts', $this->columnNames($pdo, 'image'));
         self::assertContains('processing_next_attempt_at', $this->columnNames($pdo, 'image'));
         self::assertContains('processing_quarantined_at', $this->columnNames($pdo, 'image'));
@@ -79,6 +80,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'idx_image_download_filename',
             'idx_image_original_checksum_extension',
             'idx_image_processing_retry',
+            'idx_image_rating_upload_date',
             'idx_image_sample_filename',
             'idx_image_status_upload_date',
             'idx_image_tag_tag',

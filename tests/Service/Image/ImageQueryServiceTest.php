@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\Image;
 
 use DateTime;
 use PHPUnit\Framework\Attributes\DataProvider;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\ImageEntity;
@@ -54,6 +55,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             userId: 1,
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-01 10:00:00'),
+            rating: ImageRating::SAFE,
         );
         $newerThumb = ImageTestUtils::storedFileName('newer-thumb', 'avif');
         $newer = ImageTestUtils::createImageEntity(
@@ -62,6 +64,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-01 11:00:00'),
             thumbFilename: $newerThumb,
+            rating: ImageRating::QUESTIONABLE,
         );
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $newerThumb);
         $pending = ImageTestUtils::createImageEntity(
@@ -103,6 +106,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
             thumbFilename: $thumbFilename,
             sampleFilename: $sampleFilename,
             downloadFilename: $downloadFilename,
+            rating: ImageRating::SAFE,
         );
         ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
         $tagName = 'image-detail-tag-' . bin2hex(random_bytes(3));
@@ -111,6 +115,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
         self::assertSame(
             [
                 'status' => 'accepted',
+                'rating' => 'safe',
                 'id' => $image->getId(),
                 'uploadDate' => '2026-10-03 14:15:16',
                 'uploaderId' => $user->getId(),
@@ -129,8 +134,65 @@ class ImageQueryServiceTest extends FunctionalTestCase
             ImageTestUtils::expectedThumbSrc($thumbFilename),
             $this->imageQueryService->getThumbSrc($image),
         );
+        self::assertSame(
+            [
+                'id' => $image->getId(),
+                'rating' => 'safe',
+                'sampleSrc' => RouteEnum::API_IMAGE_SAMPLE->path() . '?name=' . rawurlencode($sampleFilename),
+                'downloadSrc' => RouteEnum::API_IMAGE_DOWNLOAD->path() . '?name=' . rawurlencode($downloadFilename),
+                'tags' => [$tagName],
+            ],
+            $this->imageQueryService->getTagmeGameForEntity($image),
+        );
         self::assertNull($this->imageQueryService->getImageDetail(PHP_INT_MAX));
         self::assertNull($this->imageQueryService->getThumbSrc($this->imageWithoutThumb()));
+    }
+
+    public function testImagePageSupportsRatingFilterForAnonymousAndAuthenticatedViewers(): void
+    {
+        $safe = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-10-01 10:00:00'),
+            rating: ImageRating::SAFE,
+        );
+        $nudity = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2026-10-01 11:00:00'),
+            rating: ImageRating::NUDITY,
+        );
+
+        $anonymousSafe = $this->imageQueryService->getImagePage(1, [], null, false, ImageRating::SAFE);
+        self::assertSame(1, $anonymousSafe['total']);
+        self::assertSame([$safe->getId()], array_column($anonymousSafe['images'], 'id'));
+
+        $anonymousNudity = $this->imageQueryService->getImagePage(1, [], null, false, ImageRating::NUDITY);
+        self::assertSame(0, $anonymousNudity['total']);
+        self::assertSame([], $anonymousNudity['images']);
+
+        $authenticatedNudity = $this->imageQueryService->getImagePage(1, [], 42, false, ImageRating::NUDITY);
+        self::assertSame(1, $authenticatedNudity['total']);
+        self::assertSame([$nudity->getId()], array_column($authenticatedNudity['images'], 'id'));
+    }
+
+    public function testImageDetailAndTagmeGameReportNullForUnratedImages(): void
+    {
+        $image = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: 1,
+            status: ImageStatus::ACCEPTED,
+            rating: null,
+        );
+
+        $detail = $this->imageQueryService->getImageDetail($image->getId());
+        $game = $this->imageQueryService->getTagmeGameForEntity($image);
+
+        self::assertNotNull($detail);
+        self::assertNull($detail['rating']);
+        self::assertNull($game['rating']);
     }
 
     public function testThumbSrcTrustsTheStoredFilenameEvenWhenTheFileIsMissing(): void

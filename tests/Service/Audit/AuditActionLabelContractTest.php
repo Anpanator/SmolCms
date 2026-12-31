@@ -52,6 +52,12 @@ final class AuditActionLabelContractTest extends SimpleTestCase
         self::assertSame('Password changed', AuditActionType::USER_PASSWORD_CHANGED->label());
     }
 
+    public function testImageRatingChangeActionValueAndLabel(): void
+    {
+        self::assertSame(32, AuditActionType::IMAGE_RATING_CHANGED->value);
+        self::assertSame('Image rating changed', AuditActionType::IMAGE_RATING_CHANGED->label());
+    }
+
     public function testLabelsCoverEveryAuditActionType(): void
     {
         $labels = (new AuditActionLabelContract())->labels();

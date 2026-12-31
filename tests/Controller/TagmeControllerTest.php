@@ -8,6 +8,7 @@ use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Request\Request;
@@ -112,7 +113,7 @@ class TagmeControllerTest extends FunctionalTestCase
             self::assertSame(HttpStatus::OK, $response->getStatus());
             $returnedImage = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR)['image'];
             self::assertSame($target->getId(), $returnedImage['id']);
-            self::assertSame(['id', 'sampleSrc', 'downloadSrc', 'tags'], array_keys($returnedImage));
+            self::assertSame(['id', 'rating', 'sampleSrc', 'downloadSrc', 'tags'], array_keys($returnedImage));
             self::assertNotSame(
                 $this->imageQueryService->getImageDetail($target->getId()),
                 $returnedImage,
@@ -159,6 +160,45 @@ class TagmeControllerTest extends FunctionalTestCase
         );
     }
 
+    public function testRandomTagmeImageIncludesRatingInFullAndMinimalResponses(): void
+    {
+        $this->clearTagmeImages();
+        $this->loginUser('tagme-rating-owner-' . bin2hex(random_bytes(5)), 'Tagme Rating Owner');
+        $ownerId = $this->sessionService->getUserData()->id;
+        $accepted = $this->createGameImage(
+            $ownerId,
+            ImageStatus::ACCEPTED,
+            'tagme-rating-accepted',
+            ImageRating::NUDITY,
+        );
+        $this->loginUser('tagme-rating-viewer-' . bin2hex(random_bytes(5)), 'Tagme Rating Viewer');
+
+        $acceptedResponse = $this->simulateRandomRequest();
+        self::assertSame(HttpStatus::OK, $acceptedResponse->getStatus());
+        $acceptedBody = json_decode((string)$acceptedResponse->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertSame($accepted->getId(), $acceptedBody['image']['id']);
+        self::assertSame('nudity', $acceptedBody['image']['rating']);
+
+        $this->sessionService->destroySession();
+        $this->tagAssociationService->detachTagFromImage($accepted->getId(), 'tagme');
+        $this->loginUser('tagme-rating-owner2-' . bin2hex(random_bytes(5)), 'Tagme Rating Owner 2');
+        $owner2Id = $this->sessionService->getUserData()->id;
+        $pending = $this->createGameImage(
+            $owner2Id,
+            ImageStatus::PENDING_REVIEW,
+            'tagme-rating-pending',
+            ImageRating::HARDCORE,
+        );
+        $this->loginUser('tagme-rating-viewer2-' . bin2hex(random_bytes(5)), 'Tagme Rating Viewer 2');
+
+        $pendingResponse = $this->simulateRandomRequest();
+        self::assertSame(HttpStatus::OK, $pendingResponse->getStatus());
+        $pendingBody = json_decode((string)$pendingResponse->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertSame($pending->getId(), $pendingBody['image']['id']);
+        self::assertSame('hardcore', $pendingBody['image']['rating']);
+        self::assertSame(['id', 'rating', 'sampleSrc', 'downloadSrc', 'tags'], array_keys($pendingBody['image']));
+    }
+
     public function testRandomTagmeImageReturnsNotFoundWhenNoEligibleImageHasTagme(): void
     {
         $this->clearTagmeImages();
@@ -188,7 +228,12 @@ class TagmeControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::NOT_FOUND, $this->simulateRandomRequest()->getStatus());
     }
 
-    private function createGameImage(int $userId, ImageStatus $status, string $prefix): ImageEntity
+    private function createGameImage(
+        int          $userId,
+        ImageStatus  $status,
+        string       $prefix,
+        ?ImageRating $rating = null,
+    ): ImageEntity
     {
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
@@ -196,6 +241,7 @@ class TagmeControllerTest extends FunctionalTestCase
             status: $status,
             sampleFilename: hash('sha256', $prefix . '-sample') . '.webp',
             downloadFilename: hash('sha256', $prefix . '-download') . '.webp',
+            rating: $rating,
         );
         $this->tagAssociationService->attachTagToImage($image->getId(), 'tagme');
         for ($index = 0; $index < 10; $index++) {

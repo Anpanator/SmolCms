@@ -54,6 +54,7 @@ export const RoutePath = Object.freeze({
     API_DELETE_QUEUE_RESTORE: '/api/delete-queue/restore',
     API_IMAGE_TAGS: '/api/image/tags',
     API_IMAGE_TAGS_REMOVE: '/api/image/tags/remove',
+    API_IMAGE_RATING: '/api/image/rating',
     API_TAG_SUGGESTIONS: '/api/tag-suggestions',
     API_TAG_SUGGESTION_QUEUE: '/api/tag-suggestions/queue',
     API_TAG_SUGGESTION_APPROVE: '/api/tag-suggestions/approve',

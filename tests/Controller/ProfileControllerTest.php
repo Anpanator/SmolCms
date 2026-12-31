@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\TagApprovalEntity;
@@ -335,6 +336,7 @@ class ProfileControllerTest extends FunctionalTestCase
                 status: ImageStatus::ACCEPTED,
                 uploadDate: $uploadDate,
                 thumbFilename: $thumbFilename,
+                rating: ImageRating::SAFE,
             );
             ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $thumbFilename);
         }

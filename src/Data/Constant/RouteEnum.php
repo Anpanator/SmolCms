@@ -63,6 +63,7 @@ enum RouteEnum
     case API_DELETE_QUEUE_RESTORE;
     case API_IMAGE_TAGS;
     case API_IMAGE_TAGS_REMOVE;
+    case API_IMAGE_RATING;
     case API_TAG_SUGGESTIONS;
     case API_TAG_SUGGESTION_QUEUE;
     case API_TAG_SUGGESTION_APPROVE;
@@ -186,6 +187,7 @@ enum RouteEnum
             self::API_DELETE_QUEUE_RESTORE => '/api/delete-queue/restore',
             self::API_IMAGE_TAGS => '/api/image/tags',
             self::API_IMAGE_TAGS_REMOVE => '/api/image/tags/remove',
+            self::API_IMAGE_RATING => '/api/image/rating',
             self::API_TAG_SUGGESTIONS => '/api/tag-suggestions',
             self::API_TAG_SUGGESTION_QUEUE => '/api/tag-suggestions/queue',
             self::API_TAG_SUGGESTION_APPROVE => '/api/tag-suggestions/approve',

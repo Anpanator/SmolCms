@@ -60,6 +60,10 @@ export function testUserManagementWebAuthnResetRouteUsesSharedRouteConstant() {
     assertEqual(RoutePath.API_USERS_WEBAUTHN_RESET, '/api/users/webauthn/reset');
 }
 
+export function testImageRatingRouteUsesSharedRouteConstant() {
+    assertEqual(RoutePath.API_IMAGE_RATING, '/api/image/rating');
+}
+
 export function testGlobalSettingsRoutesUseDistinctInternalPaths() {
     assertEqual(RoutePath.GLOBAL_SETTINGS, '/internal/settings');
     assertEqual(RoutePath.API_GLOBAL_SETTINGS, '/api/global-settings');
