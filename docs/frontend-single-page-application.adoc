@@ -147,7 +147,10 @@ In list items, Tab nests the item under its previous sibling up to three list
 levels and Shift+Tab moves it into the parent list; outside lists, Tab keeps
 its native focus behavior.
 Untouched markdown keeps its source text on round-trip; edited content is
-serialized canonically. Pasting formatted or multi-line markdown into inline
+serialized canonically. Clipboard paste prefers `text/markdown` over
+`text/plain`, ignores raw HTML, and falls back to `beforeinput`/`input` event
+data when a browser does not expose a clipboard transfer. Pasting formatted or
+multi-line markdown into inline
 code inserts flattened plain text within the existing code span; trailing
 newlines and blank payloads keep the code, link, and wrapper containers intact,
 and replacing a whole code selection stays inside its container. Pasting at an

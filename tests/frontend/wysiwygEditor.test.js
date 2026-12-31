@@ -2619,6 +2619,52 @@ export function testClipboardHotkeyContextMenuAndReplacementPastePaths(fixture) 
     }
 }
 
+export function testClipboardPasteReadsPlainTextAndEventDataFallbacks(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello');
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+        const pasteEvent = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(pasteEvent, 'clipboardData', {
+            value: {
+                getData(type) {
+                    if (type === 'text/markdown') {
+                        throw new Error('Unsupported clipboard type');
+                    }
+                    return type === 'text/plain' ? ' world' : '';
+                },
+            },
+        });
+        editor.surface.dispatchEvent(pasteEvent);
+        assertTrue(pasteEvent.defaultPrevented);
+        assertEqual(control.value, 'hello world');
+
+        editor.setSelection(createAnchor([0], 11), createAnchor([0], 11));
+        const beforeInputPaste = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromPaste',
+            data: ' **bold**',
+        });
+        editor.surface.dispatchEvent(beforeInputPaste);
+        assertTrue(beforeInputPaste.defaultPrevented);
+        assertEqual(control.value, 'hello world **bold**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+        const end = editor.serialize().length;
+        editor.setSelection(createAnchor([0], end), createAnchor([0], end));
+        editor.surface.dispatchEvent(new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertFromPaste',
+            data: '!',
+        }));
+        assertEqual(control.value, 'hello world **bold**!');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
 export function testTypedMarkdownLinesConvertOnEnterWithoutRewritingSource(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     try {

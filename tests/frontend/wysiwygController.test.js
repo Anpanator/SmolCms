@@ -2894,6 +2894,67 @@ export function testDomClipboardBeforeInputAndInputFallbackPaths() {
     }
 }
 
+export function testDomPasteFallsBackToPlainClipboardAndEventData() {
+    const control = document.createElement('textarea');
+    control.value = 'alpha';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+        const pasteEvent = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(pasteEvent, 'clipboardData', {
+            value: {
+                getData(type) {
+                    if (type === 'text/markdown') {
+                        throw new Error('Unsupported clipboard type');
+                    }
+                    return type === 'text/plain' ? ' beta' : '';
+                },
+            },
+        });
+        editor.surface.dispatchEvent(pasteEvent);
+        assertTrue(pasteEvent.defaultPrevented);
+        assertEqual(control.value, 'alpha beta');
+
+        const end = () => editor.serialize().length;
+        editor.setSelection(createAnchor([0], end()), createAnchor([0], end()));
+        const beforeInputPaste = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromPaste',
+            data: ' **bold**',
+        });
+        editor.surface.dispatchEvent(beforeInputPaste);
+        assertTrue(beforeInputPaste.defaultPrevented);
+        assertEqual(control.value, 'alpha beta **bold**');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bold');
+
+        editor.setSelection(createAnchor([0], end()), createAnchor([0], end()));
+        const inputPaste = new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertFromPaste',
+            data: '!',
+        });
+        editor.surface.dispatchEvent(inputPaste);
+        assertEqual(control.value, 'alpha beta **bold**!');
+
+        editor.setSelection(createAnchor([0], end()), createAnchor([0], end()));
+        const dropInput = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromDrop',
+            data: '?',
+        });
+        editor.surface.dispatchEvent(dropInput);
+        assertTrue(dropInput.defaultPrevented);
+        assertEqual(control.value, 'alpha beta **bold**!?');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
 
 export function testNestedListBlockCommandsExtractSelectedItems() {
     const source = '- one\n  - nested a\n  - nested b\n- two';

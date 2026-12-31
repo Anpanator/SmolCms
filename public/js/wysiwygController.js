@@ -7883,15 +7883,32 @@ function setOrRemoveAttribute(element, name, value) {
     }
 }
 
-function transferMarkdown(transfer) {
-    if (transfer === null || transfer === undefined) {
+function readTransferData(transfer, type) {
+    if (transfer === null || transfer === undefined
+        || typeof transfer.getData !== 'function') {
         return '';
     }
-    return transfer.getData('text/markdown') || transfer.getData('text/plain');
+    try {
+        const value = transfer.getData(type);
+        return typeof value === 'string' ? value : '';
+    } catch {
+        return '';
+    }
+}
+
+function transferMarkdown(transfer) {
+    return readTransferData(transfer, 'text/markdown')
+        || readTransferData(transfer, 'text/plain');
 }
 
 function eventTransfer(event) {
     return event.clipboardData ?? event.dataTransfer ?? null;
+}
+
+function eventPastedText(event) {
+    const markdown = transferMarkdown(eventTransfer(event));
+    if (markdown !== '') return markdown;
+    return typeof event.data === 'string' ? event.data : '';
 }
 
 function setCustomClipboardData(data, clipboard, atomic) {
@@ -8362,7 +8379,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             || inputType === 'insertFromPasteAsQuotation'
             || inputType === 'insertFromDrop') {
             event.preventDefault();
-            const markdown = transferMarkdown(eventTransfer(event));
+            const markdown = eventPastedText(event);
             if (markdown !== '') {
                 runTransition((current) => pasteMarkdown(current, markdown));
             }
@@ -8512,7 +8529,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
     function handlePaste(event) {
         event.preventDefault();
         syncSelectionFromDom();
-        const markdown = transferMarkdown(eventTransfer(event));
+        const markdown = eventPastedText(event);
         if (markdown !== '') {
             runTransition((current) => pasteMarkdown(current, markdown));
         }
@@ -8615,7 +8632,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         if (inputType === 'insertFromPaste'
             || inputType === 'insertFromPasteAsQuotation'
             || inputType === 'insertFromDrop') {
-            const markdown = transferMarkdown(eventTransfer(event));
+            const markdown = eventPastedText(event);
             if (markdown !== '') {
                 runInputTransition((current) => pasteMarkdown(current, markdown));
             }

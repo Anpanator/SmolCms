@@ -6013,6 +6013,77 @@ JS);
         }
     }
 
+    public function testWysiwygPasteClipboardTypeAndEventDataFallbacks(): void
+    {
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser);
+            $result = $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    const control = document.createElement('textarea');
+    control.value = 'alpha';
+    modules.fixture.append(control);
+    const editor = modules.attachWysiwygEditor(control);
+    editor.surface.focus();
+    editor.setSelection({path: [0], offset: 5}, {path: [0], offset: 5});
+    document.dispatchEvent(new Event('selectionchange'));
+    const paste = new Event('paste', {bubbles: true, cancelable: true});
+    Object.defineProperty(paste, 'clipboardData', {
+        value: {
+            getData(type) {
+                if (type === 'text/markdown') {
+                    throw new Error('Unsupported clipboard type');
+                }
+                return type === 'text/plain' ? ' beta' : '';
+            },
+        },
+    });
+    editor.surface.dispatchEvent(paste);
+    const afterPaste = control.value;
+    editor.setSelection({path: [0], offset: 10}, {path: [0], offset: 10});
+    document.dispatchEvent(new Event('selectionchange'));
+    const beforeInput = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        inputType: 'insertFromPaste',
+        data: ' **bold**',
+    });
+    editor.surface.dispatchEvent(beforeInput);
+    const afterBeforeInput = control.value;
+    const strong = editor.surface.querySelector('strong')?.textContent ?? null;
+    const end = editor.serialize().length;
+    editor.setSelection({path: [0], offset: end}, {path: [0], offset: end});
+    document.dispatchEvent(new Event('selectionchange'));
+    editor.surface.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertFromPaste',
+        data: '!',
+    }));
+    return {
+        pastePrevented: paste.defaultPrevented,
+        beforeInputPrevented: beforeInput.defaultPrevented,
+        afterPaste,
+        afterBeforeInput,
+        strong,
+        finalValue: control.value,
+        serialized: editor.serialize(),
+    };
+})()
+JS);
+            self::assertIsArray($result);
+            self::assertTrue($result['pastePrevented']);
+            self::assertSame('alpha beta', $result['afterPaste']);
+            self::assertTrue($result['beforeInputPrevented']);
+            self::assertSame('alpha beta **bold**', $result['afterBeforeInput']);
+            self::assertSame('bold', $result['strong']);
+            self::assertSame('alpha beta **bold**!', $result['finalValue']);
+            self::assertSame('alpha beta **bold**!', $result['serialized']);
+        } finally {
+            $browser->closePages();
+        }
+    }
+
     private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
     {
         $browser->sendCommand('Browser.resetPermissions');
