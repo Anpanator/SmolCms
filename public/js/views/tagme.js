@@ -1,16 +1,21 @@
 /**
  * Tagme queue view: one random image awaiting tags with the shared image
- * details and tag-editing controls. Importing this module has no side effects.
+ * details and tag-editing controls. Moderators can queue the current image for
+ * deletion and move on to the next random image. Importing this module has no
+ * side effects.
  */
-import {get} from '../api.js';
+import {get, postJson} from '../api.js';
+import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
+import {registerViewHotkeys} from '../hotkeys.js';
 import {createImageDetails} from '../imageDetails.js';
 import {createQuickTagsToggle, createQuickTagsView} from '../quickTags.js';
 import {RoutePath} from '../routes.js';
 import {createTagList} from '../tagList.js';
 
 const RANDOM_IMAGE_URL = RoutePath.API_TAGME_RANDOM;
+const DELETE_URL = RoutePath.API_IMAGE_DELETE;
 const EMPTY_QUEUE_MESSAGE = 'No images are waiting for tags right now. Try again later.';
 
 /**
@@ -29,7 +34,9 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         attributes: {type: 'button', disabled: ''},
         children: 'Next random image',
     });
+    let currentImage = null;
     let isLoading = false;
+    let deletePending = false;
     let quickTags = null;
     const tagList = createTagList({
         session,
@@ -44,7 +51,18 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         onTagAdded: (tagName) => tagList.addTag(tagName),
         onTagRemoved: (tagName) => tagList.removeTag(tagName),
     });
-    const view = el('div', {className: 'layout tagme-layout'});
+    const deleteButton = hasAccessLevel(session?.getUser?.(), AccessLevel.MOD) ? createDeleteButton() : null;
+    const modActions = deleteButton === null ? null : el('section', {
+        className: 'mod-actions',
+        children: [
+            el('h2', {className: 'sidebar-title', children: 'Mod Actions'}),
+            deleteButton,
+        ],
+    });
+    const view = el('div', {
+        className: 'layout tagme-layout',
+        attributes: {tabindex: '-1', 'aria-label': 'Tagme queue'},
+    });
     const quickTagsToggle = createQuickTagsToggle({
         session,
         quickTags,
@@ -60,6 +78,7 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
             tagList.element,
             quickTagsToggle,
             imageDetails.metaSection,
+            ...(modActions !== null ? [modActions] : []),
         ],
     });
     const content = el('section', {
@@ -79,16 +98,70 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
     view.append(sidebar, content, quickTags.element);
 
     nextButton.addEventListener('click', loadRandomImage);
+    if (deleteButton !== null) {
+        registerViewHotkeys(view, {Delete: handleKeyboard});
+    }
+    queueMicrotask(() => {
+        if (view.isConnected) {
+            view.focus({preventScroll: true});
+        }
+    });
+    refreshControls();
     loadRandomImage();
 
     return view;
 
+    function createDeleteButton() {
+        const button = el('button', {
+            className: 'button button--danger mod-action-delete',
+            attributes: {type: 'button'},
+            children: 'Delete image',
+        });
+        button.addEventListener('click', () => void deleteCurrentImage());
+        return button;
+    }
+
+    function applyImage(image) {
+        currentImage = image;
+        imageDetails.update(image);
+        tagList.update(image);
+        refreshControls();
+    }
+
+    function refreshControls() {
+        const deleteUnavailable = currentImage === null || deletePending || isLoading;
+        if (deleteButton !== null) {
+            deleteButton.disabled = deleteUnavailable;
+            deleteButton.setAttribute('aria-disabled', String(deleteUnavailable));
+        }
+        nextButton.disabled = isLoading || deletePending;
+    }
+
+    function handleKeyboard(event) {
+        const target = event.target;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+            || (target instanceof Element && (
+                target.closest('input, textarea, select') !== null
+                || (target instanceof HTMLElement && target.isContentEditable)
+            ))
+            || document.querySelector('.modal-backdrop') !== null) {
+            return;
+        }
+
+        if (event.key === 'Delete' && deleteButton !== null && currentImage !== null) {
+            event.preventDefault();
+            if (!event.repeat && !isLoading && !deletePending) {
+                void deleteCurrentImage();
+            }
+        }
+    }
+
     async function loadRandomImage() {
-        if (isLoading) {
+        if (isLoading || deletePending) {
             return;
         }
         isLoading = true;
-        nextButton.disabled = true;
+        refreshControls();
         clearMessage(status);
         try {
             const data = await get(RANDOM_IMAGE_URL, {signal});
@@ -97,20 +170,17 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
             }
             const image = data?.image ?? null;
             if (!image) {
-                imageDetails.update(null);
-                tagList.update(null);
+                applyImage(null);
                 showMessage(status, EMPTY_QUEUE_MESSAGE, 'info');
                 return;
             }
-            imageDetails.update(image);
-            tagList.update(image);
+            applyImage(image);
         } catch (error) {
             if (signal?.aborted) {
                 return;
             }
             if (error?.status === 404) {
-                imageDetails.update(null);
-                tagList.update(null);
+                applyImage(null);
                 showMessage(status, EMPTY_QUEUE_MESSAGE, 'info');
                 return;
             }
@@ -118,7 +188,36 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         } finally {
             isLoading = false;
             if (!signal?.aborted) {
-                nextButton.disabled = false;
+                refreshControls();
+            }
+        }
+    }
+
+    async function deleteCurrentImage() {
+        const image = currentImage;
+        if (image === null || isLoading || deletePending) {
+            return;
+        }
+        deletePending = true;
+        clearMessage(status);
+        refreshControls();
+        try {
+            await postJson(`${DELETE_URL}?id=${image.id}`);
+            if (signal?.aborted) {
+                return;
+            }
+            deletePending = false;
+            applyImage(null);
+            await loadRandomImage();
+        } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
+            showMessage(status, messageForStatus(error?.status ?? 0));
+        } finally {
+            deletePending = false;
+            if (!signal?.aborted) {
+                refreshControls();
             }
         }
     }

@@ -1,5 +1,5 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
-import {mockFetch, testUser, useFetch} from './mocks.js';
+import {attachHotkeyHandler, deferred, mockFetch, testUser, useFetch} from './mocks.js';
 import {createTagmeView} from '../../public/js/views/tagme.js';
 
 const IMAGE = {
@@ -15,17 +15,51 @@ const IMAGE = {
     tags: ['nature', 'tagme'],
 };
 
+const MOD_SESSION = {getUser: () => testUser({accessLevel: 500})};
+const QUICK_TAGS = {
+    global: [
+        {name: 'nature', category: 'General'},
+        {name: 'sky', category: 'General'},
+    ],
+    userMostUsed: [],
+    userRecent: [],
+};
+
+function quickTagsResponse() {
+    return {status: 200, body: QUICK_TAGS};
+}
+
 async function createView(handler, session = {getUser: () => testUser()}) {
     const fetchMock = mockFetch(handler);
-    const restore = useFetch(fetchMock);
+    const restoreFetch = useFetch(fetchMock);
     const navigateCalls = [];
     const view = createTagmeView({
         session,
         navigate: (path) => navigateCalls.push(path),
         query: new URLSearchParams(),
     });
+    const hotkeyHandler = attachHotkeyHandler(view);
     await settle();
-    return {view, fetchMock, navigateCalls, restore};
+    return {
+        view,
+        fetchMock,
+        navigateCalls,
+        restore() {
+            hotkeyHandler.destroy();
+            restoreFetch();
+        },
+    };
+}
+
+function pressKey(target, key, options = {}) {
+    const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...options,
+    });
+    target.dispatchEvent(event);
+    return event;
 }
 
 export async function testTagmeRendersOneRandomImageAndSharedTagControls() {
@@ -165,5 +199,298 @@ export async function testTagmeInitial404ShowsFriendlyNotice() {
         assertEqual(view.querySelectorAll('.tags-item').length, 0);
     } finally {
         restore();
+    }
+}
+
+export async function testTagmeModActionsOnlyVisibleFromModLevel() {
+    for (const [label, session] of [
+        ['anonymous', {getUser: () => null}],
+        ['novice', {getUser: () => testUser()}],
+        ['fellow', {getUser: () => testUser({accessLevel: 200})}],
+        ['wizard', {getUser: () => testUser({accessLevel: 400})}],
+    ]) {
+        const {view, restore} = await createView((url) => (
+            url === '/api/tagme/random' ? {status: 200, body: {image: IMAGE}} : quickTagsResponse()
+        ), session);
+        try {
+            assertEqual(view.querySelector('.mod-actions'), null, `${label} users should not see the mod actions section`);
+        } finally {
+            restore();
+        }
+    }
+}
+
+export async function testTagmeShowsModActionsSectionWithDeleteForMods() {
+    const {view, fetchMock, restore} = await createView((url) => (
+        url === '/api/tagme/random' ? {status: 200, body: {image: IMAGE}} : quickTagsResponse()
+    ), MOD_SESSION);
+    try {
+        const sidebar = view.querySelector('.sidebar');
+        const section = sidebar.querySelector('.mod-actions');
+        assertTrue(section !== null, 'mods should see the mod actions section');
+        assertEqual(section.querySelector('.sidebar-title')?.textContent, 'Mod Actions');
+        assertTrue(
+            (view.querySelector('.image-meta-section').compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'the mod actions section should follow the metadata section',
+        );
+
+        const deleteButton = section.querySelector('.mod-action-delete');
+        assertTrue(deleteButton !== null, 'the mod actions section should contain a delete button');
+        assertEqual(deleteButton.textContent, 'Delete image');
+        assertFalse(deleteButton.disabled, 'a loaded image should enable the delete button');
+        assertTrue(deleteButton.matches('.button--danger'), 'the delete button should use the danger style');
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/tagme/random').length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeDeleteSendsRequestImmediatelyAndLoadsNextImage() {
+    let requestNumber = 0;
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            requestNumber++;
+            return {status: 200, body: {image: {
+                ...IMAGE,
+                id: requestNumber === 1 ? 7 : 8,
+                sampleSrc: `/sample-${requestNumber}.webp`,
+                uploader: `User ${requestNumber}`,
+                tags: requestNumber === 1 ? ['nature', 'tagme'] : ['sky', 'tagme'],
+                rating: requestNumber === 1 ? 'safe' : 'questionable',
+            }}};
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return {status: 204, body: null};
+        }
+        return quickTagsResponse();
+    }, MOD_SESSION);
+    try {
+        const quickTags = view.querySelector('.quick-tags-sidebar');
+        assertEqual(quickTags.querySelector('.quick-tag-button[data-tag-name="nature"]')?.getAttribute('aria-pressed'), 'true');
+        assertEqual(quickTags.querySelector('.quick-tag-button[data-tag-name="sky"]')?.getAttribute('aria-pressed'), 'false');
+
+        view.querySelector('.mod-action-delete').click();
+        await settle();
+
+        assertEqual(document.querySelector('.modal-backdrop'), null,
+            'deleting an image must not ask for confirmation anymore');
+        const deleteCall = fetchMock.calls.find((call) => call.url === '/api/image/delete?id=7');
+        assertTrue(deleteCall !== undefined, 'deleting should send the delete request immediately');
+        assertEqual(deleteCall.options.method, 'POST');
+        const deleteIndex = fetchMock.calls.indexOf(deleteCall);
+        const randomCalls = fetchMock.calls.filter((call) => call.url === '/api/tagme/random');
+        assertEqual(randomCalls.length, 2, 'a successful delete should load the next random image');
+        assertTrue(fetchMock.calls.indexOf(randomCalls[1]) > deleteIndex,
+            'the next random image request should follow the delete request');
+        assertEqual(view.querySelector('.image-view-image')?.getAttribute('src'), '/sample-2.webp');
+        assertTrue(view.querySelector('.image-meta').textContent.includes('User 2'));
+        assertEqual(view.querySelector('.tags-item')?.getAttribute('data-tag-name'), 'sky');
+        assertEqual(quickTags.querySelector('.quick-tag-button[data-tag-name="nature"]')?.getAttribute('aria-pressed'), 'false');
+        assertEqual(quickTags.querySelector('.quick-tag-button[data-tag-name="sky"]')?.getAttribute('aria-pressed'), 'true');
+        assertFalse(view.querySelector('.mod-action-delete').disabled, 'the next image should allow deletion again');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeDeleteShowsEmptyQueueNoticeWhenNoImagesRemain() {
+    let requestNumber = 0;
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            requestNumber++;
+            return requestNumber === 1
+                ? {status: 200, body: {image: IMAGE}}
+                : {status: 404, body: null};
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return {status: 204, body: null};
+        }
+        return quickTagsResponse();
+    }, MOD_SESSION);
+    try {
+        view.querySelector('.mod-action-delete').click();
+        await settle();
+
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/tagme/random').length, 2);
+        assertEqual(view.querySelector('.image-view-image'), null, 'the deleted image should clear when the queue is empty');
+        assertEqual(view.querySelectorAll('.tags-item').length, 0);
+        const message = view.querySelector('.form-message:not([hidden])');
+        assertTrue(message.textContent.includes('No images are waiting for tags right now'));
+        assertTrue(message.classList.contains('form-message--info'));
+        assertTrue(view.querySelector('.quick-tag-button[data-tag-name="nature"]')?.disabled === true,
+            'quick tags should disable when the queue empties');
+        const deleteButton = view.querySelector('.mod-action-delete');
+        assertTrue(deleteButton.disabled, 'deletion needs a loaded image');
+        assertEqual(deleteButton.getAttribute('aria-disabled'), 'true');
+        assertFalse(view.querySelector('.tagme-next-button').disabled, 'the queue can be retried after a 404');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeDeleteFailureShowsStatusMessageAndKeepsCurrentImage() {
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            return {status: 200, body: {image: IMAGE}};
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return {status: 500, body: null};
+        }
+        return quickTagsResponse();
+    }, MOD_SESSION);
+    try {
+        view.querySelector('.mod-action-delete').click();
+        await settle();
+
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/tagme/random').length, 1,
+            'a failed deletion must not load another image');
+        const message = view.querySelector('.form-message:not([hidden])');
+        assertTrue(message !== null, 'a failed deletion should show the shared status message');
+        assertTrue(message.textContent.includes('went wrong'));
+        assertEqual(view.querySelector('.image-view-image')?.getAttribute('src'), IMAGE.sampleSrc);
+        assertEqual(view.querySelectorAll('.tags-item').length, 2);
+        const deleteButton = view.querySelector('.mod-action-delete');
+        assertFalse(deleteButton.disabled, 'a failed deletion should re-enable the button');
+        assertEqual(deleteButton.getAttribute('aria-disabled'), 'false');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeDeleteDisablesRepeatedActionsWhilePending() {
+    const pendingDelete = deferred();
+    let randomRequests = 0;
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            randomRequests++;
+            return randomRequests === 1
+                ? {status: 200, body: {image: IMAGE}}
+                : {status: 404, body: null};
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return pendingDelete.promise;
+        }
+        return quickTagsResponse();
+    }, MOD_SESSION);
+    try {
+        const deleteButton = view.querySelector('.mod-action-delete');
+        deleteButton.click();
+        await settle();
+        assertTrue(deleteButton.disabled, 'repeated deletion should be disabled while pending');
+        assertEqual(deleteButton.getAttribute('aria-disabled'), 'true');
+        assertTrue(view.querySelector('.tagme-next-button').disabled, 'the next image should wait for deletion');
+
+        deleteButton.click();
+        pressKey(view, 'Delete');
+        await settle();
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/delete?id=7').length, 1,
+            'pending deletion must ignore repeated clicks and hotkeys');
+
+        pendingDelete.resolve({status: 204, body: null});
+        await settle();
+
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/tagme/random').length, 2);
+        assertTrue(view.querySelector('.form-message:not([hidden])').textContent.includes('No images are waiting'));
+        assertFalse(view.querySelector('.tagme-next-button').disabled);
+    } finally {
+        pendingDelete.resolve({status: 204, body: null});
+        restore();
+    }
+}
+
+export async function testTagmeDeleteHotkeySendsRequestWithoutConfirmation() {
+    let randomRequests = 0;
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            randomRequests++;
+            return {status: 200, body: {image: {
+                ...IMAGE,
+                id: 7,
+                sampleSrc: `/sample-${randomRequests}.webp`,
+            }}};
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return {status: 204, body: null};
+        }
+        return quickTagsResponse();
+    }, MOD_SESSION);
+    try {
+        assertTrue(pressKey(view, 'Delete').defaultPrevented, 'Delete should trigger the delete action');
+        await settle();
+
+        assertEqual(document.querySelector('.modal-backdrop'), null,
+            'the Delete hotkey must not open a confirmation dialog');
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/delete?id=7').length, 1);
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/tagme/random').length, 2);
+        assertEqual(view.querySelector('.image-view-image')?.getAttribute('src'), '/sample-2.webp');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeDeleteHotkeyIgnoresRepeatsInputsModalsAndModifiers() {
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            return {status: 200, body: {image: IMAGE}};
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return {status: 204, body: null};
+        }
+        return quickTagsResponse();
+    }, MOD_SESSION);
+    try {
+        assertTrue(pressKey(view, 'Delete', {repeat: true}).defaultPrevented,
+            'repeated Delete should still suppress native handling');
+        assertEqual(fetchMock.calls.filter((call) => call.url.startsWith('/api/image/delete')).length, 0,
+            'a repeated Delete event must not start a deletion');
+
+        const inputEvent = pressKey(view.querySelector('.tag-add-input'), 'Delete');
+        assertFalse(inputEvent.defaultPrevented, 'Delete in the tag input should keep normal input behavior');
+        const editable = document.createElement('div');
+        editable.contentEditable = 'true';
+        view.append(editable);
+        const editableEvent = pressKey(editable, 'Delete');
+        assertFalse(editableEvent.defaultPrevented, 'Delete in contenteditable should keep normal behavior');
+        editable.remove();
+
+        pressKey(view, 'Delete', {ctrlKey: true});
+        pressKey(view, 'Delete', {shiftKey: true});
+        assertEqual(fetchMock.calls.filter((call) => call.url.startsWith('/api/image/delete')).length, 0,
+            'typing targets and modified keys should not delete');
+
+        const modal = document.createElement('div');
+        modal.className = 'modal-backdrop';
+        document.body.append(modal);
+        try {
+            const modalEvent = pressKey(view, 'Delete');
+            assertFalse(modalEvent.defaultPrevented, 'Delete must not act while a modal is open');
+        } finally {
+            modal.remove();
+        }
+        assertEqual(fetchMock.calls.filter((call) => call.url.startsWith('/api/image/delete')).length, 0,
+            'modals should block Delete');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeDeleteHotkeyRequiresModeratorAndLoadedImage() {
+    for (const [label, session, response] of [
+        ['anonymous', {getUser: () => null}, {status: 200, body: {image: IMAGE}}],
+        ['novice', {getUser: () => testUser()}, {status: 200, body: {image: IMAGE}}],
+        ['moderator without a loaded image', MOD_SESSION, {status: 404, body: null}],
+    ]) {
+        const {view, fetchMock, restore} = await createView((url) => (
+            url === '/api/tagme/random' ? response : quickTagsResponse()
+        ), session);
+        try {
+            const event = pressKey(view, 'Delete');
+            await settle();
+            assertFalse(event.defaultPrevented, `${label} must not handle Delete`);
+            assertEqual(fetchMock.calls.filter((call) => call.url.startsWith('/api/image/delete')).length, 0,
+                `${label} must not trigger a deletion`);
+        } finally {
+            restore();
+        }
     }
 }

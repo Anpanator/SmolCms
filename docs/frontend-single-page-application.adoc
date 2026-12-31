@@ -191,8 +191,11 @@ and `ArrowLeft`/`ArrowRight` navigation.
 Moderation and tag queues act on the selected item; success messages remain
 visible. The Mod Actions delete button and `Delete` hotkey move an image to the
 delete queue immediately and open the previous visible neighbor (or home) using
-history replacement. The delete queue mirrors the moderation queue with
-Restore and permanent Delete actions; permanent deletion requires confirmation.
+history replacement. The Tagme view offers the same Mod Actions section and
+`Delete` shortcut to moderators; deleting its current image loads the next
+random Tagme image or shows the empty-queue notice. The delete queue mirrors the
+moderation queue with Restore and permanent Delete actions; permanent deletion
+requires confirmation.
 
 Quick tags add a right-hand sidebar to image and tagme views when enabled. It
 shows up to 20 globally most-used tags plus up to 10 user-most-used and 10
