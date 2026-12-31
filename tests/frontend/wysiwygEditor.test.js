@@ -40,6 +40,7 @@ function pasteWithData(editor, payload) {
     const event = new Event('paste', {bubbles: true, cancelable: true});
     Object.defineProperty(event, 'clipboardData', {
         value: {
+            types: Object.keys(payload),
             getData(type) {
                 return payload[type] ?? '';
             },

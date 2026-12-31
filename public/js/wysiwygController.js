@@ -44,6 +44,7 @@ import {
     collectDomLeaves,
     createAnchor,
     createSelection,
+    modelPointToDom,
     domPointToModel,
     domSelectionToModel,
     normalizeAnchor,
@@ -7936,10 +7937,12 @@ function isUnreadableTextTransfer(transfer) {
     }
     const types = readTransferTypes(transfer);
     if (types === null || types.length === 0) {
+        return true;
+    }
+    if (!types.includes('text/plain') && !types.includes('text/markdown')) {
         return false;
     }
-    return (types.includes('text/plain') || types.includes('text/markdown'))
-        && transferMarkdown(transfer) === '';
+    return transferMarkdown(transfer) === '';
 }
 
 function surfaceLinearText(root, point = null) {
@@ -8425,6 +8428,17 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
         nativePaste = null;
     }
 
+    function buildLinearPasteSnapshot(anchor, focus) {
+        const anchorOffset = anchor.pointOffset ?? 0;
+        const focusOffset = focus.pointOffset ?? 0;
+        return {
+            state,
+            preText: anchor.text,
+            startOffset: Math.min(anchorOffset, focusOffset),
+            endOffset: Math.max(anchorOffset, focusOffset),
+        };
+    }
+
     function beginNativePaste() {
         if (nativePaste !== null) {
             return true;
@@ -8445,14 +8459,7 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             node: domSelection.focusNode,
             offset: domSelection.focusOffset,
         });
-        const anchorOffset = anchor.pointOffset ?? 0;
-        const focusOffset = focus.pointOffset ?? 0;
-        const pending = {
-            state,
-            preText: anchor.text,
-            startOffset: Math.min(anchorOffset, focusOffset),
-            endOffset: Math.max(anchorOffset, focusOffset),
-        };
+        const pending = buildLinearPasteSnapshot(anchor, focus);
         nativePaste = pending;
         nativePasteTimer = window.setTimeout(() => {
             if (nativePaste === pending) {
@@ -8461,6 +8468,29 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             }
         }, 0);
         return true;
+    }
+
+    function canonicalNativePasteSnapshot() {
+        if (state === null) {
+            return null;
+        }
+        const root = document.createElement('div');
+        root.append(renderDocumentFragment(state.document));
+        try {
+            const anchorPoint = modelPointToDom(root, state.document, state.selection.anchor);
+            const focusPoint = modelPointToDom(root, state.document, state.selection.focus);
+            const anchor = surfaceLinearText(root, {
+                node: anchorPoint.node,
+                offset: anchorPoint.offset,
+            });
+            const focus = surfaceLinearText(root, {
+                node: focusPoint.node,
+                offset: focusPoint.offset,
+            });
+            return buildLinearPasteSnapshot(anchor, focus);
+        } catch {
+            return null;
+        }
     }
 
     function finishNativePaste(event) {
@@ -8835,8 +8865,22 @@ export function attachCanonicalWysiwygEditor(control, options = {}) {
             }
         }
         if (inputType === 'insertFromPaste'
-            || inputType === 'insertFromPasteAsQuotation'
-            || inputType === 'insertFromDrop') {
+            || inputType === 'insertFromPasteAsQuotation') {
+            const markdown = eventPastedText(event);
+            if (markdown !== '') {
+                runInputTransition((current) => pasteMarkdown(current, markdown));
+                return;
+            }
+            if (isUnreadableTextTransfer(eventTransfer(event))) {
+                const pending = canonicalNativePasteSnapshot();
+                if (pending !== null) {
+                    nativePaste = pending;
+                    finishNativePaste(event);
+                }
+            }
+            return;
+        }
+        if (inputType === 'insertFromDrop') {
             const markdown = eventPastedText(event);
             if (markdown !== '') {
                 runInputTransition((current) => pasteMarkdown(current, markdown));

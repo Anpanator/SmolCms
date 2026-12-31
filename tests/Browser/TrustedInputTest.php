@@ -19,6 +19,7 @@ use function ctype_digit;
 use function file_put_contents;
 use function getenv;
 use function getmypid;
+use function implode;
 use function in_array;
 use function is_dir;
 use function json_encode;
@@ -6164,6 +6165,120 @@ JS);
             self::assertSame('**bye** world', $second['value']);
             self::assertSame('bye', $second['strong']);
             self::assertSame('**bye** world', $second['serialized']);
+        } finally {
+            $browser->closePages();
+        }
+    }
+
+    public function testWysiwygNativePasteAcceptsBlockedAndEmptyTransferMetadata(): void
+    {
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser);
+            $result = $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+    const control = document.createElement('textarea');
+    control.value = 'hello';
+    modules.fixture.append(control);
+    const editor = modules.attachWysiwygEditor(control);
+    const variants = [
+        ['throwing types', () => {
+            const transfer = {
+                getData() {
+                    throw new Error('Clipboard access disabled');
+                },
+            };
+            Object.defineProperty(transfer, 'types', {
+                get() {
+                    throw new Error('Clipboard metadata blocked');
+                },
+            });
+            return transfer;
+        }],
+        ['empty types', () => ({types: [], getData() { return ''; }})],
+        ['missing types', () => ({getData() { return ''; }})],
+    ];
+    const paths = ['paste', 'beforeinput', 'input'];
+    const dispatch = (type, inputType, transfer) => {
+        const event = inputType === null
+            ? new Event(type, {bubbles: true, cancelable: true})
+            : new InputEvent(type, {bubbles: true, cancelable: true, inputType});
+        if (type === 'paste') {
+            Object.defineProperty(event, 'clipboardData', {value: transfer});
+        } else {
+            Object.defineProperty(event, 'dataTransfer', {value: transfer});
+        }
+        editor.surface.dispatchEvent(event);
+        return event;
+    };
+    const results = [];
+    for (const [label, makeTransfer] of variants) {
+        for (const path of paths) {
+            editor.setValue('hello');
+            editor.surface.focus();
+            editor.setSelection({path: [0], offset: 5}, {path: [0], offset: 5});
+            document.dispatchEvent(new Event('selectionchange'));
+            const transfer = makeTransfer();
+            let prePrevented = null;
+            if (path === 'paste') {
+                prePrevented = dispatch('paste', null, transfer).defaultPrevented;
+            } else if (path === 'beforeinput') {
+                prePrevented = dispatch('beforeinput', 'insertFromPaste', transfer).defaultPrevented;
+            }
+            editor.surface.querySelector('p').append(document.createTextNode(' pasted'));
+            const inputEvent = dispatch('input', 'insertFromPaste', transfer);
+            results.push({
+                label,
+                path,
+                prePrevented,
+                inputPrevented: inputEvent.defaultPrevented,
+                value: control.value,
+            });
+        }
+    }
+    const blocked = [];
+    for (const types of [['text/html'], ['Files']]) {
+        editor.setValue('hello');
+        editor.surface.focus();
+        editor.setSelection({path: [0], offset: 5}, {path: [0], offset: 5});
+        document.dispatchEvent(new Event('selectionchange'));
+        const transfer = {
+            types,
+            getData(type) {
+                return type === 'text/html' ? '<img src=x>' : '';
+            },
+        };
+        const pastePrevented = dispatch('paste', null, transfer).defaultPrevented;
+        const beforePrevented = dispatch('beforeinput', 'insertFromPaste', transfer).defaultPrevented;
+        blocked.push({types, pastePrevented, beforePrevented, value: control.value});
+    }
+    return {results, blocked};
+})()
+JS);
+            self::assertIsArray($result);
+            $results = $result['results'] ?? null;
+            self::assertIsArray($results);
+            self::assertCount(9, $results);
+            foreach ($results as $entry) {
+                self::assertIsArray($entry);
+                $label = (string) ($entry['label'] ?? '') . ' ' . (string) ($entry['path'] ?? '');
+                self::assertSame('hello pasted', $entry['value'] ?? null, $label);
+                if (($entry['prePrevented'] ?? null) !== null) {
+                    self::assertFalse($entry['prePrevented'], $label . ' pre event');
+                }
+                self::assertFalse($entry['inputPrevented'] ?? null, $label . ' input event');
+            }
+            $blocked = $result['blocked'] ?? null;
+            self::assertIsArray($blocked);
+            foreach ($blocked as $entry) {
+                self::assertIsArray($entry);
+                $label = implode(',', $entry['types'] ?? []);
+                self::assertTrue($entry['pastePrevented'] ?? null, $label . ' paste');
+                self::assertTrue($entry['beforePrevented'] ?? null, $label . ' beforeinput');
+                self::assertSame('hello', $entry['value'] ?? null, $label);
+            }
         } finally {
             $browser->closePages();
         }

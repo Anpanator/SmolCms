@@ -3031,6 +3031,78 @@ export function testDomNativePasteFallbackWithoutReadableClipboard() {
 }
 
 
+export function testDomNativePasteFallbackAcceptsBlockedAndEmptyTransferTypes() {
+    const control = document.createElement('textarea');
+    control.value = 'hello';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    const variants = [
+        ['throwing types', () => ({
+            get types() {
+                throw new Error('Clipboard metadata blocked');
+            },
+            getData() {
+                throw new Error('Clipboard access disabled');
+            },
+        })],
+        ['empty types', () => ({types: [], getData() { return ''; }})],
+        ['missing types', () => ({getData() { return ''; }})],
+    ];
+    const paths = ['paste', 'beforeinput', 'input'];
+    const dispatch = (type, inputType, transfer) => {
+        const event = inputType === null
+            ? new Event(type, {bubbles: true, cancelable: true})
+            : new InputEvent(type, {bubbles: true, cancelable: true, inputType});
+        if (type === 'paste') {
+            Object.defineProperty(event, 'clipboardData', {value: transfer});
+        } else {
+            Object.defineProperty(event, 'dataTransfer', {value: transfer});
+        }
+        editor.surface.dispatchEvent(event);
+        return event;
+    };
+    try {
+        for (const [label, makeTransfer] of variants) {
+            for (const path of paths) {
+                editor.setValue('hello');
+                editor.surface.focus();
+                editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+                const transfer = makeTransfer();
+                if (path === 'paste') {
+                    const pasteEvent = dispatch('paste', null, transfer);
+                    assertFalse(pasteEvent.defaultPrevented, `${label} paste`);
+                } else if (path === 'beforeinput') {
+                    const beforeEvent = dispatch('beforeinput', 'insertFromPaste', transfer);
+                    assertFalse(beforeEvent.defaultPrevented, `${label} beforeinput`);
+                }
+                editor.surface.querySelector('p').append(document.createTextNode(' pasted'));
+                dispatch('input', 'insertFromPaste', transfer);
+                assertEqual(control.value, 'hello pasted', `${label} ${path} input`);
+            }
+        }
+        for (const types of [['text/html'], ['Files']]) {
+            editor.setValue('hello');
+            editor.surface.focus();
+            editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+            const transfer = {
+                types,
+                getData(type) {
+                    return type === 'text/html' ? '<img src=x>' : '';
+                },
+            };
+            const pasteEvent = dispatch('paste', null, transfer);
+            assertTrue(pasteEvent.defaultPrevented, `${types.join(',')} paste must stay blocked`);
+            const beforeEvent = dispatch('beforeinput', 'insertFromPaste', transfer);
+            assertTrue(beforeEvent.defaultPrevented, `${types.join(',')} beforeinput must stay blocked`);
+            assertEqual(control.value, 'hello');
+        }
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
+
 export function testNestedListBlockCommandsExtractSelectedItems() {
     const source = '- one\n  - nested a\n  - nested b\n- two';
     const nestedFirst = [0, 'items', 0, 'lists', 0, 'items', 0];
