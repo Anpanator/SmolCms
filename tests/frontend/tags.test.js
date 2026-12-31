@@ -324,6 +324,41 @@ export async function testTagSearchUsesThePublicSuggestionEndpoint() {
     }
 }
 
+export async function testTagSearchDoesNotSuggestMetaTags() {
+    const {view, fetchMock, restore} = await createLoadedView((url) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname !== '/api/tags/suggest') {
+            return undefined;
+        }
+        return parsed.searchParams.get('q') === 'ra'
+            ? {status: 200, body: {tags: ['rabbit'], metaTags: ['rating']}}
+            : {status: 200, body: {tags: [], metaTags: ['rating']}};
+    });
+    try {
+        const input = view.querySelector('.search-input');
+        const suggestions = view.querySelector('.search-suggestions');
+        input.value = 'ra';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await wait(280);
+        await settle();
+
+        assertTrue(fetchMock.calls.some((call) => call.url === '/api/tags/suggest?q=ra'));
+        const options = suggestions.querySelectorAll('[role="option"]');
+        assertEqual(options.length, 1, 'the tag management search should only suggest regular tags');
+        assertEqual(options[0].textContent, 'rabbit');
+        assertEqual(suggestions.querySelector('[data-meta-tag]'), null);
+
+        input.value = 'rat';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await wait(280);
+        await settle();
+        assertEqual(suggestions.querySelectorAll('[role="option"]').length, 0);
+        assertTrue(suggestions.hidden, 'meta-only responses must not open tag-search suggestions');
+    } finally {
+        restore();
+    }
+}
+
 export async function testCreateTagPostsNormalizedValuesAndRefreshesTheTable() {
     let created = false;
     const {view, fetchMock, restore} = await createLoadedView((url, options) => {

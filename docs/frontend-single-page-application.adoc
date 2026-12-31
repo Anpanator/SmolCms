@@ -216,8 +216,8 @@ bolded anywhere in the name. Selecting a regular tag keeps any leading `-` and
 inserts `tag, `; selecting a meta tag inserts `rating: ` or `-rating: ` without
 a comma so the user can type a modifier or value. Submitting trims comma
 segments while preserving negation, meta syntax, and spaces after a colon or
-comparison modifier. The tag-list *Add tags* editor uses regular-tag
-suggestions only.
+comparison modifier. The tag-list *Add tags* editor and Tags management search
+use regular-tag suggestions only.
 
 Quick tags add a right-hand sidebar to image and tagme views when enabled. It
 shows up to 20 globally most-used tags plus up to 10 user-most-used and 10

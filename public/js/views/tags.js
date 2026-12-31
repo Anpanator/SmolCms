@@ -105,6 +105,7 @@ export function createTagsView({
     const search = createSearchView({
         initialTags: initialQuery,
         signal,
+        allowMetaTags: false,
         onSearch(searchTags) {
             paginatedTable.setQuery(firstSearchSegment(searchTags));
         },
