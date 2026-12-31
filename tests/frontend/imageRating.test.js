@@ -1,7 +1,10 @@
 import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {deferred, mockFetch, testUser, useFetch} from './mocks.js';
 import {createMessageBox, messageForStatus} from '../../public/js/forms.js';
-import {createImageRatingControl} from '../../public/js/imageRating.js';
+import {
+    createImageRatingControl,
+    createImageRatingFilterControl,
+} from '../../public/js/imageRating.js';
 
 const LOGGED_IN = {getUser: () => testUser()};
 const LABELS = ['Safe', 'Questionable', 'Nudity', 'Hardcore'];
@@ -363,6 +366,59 @@ export async function testImageRatingIgnoresResponseAfterViewAbort() {
         assertTrue(status.hidden);
     } finally {
         pendingResponse.resolve({status: 200, body: {rating: 'questionable'}});
+        restore();
+    }
+}
+
+export function testImageRatingFilterSharesControlMarkupAndHighlightsActiveValue(fixture) {
+    const fetchMock = mockFetch(() => ({status: 500, body: null}));
+    const restore = useFetch(fetchMock);
+    const selected = [];
+    const filter = createImageRatingFilterControl({
+        activeRating: 'safe',
+        onSelect: (rating) => selected.push(rating),
+    });
+    fixture.append(filter.element);
+    try {
+        assertTrue(filter.element.matches('.image-rating'));
+        const heading = filter.element.querySelector('.sidebar-title');
+        assertEqual(heading?.textContent, 'Rating');
+        const group = filter.element.querySelector('.image-rating-buttons');
+        assertEqual(group?.getAttribute('role'), 'group');
+        assertEqual(group?.getAttribute('aria-labelledby'), heading?.id);
+        const buttons = [...filter.element.querySelectorAll('.image-rating-button')];
+        assertEqual(buttons.map((button) => button.dataset.rating).join('|'), 'safe|questionable|nudity|hardcore');
+        assertEqual(buttons.map((button) => button.textContent).join('|'), LABELS.join('|'));
+        assertTrue(buttons.every((button) => button.type === 'button'));
+        assertTrue(buttons.every((button) => !button.disabled), 'filter buttons stay enabled without an image');
+        assertEqual(activeRatings(filter).join('|'), 'safe');
+        assertTrue(ratingButton(filter, 'safe').classList.contains('image-rating-button--active'));
+
+        const imageControl = createImageRatingControl({session: LOGGED_IN});
+        fixture.append(imageControl.element);
+        imageControl.update({id: 7, rating: 'safe'});
+        const imageGroup = imageControl.element.querySelector('.image-rating-buttons');
+        const filterGroup = filter.element.querySelector('.image-rating-buttons');
+        assertEqual(filterGroup.className, imageGroup.className);
+        assertEqual(
+            [...filterGroup.children].map((button) => button.className).join('|'),
+            [...imageGroup.children].map((button) => button.className).join('|'),
+            'quick filters should share the image rating button group classes',
+        );
+
+        filter.update('nudity');
+        assertEqual(activeRatings(filter).join('|'), 'nudity');
+        filter.update(null);
+        assertEqual(activeRatings(filter).length, 0);
+        filter.update('invalid');
+        assertEqual(activeRatings(filter).length, 0);
+
+        ratingButton(filter, 'hardcore').click();
+        ratingButton(filter, 'questionable').click();
+        assertEqual(JSON.stringify(selected), JSON.stringify(['hardcore', 'questionable']));
+        assertEqual(fetchMock.calls.length, 0, 'quick filters must not submit ratings');
+        assertEqual(ratingButton(filter, 'hardcore').textContent, 'Hardcore', 'filters never arm a confirmation label');
+    } finally {
         restore();
     }
 }

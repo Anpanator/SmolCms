@@ -219,6 +219,14 @@ segments while preserving negation, meta syntax, and spaces after a colon or
 comparison modifier. The tag-list *Add tags* editor and Tags management search
 use regular-tag suggestions only.
 
+The home view shows Rating quick filters below the left-sidebar tag list, using
+the same button group appearance as the image rating controls. Every visitor
+sees them. A single positive `rating` meta filter highlights its button; clicking
+a rating sets or replaces the positive `rating` filter with `rating: <value>`
+while keeping other active filters, resets to the first page, and runs the
+search. Negative rating filters are preserved and never highlighted, and quick
+filters do not change any image's rating.
+
 Quick tags add a right-hand sidebar to image and tagme views when enabled. It
 shows up to 20 globally most-used tags plus up to 10 user-most-used and 10
 user-recent tags, excluding `tagme`. Buttons toggle tags immediately without

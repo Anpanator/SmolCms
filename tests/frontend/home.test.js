@@ -133,6 +133,83 @@ export async function testHomeTagLinksToggleIndividualFilters() {
     }
 }
 
+export async function testHomeRatingQuickFiltersSitBelowTagsAndAddRatingToCurrentFilters() {
+    const navigation = [];
+    const {view, fetchMock, restore} = await createLoadedView(
+        () => ({status: 200, body: IMAGES}),
+        'tags=nature%2C-rating%3A%20hardcore',
+        (path) => navigation.push(path),
+    );
+    try {
+        const sidebar = view.querySelector('.sidebar');
+        const tags = sidebar.querySelector('.tags');
+        const rating = sidebar.querySelector('.image-rating');
+        assertTrue(rating !== null, 'home sidebar should show rating quick filters');
+        assertTrue(
+            (tags.compareDocumentPosition(rating) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'rating quick filters should sit below the tag list',
+        );
+        assertEqual(rating.querySelector('.sidebar-title')?.textContent, 'Rating');
+        const buttons = [...rating.querySelectorAll('.image-rating-button')];
+        assertEqual(buttons.map((button) => button.textContent).join('|'), 'Safe|Questionable|Nudity|Hardcore');
+        assertEqual(
+            buttons.map((button) => button.dataset.rating).join('|'),
+            'safe|questionable|nudity|hardcore',
+        );
+        assertTrue(buttons.every((button) => button.type === 'button'));
+        assertTrue(buttons.every((button) => !button.disabled));
+        assertEqual(
+            rating.querySelectorAll('.image-rating-button[aria-pressed="true"]').length,
+            0,
+            'a negated rating filter should not highlight a rating button',
+        );
+
+        rating.querySelector('.image-rating-button[data-rating="safe"]').click();
+        assertEqual(
+            navigation[0],
+            `/?${new URLSearchParams({tags: 'nature,-rating: hardcore,rating: safe'})}`,
+            'clicking a rating should keep current filters and add the rating meta tag',
+        );
+        assertEqual(fetchMock.calls.length, 1, 'clicking a rating filter should navigate without an image mutation');
+    } finally {
+        restore();
+    }
+}
+
+export async function testHomeRatingQuickFilterHighlightsReplacesAndResetsToFirstPage() {
+    const navigation = [];
+    const initialTags = 'nature,rating: Safe,date: > 2026-01-01';
+    const {view, restore} = await createLoadedView(
+        () => ({status: 200, body: {...IMAGES, page: 2, perPage: 20, total: 45}}),
+        new URLSearchParams({page: '2', tags: initialTags}).toString(),
+        (path) => navigation.push(path),
+    );
+    try {
+        const safe = view.querySelector('.image-rating-button[data-rating="safe"]');
+        const hardcore = view.querySelector('.image-rating-button[data-rating="hardcore"]');
+        assertEqual(safe.getAttribute('aria-pressed'), 'true', 'the active rating filter should be highlighted');
+        assertTrue(safe.classList.contains('image-rating-button--active'));
+        assertEqual(hardcore.getAttribute('aria-pressed'), 'false');
+
+        safe.click();
+        assertEqual(
+            navigation[0],
+            `/?${new URLSearchParams({tags: 'nature,rating: safe,date: > 2026-01-01'})}`,
+            'clicking the active rating should search with the same single rating filter',
+        );
+
+        hardcore.click();
+        assertEqual(
+            navigation[1],
+            `/?${new URLSearchParams({tags: 'nature,rating: hardcore,date: > 2026-01-01'})}`,
+            'clicking another rating should replace the rating filter and preserve other filters',
+        );
+        assertTrue(!navigation[1].includes('page='), 'rating filters should reset pagination to page one');
+    } finally {
+        restore();
+    }
+}
+
 export async function testHomePaginationUsesUrlStateAndKeepsTagFilter() {
     const navigation = [];
     const { view, fetchMock, restore } = await createLoadedView(

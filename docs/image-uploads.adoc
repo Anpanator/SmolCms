@@ -90,7 +90,8 @@ The first click changes an inactive button to *Confirm?* and a second click
 submits the rating. Choosing another rating re-arms that button; clicking the
 active rating, pressing Escape, switching images, or reloading clears the armed
 or pending state. A failed change keeps the previous rating and shows the
-shared status error.
+shared status error. The home sidebar shows the same rating button group below
+its tag list as quick search filters for the `rating` meta tag.
 
 === Tag search and autocomplete
 

@@ -1,6 +1,6 @@
 /**
- * Shared image rating sidebar controls for image detail and tagme views.
- * Importing this module has no side effects.
+ * Shared image rating sidebar controls for image detail, tagme, and home
+ * quick-filter views. Importing this module has no side effects.
  */
 import {postJson} from './api.js';
 import {el} from './dom.js';
@@ -9,15 +9,47 @@ import {RoutePath} from './routes.js';
 
 const RATING_URL = RoutePath.API_IMAGE_RATING;
 const CONFIRM_LABEL = 'Confirm?';
-const RATING_OPTIONS = Object.freeze([
+export const IMAGE_RATING_OPTIONS = Object.freeze([
     Object.freeze({value: 'safe', label: 'Safe'}),
     Object.freeze({value: 'questionable', label: 'Questionable'}),
     Object.freeze({value: 'nudity', label: 'Nudity'}),
     Object.freeze({value: 'hardcore', label: 'Hardcore'}),
 ]);
-const RATING_VALUES = new Set(RATING_OPTIONS.map((option) => option.value));
+const RATING_VALUES = new Set(IMAGE_RATING_OPTIONS.map((option) => option.value));
 
 let nextRatingControlId = 1;
+
+function createRatingSection(onSelect) {
+    const headingId = `image-rating-title-${nextRatingControlId++}`;
+    const buttons = new Map();
+    const buttonGroup = el('div', {
+        className: 'image-rating-buttons',
+        attributes: {role: 'group', 'aria-labelledby': headingId},
+    });
+    for (const option of IMAGE_RATING_OPTIONS) {
+        const button = el('button', {
+            className: 'image-rating-button',
+            attributes: {
+                type: 'button',
+                'data-rating': option.value,
+                'aria-pressed': 'false',
+            },
+            children: option.label,
+        });
+        button.addEventListener('click', () => onSelect(option.value));
+        buttons.set(option.value, button);
+        buttonGroup.append(button);
+    }
+    const element = el('section', {
+        className: 'image-rating',
+        attributes: {'aria-labelledby': headingId},
+        children: [
+            el('h2', {className: 'sidebar-title', attributes: {id: headingId}, children: 'Rating'}),
+            buttonGroup,
+        ],
+    });
+    return {element, buttons};
+}
 
 /**
  * @param {{
@@ -42,34 +74,7 @@ export function createImageRatingControl({
         return null;
     }
 
-    const headingId = `image-rating-title-${nextRatingControlId++}`;
-    const buttons = new Map();
-    const buttonGroup = el('div', {
-        className: 'image-rating-buttons',
-        attributes: {role: 'group', 'aria-labelledby': headingId},
-    });
-    for (const option of RATING_OPTIONS) {
-        const button = el('button', {
-            className: 'image-rating-button',
-            attributes: {
-                type: 'button',
-                'data-rating': option.value,
-                'aria-pressed': 'false',
-            },
-            children: option.label,
-        });
-        button.addEventListener('click', () => handleClick(option.value));
-        buttons.set(option.value, button);
-        buttonGroup.append(button);
-    }
-    const element = el('section', {
-        className: 'image-rating',
-        attributes: {'aria-labelledby': headingId},
-        children: [
-            el('h2', {className: 'sidebar-title', attributes: {id: headingId}, children: 'Rating'}),
-            buttonGroup,
-        ],
-    });
+    const {element, buttons} = createRatingSection((rating) => handleClick(rating));
     element.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && armed !== null && !pending) {
             event.preventDefault();
@@ -155,7 +160,7 @@ export function createImageRatingControl({
 
     function render() {
         const unavailable = imageId === null;
-        for (const option of RATING_OPTIONS) {
+        for (const option of IMAGE_RATING_OPTIONS) {
             const button = buttons.get(option.value);
             const isActive = currentRating === option.value;
             const isArmed = armed === option.value;
@@ -170,6 +175,43 @@ export function createImageRatingControl({
         }
         element.classList.toggle('image-rating--pending', pending);
         element.setAttribute('aria-busy', String(pending));
+    }
+}
+
+/**
+ * Quick rating filter button group for the home sidebar. Shares the image
+ * rating control's appearance without mutating any image.
+ *
+ * @param {{
+ *   activeRating?: string|null,
+ *   onSelect?: (rating: string) => void,
+ * }} [options]
+ * @returns {{
+ *   element: HTMLElement,
+ *   update: (activeRating: string|null) => void,
+ * }}
+ */
+export function createImageRatingFilterControl({
+    activeRating = null,
+    onSelect = () => {},
+} = {}) {
+    let currentRating = normalizeRating(activeRating);
+    const {element, buttons} = createRatingSection((rating) => onSelect(rating));
+    render();
+    return {element, update};
+
+    function update(rating) {
+        currentRating = normalizeRating(rating);
+        render();
+    }
+
+    function render() {
+        for (const option of IMAGE_RATING_OPTIONS) {
+            const button = buttons.get(option.value);
+            const isActive = currentRating === option.value;
+            button.classList.toggle('image-rating-button--active', isActive);
+            button.setAttribute('aria-pressed', String(isActive));
+        }
     }
 }
 
