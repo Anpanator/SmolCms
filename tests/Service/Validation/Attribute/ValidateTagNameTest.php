@@ -29,6 +29,18 @@ class ValidateTagNameTest extends PropertyValidationAttributeTestCase
         self::assertTrue($this->validate($this->tagName, str_repeat('x', TagInputLimits::MAX_TAG_LENGTH)));
         self::assertTrue($this->validate($this->tagName, 'ÄTAG'));
         self::assertTrue($this->validate($this->tagName, '😀'));
+        self::assertTrue($this->validate($this->tagName, 'ratings'));
+    }
+
+    public function testRejectsReservedMetaTagNamesUnlessAllowedForCleanup(): void
+    {
+        foreach (['rating', ' Rating ', 'ID', 'date', 'orientation', 'width', 'height'] as $reserved) {
+            self::assertFalse($this->validate($this->tagName, $reserved), $reserved);
+            self::assertTrue(
+                $this->validate(new ValidateTagName(allowReserved: true), $reserved),
+                $reserved,
+            );
+        }
     }
 
     public function testRejectsNamesTheServiceWouldThrowFor(): void

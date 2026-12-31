@@ -12,7 +12,7 @@ readonly class TagDeleteRequest extends ValidatedRequest
     public function __construct(
         Request        $rawRequest,
         #[ValidateNotNull]
-        #[ValidateTagName]
+        #[ValidateTagName(allowReserved: true)]
         public ?string $name,
     )
     {

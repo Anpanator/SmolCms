@@ -10,7 +10,9 @@ change, and WebAuthn key management, session, re-authentication, image
 queries, tagging, review, API-key management, expense calculator, and share-link
 management) do not enable `apiEnabled` and do not accept API keys; they are
 outside this
-reference and may use session authentication or be public. The owner expense
+reference and may use session authentication or be public. Image list search
+and tag autocomplete are documented in link:../image-uploads.adoc[the image
+uploads documentation]. The owner expense
 calculator endpoints under `/api/expense-calculator` and the share-link
 management endpoints under `/api/share-links` are session-authenticated only;
 see link:../expense-calculator.adoc[the expense calculator documentation] and

@@ -16,6 +16,10 @@ use SmolCms\Service\Validation\ValidationContext;
 #[Attribute(Attribute::TARGET_PROPERTY)]
 final readonly class ValidateTagList implements PropertyValidationAttribute
 {
+    public function __construct(private bool $allowReserved = false)
+    {
+    }
+
     public function validate(mixed $value, ValidationContext $context): bool
     {
         if ($value === null) {
@@ -27,7 +31,8 @@ final readonly class ValidateTagList implements PropertyValidationAttribute
 
         $tags = TagName::split($value);
         foreach ($tags as $tag) {
-            if (!TagName::isValid($tag)) {
+            $valid = $this->allowReserved ? TagName::isValid($tag) : TagName::isValidWritable($tag);
+            if (!$valid) {
                 return false;
             }
         }

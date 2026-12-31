@@ -22,7 +22,7 @@ readonly class ImageListRequest extends ValidatedRequest
         #[FromQuery]
         #[ValidateStringSize(minLength: 1, maxLength: TagInputLimits::MAX_TAG_LIST_LENGTH)]
         #[ValidateMaxTagCount(maxCount: TagInputLimits::MAX_TAG_COUNT)]
-        #[ValidateTagList]
+        #[ValidateTagList(allowReserved: true)]
         public ?string $tags,
     ) {
         parent::__construct($rawRequest);

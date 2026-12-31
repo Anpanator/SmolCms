@@ -16,9 +16,19 @@ use SmolCms\Service\Validation\ValidationContext;
 #[Attribute(Attribute::TARGET_PROPERTY)]
 final readonly class ValidateTagName implements PropertyValidationAttribute
 {
+    public function __construct(private bool $allowReserved = false)
+    {
+    }
+
     public function validate(mixed $value, ValidationContext $context): bool
     {
-        return $value === null || (is_string($value) && TagName::isValid($value));
+        if ($value === null) {
+            return true;
+        }
+        if (!is_string($value)) {
+            return false;
+        }
+        return $this->allowReserved ? TagName::isValid($value) : TagName::isValidWritable($value);
     }
 
     public function getErrorMessage(): string

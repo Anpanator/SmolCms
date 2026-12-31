@@ -64,7 +64,7 @@ readonly class TagSuggestionService extends EntityService
             $seenNames = [];
 
             foreach ($tagNames as $tagName) {
-                $normalizedName = TagName::normalizeTag($tagName);
+                $normalizedName = TagName::normalizeWritableTag($tagName);
                 if (isset($seenNames[$normalizedName])) {
                     continue;
                 }
@@ -138,7 +138,7 @@ readonly class TagSuggestionService extends EntityService
     {
         return $this->withinTransaction(function () use ($suggestionId, $actorId): bool {
             $suggestion = $this->findSuggestionById($suggestionId);
-            if ($suggestion === null) {
+            if ($suggestion === null || TagName::isReserved($suggestion->getTagName())) {
                 return false;
             }
 

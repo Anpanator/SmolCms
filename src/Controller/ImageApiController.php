@@ -13,7 +13,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImageQueryService;
-use SmolCms\Service\Tag\TagName;
+use SmolCms\Service\Image\ImageTagFilterParser;
 
 readonly class ImageApiController
 {
@@ -21,6 +21,7 @@ readonly class ImageApiController
         private ImageQueryService       $imageQueryService,
         private ImageAccessPolicy       $imageAccessPolicy,
         private RequestIdentityService  $requestIdentityService,
+        private ImageTagFilterParser    $tagFilterParser,
     )
     {
     }
@@ -28,16 +29,18 @@ readonly class ImageApiController
     public function getImageListAction(ImageListRequest $request): Response
     {
         $page = $request->page === null ? 1 : (int)$request->page;
-        $tags = $request->tags === null ? [] : TagName::splitUnique($request->tags);
+        $tagFilter = $this->tagFilterParser->parse($request->tags);
 
         $user = $this->requestIdentityService->getUserData();
         $canViewAllPending = $user !== null
             && $this->imageAccessPolicy->canViewAllPending($user->accessLevel);
         return new JsonResponse($this->imageQueryService->getImagePage(
             $page,
-            $tags,
+            [],
             $user?->id,
             $canViewAllPending,
+            null,
+            $tagFilter,
         ));
     }
 

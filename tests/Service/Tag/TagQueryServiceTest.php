@@ -7,6 +7,8 @@ namespace SmolCms\Test\Service\Tag;
 use DateTime;
 use PDO;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Persistence\TagCategoryEntity;
+use SmolCms\Data\Persistence\TagEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagQueryService;
@@ -83,6 +85,43 @@ class TagQueryServiceTest extends FunctionalTestCase
         $this->tagService->findOrCreateTagId('TAGME');
 
         self::assertContains('tagme', $this->tagQueryService->suggestTagNames('tag'));
+    }
+
+    public function testSuggestionsUseSubstringMatchingStripLeadingDashAndSuggestMetaTags(): void
+    {
+        $prefix = 'substring-' . bin2hex(random_bytes(4));
+        $middle = $prefix . '-middle-target';
+        $other = $prefix . '-other';
+        $this->tagService->createTag($middle);
+        $this->tagService->createTag($other);
+
+        self::assertSame([$middle], $this->tagQueryService->suggestTagNames('middle'));
+        self::assertSame([$middle], $this->tagQueryService->suggestTagNames('MIDDLE'));
+        self::assertSame([$middle], $this->tagQueryService->suggestTagNames('-' . $prefix . '-middle'));
+        self::assertSame(
+            ['tags' => [$middle], 'metaTags' => []],
+            $this->tagQueryService->suggest('-' . $prefix . '-middle'),
+        );
+        $suggestion = $this->tagQueryService->suggest('a');
+        self::assertSame(['date', 'orientation', 'rating'], $suggestion['metaTags']);
+        self::assertArrayHasKey('tags', $suggestion);
+        self::assertSame([], $this->tagQueryService->suggestMetaTagNames(''));
+        self::assertSame(['height', 'width'], $this->tagQueryService->suggestMetaTagNames('h'));
+        self::assertSame(['width'], $this->tagQueryService->suggestMetaTagNames('th'));
+        self::assertSame(['rating'], $this->tagQueryService->suggestMetaTagNames('-rat'));
+    }
+
+    public function testLegacyReservedTagDoesNotAppearInRegularSuggestions(): void
+    {
+        $category = new TagCategoryEntity(null, 'legacy-suggest-' . bin2hex(random_bytes(4)));
+        $this->tagService->saveAsNew($category);
+        $legacy = new TagEntity(null, 'rating', (int)$category->getId());
+        $this->tagService->saveAsNew($legacy);
+        $ordinary = 'rating-ordinary-' . bin2hex(random_bytes(4));
+        $this->tagService->createTag($ordinary);
+
+        self::assertSame([$ordinary], $this->tagQueryService->suggestTagNames('rating'));
+        self::assertSame(['rating'], $this->tagQueryService->suggestMetaTagNames('rating'));
     }
 
     public function testUnicodeTagNamesAreNormalizedForSuggestionsAndBrowse(): void

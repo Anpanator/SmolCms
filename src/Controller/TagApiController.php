@@ -34,7 +34,7 @@ readonly class TagApiController
 
     public function getSuggestionsAction(TagSuggestionSearchRequest $request): Response
     {
-        return new JsonResponse(['tags' => $this->tagQueryService->suggestTagNames($request->q ?? '')]);
+        return new JsonResponse($this->tagQueryService->suggest($request->q ?? ''));
     }
 
     #[Authenticated(AccessLevel::MOD)]

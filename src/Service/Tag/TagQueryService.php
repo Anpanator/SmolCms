@@ -6,6 +6,7 @@ namespace SmolCms\Service\Tag;
 
 use InvalidArgumentException;
 use PDO;
+use SmolCms\Data\Constant\MetaTag;
 use SmolCms\Data\Persistence\ImageTagEntity;
 use SmolCms\Data\Persistence\TagCategoryEntity;
 use SmolCms\Data\Persistence\TagEntity;
@@ -17,8 +18,8 @@ use SmolCms\Service\DB\QueryCriteria;
 use SmolCms\Service\DB\SqlHelper;
 
 /**
- * Read models for tags: prefix suggestions, moderation browse, most-used and
- * quick-tag/cloud summaries. This service never writes.
+ * Read models for tags: substring suggestions with meta-tag names, moderation
+ * browse, most-used and quick-tag/cloud summaries. This service never writes.
  */
 readonly class TagQueryService extends EntityService
 {
@@ -36,26 +37,37 @@ readonly class TagQueryService extends EntityService
     }
 
     /**
-     * Public, case-insensitive prefix suggestions ordered by usage and name.
+     * Public, case-insensitive substring suggestions for regular tags, ordered by
+     * usage and name, excluding reserved meta-tag names. A leading "-" is stripped.
      *
      * @return list<string>
      */
-    public function suggestTagNames(string $prefix): array
+    public function suggestTagNames(string $query): array
     {
-        $normalizedPrefix = TagName::normalize($prefix);
-        if ($normalizedPrefix === '') {
-            return [];
-        }
+        return $this->findSuggestedTagNames(self::normalizeSuggestionQuery($query));
+    }
 
-        $criteria = new QueryCriteria();
-        $criteria->select(TagEntity::class)
-            ->andWhereRaw("name COLLATE NOCASE LIKE :prefix ESCAPE '\\'")
-            ->withParameters(['prefix' => SqlHelper::escapeLikePattern($normalizedPrefix) . '%'])
-            ->orderByColumn('usage_count', QueryCriteria::ORDER_DESC)
-            ->orderByRaw('name COLLATE NOCASE')
-            ->maxResults(self::SUGGEST_LIMIT);
-        $tags = $this->execute($criteria) ?? [];
-        return array_map(static fn(TagEntity $tag): string => $tag->getName(), $tags);
+    /**
+     * Reserved meta-tag names matching the query anywhere, in alphabetical order.
+     * A leading "-" is stripped before matching.
+     *
+     * @return list<string>
+     */
+    public function suggestMetaTagNames(string $query): array
+    {
+        return MetaTag::matchingNames(self::normalizeSuggestionQuery($query));
+    }
+
+    /**
+     * @return array{tags: list<string>, metaTags: list<string>}
+     */
+    public function suggest(string $query): array
+    {
+        $normalizedQuery = self::normalizeSuggestionQuery($query);
+        return [
+            'tags' => $this->findSuggestedTagNames($normalizedQuery),
+            'metaTags' => MetaTag::matchingNames($normalizedQuery),
+        ];
     }
 
     /**
@@ -208,6 +220,43 @@ readonly class TagQueryService extends EntityService
             ];
         }
         return $result;
+    }
+
+    /** @return list<string> */
+    private function findSuggestedTagNames(string $normalizedQuery): array
+    {
+        if ($normalizedQuery === '') {
+            return [];
+        }
+
+        $parameters = ['query' => '%' . SqlHelper::escapeLikePattern($normalizedQuery) . '%'];
+        $reservedPlaceholders = [];
+        foreach (MetaTag::names() as $index => $reservedName) {
+            $parameterName = 'reserved_' . $index;
+            $reservedPlaceholders[] = ':' . $parameterName;
+            $parameters[$parameterName] = $reservedName;
+        }
+
+        $criteria = new QueryCriteria();
+        $criteria->select(TagEntity::class)
+            ->andWhereRaw("name COLLATE NOCASE LIKE :query ESCAPE '\\'")
+            ->andWhereRaw('name COLLATE NOCASE NOT IN (' . implode(', ', $reservedPlaceholders) . ')')
+            ->withParameters($parameters)
+            ->orderByColumn('usage_count', QueryCriteria::ORDER_DESC)
+            ->orderByRaw('name COLLATE NOCASE')
+            ->orderByColumn('name')
+            ->maxResults(self::SUGGEST_LIMIT);
+        $tags = $this->execute($criteria) ?? [];
+        return array_map(static fn(TagEntity $tag): string => $tag->getName(), $tags);
+    }
+
+    private static function normalizeSuggestionQuery(string $query): string
+    {
+        $normalized = TagName::normalize($query);
+        if (str_starts_with($normalized, '-')) {
+            $normalized = trim(substr($normalized, 1));
+        }
+        return $normalized;
     }
 
     /**

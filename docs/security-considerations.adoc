@@ -184,7 +184,9 @@ anonymous visitors, and sample and download delivery remains controller-authoriz
 Anonymous visitors see only accepted images rated `safe` or `questionable`:
 accepted `nudity`, `hardcore`, and unrated images are hidden from anonymous
 list/total/tag-cloud, detail, neighbor, sample, and public profile recent-upload
-responses. Authenticated users see every rating. Rating changes write
+responses. Search filters, including negated rating and dimension terms, apply
+on top of these visibility rules and cannot broaden anonymous access.
+Authenticated users see every rating. Rating changes write
 `IMAGE_RATING_CHANGED` in the same transaction as the row update; unchanged
 ratings are no-op `200` responses without an audit entry.
 

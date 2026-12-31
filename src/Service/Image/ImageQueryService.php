@@ -43,11 +43,12 @@ readonly class ImageQueryService
      * @return array{images: list<array{id: int, thumbSrc: ?string, status: string}>, page: int, perPage: int, total: int, tags: list<array{name: string, imageCount: int}>}
      */
     public function getImagePage(
-        int           $page = 1,
-        array         $tagNames = [],
-        ?int          $viewerId = null,
-        bool          $includeAllPending = false,
-        ?ImageRating  $rating = null,
+        int             $page = 1,
+        array           $tagNames = [],
+        ?int            $viewerId = null,
+        bool            $includeAllPending = false,
+        ?ImageRating    $rating = null,
+        ?ImageTagFilter $tagFilter = null,
     ): array
     {
         if ($page < 1 || $page > intdiv(PHP_INT_MAX, self::IMAGES_PER_PAGE) + 1) {
@@ -55,17 +56,28 @@ readonly class ImageQueryService
         }
 
         $tagNames = self::deduplicateTagNames($tagNames);
+        $tagFilter = $tagFilter ?? ImageTagFilter::empty();
+        if ($tagNames !== []) {
+            $tagFilter = $tagFilter->withTags($tagNames);
+        }
         $offset = ($page - 1) * self::IMAGES_PER_PAGE;
 
-        $total = $this->imageEntityService->countVisible($tagNames, $viewerId, $includeAllPending, $rating);
+        $total = $this->imageEntityService->countVisible(
+            [],
+            $viewerId,
+            $includeAllPending,
+            $rating,
+            $tagFilter,
+        );
         $images = [];
         foreach ($this->imageEntityService->findVisiblePage(
             self::IMAGES_PER_PAGE,
             $offset,
-            $tagNames,
+            [],
             $viewerId,
             $includeAllPending,
             $rating,
+            $tagFilter,
         ) as $entity) {
             $images[] = [
                 'id' => $entity->getId(),

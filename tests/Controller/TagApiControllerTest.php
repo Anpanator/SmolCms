@@ -87,11 +87,11 @@ class TagApiControllerTest extends FunctionalTestCase
 
     public function testSuggestionsArePublicAndEmptyQueriesReturnEmptyList(): void
     {
-        foreach ([null, ['q' => '']] as $params) {
+        foreach ([null, ['q' => ''], ['q' => '   '], ['q' => '-']] as $params) {
             $response = $this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', $params);
             self::assertSame(HttpStatus::OK, $response->getStatus());
             self::assertSame(
-                ['tags' => []],
+                ['tags' => [], 'metaTags' => []],
                 json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR)
             );
         }
@@ -153,9 +153,55 @@ class TagApiControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
         self::assertSame(
-            ['tags' => [$tagName]],
+            ['tags' => [$tagName], 'metaTags' => []],
             json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
         );
+    }
+
+    public function testSuggestionsMatchSubstringsStripLeadingDashAndReturnMetaTags(): void
+    {
+        $prefix = 'api-substring-' . bin2hex(random_bytes(4));
+        $contains = $prefix . '-contains-target';
+        $other = $prefix . '-other';
+        $this->tagService->createTag($contains);
+        $this->tagService->createTag($other);
+
+        $response = $this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', [
+            'q' => mb_strtoupper('contains', 'UTF-8'),
+        ]);
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame(
+            ['tags' => [$contains], 'metaTags' => []],
+            json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
+        );
+
+        $dashResponse = $this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', [
+            'q' => '-' . $prefix . '-cont',
+        ]);
+        self::assertSame(
+            ['tags' => [$contains], 'metaTags' => []],
+            json_decode((string)$dashResponse->getContent(), true, JSON_THROW_ON_ERROR),
+        );
+
+        $metaResponse = $this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', ['q' => 'orientation']);
+        self::assertSame(HttpStatus::OK, $metaResponse->getStatus());
+        self::assertSame(
+            ['tags' => [], 'metaTags' => ['orientation']],
+            json_decode((string)$metaResponse->getContent(), true, JSON_THROW_ON_ERROR),
+        );
+
+        $metaAnywhere = json_decode(
+            (string)$this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', ['q' => 'a'])->getContent(),
+            true,
+            JSON_THROW_ON_ERROR,
+        );
+        self::assertSame(['date', 'orientation', 'rating'], $metaAnywhere['metaTags']);
+        $metaDash = json_decode(
+            (string)$this->simulateApiRequest(HttpMethod::GET, '/api/tags/suggest', ['q' => '-rat'])->getContent(),
+            true,
+            JSON_THROW_ON_ERROR,
+        );
+        self::assertSame(['rating'], $metaDash['metaTags']);
     }
 
     public function testSuggestionsUsePrefixMatchUsageOrderingAndFifteenItemLimit(): void
@@ -193,6 +239,7 @@ class TagApiControllerTest extends FunctionalTestCase
         self::assertSame($tagNames[13], $body['tags'][1]);
         self::assertSame($tagNames[0], $body['tags'][2]);
         self::assertNotContains($tagNames[15], $body['tags']);
+        self::assertSame([], $body['metaTags']);
     }
 
     public function testCreateTagNormalizesNamesSupportsCategoryAndRejectsDuplicates(): void

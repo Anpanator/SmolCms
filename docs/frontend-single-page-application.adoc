@@ -197,6 +197,12 @@ random Tagme image or shows the empty-queue notice. The delete queue mirrors the
 moderation queue with Restore and permanent Delete actions; permanent deletion
 requires confirmation.
 
+The shared tag search sends comma-separated terms to `GET /api/images`; the
+backend supports the negation and meta-tag syntax documented in
+<<_image_uploads>>. Its suggestion input requests `GET /api/tags/suggest?q=...`
+for the active comma segment and renders the returned regular `tags`; the
+response also includes `metaTags` for meta-tag completion.
+
 Quick tags add a right-hand sidebar to image and tagme views when enabled. It
 shows up to 20 globally most-used tags plus up to 10 user-most-used and 10
 user-recent tags, excluding `tagme`. Buttons toggle tags immediately without

@@ -16,7 +16,7 @@ readonly class ImageTagRemoveRequest extends ValidatedRequest
         #[ValidateRange(min: 1, max: PHP_INT_MAX)]
         public ?int $imageId,
         #[ValidateNotNull]
-        #[ValidateTagName]
+        #[ValidateTagName(allowReserved: true)]
         public ?string $tag,
     )
     {

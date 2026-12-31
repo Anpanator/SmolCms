@@ -52,7 +52,7 @@ readonly class TagService extends EntityService
      */
     public function createTag(string $name, ?string $categoryName = null): ?array
     {
-        $normalizedName = TagName::normalizeTag($name);
+        $normalizedName = TagName::normalizeWritableTag($name);
         $normalizedCategory = TagName::normalizeCategoryName($categoryName ?? self::DEFAULT_CATEGORY);
 
         return $this->withinTransaction(function () use ($normalizedName, $normalizedCategory): ?array {
@@ -112,7 +112,7 @@ readonly class TagService extends EntityService
      */
     public function findOrCreateTagId(string $name, ?string $categoryName = null): int
     {
-        $normalizedName = TagName::normalizeTag($name);
+        $normalizedName = TagName::normalizeWritableTag($name);
         $normalizedCategory = TagName::normalizeCategoryName($categoryName ?? self::DEFAULT_CATEGORY);
 
         return $this->withinTransaction(function () use ($normalizedName, $normalizedCategory): int {

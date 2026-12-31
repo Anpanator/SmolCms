@@ -20,6 +20,19 @@ class ValidateTagListTest extends PropertyValidationAttributeTestCase
         self::assertTrue($this->validate($this->propertyValidationAttribute, ', first, , second'));
         self::assertTrue($this->validate($this->propertyValidationAttribute, '  Black   Thighhighs  '));
         self::assertTrue($this->validate($this->propertyValidationAttribute, str_repeat('x', TagInputLimits::MAX_TAG_LENGTH)));
+        self::assertTrue($this->validate($this->propertyValidationAttribute, 'ratings, id-card'));
+    }
+
+    public function testRejectsReservedMetaTagNamesUnlessAllowedForSearchFilters(): void
+    {
+        $reservedList = 'rating, image';
+        self::assertFalse($this->validate($this->propertyValidationAttribute, $reservedList));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, 'tag, HEIGHT'));
+
+        $filterAttribute = new ValidateTagList(allowReserved: true);
+        self::assertTrue($this->validate($filterAttribute, 'rating'));
+        self::assertTrue($this->validate($filterAttribute, 'rating: safe, -id: >100, date: > 2026-01-01'));
+        self::assertTrue($this->validate($filterAttribute, 'unknown: nonsense'));
     }
 
     public function testValidateRejectsListsWithoutTagsAndNonStringValues(): void

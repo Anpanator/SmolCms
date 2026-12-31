@@ -44,6 +44,8 @@ final class ImageTestUtils
         ?string            $downloadFilename = null,
         ?DateTime          $deletedAt = null,
         ?ImageRating       $rating = null,
+        ?int               $width = 100,
+        ?int               $height = 50,
     ): ImageEntity
     {
         $entity = new ImageEntity(
@@ -56,8 +58,8 @@ final class ImageTestUtils
             thumbFilename: $thumbFilename,
             sampleFilename: $sampleFilename,
             downloadFilename: $downloadFilename,
-            width: 100,
-            height: 50,
+            width: $width,
+            height: $height,
             format: 'jpeg',
             fileSize: 1234,
             deletedAt: $deletedAt,

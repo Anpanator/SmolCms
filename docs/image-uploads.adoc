@@ -83,6 +83,78 @@ or `MOD`+) apply with `403` otherwise. A real change updates the row and writes
 an `IMAGE_RATING_CHANGED` audit entry in one transaction. Rating changes are
 separate from tag changes.
 
+=== Tag search and autocomplete
+
+`GET /api/images?tags=...` accepts comma-separated terms. Spaces around terms
+are trimmed and empty entries are ignored; the existing tag-list validation
+limits still apply (2,048 characters, 20 entries, 100 characters per entry). A
+leading `-` negates any term, and all terms combine with AND. Regular tags
+match case-insensitively and every positive regular tag must be present.
+
+Meta terms use `name: value` with optional whitespace after the colon or
+comparison modifier:
+
+[cols="1,2,2", options="header"]
+|===
+| Meta tag | Values | Matching
+
+| `rating`
+| `safe`, `questionable`, `nudity`, `hardcore`
+| Equality. Negation also matches unrated (`null`) rows.
+
+| `id`
+| positive integer
+| Equality, or `<` and `>`.
+
+| `date`
+| `YYYY-MM-DD`
+| Equality matches the whole calendar day; `<` and `>` compare the upload
+  timestamp against the date at `00:00:00`.
+
+| `orientation`
+| `landscape`, `portrait`
+| Equality only: `landscape` means `width > height`, `portrait` means
+  `height > width`; null dimensions do not match positive terms.
+
+| `width`, `height`
+| non-negative integer
+| Equality, or `<` and `>`.
+|===
+
+Negation inverts the predicate, including null-rated or null-dimension rows:
+
+[source,shell]
+----
+GET /api/images?tags=rating:%20safe,-rating:%20hardcore
+GET /api/images?tags=date:%20%3E2026-01-01,date:%20%3C2026-02-01
+GET /api/images?tags=-orientation:%20landscape
+----
+
+Unknown meta names or values, unsupported modifiers, invalid numbers or dates,
+and other malformed filters produce an empty result set with `200`, not `400`.
+Anonymous visibility rules still restrict images, totals, and page tag clouds
+to accepted `safe` or `questionable` images.
+
+Meta names are reserved case-insensitively for regular tags: tag creation,
+automatic tag creation, image tag association, and tag suggestions reject
+them. Existing colliding tags are not deleted; a bare reserved term such as
+`rating` still filters a legacy tag named `rating`, while `rating: ...` is
+always a meta filter.
+
+`GET /api/tags/suggest?q=...` matches regular tag names by case-insensitive
+substring, ordered by usage count descending then name, excluding reserved meta
+names, and returns at most 15:
+
+[source,json]
+----
+{"tags":["example-tag"],"metaTags":["rating"]}
+----
+
+`metaTags` lists meta names matching the query anywhere in alphabetical order.
+A leading `-` is stripped from `q` before matching; an empty query returns
+empty arrays for both fields. Existing query UTF-8 and length validation stays
+in place.
+
 === Delivery and access
 
 The processing worker moves images to the accepted collection or moderation

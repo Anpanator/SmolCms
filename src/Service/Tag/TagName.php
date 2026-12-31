@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Tag;
 
 use InvalidArgumentException;
+use SmolCms\Data\Constant\MetaTag;
 use SmolCms\Data\Constant\TagInputLimits;
 
 /**
@@ -15,6 +16,7 @@ use SmolCms\Data\Constant\TagInputLimits;
 final class TagName
 {
     private const string NAME_RULE_MESSAGE = 'Name must be 1–100 characters and must not contain a comma.';
+    private const string RESERVED_NAME_MESSAGE = 'Name is reserved for an image search meta tag.';
     private const string UTF8_MESSAGE = 'Name must be valid UTF-8.';
 
     private function __construct()
@@ -40,6 +42,20 @@ final class TagName
     {
         $normalized = self::normalize($name);
         self::assertValid($normalized);
+        return $normalized;
+    }
+
+    /**
+     * Normalizes and validates a tag name for creating or associating tags.
+     *
+     * @throws InvalidArgumentException When the name is malformed or reserved for a meta tag.
+     */
+    public static function normalizeWritableTag(string $name): string
+    {
+        $normalized = self::normalizeTag($name);
+        if (MetaTag::tryFrom($normalized) !== null) {
+            throw new InvalidArgumentException(self::RESERVED_NAME_MESSAGE);
+        }
         return $normalized;
     }
 
@@ -107,6 +123,31 @@ final class TagName
         $collapsed = self::collapseWhitespace($name);
         return $collapsed !== null
             && self::satisfiesRule(mb_convert_case($collapsed, MB_CASE_FOLD, 'UTF-8'));
+    }
+
+    /**
+     * Whether the value is a well-formed tag name that is not reserved for a meta tag.
+     */
+    public static function isValidWritable(string $name): bool
+    {
+        $collapsed = self::collapseWhitespace($name);
+        if ($collapsed === null) {
+            return false;
+        }
+        $normalized = mb_convert_case($collapsed, MB_CASE_FOLD, 'UTF-8');
+        return self::satisfiesRule($normalized) && MetaTag::tryFrom($normalized) === null;
+    }
+
+    /**
+     * Whether the name matches a reserved meta-tag name case-insensitively.
+     */
+    public static function isReserved(string $name): bool
+    {
+        $collapsed = self::collapseWhitespace($name);
+        if ($collapsed === null) {
+            return false;
+        }
+        return MetaTag::tryFrom(mb_convert_case($collapsed, MB_CASE_FOLD, 'UTF-8')) !== null;
     }
 
     /**

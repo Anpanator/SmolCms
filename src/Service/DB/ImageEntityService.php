@@ -4,16 +4,23 @@ declare(strict_types=1);
 namespace SmolCms\Service\DB;
 
 use DateTime;
+use DateTimeImmutable;
+use DateTimeZone;
 use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageFileVariant;
+use SmolCms\Data\Constant\ImageOrientation;
 use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Constant\MetaTag;
+use SmolCms\Data\Constant\MetaTagComparison;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\Image\ImageAccessPolicy;
 use SmolCms\Service\Image\ImageProcessingPolicy;
+use SmolCms\Service\Image\ImageTagFilter;
+use SmolCms\Service\Image\MetaTagCondition;
 use SmolCms\Service\Tag\TagAssociationService;
 
 readonly class ImageEntityService extends EntityService
@@ -289,13 +296,14 @@ readonly class ImageEntityService extends EntityService
         int             $offset,
         array           $tagNames = [],
         ?ImageRating    $rating = null,
+        ?ImageTagFilter $tagFilter = null,
     ): array
     {
         $ratings = self::resolveRatings($rating, null);
-        if ($ratings === []) {
+        if ($ratings === [] || $tagFilter?->matchesNothing() === true) {
             return [];
         }
-        return $this->findAcceptedPageWithRatings($limit, $offset, $tagNames, $ratings);
+        return $this->findAcceptedPageWithRatings($limit, $offset, $tagNames, $ratings, $tagFilter);
     }
 
     /**
@@ -314,14 +322,15 @@ readonly class ImageEntityService extends EntityService
      * @return array<ImageEntity>
      */
     public function findVisiblePage(
-        int          $limit,
-        int          $offset,
-        array        $tagNames = [],
-        ?int         $viewerId = null,
-        bool         $includeAllPending = false,
-        ?ImageRating $rating = null,
+        int             $limit,
+        int             $offset,
+        array           $tagNames = [],
+        ?int            $viewerId = null,
+        bool            $includeAllPending = false,
+        ?ImageRating    $rating = null,
+        ?ImageTagFilter $tagFilter = null,
     ): array {
-        if ($limit < 1 || $offset > PHP_INT_MAX - $limit) {
+        if ($limit < 1 || $offset > PHP_INT_MAX - $limit || $tagFilter?->matchesNothing() === true) {
             return [];
         }
         $visibleRatings = $viewerId === null ? ImageAccessPolicy::anonymousVisibleRatings() : null;
@@ -330,7 +339,7 @@ readonly class ImageEntityService extends EntityService
             return [];
         }
         if (!$includeAllPending && $viewerId === null) {
-            return $this->findAcceptedPageWithRatings($limit, $offset, $tagNames, $ratings);
+            return $this->findAcceptedPageWithRatings($limit, $offset, $tagNames, $ratings, $tagFilter);
         }
 
         $qc = new QueryCriteria();
@@ -340,7 +349,7 @@ readonly class ImageEntityService extends EntityService
             ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit)
             ->skipResults($offset);
-        self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending, $ratings);
+        self::applyVisibleFilter($qc, $tagNames, $viewerId, $includeAllPending, $ratings, $tagFilter);
         return $this->execute($qc) ?? [];
     }
 
@@ -391,13 +400,17 @@ readonly class ImageEntityService extends EntityService
      *
      * @param list<string> $tagNames
      */
-    public function countAccepted(array $tagNames = [], ?ImageRating $rating = null): int
+    public function countAccepted(
+        array           $tagNames = [],
+        ?ImageRating    $rating = null,
+        ?ImageTagFilter $tagFilter = null,
+    ): int
     {
         $ratings = self::resolveRatings($rating, null);
-        if ($ratings === []) {
+        if ($ratings === [] || $tagFilter?->matchesNothing() === true) {
             return 0;
         }
-        return $this->countAcceptedWithRatings($tagNames, $ratings);
+        return $this->countAcceptedWithRatings($tagNames, $ratings, $tagFilter);
     }
 
     /**
@@ -408,21 +421,22 @@ readonly class ImageEntityService extends EntityService
      * @param list<string> $tagNames
      */
     public function countVisible(
-        array        $tagNames = [],
-        ?int         $viewerId = null,
-        bool         $includeAllPending = false,
-        ?ImageRating $rating = null,
+        array           $tagNames = [],
+        ?int            $viewerId = null,
+        bool            $includeAllPending = false,
+        ?ImageRating    $rating = null,
+        ?ImageTagFilter $tagFilter = null,
     ): int {
         $visibleRatings = $viewerId === null ? ImageAccessPolicy::anonymousVisibleRatings() : null;
         $ratings = self::resolveRatings($rating, $visibleRatings);
-        if ($ratings === []) {
+        if ($ratings === [] || $tagFilter?->matchesNothing() === true) {
             return 0;
         }
-        $total = $this->countAcceptedWithRatings($tagNames, $ratings);
+        $total = $this->countAcceptedWithRatings($tagNames, $ratings, $tagFilter);
         if ($includeAllPending) {
-            $total += $this->countPending($tagNames, null, $ratings);
+            $total += $this->countPending($tagNames, null, $ratings, $tagFilter);
         } elseif ($viewerId !== null) {
-            $total += $this->countPending($tagNames, $viewerId, $ratings);
+            $total += $this->countPending($tagNames, $viewerId, $ratings, $tagFilter);
         }
         return $total;
     }
@@ -661,6 +675,7 @@ readonly class ImageEntityService extends EntityService
         ?int $viewerId,
         bool $includeAllPending,
         ?array $ratings,
+        ?ImageTagFilter $tagFilter,
     ): void {
         $parameters = [
             'accepted_status' => ImageStatus::ACCEPTED->value,
@@ -682,17 +697,24 @@ readonly class ImageEntityService extends EntityService
         }
         self::applyTagFilter($qc, $tagNames, $parameters);
         self::applyRatingFilter($qc, $ratings, $parameters);
+        self::applySearchFilter($qc, $tagFilter, $parameters);
         $qc->withParameters($parameters);
     }
 
     /** @param list<ImageRating>|null $ratings */
-    private static function applyAcceptedFilter(QueryCriteria $qc, array $tagNames, ?array $ratings): void
+    private static function applyAcceptedFilter(
+        QueryCriteria $qc,
+        array $tagNames,
+        ?array $ratings,
+        ?ImageTagFilter $tagFilter,
+    ): void
     {
         $parameters = ['status' => ImageStatus::ACCEPTED->value];
         $qc->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
             ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL);
         self::applyTagFilter($qc, $tagNames, $parameters);
         self::applyRatingFilter($qc, $ratings, $parameters);
+        self::applySearchFilter($qc, $tagFilter, $parameters);
         $qc->withParameters($parameters);
     }
 
@@ -705,6 +727,7 @@ readonly class ImageEntityService extends EntityService
         array $tagNames,
         ?int $viewerId,
         ?array $ratings,
+        ?ImageTagFilter $tagFilter,
     ): void {
         $parameters = ['status' => ImageStatus::PENDING_REVIEW->value];
         $qc->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
@@ -715,6 +738,7 @@ readonly class ImageEntityService extends EntityService
         }
         self::applyTagFilter($qc, $tagNames, $parameters);
         self::applyRatingFilter($qc, $ratings, $parameters);
+        self::applySearchFilter($qc, $tagFilter, $parameters);
         $qc->withParameters($parameters);
     }
 
@@ -767,6 +791,7 @@ readonly class ImageEntityService extends EntityService
         int $offset,
         array $tagNames,
         ?array $ratings,
+        ?ImageTagFilter $tagFilter,
     ): array {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
@@ -774,16 +799,20 @@ readonly class ImageEntityService extends EntityService
             ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit)
             ->skipResults($offset);
-        self::applyAcceptedFilter($qc, $tagNames, $ratings);
+        self::applyAcceptedFilter($qc, $tagNames, $ratings, $tagFilter);
         return $this->execute($qc) ?? [];
     }
 
     /** @param list<ImageRating>|null $ratings */
-    private function countAcceptedWithRatings(array $tagNames, ?array $ratings): int
+    private function countAcceptedWithRatings(
+        array $tagNames,
+        ?array $ratings,
+        ?ImageTagFilter $tagFilter,
+    ): int
     {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class);
-        self::applyAcceptedFilter($qc, $tagNames, $ratings);
+        self::applyAcceptedFilter($qc, $tagNames, $ratings, $tagFilter);
         return $this->countResults($qc);
     }
 
@@ -812,12 +841,241 @@ readonly class ImageEntityService extends EntityService
             . ')');
     }
 
-    /** @param list<string> $tagNames @param list<ImageRating>|null $ratings */
-    private function countPending(array $tagNames, ?int $viewerId, ?array $ratings = null): int
+    /** @param array<string, mixed> $parameters */
+    private static function applySearchFilter(
+        QueryCriteria $qc,
+        ?ImageTagFilter $tagFilter,
+        array &$parameters,
+    ): void {
+        if ($tagFilter === null) {
+            return;
+        }
+        if ($tagFilter->matchesNothing()) {
+            $qc->andWhereRaw('0 = 1');
+            return;
+        }
+        self::applyFilterTagPredicates($qc, $tagFilter->tags, $tagFilter->excludedTags, $parameters);
+        foreach ($tagFilter->metaTagConditions as $index => $condition) {
+            self::applyMetaTagCondition($qc, $condition, $index, $parameters);
+        }
+    }
+
+    /**
+     * @param list<string> $tags
+     * @param list<string> $excludedTags
+     * @param array<string, mixed> $parameters
+     */
+    private static function applyFilterTagPredicates(
+        QueryCriteria $qc,
+        array $tags,
+        array $excludedTags,
+        array &$parameters,
+    ): void {
+        if ($tags !== []) {
+            $placeholders = [];
+            foreach (array_values($tags) as $index => $tagName) {
+                $parameterName = 'filter_tag_' . $index;
+                $placeholders[] = ':' . $parameterName;
+                $parameters[$parameterName] = $tagName;
+            }
+            $parameters['filter_tag_count'] = count($tags);
+            $qc->andWhereRaw('id IN ('
+                . 'SELECT it.image_id FROM image_tag it '
+                . 'INNER JOIN tag t ON t.id = it.tag_id '
+                . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ') '
+                . 'GROUP BY it.image_id HAVING COUNT(DISTINCT it.tag_id) = :filter_tag_count'
+                . ')');
+        }
+        if ($excludedTags !== []) {
+            $placeholders = [];
+            foreach (array_values($excludedTags) as $index => $tagName) {
+                $parameterName = 'filter_excluded_tag_' . $index;
+                $placeholders[] = ':' . $parameterName;
+                $parameters[$parameterName] = $tagName;
+            }
+            $qc->andWhereRaw('id NOT IN ('
+                . 'SELECT it.image_id FROM image_tag it '
+                . 'INNER JOIN tag t ON t.id = it.tag_id '
+                . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ')'
+                . ')');
+        }
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private static function applyMetaTagCondition(
+        QueryCriteria $qc,
+        MetaTagCondition $condition,
+        int $index,
+        array &$parameters,
+    ): void {
+        match ($condition->metaTag) {
+            MetaTag::RATING => self::applyRatingMetaCondition($qc, $condition, $index, $parameters),
+            MetaTag::ID => self::applyIntegerMetaCondition($qc, $condition, $index, 'id', false, $parameters),
+            MetaTag::DATE => self::applyDateMetaCondition($qc, $condition, $index, $parameters),
+            MetaTag::ORIENTATION => self::applyOrientationMetaCondition($qc, $condition),
+            MetaTag::WIDTH => self::applyIntegerMetaCondition($qc, $condition, $index, 'width', true, $parameters),
+            MetaTag::HEIGHT => self::applyIntegerMetaCondition($qc, $condition, $index, 'height', true, $parameters),
+        };
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private static function applyRatingMetaCondition(
+        QueryCriteria $qc,
+        MetaTagCondition $condition,
+        int $index,
+        array &$parameters,
+    ): void {
+        if (!$condition->value instanceof ImageRating) {
+            throw new InvalidArgumentException('Rating filter value must be an ImageRating.');
+        }
+        $parameterName = "filter_meta_{$index}_value";
+        $parameters[$parameterName] = $condition->value->value;
+        if (!$condition->negated) {
+            $qc->andWhereColumn('rating', QueryCriteria::OPERATOR_EQUALS, $parameterName);
+            return;
+        }
+        $qc->andWhereGroup(static function (QueryCriteria $group) use ($parameterName): void {
+            $group->andWhereColumn('rating', QueryCriteria::OPERATOR_IS_NULL)
+                ->orWhereColumn('rating', QueryCriteria::OPERATOR_NOT_EQUALS, $parameterName);
+        });
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private static function applyIntegerMetaCondition(
+        QueryCriteria $qc,
+        MetaTagCondition $condition,
+        int $index,
+        string $column,
+        bool $nullable,
+        array &$parameters,
+    ): void {
+        if (!is_int($condition->value)) {
+            throw new InvalidArgumentException('Integer filter value must be an int.');
+        }
+        $parameterName = "filter_meta_{$index}_value";
+        $parameters[$parameterName] = $condition->value;
+        if (!$condition->negated) {
+            $qc->andWhereColumn($column, self::comparisonOperator($condition->comparison), $parameterName);
+            return;
+        }
+
+        $operator = self::invertedComparisonOperator($condition->comparison);
+        if (!$nullable) {
+            $qc->andWhereColumn($column, $operator, $parameterName);
+            return;
+        }
+        $qc->andWhereGroup(static function (QueryCriteria $group) use ($column, $operator, $parameterName): void {
+            $group->andWhereColumn($column, $operator, $parameterName)
+                ->orWhereColumn($column, QueryCriteria::OPERATOR_IS_NULL);
+        });
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private static function applyDateMetaCondition(
+        QueryCriteria $qc,
+        MetaTagCondition $condition,
+        int $index,
+        array &$parameters,
+    ): void {
+        if (!is_string($condition->value)) {
+            throw new InvalidArgumentException('Date filter value must be a string.');
+        }
+        $day = DateTimeImmutable::createFromFormat(
+            '!' . DateTimeFormat::DATE,
+            $condition->value,
+            new DateTimeZone('UTC'),
+        );
+        if ($day === false) {
+            throw new InvalidArgumentException('Date filter value must be a valid calendar date.');
+        }
+        $dayStart = $day->format(DateTimeFormat::SQL);
+        $nextDayStart = $day->modify('+1 day')->format(DateTimeFormat::SQL);
+
+        if ($condition->comparison === MetaTagComparison::EQUALS) {
+            $startParameter = "filter_meta_{$index}_start";
+            $endParameter = "filter_meta_{$index}_end";
+            $parameters[$startParameter] = $dayStart;
+            $parameters[$endParameter] = $nextDayStart;
+            if ($condition->negated) {
+                $qc->andWhereGroup(static function (QueryCriteria $group) use ($startParameter, $endParameter): void {
+                    $group->andWhereColumn('upload_date', QueryCriteria::OPERATOR_LESS_THAN, $startParameter)
+                        ->orWhereColumn('upload_date', QueryCriteria::OPERATOR_GREATER_THAN_OR_EQUALS, $endParameter);
+                });
+                return;
+            }
+            $qc->andWhereGroup(static function (QueryCriteria $group) use ($startParameter, $endParameter): void {
+                $group->andWhereColumn('upload_date', QueryCriteria::OPERATOR_GREATER_THAN_OR_EQUALS, $startParameter)
+                    ->andWhereColumn('upload_date', QueryCriteria::OPERATOR_LESS_THAN, $endParameter);
+            });
+            return;
+        }
+
+        $parameterName = "filter_meta_{$index}_value";
+        $parameters[$parameterName] = $dayStart;
+        $operator = $condition->negated
+            ? self::invertedComparisonOperator($condition->comparison)
+            : self::comparisonOperator($condition->comparison);
+        $qc->andWhereColumn('upload_date', $operator, $parameterName);
+    }
+
+    private static function applyOrientationMetaCondition(
+        QueryCriteria $qc,
+        MetaTagCondition $condition,
+    ): void {
+        if (!$condition->value instanceof ImageOrientation) {
+            throw new InvalidArgumentException('Orientation filter value must be an ImageOrientation.');
+        }
+        if (!$condition->negated) {
+            $expression = match ($condition->value) {
+                ImageOrientation::LANDSCAPE => 'width > height',
+                ImageOrientation::PORTRAIT => 'height > width',
+            };
+            $qc->andWhereRaw($expression);
+            return;
+        }
+
+        $qc->andWhereGroup(static function (QueryCriteria $group) use ($condition): void {
+            $group->andWhereColumn('width', QueryCriteria::OPERATOR_IS_NULL)
+                ->orWhereColumn('height', QueryCriteria::OPERATOR_IS_NULL);
+            if ($condition->value === ImageOrientation::LANDSCAPE) {
+                $group->orWhereRaw('width <= height');
+                return;
+            }
+            $group->orWhereRaw('height <= width');
+        });
+    }
+
+    private static function comparisonOperator(MetaTagComparison $comparison): string
     {
+        return match ($comparison) {
+            MetaTagComparison::EQUALS => QueryCriteria::OPERATOR_EQUALS,
+            MetaTagComparison::LESS_THAN => QueryCriteria::OPERATOR_LESS_THAN,
+            MetaTagComparison::GREATER_THAN => QueryCriteria::OPERATOR_GREATER_THAN,
+        };
+    }
+
+    private static function invertedComparisonOperator(MetaTagComparison $comparison): string
+    {
+        return match ($comparison) {
+            MetaTagComparison::EQUALS => QueryCriteria::OPERATOR_NOT_EQUALS,
+            MetaTagComparison::LESS_THAN => QueryCriteria::OPERATOR_GREATER_THAN_OR_EQUALS,
+            MetaTagComparison::GREATER_THAN => QueryCriteria::OPERATOR_LESS_THAN_OR_EQUALS,
+        };
+    }
+
+    /**
+     * @param list<string> $tagNames
+     * @param list<ImageRating>|null $ratings
+     */
+    private function countPending(
+        array $tagNames,
+        ?int $viewerId,
+        ?array $ratings = null,
+        ?ImageTagFilter $tagFilter = null,
+    ): int {
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class);
-        self::applyPendingFilter($qc, $tagNames, $viewerId, $ratings);
+        self::applyPendingFilter($qc, $tagNames, $viewerId, $ratings, $tagFilter);
         return $this->countResults($qc);
     }
 

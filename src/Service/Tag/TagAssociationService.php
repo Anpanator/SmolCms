@@ -53,7 +53,7 @@ readonly class TagAssociationService extends EntityService
         if ($imageId < 1) {
             return false;
         }
-        $normalizedName = TagName::normalizeTag($tagName);
+        $normalizedName = TagName::normalizeWritableTag($tagName);
 
         return $this->withinTransaction(function () use ($imageId, $normalizedName, $actorId): bool {
             $image = $this->findImage($imageId);
@@ -156,7 +156,7 @@ readonly class TagAssociationService extends EntityService
             $this->assertTagMutationAllowed($image, $actorId);
 
             foreach ($tagNames as $tagName) {
-                $normalizedName = TagName::normalizeTag($tagName);
+                $normalizedName = TagName::normalizeWritableTag($tagName);
                 if (isset($seen[$normalizedName])) {
                     continue;
                 }

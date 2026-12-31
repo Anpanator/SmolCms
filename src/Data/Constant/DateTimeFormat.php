@@ -13,6 +13,7 @@ namespace SmolCms\Data\Constant;
 final class DateTimeFormat
 {
     public const string SQL = 'Y-m-d H:i:s';
+    public const string DATE = 'Y-m-d';
 
     private function __construct()
     {
