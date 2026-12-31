@@ -56,6 +56,13 @@ detection additionally checks for `UNIQUE constraint failed` /
 Services translate unique races into their conflict result and verify parent
 rows inside write transactions.
 
+=== User tag blacklist
+
+Each user has an ordered blacklist of at most six tag names or meta-tag
+expressions, such as `rating: hardcore` and `ai generated`. New accounts start
+with those two default entries and can replace or clear the list from Settings.
+The list is stored per user and deleted with the user account.
+
 === Expense calculator persistence
 
 `expense_calculation` rows belong to their owner user, and `expense_transaction`

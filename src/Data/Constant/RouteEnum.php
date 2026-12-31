@@ -76,6 +76,7 @@ enum RouteEnum
     case API_USERS_WEBAUTHN_RESET;
     case API_PROFILE;
     case API_PROFILE_THEME;
+    case API_PROFILE_BLACKLISTED_TAGS;
     case API_PROFILE_API_KEY_POST;
     case API_PROFILE_API_KEY_DELETE;
     case API_PROFILE_PASSWORD;
@@ -200,6 +201,7 @@ enum RouteEnum
             self::API_USERS_WEBAUTHN_RESET => '/api/users/webauthn/reset',
             self::API_PROFILE => '/api/profile',
             self::API_PROFILE_THEME => '/api/profile/theme',
+            self::API_PROFILE_BLACKLISTED_TAGS => '/api/profile/blacklisted-tags',
             self::API_PROFILE_API_KEY_POST,
             self::API_PROFILE_API_KEY_DELETE => '/api/profile/api-key',
             self::API_PROFILE_PASSWORD => '/api/profile/password',

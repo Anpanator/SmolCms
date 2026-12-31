@@ -6,6 +6,7 @@ namespace SmolCms\Service\Validation;
 
 use LogicException;
 use ReflectionProperty;
+use SmolCms\Data\Constant\BlacklistedTagLimits;
 use SmolCms\Data\Constant\TagInputLimits;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
 use SmolCms\Data\Request\ExpenseCalculator\CalculationCreateRequest;
@@ -38,6 +39,7 @@ final readonly class ValidationContract
             'loginNameMax' => self::maximum(LoginRequest::class, 'loginName'),
             'displayNameMax' => self::maximum(RegisterRequest::class, 'displayName'),
             'tagNameMax' => TagInputLimits::MAX_TAG_LENGTH,
+            'blacklistedTagsMax' => BlacklistedTagLimits::MAX_COUNT,
             'passwordMin' => self::stringSize(LoginRequest::class, 'password')->minLength(),
             'passwordMax' => self::maximum(LoginRequest::class, 'password'),
             'passwordMaxBytes' => self::stringSizeBytes(LoginRequest::class, 'password')->max(),

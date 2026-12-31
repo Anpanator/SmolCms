@@ -30,6 +30,9 @@ validates browser registration credential JSON shapes, field sizes, canonical
 base64url encoding, and transports. Credential names are trimmed and limited to
 1..100 characters through the shared `WebAuthnLimits::MAX_CREDENTIAL_NAME_LENGTH`
 constant, exported to the browser contract as `webauthnCredentialNameMax`.
+`ValidateBlacklistedTags` accepts an empty or comma-separated list of valid
+tags, including reserved meta-tag names and expressions, up to
+`BlacklistedTagLimits::MAX_COUNT` entries, exported as `blacklistedTagsMax`.
 
 === Rules that need context or services
 

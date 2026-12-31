@@ -1,6 +1,8 @@
 import {
     LIMITS,
     SETTING_LIMITS,
+    normalizeBlacklistedTags,
+    validateBlacklistedTags,
     validateCalculationTitle,
     validateDisplayName,
     validateGlobalSettingValue,
@@ -104,6 +106,26 @@ export function testTagNameValidationMatchesBackendNormalization() {
     assertEqual(validateTagName('😀'.repeat(LIMITS.tagNameMax + 1)), `Tag name must be at most ${LIMITS.tagNameMax} characters.`);
 }
 
+export function testBlacklistedTagsValidationAndNormalization() {
+    assertEqual(validateBlacklistedTags(''), null);
+    assertEqual(validateBlacklistedTags(' , '), null);
+    assertEqual(validateBlacklistedTags('rating: hardcore, ai generated'), null);
+    assertEqual(validateBlacklistedTags('a, b, c, d, e, f'), null);
+    assertEqual(
+        validateBlacklistedTags('a, b, c, d, e, f, g'),
+        `At most ${LIMITS.blacklistedTagsMax} blacklisted tags are allowed.`,
+    );
+    assertEqual(
+        validateBlacklistedTags('x'.repeat(LIMITS.tagNameMax + 1)),
+        `Each blacklisted tag must be at most ${LIMITS.tagNameMax} characters.`,
+    );
+    assertDeepEqual(
+        normalizeBlacklistedTags(' AI   Generated , rating: hardcore, AI Generated, '),
+        ['AI Generated', 'rating: hardcore'],
+    );
+    assertDeepEqual(normalizeBlacklistedTags(''), []);
+}
+
 export function testCalculationTitleValidationUsesTheGeneratedLimit() {
     const max = LIMITS.calculationTitleMax;
     assertEqual(validateCalculationTitle(''), 'Title is required.');
@@ -133,6 +155,7 @@ export function testPasswordMatchValidation() {
 export function testLimitsComeFromTheGeneratedContract() {
     assertDeepEqual(LIMITS, VALIDATION_CONTRACT.limits);
     assertDeepEqual(Object.keys(LIMITS).sort(), [
+        'blacklistedTagsMax',
         'calculationTitleMax',
         'decisionCustomTextMax',
         'decisionLabelMax',

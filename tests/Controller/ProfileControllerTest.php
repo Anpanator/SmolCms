@@ -89,9 +89,30 @@ class ProfileControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::OK, $response->getStatus());
         self::assertSame(
-            ['approvedTagSuggestions' => 3, 'recentUploads' => [], 'hasApiKey' => false],
+            [
+                'approvedTagSuggestions' => 3,
+                'recentUploads' => [],
+                'hasApiKey' => false,
+                'blacklistedTags' => [],
+            ],
             json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR),
         );
+    }
+
+    public function testPrivateProfileReturnsTheCurrentUsersBlacklistedTags(): void
+    {
+        $this->loginUser('profile-blacklist-' . bin2hex(random_bytes(5)), 'Profile Blacklist');
+        $userId = $this->sessionService->getUserData()->id;
+        self::assertSame(
+            ['ai generated', 'rating: hardcore'],
+            $this->userService->updateBlacklistedTags($userId, 'AI Generated, Rating: Hardcore'),
+        );
+
+        $response = $this->simulateProfileRequest();
+        $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
+
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame(['ai generated', 'rating: hardcore'], $body['blacklistedTags']);
     }
 
     public function testApiKeyGenerationRequiresWizardAndReturnsEachNewKeyOnlyOnce(): void

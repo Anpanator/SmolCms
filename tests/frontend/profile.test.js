@@ -1239,6 +1239,8 @@ async function mountWebAuthnProfile({
     passwordHandler = null,
     credentialProvider = null,
     signal = null,
+    blacklistedTagsHandler = null,
+    tagSuggestHandler = null,
 } = {}) {
     const fetchMock = mockFetch((url, options = {}) => {
         const method = options.method ?? 'GET';
@@ -1281,6 +1283,16 @@ async function mountWebAuthnProfile({
         }
         if (url === RoutePath.API_PROFILE_PASSWORD && method === 'POST') {
             return passwordHandler !== null ? passwordHandler(options) : {status: 204, body: null};
+        }
+        if (url === RoutePath.API_PROFILE_BLACKLISTED_TAGS && method === 'POST') {
+            return blacklistedTagsHandler !== null
+                ? blacklistedTagsHandler(options)
+                : {status: 200, body: {blacklistedTags: []}};
+        }
+        if (url.startsWith(`${RoutePath.API_TAG_SUGGEST}?`)) {
+            return tagSuggestHandler !== null
+                ? tagSuggestHandler(url, options)
+                : {status: 200, body: {tags: [], metaTags: []}};
         }
         throw new Error(`unexpected fetch of ${method} ${url}`);
     });
@@ -2810,5 +2822,254 @@ export async function testAbortingPasswordReauthClosesModalWithoutRetry() {
         assertTrue(passwordMessage(section).hidden);
     } finally {
         restore();
+    }
+}
+
+function blacklistedTagsSection(view) {
+    const section = view.querySelector('.profile-blacklisted-tags');
+    assertTrue(section !== null, 'expected the Blacklisted Tags card');
+    return section;
+}
+
+function blacklistedTagsInput(view) {
+    return blacklistedTagsSection(view).querySelector('input[name="blacklistedTags"]');
+}
+
+function blacklistedTagsRequests(fetchMock) {
+    return fetchMock.calls.filter(
+        (call) => call.url === RoutePath.API_PROFILE_BLACKLISTED_TAGS && call.options.method === 'POST',
+    );
+}
+
+function waitForProfileSuggestions() {
+    return new Promise((resolve) => setTimeout(resolve, 280))
+        .then(() => settle());
+}
+
+export async function testBlacklistedTagsCardLoadsPrefilledValuesAndInfoText(fixture) {
+    const mounted = await mountWebAuthnProfile({
+        profile: {
+            status: 200,
+            body: {
+                approvedTagSuggestions: 3,
+                recentUploads: [],
+                hasApiKey: false,
+                blacklistedTags: ['rating: hardcore', 'ai generated'],
+            },
+        },
+    });
+    const {view, restore} = mounted;
+    try {
+        fixture.append(view);
+        await settle();
+        const section = blacklistedTagsSection(view);
+        assertEqual(section.querySelector('h2')?.textContent, 'Blacklisted Tags');
+        const note = section.querySelector('.profile-blacklisted-tags-note')?.textContent ?? '';
+        assertTrue(note.includes('6'), 'the card should state the maximum number of blacklisted tags');
+        assertTrue(note.toLowerCase().includes('meta'), 'the card should mention that meta tags are allowed');
+        const input = blacklistedTagsInput(view);
+        assertEqual(input.value, 'rating: hardcore, ai generated');
+        assertEqual(input.getAttribute('role'), 'combobox');
+        assertTrue(input.getAttribute('aria-controls') !== null, 'the input should control its suggestion listbox');
+        assertEqual(
+            view.querySelector('.profile-column--profile')?.children[2],
+            section,
+            'the card should sit in the Profile column below the password section',
+        );
+        const style = getComputedStyle(section);
+        assertEqual(style.display, 'flex');
+        assertEqual(style.flexDirection, 'column');
+        assertTrue(parseFloat(getComputedStyle(section.querySelector('.profile-blacklisted-tags-note')).fontSize) < 16,
+            'the info text should be small');
+    } finally {
+        fixture.replaceChildren();
+        restore();
+    }
+}
+
+export async function testBlacklistedTagsFieldShowsRegularAndMetaTagSuggestions(fixture) {
+    const mounted = await mountWebAuthnProfile({
+        profile: {
+            status: 200,
+            body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: false, blacklistedTags: []},
+        },
+        tagSuggestHandler: (url) => {
+            const query = new URL(url, 'http://localhost').searchParams.get('q');
+            if (query === 'rat') {
+                return {status: 200, body: {tags: [], metaTags: ['rating']}};
+            }
+            if (query === 'ai') {
+                return {status: 200, body: {tags: ['ai generated'], metaTags: []}};
+            }
+            return {status: 200, body: {tags: [], metaTags: []}};
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        fixture.append(view);
+        await settle();
+        const section = blacklistedTagsSection(view);
+        const input = blacklistedTagsInput(view);
+        const suggestions = section.querySelector('.profile-blacklisted-tags-suggestions');
+
+        input.value = 'rat';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await waitForProfileSuggestions();
+        assertEqual(
+            fetchMock.calls.filter((call) => call.url.startsWith(`${RoutePath.API_TAG_SUGGEST}?`))[0]?.url,
+            '/api/tags/suggest?q=rat',
+        );
+        const metaOption = suggestions.querySelector('[data-meta-tag="rating"]');
+        assertTrue(metaOption !== null, 'meta tag suggestions should appear on the blacklist field');
+        metaOption.click();
+        assertEqual(input.value, 'rating: ');
+
+        input.value = 'ai';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await waitForProfileSuggestions();
+        const tagOption = suggestions.querySelector('[data-tag="ai generated"]');
+        assertTrue(tagOption !== null, 'regular tag suggestions should appear on the blacklist field');
+        tagOption.click();
+        assertEqual(input.value, 'ai generated, ');
+    } finally {
+        fixture.replaceChildren();
+        restore();
+    }
+}
+
+export async function testBlacklistedTagsValidationRejectsMoreThanSixWithoutRequest() {
+    const mounted = await mountWebAuthnProfile({
+        profile: {
+            status: 200,
+            body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: false, blacklistedTags: []},
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = blacklistedTagsSection(view);
+        const input = blacklistedTagsInput(view);
+        input.value = 'one, two, three, four, five, six, seven';
+        await submitForm(section.querySelector('.profile-blacklisted-tags-form'));
+
+        assertEqual(blacklistedTagsRequests(fetchMock).length, 0, 'too many tags must not be sent');
+        const error = section.querySelector('.field-error');
+        assertFalse(error.hidden);
+        assertEqual(error.textContent, 'At most 6 blacklisted tags are allowed.');
+        assertTrue(section.querySelector('[data-blacklisted-tags-feedback="action"]').hidden);
+    } finally {
+        restore();
+    }
+}
+
+export async function testBlacklistedTagsSaveNormalizesAllowsMetaTagsAndClears() {
+    const payloads = [];
+    const mounted = await mountWebAuthnProfile({
+        profile: {
+            status: 200,
+            body: {
+                approvedTagSuggestions: 3,
+                recentUploads: [],
+                hasApiKey: false,
+                blacklistedTags: ['rating: hardcore', 'ai generated'],
+            },
+        },
+        blacklistedTagsHandler: (options) => {
+            const payload = JSON.parse(options.body);
+            payloads.push(payload);
+            return {
+                status: 200,
+                body: {
+                    blacklistedTags: payload.blacklistedTags === ''
+                        ? []
+                        : payload.blacklistedTags.split(',').map((tag) => tag.trim()),
+                },
+            };
+        },
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = blacklistedTagsSection(view);
+        const input = blacklistedTagsInput(view);
+        const message = section.querySelector('[data-blacklisted-tags-feedback="action"]');
+
+        input.value = '  ai   generated , rating:  hardcore, ai generated ';
+        await submitForm(section.querySelector('.profile-blacklisted-tags-form'));
+        assertDeepEqual(payloads, [{blacklistedTags: 'ai generated, rating: hardcore'}]);
+        assertEqual(input.value, 'ai generated, rating: hardcore');
+        assertFalse(message.hidden);
+        assertEqual(message.textContent, 'Blacklisted tags updated.');
+        assertTrue(message.classList.contains('form-message--success'));
+
+        input.value = '';
+        await submitForm(section.querySelector('.profile-blacklisted-tags-form'));
+        assertDeepEqual(payloads[1], {blacklistedTags: ''});
+        assertEqual(input.value, '');
+        assertEqual(blacklistedTagsRequests(fetchMock).length, 2);
+        assertEqual(section.querySelector('.field-error').hidden, true);
+    } finally {
+        restore();
+    }
+}
+
+export async function testBlacklistedTagsSaveLocksControlsAndShowsServerErrors() {
+    const pending = deferred();
+    const mounted = await mountWebAuthnProfile({
+        profile: {
+            status: 200,
+            body: {
+                approvedTagSuggestions: 3,
+                recentUploads: [],
+                hasApiKey: false,
+                blacklistedTags: ['rating: hardcore'],
+            },
+        },
+        blacklistedTagsHandler: () => pending.promise,
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = blacklistedTagsSection(view);
+        const input = blacklistedTagsInput(view);
+        const submit = section.querySelector('.profile-blacklisted-tags-submit');
+        const message = section.querySelector('[data-blacklisted-tags-feedback="action"]');
+
+        input.value = 'ai generated';
+        await submitForm(section.querySelector('.profile-blacklisted-tags-form'));
+        assertEqual(blacklistedTagsRequests(fetchMock).length, 1);
+        assertTrue(input.disabled, 'the field should be disabled while saving');
+        assertTrue(submit.disabled, 'the save button should be disabled while saving');
+        assertEqual(section.querySelector('form').getAttribute('aria-busy'), 'true');
+
+        pending.resolve({status: 500, body: null});
+        await settle();
+        assertFalse(input.disabled);
+        assertFalse(submit.disabled);
+        assertEqual(input.value, 'ai generated');
+        assertFalse(message.hidden);
+        assertEqual(message.textContent, 'Something went wrong on the server. Please try again later.');
+        assertTrue(message.classList.contains('form-message--error'));
+    } finally {
+        restore();
+    }
+}
+
+export async function testAnonymousSettingsDoNotRenderBlacklistedTagsCard() {
+    const fetchMock = mockFetch((url) => {
+        if (url === '/api/session') {
+            return sessionResponse(null);
+        }
+        throw new Error(`unexpected fetch of ${url}`);
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const session = createSession();
+    await session.load();
+    try {
+        const view = createProfileView({session, navigate: () => {}});
+        assertEqual(view.querySelector('.profile-blacklisted-tags'), null);
+    } finally {
+        session.dispose();
+        restoreFetch();
     }
 }

@@ -7,6 +7,7 @@
  * - password: passwordMin..passwordMax characters and at most passwordMaxBytes UTF-8 bytes
  * - displayName: 1..displayNameMax characters, measured without surrounding whitespace
  * - tag/category names: 1..tagNameMax characters after whitespace normalization, no commas
+ * - blacklisted tags: at most blacklistedTagsMax entries of 1..tagNameMax characters
  * - share link names: 0..shareLinkNameMax characters, measured without surrounding whitespace
  * - WebAuthn credential names: 1..webauthnCredentialNameMax characters, measured without surrounding whitespace
  */
@@ -102,6 +103,40 @@ export function validateWebAuthnCredentialName(name) {
 /** @returns {string|null} error message or null when valid */
 export function validateTagName(name) {
     return validateNormalizedName(name, 'Tag name');
+}
+
+/** Splits and normalizes a comma-separated blacklist, keeping first spelling of duplicates. */
+export function normalizeBlacklistedTags(value) {
+    const tags = [];
+    const seen = new Set();
+    for (const raw of String(value ?? '').split(',')) {
+        const tag = normalizeTagName(raw);
+        if (tag === '') {
+            continue;
+        }
+        const key = tag.toLowerCase();
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        tags.push(tag);
+    }
+    return tags;
+}
+
+/** @returns {string|null} error message or null when valid */
+export function validateBlacklistedTags(value) {
+    const tags = String(value ?? '')
+        .split(',')
+        .map(normalizeTagName)
+        .filter((tag) => tag !== '');
+    if (tags.length > LIMITS.blacklistedTagsMax) {
+        return `At most ${LIMITS.blacklistedTagsMax} blacklisted tags are allowed.`;
+    }
+    if (tags.some((tag) => codePointLength(tag) > LIMITS.tagNameMax)) {
+        return `Each blacklisted tag must be at most ${LIMITS.tagNameMax} characters.`;
+    }
+    return null;
 }
 
 /** @returns {string|null} error message or null when valid */

@@ -4,6 +4,7 @@ export const VALIDATION_CONTRACT = Object.freeze({
         loginNameMax: 255,
         displayNameMax: 69,
         tagNameMax: 100,
+        blacklistedTagsMax: 6,
         passwordMin: 10,
         passwordMax: 72,
         passwordMaxBytes: 72,

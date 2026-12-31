@@ -7,6 +7,7 @@ use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Data\Request\UpdateBlacklistedTagsRequest;
 use SmolCms\Data\Request\UpdateThemeRequest;
 use SmolCms\Data\Request\UserSettingsUpdateRequest;
 use SmolCms\Data\Response\JsonResponse;
@@ -74,5 +75,16 @@ readonly class UserProfileController
                 ],
             ]
         );
+    }
+
+    #[Authenticated(AccessLevel::NOVICE)]
+    public function updateBlacklistedTagsAction(UpdateBlacklistedTagsRequest $request): Response
+    {
+        $userId = $this->requestIdentityService->requireUserData()->id;
+        $tags = $this->userService->updateBlacklistedTags($userId, (string)$request->blacklistedTags);
+        if ($tags === null) {
+            return new Response(HttpStatus::UNAUTHORIZED);
+        }
+        return new JsonResponse(['blacklistedTags' => $tags]);
     }
 }

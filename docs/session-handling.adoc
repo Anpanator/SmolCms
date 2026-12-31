@@ -24,7 +24,10 @@ user whose `state` is not `active` loses the session. Deleting a user through
 Quick-tags visibility is session-scoped: it defaults to off and resets on
 login. Each user also has a persistent `theme` (`light` or `dark`, default
 `light`), returned by `POST /login` and `GET /api/session` and changed through
-`PATCH /api/profile/theme`. Logout keeps the theme preference.
+`PATCH /api/profile/theme`. Logout keeps the theme preference. A user's
+blacklisted tags are persistent account data, defaulted for new accounts and
+returned by `GET /api/profile`; `POST /api/profile/blacklisted-tags` replaces
+them.
 
 WebAuthn ceremony state is stored server-side in the session. Registration,
 login, and re-authentication challenges use 32 random bytes encoded as

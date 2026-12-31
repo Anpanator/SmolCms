@@ -122,4 +122,83 @@ class UserProfileControllerTest extends FunctionalTestCase
         $this->assertEquals(HttpStatus::BAD_REQUEST, $response->getStatus());
         $this->assertNull($response->getContent());
     }
+
+    public function testUpdateBlacklistedTagsRequiresAuthentication(): void
+    {
+        $response = $this->simulateBlacklistedTagsRequest(['blacklistedTags' => 'ai generated']);
+
+        self::assertSame(HttpStatus::UNAUTHORIZED, $response->getStatus());
+        self::assertNull($response->getContent());
+    }
+
+    public function testUpdateBlacklistedTagsNormalizesAllowsMetaTagsAndClears(): void
+    {
+        $this->loginUser('blacklist-settings-user', 'Blacklist Settings User');
+        $userData = $this->sessionService->getUserData();
+        self::assertNotNull($userData);
+
+        $saved = $this->simulateBlacklistedTagsRequest([
+            'blacklistedTags' => ' AI Generated, Rating: Hardcore, rating: hardcore, date: >2026-01-01 ',
+        ]);
+        self::assertSame(HttpStatus::OK, $saved->getStatus());
+        self::assertSame(
+            ['ai generated', 'rating: hardcore', 'date: >2026-01-01'],
+            json_decode((string)$saved->getContent(), true, JSON_THROW_ON_ERROR)['blacklistedTags'],
+        );
+        self::assertSame(
+            ['ai generated', 'rating: hardcore', 'date: >2026-01-01'],
+            $this->userService->getBlacklistedTags($userData->id),
+        );
+
+        $six = $this->simulateBlacklistedTagsRequest([
+            'blacklistedTags' => 'one, two, three, four, five, rating: hardcore',
+        ]);
+        self::assertSame(HttpStatus::OK, $six->getStatus());
+        self::assertSame(
+            ['one', 'two', 'three', 'four', 'five', 'rating: hardcore'],
+            $this->userService->getBlacklistedTags($userData->id),
+        );
+
+        $cleared = $this->simulateBlacklistedTagsRequest(['blacklistedTags' => '']);
+        self::assertSame(HttpStatus::OK, $cleared->getStatus());
+        self::assertSame(['blacklistedTags' => []], json_decode((string)$cleared->getContent(), true, JSON_THROW_ON_ERROR));
+        self::assertSame([], $this->userService->getBlacklistedTags($userData->id));
+
+        $whitespaceCleared = $this->simulateBlacklistedTagsRequest(['blacklistedTags' => ' , ']);
+        self::assertSame(HttpStatus::OK, $whitespaceCleared->getStatus());
+        self::assertSame([], $this->userService->getBlacklistedTags($userData->id));
+    }
+
+    public function testUpdateBlacklistedTagsRejectsMissingOverlongAndTooManyEntries(): void
+    {
+        $this->loginUser('blacklist-invalid-user', 'Blacklist Invalid User');
+        $userData = $this->sessionService->getUserData();
+        self::assertNotNull($userData);
+        $this->userService->updateBlacklistedTags($userData->id, 'rating: hardcore');
+
+        $invalidPayloads = [
+            [],
+            ['blacklistedTags' => null],
+            ['blacklistedTags' => ['ai generated']],
+            ['blacklistedTags' => 'one, two, three, four, five, six, seven'],
+            ['blacklistedTags' => 'valid, ' . str_repeat('x', 101)],
+            ['blacklistedTags' => "\xFF"],
+        ];
+        foreach ($invalidPayloads as $payload) {
+            $response = $this->simulateBlacklistedTagsRequest($payload);
+            self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus(), json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE));
+            self::assertNull($response->getContent());
+        }
+        self::assertSame(['rating: hardcore'], $this->userService->getBlacklistedTags($userData->id));
+    }
+
+    /** @param array<string, mixed> $params */
+    private function simulateBlacklistedTagsRequest(array $params): \SmolCms\Data\Response\Response
+    {
+        return $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', path: '/api/profile/blacklisted-tags'),
+            method: HttpMethod::POST,
+            postParams: $params,
+        ));
+    }
 }

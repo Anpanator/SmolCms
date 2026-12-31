@@ -26,7 +26,11 @@ import {
 } from '../shareLinks.js';
 import {executeWithReauth, ReauthError} from '../reauth.js';
 import {projectApiPath, RoutePath} from '../routes.js';
+import {attachTagSuggestions} from '../search.js';
 import {
+    LIMITS,
+    normalizeBlacklistedTags,
+    validateBlacklistedTags,
     validateDisplayName,
     validatePassword,
     validatePasswordMatch,
@@ -47,8 +51,14 @@ const WEBAUTHN_COLUMNS = ['Name', 'Created', 'Last used', 'Actions'];
 let nextShareLinksTitleId = 1;
 let nextWebAuthnTitleId = 1;
 let nextPasswordTitleId = 1;
+let nextBlacklistedTagsTitleId = 1;
 
-export function createProfileView({session, signal = null, credentialProvider = defaultCredentialProvider}) {
+export function createProfileView({
+    session,
+    signal = null,
+    credentialProvider = defaultCredentialProvider,
+    onCleanup = () => {},
+}) {
     const user = session.getUser();
     const fields = {
         displayName: createField({
@@ -61,6 +71,9 @@ export function createProfileView({session, signal = null, credentialProvider = 
     const submit = el('button', {className: 'button button--primary', attributes: {type: 'submit'}, children: 'Save'});
     const passwordSection = user
         ? createPasswordSection({session, signal, credentialProvider})
+        : null;
+    const blacklistedTagsSection = user
+        ? createBlacklistedTagsSection({signal})
         : null;
     const shareLinksSection = user ? createShareLinksSection({signal}) : null;
     const webauthnSection = user
@@ -79,6 +92,10 @@ export function createProfileView({session, signal = null, credentialProvider = 
     const profileColumnChildren = [form];
     if (passwordSection !== null) {
         profileColumnChildren.push(passwordSection.element);
+    }
+    if (blacklistedTagsSection !== null) {
+        profileColumnChildren.push(blacklistedTagsSection.element);
+        onCleanup(() => blacklistedTagsSection.destroy());
     }
     const columns = [
         el('div', {
@@ -136,6 +153,7 @@ export function createProfileView({session, signal = null, credentialProvider = 
                     return;
                 }
                 profileDataFailed = false;
+                blacklistedTagsSection?.setTags(data?.blacklistedTags);
                 if (apiKeySection !== null) {
                     if (typeof data?.hasApiKey === 'boolean') {
                         apiKeySection.setHasApiKey(data.hasApiKey, true);
@@ -151,6 +169,7 @@ export function createProfileView({session, signal = null, credentialProvider = 
                 }
                 profileDataFailed = true;
                 apiKeySection?.setApiKeyUnavailable();
+                blacklistedTagsSection?.setLoadFailed();
             })
             .finally(() => {
                 profileLoadPromise = null;
@@ -309,6 +328,132 @@ function createPasswordSection({session, signal, credentialProvider}) {
     });
 
     return {element};
+}
+
+function createBlacklistedTagsSection({signal}) {
+    const titleId = `profile-blacklisted-tags-title-${nextBlacklistedTagsTitleId++}`;
+    const message = createMessageBox();
+    message.dataset.blacklistedTagsFeedback = 'action';
+    const field = createField({label: 'Blacklisted tags', name: 'blacklistedTags'});
+    field.input.setAttribute('autocomplete', 'off');
+    field.input.setAttribute('placeholder', 'Add tags');
+    field.input.setAttribute('role', 'combobox');
+    field.input.setAttribute('aria-autocomplete', 'list');
+    field.input.setAttribute('aria-expanded', 'false');
+    const suggestions = el('ul', {
+        className: 'search-suggestions profile-blacklisted-tags-suggestions',
+        attributes: {role: 'listbox', hidden: 'hidden'},
+    });
+    const fieldContainer = el('div', {
+        className: 'profile-blacklisted-tags-field',
+        children: [field.wrapper, suggestions],
+    });
+    const autocomplete = attachTagSuggestions({
+        input: field.input,
+        suggestions,
+        container: fieldContainer,
+        signal,
+        allowMetaTags: true,
+    });
+    const submit = el('button', {
+        className: 'button button--primary profile-blacklisted-tags-submit',
+        attributes: {type: 'submit'},
+        children: 'Save blacklisted tags',
+    });
+    const form = el('form', {
+        className: 'profile-blacklisted-tags-form',
+        attributes: {novalidate: 'novalidate'},
+        children: [fieldContainer, message, submit],
+    });
+    const element = el('section', {
+        className: 'profile-blacklisted-tags',
+        attributes: {'aria-labelledby': titleId},
+        children: [
+            el('h2', {
+                className: 'profile-blacklisted-tags-title',
+                attributes: {id: titleId},
+                children: 'Blacklisted Tags',
+            }),
+            el('p', {
+                className: 'profile-blacklisted-tags-note',
+                children: `Up to ${LIMITS.blacklistedTagsMax} tags, separated by commas. `
+                    + 'Meta tags such as "rating: hardcore" are allowed.',
+            }),
+            form,
+        ],
+    });
+
+    let loaded = false;
+    let pending = false;
+    setBusy(false);
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!loaded || pending) {
+            return;
+        }
+        clearMessage(message);
+        autocomplete.close();
+        const rawValue = field.input.value;
+        const validationError = validateBlacklistedTags(rawValue);
+        setFieldErrors({blacklistedTags: field}, {blacklistedTags: validationError});
+        if (validationError !== null) {
+            field.input.focus();
+            return;
+        }
+
+        const normalized = normalizeBlacklistedTags(rawValue).join(', ');
+        pending = true;
+        setBusy(true);
+        try {
+            const data = await postJson(RoutePath.API_PROFILE_BLACKLISTED_TAGS, {blacklistedTags: normalized});
+            if (signal?.aborted) {
+                return;
+            }
+            const saved = Array.isArray(data?.blacklistedTags)
+                ? data.blacklistedTags.filter((tag) => typeof tag === 'string')
+                : normalizeBlacklistedTags(normalized);
+            field.input.value = saved.join(', ');
+            setFieldErrors({blacklistedTags: field}, {blacklistedTags: null});
+            showMessage(message, 'Blacklisted tags updated.', 'success');
+        } catch (error) {
+            if (signal?.aborted) {
+                return;
+            }
+            showMessage(message, messageForStatus(error?.status ?? 0));
+        } finally {
+            pending = false;
+            if (signal?.aborted !== true) {
+                setBusy(false);
+            }
+        }
+    });
+
+    function setTags(tags) {
+        loaded = true;
+        const values = Array.isArray(tags)
+            ? tags.filter((tag) => typeof tag === 'string')
+            : [];
+        field.input.value = values.join(', ');
+        clearMessage(message);
+        setFieldErrors({blacklistedTags: field}, {blacklistedTags: null});
+        setBusy(false);
+    }
+
+    function setLoadFailed() {
+        loaded = false;
+        showMessage(message, 'Could not load blacklisted tags. Save to try again before changing them.');
+        setBusy(false);
+    }
+
+    function setBusy(nextPending) {
+        pending = nextPending;
+        field.input.disabled = !loaded || nextPending;
+        submit.disabled = !loaded || nextPending;
+        form.setAttribute('aria-busy', nextPending ? 'true' : 'false');
+    }
+
+    return {element, setTags, setLoadFailed, destroy: () => autocomplete.close()};
 }
 
 function createApiKeySection({signal}) {

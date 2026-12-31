@@ -8,12 +8,15 @@ use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
+use SmolCms\Data\Constant\BlacklistedTagLimits;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\Constant\UserTheme;
+use SmolCms\Data\Persistence\UserBlacklistedTagEntity;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\UserUpdateForbiddenException;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\Tag\TagName;
 use SmolCms\Service\User\UserManagementPolicy;
 
 readonly class UserService extends EntityService
@@ -310,6 +313,52 @@ readonly class UserService extends EntityService
         });
     }
 
+    /** @return list<string> */
+    public function getBlacklistedTags(int $userId): array
+    {
+        $criteria = new QueryCriteria();
+        $criteria->select(UserBlacklistedTagEntity::class)
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+            ->withParameters(['user_id' => $userId])
+            ->orderByColumn('position');
+        return array_map(
+            static fn(UserBlacklistedTagEntity $entry): string => $entry->getTagName(),
+            $this->execute($criteria) ?? [],
+        );
+    }
+
+    /**
+     * Replaces the user's ordered tag blacklist. Entries are normalized like
+     * tag names, de-duplicated, and limited to BlacklistedTagLimits::MAX_COUNT.
+     *
+     * @return list<string>|null Null when the user does not exist.
+     */
+    public function updateBlacklistedTags(int $userId, string $rawTags): ?array
+    {
+        $tags = self::normalizeBlacklistedTags($rawTags);
+        return $this->withinTransaction(function () use ($userId, $tags): ?array {
+            if ($this->findOneById($userId) === null) {
+                return null;
+            }
+
+            $criteria = new QueryCriteria();
+            $criteria->delete(UserBlacklistedTagEntity::class)
+                ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+                ->withParameters(['user_id' => $userId]);
+            $this->execute($criteria);
+
+            foreach ($tags as $position => $tagName) {
+                $this->saveAsNew(new UserBlacklistedTagEntity(
+                    id: null,
+                    userId: $userId,
+                    tagName: $tagName,
+                    position: $position,
+                ));
+            }
+            return $tags;
+        });
+    }
+
     /** Creates a self-registered user and records the public registration. */
     public function register(UserEntity $user): void
     {
@@ -317,12 +366,21 @@ readonly class UserService extends EntityService
         $user->setDisplayName(mb_trim($user->getDisplayName()));
         $this->withinTransaction(function () use ($user): void {
             $this->saveAsNew($user);
+            $userId = (int)$user->getId();
+            foreach (BlacklistedTagLimits::DEFAULTS as $position => $tagName) {
+                $this->saveAsNew(new UserBlacklistedTagEntity(
+                    id: null,
+                    userId: $userId,
+                    tagName: $tagName,
+                    position: $position,
+                ));
+            }
             $this->auditLogService->record(
                 null,
                 AuditActionType::USER_REGISTERED,
                 sprintf(
                     'target_user_id=%d;login_name=%s',
-                    (int)$user->getId(),
+                    $userId,
                     $user->getLoginName(),
                 ),
             );
@@ -427,6 +485,22 @@ readonly class UserService extends EntityService
             }
         }
         return $result;
+    }
+
+    /** @return list<string> */
+    private static function normalizeBlacklistedTags(string $rawTags): array
+    {
+        $normalized = [];
+        foreach (TagName::split($rawTags) as $tag) {
+            $name = TagName::normalizeTag($tag);
+            $normalized[$name] = $name;
+        }
+        if (count($normalized) > BlacklistedTagLimits::MAX_COUNT) {
+            throw new InvalidArgumentException(
+                sprintf('At most %d blacklisted tags are allowed.', BlacklistedTagLimits::MAX_COUNT),
+            );
+        }
+        return array_values($normalized);
     }
 
     private static function applySearchFilter(QueryCriteria $criteria, string $q): void

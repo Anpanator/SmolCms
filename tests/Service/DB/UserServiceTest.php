@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
+use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
@@ -637,6 +638,55 @@ class UserServiceTest extends FunctionalTestCase
         self::assertSame(AccessLevel::ADMIN, $updated->getAccessLevel());
         self::assertSame('disabled', $updated->getState());
         self::assertSame('concurrent-password-hash', $updated->getPassword());
+    }
+
+    public function testRegisterAssignsDefaultBlacklistedTags(): void
+    {
+        $user = self::newUserEntity(null, 'blacklist-register-' . bin2hex(random_bytes(4)), 'Blacklist Register');
+
+        $this->userService->register($user);
+
+        self::assertSame(
+            ['rating: hardcore', 'ai generated'],
+            $this->userService->getBlacklistedTags($user->getId()),
+        );
+    }
+
+    public function testUpdateBlacklistedTagsNormalizesAllowsMetaTagsDeduplicatesAndClears(): void
+    {
+        $user = $this->createUserFixture('blacklist-update-' . bin2hex(random_bytes(4)), 'Blacklist Update');
+        $userId = IdTestUtils::requireId($user->getId());
+        self::assertSame([], $this->userService->getBlacklistedTags($userId));
+
+        self::assertSame(
+            ['ai generated', 'rating: hardcore', 'date: >2026-01-01'],
+            $this->userService->updateBlacklistedTags(
+                $userId,
+                ' AI   Generated , Rating:   Hardcore, ai generated, date: >2026-01-01 ',
+            ),
+        );
+        self::assertSame(
+            ['ai generated', 'rating: hardcore', 'date: >2026-01-01'],
+            $this->userService->getBlacklistedTags($userId),
+        );
+
+        try {
+            $this->userService->updateBlacklistedTags(
+                $userId,
+                'one,two,three,four,five,six,seven',
+            );
+            self::fail('More than six blacklisted tags must be rejected.');
+        } catch (InvalidArgumentException) {
+            self::assertSame(
+                ['ai generated', 'rating: hardcore', 'date: >2026-01-01'],
+                $this->userService->getBlacklistedTags($userId),
+                'A rejected update must preserve the previous blacklist.',
+            );
+        }
+
+        self::assertSame([], $this->userService->updateBlacklistedTags($userId, ' , '));
+        self::assertSame([], $this->userService->getBlacklistedTags($userId));
+        self::assertNull($this->userService->updateBlacklistedTags(PHP_INT_MAX, 'ai generated'));
     }
 
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */

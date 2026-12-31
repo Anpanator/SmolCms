@@ -66,6 +66,11 @@ class RegisterControllerTest extends FunctionalTestCase
         $this->assertNotNull($savedUser);
         $this->assertSame('Test User', $savedUser->getDisplayName());
         $this->assertSame('testuser', $savedUser->getLoginName());
+        $this->assertSame(
+            ['rating: hardcore', 'ai generated'],
+            $this->userService->getBlacklistedTags($savedUser->getId()),
+            'new users should start with the default blacklisted tags',
+        );
 
         $registrationEntries = $this->auditLogService->getRecentEntriesForUser(null, 10)
             |> array_filter(?, static fn(array $entry): bool => $entry['actionType'] === AuditActionType::USER_REGISTERED->value)

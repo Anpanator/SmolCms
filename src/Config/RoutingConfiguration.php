@@ -411,6 +411,12 @@ class RoutingConfiguration
                 controller: UserProfileController::class,
                 handler: 'patchThemeAction',
             ),
+            RouteEnum::API_PROFILE_BLACKLISTED_TAGS->name => new Route(
+                path: RouteEnum::API_PROFILE_BLACKLISTED_TAGS->path(),
+                method: HttpMethod::POST,
+                controller: UserProfileController::class,
+                handler: 'updateBlacklistedTagsAction',
+            ),
             RouteEnum::API_PROFILE_API_KEY_POST->name => new Route(
                 path: RouteEnum::API_PROFILE_API_KEY_POST->path(),
                 method: HttpMethod::POST,

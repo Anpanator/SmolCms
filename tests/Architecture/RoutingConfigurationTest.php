@@ -168,6 +168,24 @@ class RoutingConfigurationTest extends SimpleTestCase
         self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
     }
 
+    public function testBlacklistedTagsRouteIsACookieAuthenticatedPostEndpoint(): void
+    {
+        $routes = $this->routingConfiguration->getRoutes();
+        self::assertArrayHasKey(RouteEnum::API_PROFILE_BLACKLISTED_TAGS->name, $routes);
+        $route = $routes[RouteEnum::API_PROFILE_BLACKLISTED_TAGS->name];
+        self::assertSame('/api/profile/blacklisted-tags', $route->path);
+        self::assertSame(HttpMethod::POST, $route->method);
+        self::assertSame(UserProfileController::class, $route->controller);
+        self::assertSame('updateBlacklistedTagsAction', $route->getHandlerOrDefault());
+
+        $metadata = new HandlerMetadata();
+        self::assertSame(
+            AccessLevel::NOVICE,
+            $metadata->getRequiredAccessLevel($route->controller, $route->getHandlerOrDefault()),
+        );
+        self::assertFalse($metadata->isApiEnabled($route->controller, $route->getHandlerOrDefault()));
+    }
+
     public function testWebAuthnLoginRoutesArePublicPostEndpoints(): void
     {
         $routes = $this->routingConfiguration->getRoutes();

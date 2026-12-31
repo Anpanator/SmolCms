@@ -48,6 +48,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'task_dependency',
             'task_field_value',
             'user',
+            'user_blacklisted_tag',
             'user_tag_usage',
             'user_webauthn_credential',
         ], $tables);
@@ -115,6 +116,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'idx_task_dependency_depends_on',
             'idx_task_field_value_field',
             'idx_task_title',
+            'idx_user_blacklisted_tag_user',
             'idx_user_tag_usage_user_count',
             'idx_user_tag_usage_user_recent',
             'idx_user_webauthn_credential_user',
@@ -141,6 +143,7 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'task_comment_decision_option',
             'task_dependency',
             'task_field_value',
+            'user_blacklisted_tag',
             'user_tag_usage',
             'user_webauthn_credential',
         ] as $table) {

@@ -120,6 +120,19 @@ CREATE TABLE user_tag_usage
     KEY idx_user_tag_usage_user_recent (user_id, last_used_at DESC, tag_id)
 ) ENGINE = InnoDB;
 
+CREATE TABLE user_blacklisted_tag
+(
+    id       INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id  INT UNSIGNED   NOT NULL,
+    tag_name VARCHAR(100)   NOT NULL,
+    position TINYINT UNSIGNED NOT NULL,
+    UNIQUE KEY idx_user_blacklisted_tag_user_tag (user_id, tag_name),
+    UNIQUE KEY idx_user_blacklisted_tag_user_position (user_id, position),
+    KEY idx_user_blacklisted_tag_user (user_id, position),
+    CONSTRAINT fk_user_blacklisted_tag_user FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE,
+    CONSTRAINT chk_user_blacklisted_tag_position CHECK (position < 6)
+) ENGINE = InnoDB;
+
 INSERT IGNORE INTO tag (name, category_id)
 SELECT 'tagme', id FROM tag_category WHERE name = 'General';
 

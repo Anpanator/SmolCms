@@ -252,7 +252,12 @@ Settings (`/settings`) uses a full-width three-column layout with Profile
 changes, Authentication, and Share links columns. It has no page heading and
 no read-only access-level or approved-suggestion fields; those remain on
 public profiles. The Profile column holds the display-name form and, for
-signed-in users only, a *Change password* section. The password form validates
+signed-in users only, a *Change password* section and a *Blacklisted Tags*
+card. The card loads the user's list from `GET /api/profile`, offers regular
+tag and meta-tag suggestions on its comma-separated field, allows at most six
+entries (including meta-tag expressions such as `rating: hardcore`), and saves
+through `POST /api/profile/blacklisted-tags`; an empty field clears the list.
+The password form validates
 new-password rules and matching repetition with `validation.js`, posts
 `{newPassword, newPasswordRepeat}` to `POST /api/profile/password` through
 `executeWithReauth()`, shows the shared `428` re-authentication prompt

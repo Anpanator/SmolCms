@@ -2518,6 +2518,49 @@ h3 {
     display: none;
 }
 
+.profile-blacklisted-tags {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-4);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+}
+
+.profile-blacklisted-tags-title {
+    font-size: 1.2rem;
+}
+
+.profile-blacklisted-tags-note {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--color-muted);
+}
+
+.profile-blacklisted-tags-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.profile-blacklisted-tags-field {
+    position: relative;
+}
+
+.profile-blacklisted-tags-field .field {
+    margin: 0;
+}
+
+.profile-blacklisted-tags-field .search-suggestions {
+    top: calc(100% + var(--space-1));
+}
+
+.profile-blacklisted-tags [hidden] {
+    display: none;
+}
+
 .profile-api-key {
     display: flex;
     flex-direction: column;

@@ -132,6 +132,20 @@ CREATE INDEX IF NOT EXISTS idx_user_tag_usage_user_count
 CREATE INDEX IF NOT EXISTS idx_user_tag_usage_user_recent
     ON user_tag_usage (user_id, last_used_at DESC, tag_id);
 
+CREATE TABLE user_blacklisted_tag
+(
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id  INTEGER      NOT NULL,
+    tag_name VARCHAR(100) NOT NULL COLLATE NOCASE,
+    position INTEGER      NOT NULL CHECK (position >= 0 AND position < 6),
+    UNIQUE (user_id, tag_name),
+    UNIQUE (user_id, position),
+    FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_blacklisted_tag_user
+    ON user_blacklisted_tag (user_id, position);
+
 INSERT OR IGNORE INTO tag (name, category_id)
 SELECT 'tagme', id FROM tag_category WHERE name = 'General';
 

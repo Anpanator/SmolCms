@@ -51,6 +51,7 @@ readonly class ProfileController
                 viewerId: $user->id,
             ),
             'hasApiKey' => $this->apiKeyService->hasForUser($user->id),
+            'blacklistedTags' => $this->userService->getBlacklistedTags($user->id),
         ]);
     }
 

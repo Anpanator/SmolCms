@@ -6,6 +6,7 @@ namespace SmolCms\Test\Architecture;
 
 use ReflectionClass;
 use ReflectionProperty;
+use SmolCms\Data\Constant\BlacklistedTagLimits;
 use SmolCms\Data\Constant\ExpenseCalculatorLimits;
 use SmolCms\Data\Constant\ShareLinkLimits;
 use SmolCms\Data\Constant\TagInputLimits;
@@ -61,6 +62,7 @@ final class ValidationContractTest extends SimpleTestCase
         self::assertSame(self::stringSize(LoginRequest::class, 'loginName')->maxLength(), $limits['loginNameMax']);
         self::assertSame(self::stringSize(RegisterRequest::class, 'displayName')->maxLength(), $limits['displayNameMax']);
         self::assertSame(TagInputLimits::MAX_TAG_LENGTH, $limits['tagNameMax']);
+        self::assertSame(BlacklistedTagLimits::MAX_COUNT, $limits['blacklistedTagsMax']);
         self::assertSame(self::stringSize(LoginRequest::class, 'password')->minLength(), $limits['passwordMin']);
         self::assertSame(self::stringSize(LoginRequest::class, 'password')->maxLength(), $limits['passwordMax']);
         self::assertSame(
@@ -110,6 +112,7 @@ final class ValidationContractTest extends SimpleTestCase
                 'loginNameMax',
                 'displayNameMax',
                 'tagNameMax',
+                'blacklistedTagsMax',
                 'passwordMin',
                 'passwordMax',
                 'passwordMaxBytes',
