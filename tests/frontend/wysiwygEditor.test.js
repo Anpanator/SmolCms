@@ -2665,6 +2665,58 @@ export function testClipboardPasteReadsPlainTextAndEventDataFallbacks(fixture) {
     }
 }
 
+export function testNativePasteFallbackWithoutReadableClipboard(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', 'hello');
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+    const transfer = {
+        types: ['text/plain'],
+        getData() {
+            throw new Error('Clipboard access disabled');
+        },
+    };
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+        const pasteEvent = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(pasteEvent, 'clipboardData', {value: transfer});
+        editor.surface.dispatchEvent(pasteEvent);
+        assertFalse(pasteEvent.defaultPrevented);
+
+        const beforeInput = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromPaste',
+        });
+        Object.defineProperty(beforeInput, 'dataTransfer', {value: transfer});
+        editor.surface.dispatchEvent(beforeInput);
+        assertFalse(beforeInput.defaultPrevented);
+
+        const paragraph = editor.surface.querySelector('p');
+        const nativeStrong = document.createElement('strong');
+        nativeStrong.textContent = ' Rich';
+        paragraph.append(nativeStrong, document.createElement('br'), document.createTextNode('text'));
+        const inputEvent = new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertFromPaste',
+        });
+        Object.defineProperty(inputEvent, 'dataTransfer', {value: transfer});
+        editor.surface.dispatchEvent(inputEvent);
+
+        assertEqual(control.value, 'hello Rich\ntext');
+        assertEqual(editor.surface.querySelector('strong'), null);
+        assertEqual(editor.surface.querySelector('em'), null);
+    } finally {
+        editor.destroy();
+        control.remove();
+        if (originalClipboard === undefined) {
+            delete navigator.clipboard;
+        } else {
+            Object.defineProperty(navigator, 'clipboard', originalClipboard);
+        }
+    }
+}
+
 export function testTypedMarkdownLinesConvertOnEnterWithoutRewritingSource(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
     try {

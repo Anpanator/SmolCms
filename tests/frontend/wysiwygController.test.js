@@ -2956,6 +2956,81 @@ export function testDomPasteFallsBackToPlainClipboardAndEventData() {
 }
 
 
+export function testDomNativePasteFallbackWithoutReadableClipboard() {
+    const control = document.createElement('textarea');
+    control.value = 'hello world';
+    document.body.append(control);
+    const editor = attachCanonicalWysiwygEditor(control);
+    const unreadableTransfer = {
+        types: ['text/plain'],
+        getData() {
+            throw new Error('Clipboard access disabled');
+        },
+    };
+    const dispatch = (type, inputType = null) => {
+        const event = inputType === null
+            ? new Event(type, {bubbles: true, cancelable: true})
+            : new InputEvent(type, {bubbles: true, cancelable: true, inputType});
+        if (type === 'paste') {
+            Object.defineProperty(event, 'clipboardData', {value: unreadableTransfer});
+        } else {
+            Object.defineProperty(event, 'dataTransfer', {value: unreadableTransfer});
+        }
+        editor.surface.dispatchEvent(event);
+        return event;
+    };
+    try {
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 11), createAnchor([0], 11));
+        const pasteEvent = dispatch('paste');
+        assertFalse(pasteEvent.defaultPrevented, 'unreadable clipboard must allow native paste');
+        const beforeInput = dispatch('beforeinput', 'insertFromPaste');
+        assertFalse(beforeInput.defaultPrevented, 'unreadable clipboard must allow native beforeinput');
+
+        const paragraph = editor.surface.querySelector('p');
+        const nativeStrong = document.createElement('strong');
+        nativeStrong.textContent = ' Rich';
+        paragraph.append(nativeStrong, document.createElement('br'), document.createTextNode('text'));
+        const inputEvent = dispatch('input', 'insertFromPaste');
+        assertFalse(inputEvent.defaultPrevented);
+        assertEqual(control.value, 'hello world Rich\ntext');
+        assertEqual(editor.surface.querySelector('strong'), null, 'native HTML marks must not survive as markup');
+        assertTrue(editor.surface.innerHTML.includes('Rich<br data-wysiwyg-break="soft">text'));
+
+        editor.setValue('hello world');
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 0), createAnchor([0], 5));
+        const replaceBefore = dispatch('beforeinput', 'insertFromPaste');
+        assertFalse(replaceBefore.defaultPrevented);
+        editor.surface.querySelector('p').textContent = '**bye** world';
+        dispatch('input', 'insertFromPaste');
+        assertEqual(control.value, '**bye** world');
+        assertEqual(editor.surface.querySelector('strong')?.textContent, 'bye');
+
+        editor.setValue('plain');
+        editor.surface.focus();
+        editor.setSelection(createAnchor([0], 5), createAnchor([0], 5));
+        const beforeNoTransfer = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertFromPaste',
+        });
+        editor.surface.dispatchEvent(beforeNoTransfer);
+        assertFalse(beforeNoTransfer.defaultPrevented);
+        editor.surface.querySelector('p').append(document.createTextNode(' pasted'));
+        const inputNoTransfer = new InputEvent('input', {
+            bubbles: true,
+            inputType: 'insertFromPaste',
+        });
+        editor.surface.dispatchEvent(inputNoTransfer);
+        assertEqual(control.value, 'plain pasted');
+    } finally {
+        editor.destroy();
+        control.remove();
+    }
+}
+
+
 export function testNestedListBlockCommandsExtractSelectedItems() {
     const source = '- one\n  - nested a\n  - nested b\n- two';
     const nestedFirst = [0, 'items', 0, 'lists', 0, 'items', 0];

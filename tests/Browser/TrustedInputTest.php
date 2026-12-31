@@ -6084,6 +6084,91 @@ JS);
         }
     }
 
+    public function testWysiwygNativePasteFallbackWhenClipboardAccessIsBlocked(): void
+    {
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser);
+            $result = $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+    const control = document.createElement('textarea');
+    control.value = 'hello';
+    modules.fixture.append(control);
+    const editor = modules.attachWysiwygEditor(control);
+    editor.surface.focus();
+    editor.setSelection({path: [0], offset: 5}, {path: [0], offset: 5});
+    document.dispatchEvent(new Event('selectionchange'));
+    const transfer = {
+        types: ['text/plain'],
+        getData() {
+            throw new Error('Clipboard access disabled');
+        },
+    };
+    const dispatch = (type, inputType = null) => {
+        const event = inputType === null
+            ? new Event(type, {bubbles: true, cancelable: true})
+            : new InputEvent(type, {bubbles: true, cancelable: true, inputType});
+        if (type === 'paste') {
+            Object.defineProperty(event, 'clipboardData', {value: transfer});
+        } else {
+            Object.defineProperty(event, 'dataTransfer', {value: transfer});
+        }
+        editor.surface.dispatchEvent(event);
+        return event;
+    };
+    const paste = dispatch('paste');
+    const beforeInput = dispatch('beforeinput', 'insertFromPaste');
+    const paragraph = editor.surface.querySelector('p');
+    const nativeStrong = document.createElement('strong');
+    nativeStrong.textContent = 'Rich';
+    const nativeEm = document.createElement('em');
+    nativeEm.textContent = ' text';
+    paragraph.append(nativeStrong, nativeEm, document.createElement('br'), document.createTextNode('line2'));
+    dispatch('input', 'insertFromPaste');
+    const first = {
+        pastePrevented: paste.defaultPrevented,
+        beforeInputPrevented: beforeInput.defaultPrevented,
+        value: control.value,
+        strong: editor.surface.querySelector('strong')?.textContent ?? null,
+        em: editor.surface.querySelector('em')?.textContent ?? null,
+    };
+
+    editor.setValue('hello world');
+    editor.setSelection({path: [0], offset: 0}, {path: [0], offset: 5});
+    document.dispatchEvent(new Event('selectionchange'));
+    dispatch('beforeinput', 'insertFromPaste');
+    editor.surface.querySelector('p').textContent = '**bye** world';
+    dispatch('input', 'insertFromPaste');
+    return {
+        first,
+        second: {
+            value: control.value,
+            strong: editor.surface.querySelector('strong')?.textContent ?? null,
+            serialized: editor.serialize(),
+        },
+    };
+})()
+JS);
+            self::assertIsArray($result);
+            $first = $result['first'] ?? null;
+            self::assertIsArray($first);
+            self::assertFalse($first['pastePrevented']);
+            self::assertFalse($first['beforeInputPrevented']);
+            self::assertSame("helloRich text\nline2", $first['value']);
+            self::assertNull($first['strong']);
+            self::assertNull($first['em']);
+            $second = $result['second'] ?? null;
+            self::assertIsArray($second);
+            self::assertSame('**bye** world', $second['value']);
+            self::assertSame('bye', $second['strong']);
+            self::assertSame('**bye** world', $second['serialized']);
+        } finally {
+            $browser->closePages();
+        }
+    }
+
     private static function launchFixturePage(ChromiumBrowser $browser, bool $grantClipboard = false): CdpPage
     {
         $browser->sendCommand('Browser.resetPermissions');
