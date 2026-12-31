@@ -126,8 +126,10 @@ project field values (`fieldValues[<fieldId>]=<value>`: text partial and
 case-insensitive, number numeric, date/select/checkbox exact). A page beyond
 the result set reloads the last valid page. The project sidebar reloads its
 project list only when the board opens; auto-refresh reloads the board every
-10 seconds when enabled. Board refreshes retain the last good board until the
-new response applies.
+10 seconds when enabled. The auto-refresh toggle is kept in browser session
+storage, so it survives a deployment Upgrade Required reload and clears when
+the browser window or tab session ends. Board refreshes retain the last good
+board until the new response applies.
 
 `GET /api/projects?q=...` and `GET /api/projects/tasks/suggest?q=...` support
 accessible project and task suggestions: `q` is trimmed, 3-100 characters for

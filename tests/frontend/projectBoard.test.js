@@ -1,6 +1,10 @@
 import {assertDeepEqual, assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {assertInertAttributes, assertNoMarkup, deferred, mockFetch, submitForm, testUser, useFetch, withHistoryStub} from './mocks.js';
-import {createProjectBoardView} from '../../public/js/views/projectBoard.js';
+import {createApiClient} from '../../public/js/api.js';
+import {
+    AUTO_REFRESH_STORAGE_KEY,
+    createProjectBoardView,
+} from '../../public/js/views/projectBoard.js';
 import {normalizeBoardData, normalizeColumnPage} from '../../public/js/projects/board.js';
 import {
     taskBoardColumn,
@@ -363,6 +367,11 @@ function toggleAutoRefresh(view, enabled) {
     return toggle;
 }
 
+function clearAutoRefreshStorage() {
+    window.sessionStorage.removeItem(AUTO_REFRESH_STORAGE_KEY);
+    window.localStorage.removeItem(AUTO_REFRESH_STORAGE_KEY);
+}
+
 function scrollBoard(view, offset = 160) {
     const columns = view.querySelector('.project-board-columns');
     columns.style.width = '16rem';
@@ -501,6 +510,7 @@ export async function testBoardMarksCardsWithUnresolvedDecisions() {
 }
 
 export async function testAutoRefreshReloadsTheBoardEveryTenSeconds() {
+    clearAutoRefreshStorage();
     const intervals = manualIntervals();
     let boardLoads = 0;
     const {view, fetchMock, restore} = await mountBoard((url) => {
@@ -552,10 +562,12 @@ export async function testAutoRefreshReloadsTheBoardEveryTenSeconds() {
         assertEqual(boardCalls(fetchMock).length, 2, 'a disabled auto-refresh should not reload the board');
     } finally {
         restore();
+        clearAutoRefreshStorage();
     }
 }
 
 export async function testAutoRefreshDoesNotReloadTheOpenTaskPanel() {
+    clearAutoRefreshStorage();
     const intervals = manualIntervals();
     let boardTitle = 'Refine the board';
     const {view, fetchMock, restore} = await mountBoard((url) => {
@@ -610,10 +622,12 @@ export async function testAutoRefreshDoesNotReloadTheOpenTaskPanel() {
         );
     } finally {
         restore();
+        clearAutoRefreshStorage();
     }
 }
 
 export async function testAutoRefreshRestoresScrollAndTheActiveCardWithoutReopeningThePanel() {
+    clearAutoRefreshStorage();
     const intervals = manualIntervals();
     let boardTitle = 'Refine the board';
     const {view, fetchMock, restore} = await mountBoard((url) => {
@@ -667,6 +681,261 @@ export async function testAutoRefreshRestoresScrollAndTheActiveCardWithoutReopen
         assertEqual(detailCalls(), 1, 'auto-refresh must not reload or reopen the task panel');
     } finally {
         restore();
+        clearAutoRefreshStorage();
+    }
+}
+
+export async function testAutoRefreshPersistsAcrossUpgradeRequiredReload() {
+    clearAutoRefreshStorage();
+    const intervals = manualIntervals();
+    let reloads = 0;
+    let boardLoads = 0;
+    let upgradeRequired = false;
+    const handler = (url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            if (upgradeRequired) {
+                return {status: 426, body: null};
+            }
+            boardLoads++;
+            const body = boardResponse();
+            body.columns[0].tasks[0].title = `Board load ${boardLoads}`;
+            return {status: 200, body};
+        }
+        return {status: 204};
+    };
+    let first = null;
+    let second = null;
+    try {
+        first = await mountBoard(handler, {project: '1'}, {
+            api: createApiClient({reload: () => { reloads++; }}),
+            setIntervalFn: intervals.setIntervalFn,
+            clearIntervalFn: intervals.clearIntervalFn,
+        });
+        const toggle = first.view.querySelector('.projects-sidebar-auto-refresh-toggle');
+        assertEqual(toggle.checked, false, 'a fresh browser session starts with auto-refresh off');
+        toggleAutoRefresh(first.view, true);
+        assertEqual(
+            window.sessionStorage.getItem(AUTO_REFRESH_STORAGE_KEY),
+            '1',
+            'enabling auto-refresh should persist in sessionStorage',
+        );
+        assertEqual(
+            window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY),
+            null,
+            'auto-refresh must not persist in localStorage',
+        );
+
+        upgradeRequired = true;
+        intervals.tick();
+        await settle();
+
+        assertEqual(reloads, 1, 'the deployment upgrade response should request a reload');
+        assertEqual(
+            window.sessionStorage.getItem(AUTO_REFRESH_STORAGE_KEY),
+            '1',
+            'the upgrade reload should keep the auto-refresh preference active',
+        );
+
+        first.restore();
+        first = null;
+        upgradeRequired = false;
+        const nextIntervals = manualIntervals();
+        second = await mountBoard(handler, {project: '1'}, {
+            api: createApiClient({reload: () => { reloads++; }}),
+            setIntervalFn: nextIntervals.setIntervalFn,
+            clearIntervalFn: nextIntervals.clearIntervalFn,
+        });
+
+        const restoredToggle = second.view.querySelector('.projects-sidebar-auto-refresh-toggle');
+        assertEqual(restoredToggle.checked, true, 'the reloaded board should restore auto-refresh');
+        assertEqual(nextIntervals.entries.size, 1, 'the reloaded board should restart its auto-refresh timer');
+        const loadsBeforeTick = boardCalls(second.fetchMock).length;
+        nextIntervals.tick();
+        await settle();
+        assertEqual(
+            boardCalls(second.fetchMock).length,
+            loadsBeforeTick + 1,
+            'restored auto-refresh should keep reloading the board',
+        );
+        assertEqual(
+            second.view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            `Board load ${boardLoads}`,
+            'the restored timer should apply the refreshed board content',
+        );
+    } finally {
+        first?.restore();
+        second?.restore();
+        clearAutoRefreshStorage();
+    }
+}
+
+export async function testAutoRefreshPreferenceIsSessionScopedAndClearsWhenDisabled() {
+    clearAutoRefreshStorage();
+    const handler = (url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        return {status: 204};
+    };
+    let mounted = null;
+    const mount = async () => {
+        const intervals = manualIntervals();
+        mounted = {
+            intervals,
+            ...await mountBoard(handler, {project: '1'}, {
+                setIntervalFn: intervals.setIntervalFn,
+                clearIntervalFn: intervals.clearIntervalFn,
+            }),
+        };
+        return mounted;
+    };
+    try {
+        let board = await mount();
+        assertEqual(
+            board.view.querySelector('.projects-sidebar-auto-refresh-toggle').checked,
+            false,
+            'auto-refresh should be inactive by default',
+        );
+        assertEqual(board.intervals.entries.size, 0, 'no auto-refresh timer should start by default');
+        assertEqual(window.sessionStorage.getItem(AUTO_REFRESH_STORAGE_KEY), null);
+        assertEqual(window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY), null);
+
+        toggleAutoRefresh(board.view, true);
+        assertEqual(window.sessionStorage.getItem(AUTO_REFRESH_STORAGE_KEY), '1');
+        assertEqual(window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY), null);
+        assertEqual(board.intervals.entries.size, 1);
+        const loadsBeforeTick = boardCalls(board.fetchMock).length;
+
+        toggleAutoRefresh(board.view, false);
+        assertEqual(
+            window.sessionStorage.getItem(AUTO_REFRESH_STORAGE_KEY),
+            null,
+            'turning auto-refresh off should clear the session preference',
+        );
+        assertEqual(board.intervals.entries.size, 0);
+        board.intervals.tick();
+        await settle();
+        assertEqual(boardCalls(board.fetchMock).length, loadsBeforeTick, 'disabled auto-refresh stays idle');
+
+        board.restore();
+        board = await mount();
+        assertEqual(
+            board.view.querySelector('.projects-sidebar-auto-refresh-toggle').checked,
+            false,
+            'a disabled preference should not restore once turned off',
+        );
+        assertEqual(board.intervals.entries.size, 0);
+
+        toggleAutoRefresh(board.view, true);
+        assertEqual(window.sessionStorage.getItem(AUTO_REFRESH_STORAGE_KEY), '1');
+        board.restore();
+        board = await mount();
+        assertEqual(
+            board.view.querySelector('.projects-sidebar-auto-refresh-toggle').checked,
+            true,
+            'an enabled preference should restore when the board mounts again in the same window session',
+        );
+        assertEqual(board.intervals.entries.size, 1);
+
+        board.restore();
+        window.sessionStorage.clear();
+        board = await mount();
+        assertEqual(
+            board.view.querySelector('.projects-sidebar-auto-refresh-toggle').checked,
+            false,
+            'auto-refresh should reset when the browser window session ends',
+        );
+        assertEqual(board.intervals.entries.size, 0);
+    } finally {
+        mounted?.restore();
+        clearAutoRefreshStorage();
+    }
+}
+
+export async function testAutoRefreshHandlesUnavailableAndCorruptStorage() {
+    clearAutoRefreshStorage();
+    const handler = (url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            return {status: 200, body: boardResponse()};
+        }
+        return {status: 204};
+    };
+    let first = null;
+    let second = null;
+    try {
+        window.sessionStorage.setItem(AUTO_REFRESH_STORAGE_KEY, '{corrupt');
+        const firstIntervals = manualIntervals();
+        first = await mountBoard(handler, {project: '1'}, {
+            setIntervalFn: firstIntervals.setIntervalFn,
+            clearIntervalFn: firstIntervals.clearIntervalFn,
+        });
+        assertEqual(
+            first.view.querySelector('.projects-sidebar-auto-refresh-toggle').checked,
+            false,
+            'corrupt storage should fall back to inactive',
+        );
+        assertEqual(firstIntervals.entries.size, 0, 'corrupt storage should not start a timer');
+        toggleAutoRefresh(first.view, true);
+        assertEqual(
+            window.sessionStorage.getItem(AUTO_REFRESH_STORAGE_KEY),
+            '1',
+            'enabling auto-refresh should replace corrupt storage',
+        );
+        assertEqual(firstIntervals.entries.size, 1);
+        first.restore();
+        first = null;
+
+        const unavailableStorage = {
+            getItem() {
+                throw new Error('storage unavailable');
+            },
+            setItem() {
+                throw new Error('storage unavailable');
+            },
+            removeItem() {
+                throw new Error('storage unavailable');
+            },
+        };
+        const secondIntervals = manualIntervals();
+        second = await mountBoard(handler, {project: '1'}, {
+            storage: unavailableStorage,
+            setIntervalFn: secondIntervals.setIntervalFn,
+            clearIntervalFn: secondIntervals.clearIntervalFn,
+        });
+        assertEqual(
+            second.view.querySelector('.projects-sidebar-auto-refresh-toggle').checked,
+            false,
+            'unavailable storage should fall back to inactive without failing',
+        );
+        assertEqual(secondIntervals.entries.size, 0);
+        toggleAutoRefresh(second.view, true);
+        assertEqual(
+            secondIntervals.entries.size,
+            1,
+            'auto-refresh should still enable when storage throws',
+        );
+        toggleAutoRefresh(second.view, false);
+        assertEqual(
+            secondIntervals.entries.size,
+            0,
+            'auto-refresh should still disable when storage throws',
+        );
+    } finally {
+        first?.restore();
+        second?.restore();
+        clearAutoRefreshStorage();
     }
 }
 
@@ -2394,6 +2663,7 @@ export async function testFreshBoardDoesNotRestoreAnotherViewsScrollOrHighlight(
 }
 
 export async function testAutoRefreshStopsWhenTheViewIsRemoved() {
+    clearAutoRefreshStorage();
     const intervals = manualIntervals();
     const {view, fetchMock, restore} = await mountBoard((url) => {
         const path = new URL(url, 'http://localhost').pathname;
@@ -2420,10 +2690,12 @@ export async function testAutoRefreshStopsWhenTheViewIsRemoved() {
         assertEqual(boardCalls(fetchMock).length, 1, 'a removed board should not reload again');
     } finally {
         restore();
+        clearAutoRefreshStorage();
     }
 }
 
 export async function testViewCleanupClearsAutoRefreshTimerImmediately() {
+    clearAutoRefreshStorage();
     const intervals = manualIntervals();
     const cleanups = [];
     const {view, restore} = await mountBoard((url) => {
@@ -2452,6 +2724,7 @@ export async function testViewCleanupClearsAutoRefreshTimerImmediately() {
         assertEqual(intervals.entries.size, 0, 'repeated cleanup should stay safe');
     } finally {
         restore();
+        clearAutoRefreshStorage();
     }
 }
 
@@ -4457,6 +4730,7 @@ export async function testBoardNavigationGuardFlushesAndConfirmedDiscardNavigate
 }
 
 export async function testBoardRefreshesPreservePageScrollAndFocusedCard() {
+    clearAutoRefreshStorage();
     const intervals = manualIntervals();
     const previousPageX = window.scrollX;
     const previousPageY = window.scrollY;
@@ -4520,6 +4794,7 @@ export async function testBoardRefreshesPreservePageScrollAndFocusedCard() {
     } finally {
         restore();
         window.scrollTo(previousPageX, previousPageY);
+        clearAutoRefreshStorage();
     }
 }
 

@@ -3,7 +3,7 @@
  * opens the task panel in a third grid column; closing the panel releases the
  * space again. Importing this module has no side effects.
  */
-import {get, postJson} from '../api.js';
+import {defaultApi} from '../api.js';
 import {el} from '../dom.js';
 import {messageForStatus} from '../forms.js';
 import {projectApiPath, projectBoardHref, projectTaskHref, RoutePath} from '../routes.js';
@@ -12,6 +12,39 @@ import {createProjectsSidebar} from '../projects/sidebar.js';
 import {createTaskPanel} from '../projects/taskPanel.js';
 
 export const AUTO_REFRESH_INTERVAL_MS = 10_000;
+export const AUTO_REFRESH_STORAGE_KEY = 'smolcms.project-board.auto-refresh';
+const AUTO_REFRESH_STORAGE_VALUE = '1';
+
+function resolveSessionStorage() {
+    try {
+        return globalThis.sessionStorage ?? null;
+    } catch {
+        return null;
+    }
+}
+
+function readAutoRefreshPreference(storage) {
+    if (typeof storage?.getItem !== 'function') {
+        return false;
+    }
+    try {
+        return storage.getItem(AUTO_REFRESH_STORAGE_KEY) === AUTO_REFRESH_STORAGE_VALUE;
+    } catch {
+        return false;
+    }
+}
+
+function writeAutoRefreshPreference(storage, enabled) {
+    try {
+        if (enabled) {
+            storage?.setItem?.(AUTO_REFRESH_STORAGE_KEY, AUTO_REFRESH_STORAGE_VALUE);
+        } else {
+            storage?.removeItem?.(AUTO_REFRESH_STORAGE_KEY);
+        }
+    } catch {
+        // Browser storage can be unavailable or full; the in-memory toggle still works.
+    }
+}
 
 function parseProjectId(value) {
     const projectId = Number(value);
@@ -39,6 +72,8 @@ function boardUrl(projectId, doneOffset = 0, filters = {q: ''}) {
  *   autoRefreshIntervalMs?: number,
  *   setIntervalFn?: (callback: () => void, delay: number) => *,
  *   clearIntervalFn?: (timerId: *) => void,
+ *   api?: {get: Function, postJson: Function},
+ *   storage?: Storage|null,
  *   signal?: AbortSignal|null,
  *   onCleanup?: (cleanup: () => void) => void,
  *   onBeforeNavigate?: (guard: Function) => void,
@@ -52,10 +87,13 @@ export function createProjectBoardView({
     autoRefreshIntervalMs = AUTO_REFRESH_INTERVAL_MS,
     setIntervalFn = (callback, delay) => window.setInterval(callback, delay),
     clearIntervalFn = (timerId) => window.clearInterval(timerId),
+    api = defaultApi,
+    storage = resolveSessionStorage(),
     signal = null,
     onCleanup = () => {},
     onBeforeNavigate = () => {},
 } = {}) {
+    const {get, postJson} = api;
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const projectId = parseProjectId(params.get('project'));
     const initialTaskId = parseProjectId(params.get('task'));
@@ -63,7 +101,8 @@ export function createProjectBoardView({
     let activeTaskId = null;
     let filters = {q: ''};
     let resetScrollOnLoad = false;
-    let autoRefreshEnabled = false;
+    const initialAutoRefresh = projectId !== null && readAutoRefreshPreference(storage);
+    let autoRefreshEnabled = initialAutoRefresh;
     let autoRefreshTimer = null;
     let boardLoading = 0;
     let boardRequestId = 0;
@@ -76,6 +115,7 @@ export function createProjectBoardView({
             onSubmit: (query) => void changeBoardSearch(query),
         },
         autoRefresh: projectId === null ? null : {
+            enabled: initialAutoRefresh,
             onChange: (enabled) => setAutoRefresh(enabled),
         },
     });
@@ -112,6 +152,7 @@ export function createProjectBoardView({
         if (initialTaskId !== null) {
             void openTask(initialTaskId, {pushHistory: false});
         }
+        startAutoRefreshTimer();
     }
 
     return page;
@@ -224,6 +265,7 @@ export function createProjectBoardView({
 
     function setAutoRefresh(enabled) {
         autoRefreshEnabled = enabled === true;
+        writeAutoRefreshPreference(storage, autoRefreshEnabled);
         if (autoRefreshEnabled) {
             startAutoRefreshTimer();
         } else {
