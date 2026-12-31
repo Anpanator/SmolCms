@@ -10,6 +10,7 @@ import {el} from '../dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
 import {registerViewHotkeys} from '../hotkeys.js';
 import {createImageDetails} from '../imageDetails.js';
+import {createImageRatingControl} from '../imageRating.js';
 import {createQuickTagsToggle, createQuickTagsView} from '../quickTags.js';
 import {RoutePath} from '../routes.js';
 import {createTagList} from '../tagList.js';
@@ -45,6 +46,16 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         onRefresh: loadRandomImage,
         onChange: (imageId, tags) => quickTags?.updateImage(imageId, tags),
     });
+    const ratingControl = createImageRatingControl({
+        session,
+        status,
+        signal,
+        onChange: (rating, changedImageId) => {
+            if (currentImage?.id === changedImageId) {
+                currentImage = {...currentImage, rating};
+            }
+        },
+    });
     quickTags = createQuickTagsView({
         status,
         signal,
@@ -76,6 +87,7 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         children: [
             el('h2', {className: 'sidebar-title', children: 'Tags'}),
             tagList.element,
+            ...(ratingControl !== null ? [ratingControl.element] : []),
             quickTagsToggle,
             imageDetails.metaSection,
             ...(modActions !== null ? [modActions] : []),
@@ -125,6 +137,7 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
         currentImage = image;
         imageDetails.update(image);
         tagList.update(image);
+        ratingControl?.update(image);
         refreshControls();
     }
 

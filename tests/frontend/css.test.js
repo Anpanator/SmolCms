@@ -942,6 +942,81 @@ export function testImageTagEditingAndTagmeControlsHaveStyles() {
     assertTrue(findRule(rules, '.form-message--info', 'color:var(--color-accent-strong)') !== undefined, 'informational tag messages should be styled');
 }
 
+export function testImageRatingControlStylesUseThemeStates(fixture) {
+    const rules = collectRules(findMainStylesheet());
+    assertTrue(findRule(rules, '.image-rating-buttons', 'display:flex') !== undefined,
+        'the rating button group should stack its buttons');
+    assertTrue(findRule(rules, '.image-rating-buttons', 'flex-direction:column') !== undefined,
+        'the rating button group should be vertical inside the narrow sidebar');
+    const activeRule = findRule(rules, '.image-rating-button--active', 'background:var(--color-accent)');
+    assertTrue(activeRule !== undefined, 'the active rating should use the accent background');
+    assertTrue(activeRule.selector.includes('aria-pressed'), 'the active highlight should also follow aria-pressed');
+    assertTrue(activeRule.text.includes('color:var(--color-accent-contrast)'),
+        'the active rating should keep contrasting text');
+    const armedRule = findRule(rules, '.image-rating-button--armed', 'color:var(--color-warning)');
+    assertTrue(armedRule !== undefined, 'the armed confirmation button should use the warning color');
+    assertTrue(armedRule.text.includes('background:color-mix')
+        && armedRule.text.includes('var(--color-surface)'),
+    'the armed confirmation background should mix with the semantic surface');
+    assertTrue(findRule(rules, '.image-rating-button--pending', 'cursor:wait') !== undefined,
+        'a pending rating change should use a wait cursor');
+    assertTrue(findRule(rules, '.image-rating-button:disabled', 'cursor:not-allowed') !== undefined,
+        'rating buttons without an image should look unavailable');
+    assertTrue(findRule(rules, '.image-rating-button[aria-disabled="true"]', 'opacity:0.65') !== undefined,
+        'rating buttons should stay visually distinct while another action is pending');
+
+    const section = document.createElement('section');
+    section.className = 'image-rating';
+    const active = document.createElement('button');
+    active.className = 'image-rating-button image-rating-button--active';
+    active.setAttribute('aria-pressed', 'true');
+    const armed = document.createElement('button');
+    armed.className = 'image-rating-button image-rating-button--armed';
+    armed.setAttribute('aria-pressed', 'false');
+    armed.textContent = 'Confirm?';
+    const pending = document.createElement('button');
+    pending.className = 'image-rating-button image-rating-button--armed image-rating-button--pending';
+    section.append(active, armed, pending);
+    fixture.append(section);
+    try {
+        const snapshot = () => {
+            const activeStyle = getComputedStyle(active);
+            const armedStyle = getComputedStyle(armed);
+            const pendingStyle = getComputedStyle(pending);
+            return {
+                activeBackground: activeStyle.backgroundColor,
+                activeColor: activeStyle.color,
+                armedColor: armedStyle.color,
+                armedBackground: armedStyle.backgroundColor,
+                pendingOpacity: pendingStyle.opacity,
+                pendingCursor: pendingStyle.cursor,
+                accent: readVariable('--color-accent'),
+                accentContrast: readVariable('--color-accent-contrast'),
+                warning: readVariable('--color-warning'),
+            };
+        };
+        const light = withRootTheme('light', snapshot);
+        assertEqual(light.activeBackground, hexToRgbString(light.accent));
+        assertEqual(light.activeColor, hexToRgbString(light.accentContrast));
+        assertEqual(light.armedColor, hexToRgbString(light.warning));
+        assertNotEqual(light.armedBackground, light.activeBackground,
+            'the armed confirmation state should stand apart from the active rating');
+        assertEqual(light.pendingCursor, 'wait');
+        assertEqual(light.pendingOpacity, '0.85');
+
+        const dark = withRootTheme('dark', snapshot);
+        assertEqual(dark.activeBackground, hexToRgbString(dark.accent));
+        assertEqual(dark.activeColor, hexToRgbString(dark.accentContrast));
+        assertEqual(dark.armedColor, hexToRgbString(dark.warning));
+        assertNotEqual(light.activeBackground, dark.activeBackground,
+            'the rating highlight should respond to the light/dark palette');
+        assertNotEqual(light.armedColor, dark.armedColor,
+            'the armed confirmation state should respond to the light/dark palette');
+    } finally {
+        fixture.replaceChildren();
+    }
+}
+
 export function testImageNavigationAndModActionStylesExist() {
     const rules = collectRules(findMainStylesheet());
     assertTrue(findRule(rules, '.layout-toolbar', 'grid-column:1/-1') !== undefined, 'the toolbars should span above the layout columns');

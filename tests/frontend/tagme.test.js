@@ -494,3 +494,179 @@ export async function testTagmeDeleteHotkeyRequiresModeratorAndLoadedImage() {
         }
     }
 }
+
+export async function testTagmeHidesRatingControlsForAnonymousUser() {
+    const {view, restore} = await createView(() => ({status: 200, body: {image: {...IMAGE, rating: 'safe'}}}), {
+        getUser: () => null,
+    });
+    try {
+        assertEqual(view.querySelector('.image-rating'), null);
+        assertEqual(view.querySelector('.image-rating-button'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeShowsRatingBelowTagsAndUpdatesCurrentImageRating() {
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            return {status: 200, body: {image: {...IMAGE, rating: 'safe'}}};
+        }
+        if (url === '/api/image/rating' && options.method === 'POST') {
+            return {status: 200, body: {rating: 'questionable'}};
+        }
+        return quickTagsResponse();
+    });
+    try {
+        const sidebar = view.querySelector('.sidebar');
+        const rating = sidebar.querySelector('.image-rating');
+        const tagEditor = sidebar.querySelector('.tag-editor');
+        const toggle = sidebar.querySelector('.quick-tags-toggle');
+        const metaSection = sidebar.querySelector('.image-meta-section');
+        assertTrue(rating !== null, 'signed-in Tagme users should see the rating control');
+        assertTrue(
+            (tagEditor.compareDocumentPosition(rating) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'the rating control should sit directly below the tag list',
+        );
+        assertTrue(
+            (rating.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'the rating control should precede the quick-tags toggle',
+        );
+        assertTrue(
+            (rating.compareDocumentPosition(metaSection) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'the rating control should precede image metadata',
+        );
+        const safe = rating.querySelector('.image-rating-button[data-rating="safe"]');
+        const questionable = rating.querySelector('.image-rating-button[data-rating="questionable"]');
+        assertEqual(safe.getAttribute('aria-pressed'), 'true');
+
+        questionable.click();
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/rating').length, 0);
+        assertEqual(questionable.textContent, 'Confirm?');
+        questionable.click();
+        await settle();
+
+        const post = fetchMock.calls.find((call) => call.url === '/api/image/rating');
+        assertTrue(post !== undefined);
+        assertEqual(post.options.method, 'POST');
+        assertEqual(
+            JSON.stringify(JSON.parse(post.options.body)),
+            JSON.stringify({imageId: 7, rating: 'questionable'}),
+        );
+        assertEqual(questionable.getAttribute('aria-pressed'), 'true');
+        assertEqual(safe.getAttribute('aria-pressed'), 'false');
+        assertEqual(questionable.textContent, 'Questionable');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeNextImageResetsArmedRatingAndTargetsNewImage() {
+    let randomRequests = 0;
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            randomRequests++;
+            return {
+                status: 200,
+                body: {image: {
+                    ...IMAGE,
+                    id: randomRequests === 1 ? 7 : 8,
+                    sampleSrc: `/sample-${randomRequests}.webp`,
+                    rating: randomRequests === 1 ? 'safe' : 'questionable',
+                }},
+            };
+        }
+        if (url === '/api/image/rating' && options.method === 'POST') {
+            return {status: 200, body: {rating: JSON.parse(options.body).rating}};
+        }
+        return quickTagsResponse();
+    });
+    try {
+        const ratings = () => [...view.querySelectorAll('.image-rating-button')];
+        const button = (rating) => view.querySelector(`.image-rating-button[data-rating="${rating}"]`);
+        const activeRatings = () => ratings()
+            .filter((candidate) => candidate.getAttribute('aria-pressed') === 'true')
+            .map((candidate) => candidate.dataset.rating);
+
+        assertEqual(activeRatings().join('|'), 'safe');
+        button('nudity').click();
+        assertEqual(button('nudity').textContent, 'Confirm?');
+
+        view.querySelector('.tagme-next-button').click();
+        await settle();
+
+        assertEqual(activeRatings().join('|'), 'questionable', 'the next image rating should be active');
+        assertEqual(button('nudity').textContent, 'Nudity');
+        assertFalse(button('nudity').classList.contains('image-rating-button--armed'));
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/rating').length, 0,
+            'switching images must not submit the previous armed rating');
+
+        button('hardcore').click();
+        button('hardcore').click();
+        await settle();
+
+        const post = fetchMock.calls.find((call) => call.url === '/api/image/rating');
+        assertTrue(post !== undefined);
+        assertEqual(
+            JSON.stringify(JSON.parse(post.options.body)),
+            JSON.stringify({imageId: 8, rating: 'hardcore'}),
+            'the confirmed rating should target the newly loaded image',
+        );
+        assertEqual(activeRatings().join('|'), 'hardcore');
+        assertEqual(button('hardcore').textContent, 'Hardcore');
+    } finally {
+        restore();
+    }
+}
+
+export async function testTagmeStaleRatingResponseDoesNotOverrideNextImage() {
+    const staleResponse = deferred();
+    let randomRequests = 0;
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/tagme/random') {
+            randomRequests++;
+            return {
+                status: 200,
+                body: {image: {
+                    ...IMAGE,
+                    id: randomRequests === 1 ? 7 : 8,
+                    sampleSrc: `/sample-${randomRequests}.webp`,
+                    rating: randomRequests === 1 ? 'safe' : 'nudity',
+                }},
+            };
+        }
+        if (url === '/api/image/rating' && options.method === 'POST') {
+            return staleResponse.promise;
+        }
+        return quickTagsResponse();
+    });
+    try {
+        const hardcore = view.querySelector('.image-rating-button[data-rating="hardcore"]');
+        hardcore.click();
+        hardcore.click();
+        await settle();
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/rating').length, 1);
+        assertTrue(hardcore.classList.contains('image-rating-button--pending'));
+
+        view.querySelector('.tagme-next-button').click();
+        await settle();
+
+        assertEqual(view.querySelector('.image-view-image')?.getAttribute('src'), '/sample-2.webp');
+        assertEqual(view.querySelector('.image-rating-button[data-rating="nudity"]')?.getAttribute('aria-pressed'), 'true');
+        assertEqual(hardcore.textContent, 'Hardcore');
+        assertFalse(hardcore.classList.contains('image-rating-button--pending'));
+        assertFalse(view.querySelector('.image-rating').classList.contains('image-rating--pending'));
+
+        staleResponse.resolve({status: 200, body: {rating: 'hardcore'}});
+        await settle();
+
+        assertEqual(view.querySelector('.image-rating-button[data-rating="nudity"]')?.getAttribute('aria-pressed'), 'true',
+            'a stale response must not replace the next image rating');
+        assertEqual(hardcore.getAttribute('aria-pressed'), 'false');
+        assertEqual(hardcore.textContent, 'Hardcore');
+        assertTrue(view.querySelector('.form-message').hidden);
+    } finally {
+        staleResponse.resolve({status: 200, body: {rating: 'hardcore'}});
+        restore();
+    }
+}

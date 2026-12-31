@@ -1934,6 +1934,65 @@ h3 {
     text-align: center;
 }
 
+.image-rating {
+    margin-top: var(--space-3);
+}
+
+.image-rating-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.image-rating-button {
+    width: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    background: var(--color-surface-alt);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 0.9rem;
+    text-align: center;
+    cursor: pointer;
+}
+
+.image-rating-button:hover,
+.image-rating-button:focus-visible {
+    border-color: var(--color-accent);
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+}
+
+.image-rating-button--active,
+.image-rating-button[aria-pressed="true"] {
+    border-color: var(--color-accent-strong);
+    background: var(--color-accent);
+    color: var(--color-accent-contrast);
+    font-weight: 600;
+}
+
+.image-rating-button--armed {
+    border-color: var(--color-warning);
+    background: color-mix(in srgb, var(--color-warning) 18%, var(--color-surface));
+    color: var(--color-warning);
+}
+
+.image-rating-button--pending {
+    cursor: wait;
+    opacity: 0.85;
+}
+
+.image-rating-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.image-rating-button[aria-disabled="true"]:not(.image-rating-button--pending) {
+    cursor: wait;
+    opacity: 0.65;
+}
+
 .mod-actions {
     display: flex;
     flex-direction: column;

@@ -11,6 +11,7 @@ import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {createMessageBox, messageForStatus, showMessage} from '../forms.js';
 import {createImageDetails, formatFileSize} from '../imageDetails.js';
+import {createImageRatingControl} from '../imageRating.js';
 import {createQuickTagsToggle, createQuickTagsView} from '../quickTags.js';
 import {createSearchView, normalizeTags} from '../search.js';
 import {RoutePath} from '../routes.js';
@@ -60,6 +61,16 @@ export function createImageView({
     let currentImage = null;
     let navigationPending = false;
     let deletePending = false;
+    const ratingControl = createImageRatingControl({
+        session,
+        status,
+        signal,
+        onChange: (rating, changedImageId) => {
+            if (currentImage?.id === changedImageId) {
+                currentImage = {...currentImage, rating};
+            }
+        },
+    });
 
     const nextButton = createNavButton('image-nav-next', 'Next', 'next');
     const previousButton = createNavButton('image-nav-previous', 'Prev', 'previous');
@@ -93,6 +104,7 @@ export function createImageView({
             imageNav,
             el('h2', {className: 'sidebar-title', children: 'Tags'}),
             tagList.element,
+            ...(ratingControl !== null ? [ratingControl.element] : []),
             quickTagsToggle,
             imageDetails.metaSection,
             ...(modActions !== null ? [modActions] : []),
@@ -152,6 +164,7 @@ export function createImageView({
         currentImage = image;
         imageDetails.update(image);
         tagList.update(image);
+        ratingControl?.update(image);
         refreshControls();
     }
 

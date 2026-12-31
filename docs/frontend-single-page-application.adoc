@@ -188,6 +188,16 @@ thumbnail images load directly from the returned `/public/img/thumb/` URLs. The
 image view loads metadata and a protected sample, with previous/next controls
 and `ArrowLeft`/`ArrowRight` navigation.
 
+Signed-in users see a Rating button group directly below the tag list in the
+image and Tagme sidebars; anonymous visitors do not see it. The current rating
+is highlighted (none for an unrated image). The first click on an inactive
+rating arms that button as *Confirm?*; a second click sends
+`POST /api/image/rating`. Clicking another rating re-arms that one, while
+clicking the active rating, pressing Escape, switching images, or refreshing
+clears the armed or pending state. Successful changes move the highlight to
+the returned rating; failures keep the prior rating and show the shared status
+message. Stale responses from a previous image or an aborted view are ignored.
+
 Moderation and tag queues act on the selected item; success messages remain
 visible. The Mod Actions delete button and `Delete` hotkey move an image to the
 delete queue immediately and open the previous visible neighbor (or home) using

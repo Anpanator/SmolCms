@@ -83,6 +83,15 @@ or `MOD`+) apply with `403` otherwise. A real change updates the row and writes
 an `IMAGE_RATING_CHANGED` audit entry in one transaction. Rating changes are
 separate from tag changes.
 
+The image and Tagme sidebars show the four ratings as a button group below the
+tag list for signed-in users; anonymous visitors do not see the controls. The
+current rating is highlighted, and an unrated image has no highlighted button.
+The first click changes an inactive button to *Confirm?* and a second click
+submits the rating. Choosing another rating re-arms that button; clicking the
+active rating, pressing Escape, switching images, or reloading clears the armed
+or pending state. A failed change keeps the previous rating and shows the
+shared status error.
+
 === Tag search and autocomplete
 
 `GET /api/images?tags=...` accepts comma-separated terms. Spaces around terms

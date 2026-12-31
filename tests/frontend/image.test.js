@@ -1202,3 +1202,144 @@ export async function testHostileImageDetailViewRendersAsText() {
         restore();
     }
 }
+
+export async function testImageViewHidesRatingControlsForAnonymousUser() {
+    const {view, fetchMock, restore} = await createView(() => detailResponse({rating: 'safe'}));
+    try {
+        assertEqual(view.querySelector('.image-rating'), null);
+        assertEqual(view.querySelector('.image-rating-button'), null);
+        assertEqual(fetchMock.calls.length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testImageViewShowsRatingBelowTagsAndSubmitsConfirmedChange() {
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/image/detail?id=7') {
+            return detailResponse({rating: 'safe'});
+        }
+        if (url === '/api/image/rating' && options.method === 'POST') {
+            return {status: 200, body: {rating: 'nudity'}};
+        }
+        return {status: 200, body: null};
+    }, 'id=7', {getUser: () => testUser()});
+    try {
+        const sidebar = view.querySelector('.sidebar');
+        const rating = sidebar.querySelector('.image-rating');
+        const tagEditor = sidebar.querySelector('.tag-editor');
+        const toggle = sidebar.querySelector('.quick-tags-toggle');
+        const metaSection = sidebar.querySelector('.image-meta-section');
+        assertTrue(rating !== null, 'signed-in users should see the rating control');
+        assertTrue(
+            (tagEditor.compareDocumentPosition(rating) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'the rating control should sit directly below the tag list',
+        );
+        assertTrue(
+            (rating.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'the rating control should precede the quick-tags toggle',
+        );
+        assertTrue(
+            (rating.compareDocumentPosition(metaSection) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+            'the rating control should precede image metadata',
+        );
+
+        const buttons = [...rating.querySelectorAll('.image-rating-button')];
+        assertEqual(buttons.map((button) => button.textContent).join('|'), 'Safe|Questionable|Nudity|Hardcore');
+        const safe = rating.querySelector('.image-rating-button[data-rating="safe"]');
+        const nudity = rating.querySelector('.image-rating-button[data-rating="nudity"]');
+        assertEqual(safe.getAttribute('aria-pressed'), 'true');
+        assertEqual(nudity.getAttribute('aria-pressed'), 'false');
+
+        nudity.click();
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/rating').length, 0);
+        assertEqual(nudity.textContent, 'Confirm?');
+        assertEqual(safe.getAttribute('aria-pressed'), 'true');
+
+        nudity.click();
+        await settle();
+
+        const post = fetchMock.calls.find((call) => call.url === '/api/image/rating');
+        assertTrue(post !== undefined);
+        assertEqual(post.options.method, 'POST');
+        assertEqual(
+            JSON.stringify(JSON.parse(post.options.body)),
+            JSON.stringify({imageId: 7, rating: 'nudity'}),
+        );
+        assertEqual(nudity.getAttribute('aria-pressed'), 'true');
+        assertEqual(safe.getAttribute('aria-pressed'), 'false');
+        assertEqual(nudity.textContent, 'Nudity');
+        assertTrue(view.querySelector('.form-message').hidden);
+    } finally {
+        restore();
+    }
+}
+
+export async function testImageViewRatingFailureShowsSharedStatusError() {
+    const {view, fetchMock, restore} = await createView((url, options) => {
+        if (url === '/api/image/detail?id=7') {
+            return detailResponse({rating: 'safe'});
+        }
+        if (url === '/api/image/rating' && options.method === 'POST') {
+            return {status: 500, body: null};
+        }
+        return {status: 200, body: null};
+    }, 'id=7', {getUser: () => testUser()});
+    try {
+        const hardcore = view.querySelector('.image-rating-button[data-rating="hardcore"]');
+        hardcore.click();
+        hardcore.click();
+        await settle();
+
+        const message = view.querySelector('.form-message:not([hidden])');
+        assertTrue(message !== null, 'a failed rating change should show the shared status message');
+        assertTrue(message.textContent.includes('went wrong'));
+        assertTrue(message.classList.contains('form-message--error'));
+        assertEqual(view.querySelector('.image-rating-button[data-rating="safe"]').getAttribute('aria-pressed'), 'true');
+        assertEqual(hardcore.textContent, 'Hardcore');
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/rating').length, 1);
+    } finally {
+        restore();
+    }
+}
+
+export async function testImageViewRatingResponseAfterAbortIsIgnored() {
+    const ratingResponse = deferred();
+    const fetchMock = mockFetch((url, options) => {
+        if (url === '/api/image/detail?id=7') {
+            return detailResponse({rating: 'safe'});
+        }
+        if (url === '/api/image/rating' && options.method === 'POST') {
+            return ratingResponse.promise;
+        }
+        return {status: 200, body: null};
+    });
+    const restoreFetch = useFetch(fetchMock);
+    const controller = new AbortController();
+    const view = createImageView({
+        session: {getUser: () => testUser()},
+        navigate: () => {},
+        query: new URLSearchParams('id=7'),
+        signal: controller.signal,
+    });
+    try {
+        await settle();
+        const questionable = view.querySelector('.image-rating-button[data-rating="questionable"]');
+        questionable.click();
+        questionable.click();
+        await settle();
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/rating').length, 1);
+
+        controller.abort();
+        ratingResponse.resolve({status: 200, body: {rating: 'questionable'}});
+        await settle();
+
+        assertEqual(view.querySelector('.image-rating-button[data-rating="safe"]').getAttribute('aria-pressed'), 'true');
+        assertEqual(questionable.getAttribute('aria-pressed'), 'false');
+        assertTrue(view.querySelector('.form-message').hidden);
+    } finally {
+        ratingResponse.resolve({status: 200, body: {rating: 'questionable'}});
+        view.remove();
+        restoreFetch();
+    }
+}
