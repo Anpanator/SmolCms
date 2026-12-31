@@ -360,6 +360,142 @@ JS);
         }
     }
 
+    public function testWysiwygTrustedNestedListEmptyItemCaretJumpsToDeepestLastItem(): void
+    {
+        $browser = self::browser();
+        try {
+            $page = self::launchFixturePage($browser);
+            $page->evaluate(<<<'JS'
+(() => {
+    const modules = window.__cdpModules;
+    window.__nestedMount = (value) => {
+        window.__nestedEditor?.destroy();
+        modules.fixture.replaceChildren();
+        const control = document.createElement('textarea');
+        control.value = value;
+        modules.fixture.append(control);
+        const editor = modules.attachWysiwygEditor(control);
+        window.__nestedEditor = editor;
+        window.__nestedControl = control;
+        window.__nestedEvents = [];
+        for (const type of ['keydown', 'beforeinput', 'input']) {
+            editor.surface.addEventListener(type, (event) => {
+                window.__nestedEvents.push({
+                    type,
+                    trusted: event.isTrusted,
+                    key: event.key ?? null,
+                    inputType: event.inputType ?? null,
+                });
+            });
+        }
+        return true;
+    };
+    window.__nestedSnapshot = () => {
+        const editor = window.__nestedEditor;
+        const anchor = editor.getState().selection.anchor;
+        const range = window.getSelection()?.rangeCount > 0
+            ? window.getSelection().getRangeAt(0)
+            : null;
+        return {
+            value: window.__nestedControl.value,
+            path: anchor.path.join(','),
+            offset: anchor.offset,
+            collapsed: range?.collapsed ?? false,
+            visible: range !== null && range.getClientRects().length > 0,
+            items: [...editor.surface.querySelectorAll('li')].map((item) => {
+                const clone = item.cloneNode(true);
+                clone.querySelectorAll('ul, ol').forEach((child) => child.remove());
+                return clone.textContent;
+            }),
+        };
+    };
+    return true;
+})()
+JS);
+            $click = static function (CdpPage $page, string $expression): void {
+                $center = self::elementCenter($page, $expression);
+                self::clickAt($page, $center['x'], $center['y']);
+            };
+            $buildNestedList = static function (CdpPage $page, bool $levelThree) use ($click): void {
+                self::assertTrue($page->evaluate('window.__nestedMount("- one")'));
+                $click($page, 'window.__nestedEditor.surface.querySelector("li")');
+                self::pressKey($page, 'End', 'End', 35);
+                self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+                self::pressKey($page, 'Tab', 'Tab', 9);
+                self::typeText($page, 'two');
+                self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+                if ($levelThree) {
+                    self::pressKey($page, 'Tab', 'Tab', 9);
+                    self::typeText($page, 'three');
+                    self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+                }
+            };
+            $snapshot = static function (CdpPage $page): array {
+                $result = $page->evaluate('window.__nestedSnapshot()');
+                self::assertIsArray($result);
+                return $result;
+            };
+
+            $buildNestedList($page, false);
+            $beforeDirect = $snapshot($page);
+            self::assertSame("- one\n  - two\n  - ", $beforeDirect['value']);
+            self::assertSame('0,items,0,lists,0,items,1', $beforeDirect['path']);
+            self::pressKey($page, 'Backspace', 'Backspace', 8);
+            $afterDirect = $snapshot($page);
+            self::assertSame("- one\n  - two", $afterDirect['value']);
+            self::assertSame('0,items,0,lists,0,items,0', $afterDirect['path']);
+            self::assertSame(3, $afterDirect['offset']);
+            self::assertTrue($afterDirect['collapsed'] && $afterDirect['visible']);
+            self::typeText($page, 'X');
+            self::assertSame("- one\n  - twoX", $snapshot($page)['value']);
+
+            $buildNestedList($page, false);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $leftList = $snapshot($page);
+            self::assertSame("- one\n  - two\n\n", $leftList['value']);
+            self::assertSame('1', $leftList['path']);
+            self::assertSame(0, $leftList['offset']);
+            self::pressKey($page, 'Backspace', 'Backspace', 8);
+            $afterExitBackspace = $snapshot($page);
+            self::assertSame("- one\n  - two", $afterExitBackspace['value']);
+            self::assertSame('0,items,0,lists,0,items,0', $afterExitBackspace['path']);
+            self::assertSame(3, $afterExitBackspace['offset']);
+            self::assertTrue($afterExitBackspace['collapsed'] && $afterExitBackspace['visible']);
+            self::typeText($page, 'X');
+            $typedLevelTwo = $snapshot($page);
+            self::assertSame("- one\n  - twoX", $typedLevelTwo['value']);
+            self::assertSame(['one', 'twoX'], $typedLevelTwo['items']);
+
+            $buildNestedList($page, true);
+            self::pressKey($page, 'Enter', 'Enter', 13, 0, "\r");
+            $leftLevelThreeList = $snapshot($page);
+            self::assertSame("- one\n  - two\n    - three\n\n", $leftLevelThreeList['value']);
+            self::assertSame('1', $leftLevelThreeList['path']);
+            self::pressKey($page, 'Backspace', 'Backspace', 8);
+            $afterLevelThreeBackspace = $snapshot($page);
+            self::assertSame("- one\n  - two\n    - three", $afterLevelThreeBackspace['value']);
+            self::assertSame(
+                '0,items,0,lists,0,items,0,lists,0,items,0',
+                $afterLevelThreeBackspace['path'],
+            );
+            self::assertSame(5, $afterLevelThreeBackspace['offset']);
+            self::assertTrue(
+                $afterLevelThreeBackspace['collapsed'] && $afterLevelThreeBackspace['visible'],
+            );
+            self::typeText($page, 'X');
+            $typedLevelThree = $snapshot($page);
+            self::assertSame("- one\n  - two\n    - threeX", $typedLevelThree['value']);
+            self::assertSame(['one', 'two', 'threeX'], $typedLevelThree['items']);
+
+            $events = $page->evaluate('window.__nestedEvents');
+            $eventTypes = self::trustedEventTypes($events, 'Nested list Enter/Backspace');
+            self::assertContains('keydown', $eventTypes);
+            self::assertContains('beforeinput', $eventTypes);
+        } finally {
+            $browser->closePages();
+        }
+    }
+
     public function testWysiwygTrustedEnterCaretAndInlineCodeBoundary(): void
     {
         $browser = self::browser();

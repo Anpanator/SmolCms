@@ -3671,6 +3671,60 @@ export function testBackspaceAfterListAndInEmptyListItems(fixture) {
     assertHeightParity('deleting an empty nested list item');
 }
 
+export function testNestedEmptyListItemBackspaceAndEnterCaretJumpsToDeepestLastItem(fixture) {
+    const {control, editor} = createAttachedEditor(fixture, 'textarea', '');
+    const resetEditor = () => {
+        editor.setValue('- one');
+        placeCaretInText(editor.surface, 'one', 'end');
+        pressKey(editor.surface, 'Enter');
+        pressKey(editor.surface, 'Tab');
+        typeCharacters(editor, 'two');
+        pressKey(editor.surface, 'Enter');
+    };
+    const assertCaretEndsNested = (label) => {
+        const range = window.getSelection().getRangeAt(0);
+        assertTrue(range.collapsed && range.getClientRects().length > 0,
+            `${label} must leave a visible caret`);
+        assertEqual(editor.getState().selection.anchor.path.join(','),
+            '0,items,0,lists,0,items,0', `${label} caret path`);
+        assertEqual(editor.getState().selection.anchor.offset, 3, `${label} caret offset`);
+    };
+
+    resetEditor();
+    assertEqual(control.value, '- one\n  - two\n  - ');
+    let event = pressKey(editor.surface, 'Backspace');
+    assertTrue(event.defaultPrevented, 'Backspace in an empty level-2 item must be handled');
+    assertEqual(control.value, '- one\n  - two');
+    assertCaretEndsNested('Backspace in an empty level-2 item');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- one\n  - twoX');
+
+    resetEditor();
+    event = pressKey(editor.surface, 'Enter');
+    assertTrue(event.defaultPrevented, 'Enter in an empty level-2 item must be handled');
+    assertEqual(control.value, '- one\n  - two\n\n',
+        'Enter in an empty level-2 item must leave list mode');
+    assertEqual(editor.getState().selection.anchor.path.join(','), '1');
+    event = pressKey(editor.surface, 'Backspace');
+    assertTrue(event.defaultPrevented, 'Backspace after leaving a nested list must be handled');
+    assertEqual(control.value, '- one\n  - two');
+    assertCaretEndsNested('Backspace after leaving a nested list');
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- one\n  - twoX');
+
+    editor.setValue('- one\n  - two\n    - three\n    - ');
+    placeCaretInBlock([...editor.surface.querySelectorAll('ul ul ul li')].at(-1));
+    pressKey(editor.surface, 'Enter');
+    assertEqual(control.value, '- one\n  - two\n    - three\n\n');
+    pressKey(editor.surface, 'Backspace');
+    assertEqual(control.value, '- one\n  - two\n    - three');
+    assertEqual(editor.getState().selection.anchor.path.join(','),
+        '0,items,0,lists,0,items,0,lists,0,items,0');
+    assertEqual(editor.getState().selection.anchor.offset, 5);
+    typeCharacters(editor, 'X');
+    assertEqual(control.value, '- one\n  - two\n    - threeX');
+}
+
 export function testInlineFormattingInsideInlineCodeIsIgnored(fixture) {
     const {control, editor} = createAttachedEditor(fixture, 'textarea', '`ab`');
     selectTextOffsets(editor.surface, 'ab', 1, 2);

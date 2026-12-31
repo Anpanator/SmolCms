@@ -3514,10 +3514,13 @@ export function deleteBackward(state) {
         const previous = leaf.blocks[leaf.blockIndex - 1];
         const currentEmpty = inlineVisibleLength(leaf.node.inline ?? []) === 0;
         if (previous.type === 'list' && leaf.block.type === 'paragraph') {
-            const lastItemIndex = previous.items.length - 1;
-            const lastItem = previous.items[lastItemIndex];
-            if (lastItem !== undefined) {
-                const targetPath = [...path.slice(0, -1), leaf.blockIndex - 1, 'items', lastItemIndex];
+            const targetPath = leafPathInBlock(
+                previous,
+                [...path.slice(0, -1), leaf.blockIndex - 1],
+                'last',
+            );
+            const targetLeaf = targetPath === null ? null : locateLeaf(nextDoc, targetPath.path);
+            if (targetLeaf !== null && targetLeaf.item !== undefined) {
                 if (currentEmpty) {
                     const nextBlock = leaf.blocks[leaf.blockIndex + 1];
                     if (nextBlock !== undefined) {
@@ -3526,22 +3529,23 @@ export function deleteBackward(state) {
                     deleteSourcesAlongPath(nextDoc, path);
                     leaf.blocks.splice(leaf.blockIndex, 1);
                     return commitState(state, nextDoc, selectionAtLeaf(
-                        targetPath,
-                        inlineVisibleLength(lastItem.inline ?? []),
+                        targetPath.path,
+                        inlineVisibleLength(targetLeaf.node.inline ?? []),
                     ));
                 }
-                const previousEnd = inlineVisibleLength(lastItem.inline ?? []);
-                lastItem.inline = mergeInlineAcrossBoundary(
-                    lastItem.inline ?? [],
+                const previousEnd = inlineVisibleLength(targetLeaf.node.inline ?? []);
+                targetLeaf.node.inline = mergeInlineAcrossBoundary(
+                    targetLeaf.node.inline ?? [],
                     leaf.node.inline ?? [],
                 );
                 deleteSourcesAlongPath(nextDoc, path);
+                deleteSourcesAlongPath(nextDoc, targetPath.path);
                 delete previous.source;
                 leaf.blocks.splice(leaf.blockIndex, 1);
                 return commitState(
                     state,
                     nextDoc,
-                    inlineSelectionAtLeaf(nextDoc, targetPath, previousEnd, insideInlineCode),
+                    inlineSelectionAtLeaf(nextDoc, targetPath.path, previousEnd, insideInlineCode),
                 );
             }
         }
@@ -3591,6 +3595,30 @@ export function deleteBackward(state) {
         }
     }
     return state;
+}
+
+function lastListItemLeafPath(list, itemIndex, listPath) {
+    const item = list.items?.[itemIndex];
+    if (item === undefined) {
+        return null;
+    }
+    const itemPath = [...listPath, 'items', itemIndex];
+    const childLists = item.children ?? [];
+    for (let index = childLists.length - 1; index >= 0; index--) {
+        const childList = childLists[index];
+        if ((childList.items ?? []).length === 0) {
+            continue;
+        }
+        const nested = leafPathInBlock(
+            childList,
+            [...itemPath, 'lists', index],
+            'last',
+        );
+        if (nested !== null) {
+            return nested.path;
+        }
+    }
+    return itemPath;
 }
 
 function leafPathInBlock(block, blockPath, side) {
@@ -3710,10 +3738,12 @@ function deleteBackwardInListItem(doc, leaf, path) {
         }
         list.items.splice(itemIndex, 1);
         if (itemIndex > 0) {
-            const targetItem = list.items[itemIndex - 1];
+            const listPath = path.slice(0, -2);
+            const targetPath = lastListItemLeafPath(list, itemIndex - 1, listPath);
+            const targetLeaf = locateLeaf(doc, targetPath);
             return selectionAtLeaf(
-                [...path.slice(0, -1), itemIndex - 1],
-                inlineVisibleLength(targetItem.inline ?? []),
+                targetPath,
+                inlineVisibleLength(targetLeaf?.node.inline ?? []),
             );
         }
         return selectionAtLeaf([...path.slice(0, -1), 0], 0);

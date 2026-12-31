@@ -3368,6 +3368,100 @@ export function testNestedListToolbarToggleEnterAndBackspacePreserveNestedConten
     assertEqual(serializeDocument(state.document), '- one\n  - ab');
 }
 
+export function testEmptyNestedListItemBackspaceAndListExitCaretPlacement() {
+    const nestedTwo = '0,items,0,lists,0,items,0';
+    const nestedThree = '0,items,0,lists,0,items,0,lists,0,items,0';
+
+    let state = stateAt('- one\n  - two\n  - ', [0, 'items', 0, 'lists', 0, 'items', 1], 0);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '- one\n  - two', 'direct Backspace document');
+    assertEqual(state.selection.anchor.path.join(','), nestedTwo, 'direct Backspace caret path');
+    assertEqual(state.selection.anchor.offset, 3, 'direct Backspace caret offset');
+
+    state = stateAt('- one\n  - two\n  - ', [0, 'items', 0, 'lists', 0, 'items', 1], 0);
+    state = pressEnter(state);
+    assertEqual(assertRenderRoundTrip(state), '- one\n  - two\n\n', 'Enter leaves nested list');
+    assertEqual(state.selection.anchor.path.join(','), '1', 'Enter caret path');
+    assertEqual(state.selection.anchor.offset, 0, 'Enter caret offset');
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '- one\n  - two', 'Backspace after Enter document');
+    assertEqual(state.selection.anchor.path.join(','), nestedTwo, 'Backspace after Enter caret path');
+    assertEqual(state.selection.anchor.offset, 3, 'Backspace after Enter caret offset');
+
+    state = stateAt(
+        '- one\n  - two\n    - three\n    - ',
+        [0, 'items', 0, 'lists', 0, 'items', 0, 'lists', 0, 'items', 1],
+        0,
+    );
+    state = deleteBackward(state);
+    assertEqual(
+        assertRenderRoundTrip(state),
+        '- one\n  - two\n    - three',
+        'direct Backspace at level 3 document',
+    );
+    assertEqual(state.selection.anchor.path.join(','), nestedThree, 'direct Backspace at level 3 caret path');
+    assertEqual(state.selection.anchor.offset, 5, 'direct Backspace at level 3 caret offset');
+
+    state = stateAt(
+        '- one\n  - two\n    - three\n    - ',
+        [0, 'items', 0, 'lists', 0, 'items', 0, 'lists', 0, 'items', 1],
+        0,
+    );
+    state = pressEnter(state);
+    assertEqual(
+        assertRenderRoundTrip(state),
+        '- one\n  - two\n    - three\n\n',
+        'Enter leaves level-3 list',
+    );
+    assertEqual(state.selection.anchor.path.join(','), '1', 'level-3 Enter caret path');
+    state = deleteBackward(state);
+    assertEqual(
+        assertRenderRoundTrip(state),
+        '- one\n  - two\n    - three',
+        'Backspace after level-3 Enter document',
+    );
+    assertEqual(
+        state.selection.anchor.path.join(','),
+        nestedThree,
+        'Backspace after level-3 Enter caret path',
+    );
+    assertEqual(state.selection.anchor.offset, 5, 'Backspace after level-3 Enter caret offset');
+
+    state = stateAt(
+        '- one\n  - two\n    - three\n  - ',
+        [0, 'items', 0, 'lists', 0, 'items', 1],
+        0,
+    );
+    state = deleteBackward(state);
+    assertEqual(
+        assertRenderRoundTrip(state),
+        '- one\n  - two\n    - three',
+        'Backspace after nested subtree document',
+    );
+    assertEqual(
+        state.selection.anchor.path.join(','),
+        nestedThree,
+        'Backspace after nested subtree caret path',
+    );
+    assertEqual(state.selection.anchor.offset, 5, 'Backspace after nested subtree caret offset');
+
+    state = stateAt('- one\n  - two\n\nafter', [1], 0);
+    state = deleteBackward(state);
+    assertEqual(assertRenderRoundTrip(state), '- one\n  - twoafter', 'merge paragraph into nested list');
+    assertEqual(state.selection.anchor.path.join(','), nestedTwo, 'merge paragraph caret path');
+    assertEqual(state.selection.anchor.offset, 3, 'merge paragraph caret offset');
+
+    state = stateAt('- one\n  - two\n    - three\n\nafter', [1], 0);
+    state = deleteBackward(state);
+    assertEqual(
+        assertRenderRoundTrip(state),
+        '- one\n  - two\n    - threeafter',
+        'merge paragraph into level-3 list',
+    );
+    assertEqual(state.selection.anchor.path.join(','), nestedThree, 'level-3 merge caret path');
+    assertEqual(state.selection.anchor.offset, 5, 'level-3 merge caret offset');
+}
+
 export function testListIndentAndOutdentTransitions() {
     let state = stateAt('- one\n- two', [0, 'items', 1], 2);
     state = indentList(state);
