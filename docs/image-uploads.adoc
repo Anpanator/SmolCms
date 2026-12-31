@@ -166,11 +166,12 @@ empty arrays for both fields. Existing query UTF-8 and length validation stays
 in place.
 
 The frontend search autocomplete completes the active comma segment with
-regular tags and matching meta-tag names, highlighting the typed substring
-case-insensitively anywhere in the name. Selecting a regular tag preserves a
-leading `-` and inserts `tag, `; selecting a meta tag inserts `rating: ` or
-`-rating: ` without a trailing comma so a modifier or value can follow. The
-image tag editor offers regular-tag suggestions only.
+matching meta-tag names first, followed by regular tags, preserving each
+group's order and highlighting the typed substring case-insensitively anywhere
+in the name. Selecting a regular tag preserves a leading `-` and inserts
+`tag, `; selecting a meta tag inserts `rating: ` or `-rating: ` without a
+trailing comma so a modifier or value can follow. The image tag editor offers
+regular-tag suggestions only.
 
 === Delivery and access
 

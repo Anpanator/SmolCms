@@ -211,9 +211,10 @@ The shared tag search sends comma-separated terms to `GET /api/images`; the
 backend supports the negation and meta-tag syntax documented in
 <<_image_uploads>>. Its suggestion input requests `GET /api/tags/suggest?q=...`
 for the active comma segment, ignoring a leading `-` for matching, and renders
-the returned regular `tags` and matching `metaTags` with the typed substring
-bolded anywhere in the name. Selecting a regular tag keeps any leading `-` and
-inserts `tag, `; selecting a meta tag inserts `rating: ` or `-rating: ` without
+matching `metaTags` before the returned regular `tags`, each group in API
+order, with the typed substring bolded anywhere in the name. Selecting a
+regular tag keeps any leading `-` and inserts `tag, `; selecting a meta tag
+inserts `rating: ` or `-rating: ` without
 a comma so the user can type a modifier or value. Submitting trims comma
 segments while preserving negation, meta syntax, and spaces after a colon or
 comparison modifier. The tag-list *Add tags* editor and Tags management search

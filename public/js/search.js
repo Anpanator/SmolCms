@@ -249,8 +249,8 @@ export function attachTagSuggestions({
                 const regularTags = normalizeSuggestionNames(data?.tags);
                 const metaTags = allowMetaTags ? normalizeSuggestionNames(data?.metaTags) : [];
                 resultSuggestions = [
-                    ...regularTags.map((name) => ({name, kind: 'tag'})),
                     ...metaTags.map((name) => ({name, kind: 'meta'})),
+                    ...regularTags.map((name) => ({name, kind: 'tag'})),
                 ];
                 resultQuery = query.replace(/\s+/g, ' ').trim();
                 renderSuggestions();

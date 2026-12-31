@@ -1,4 +1,4 @@
-import {assertEqual, assertTrue, settle} from './assert.js';
+import {assertDeepEqual, assertEqual, assertTrue, settle} from './assert.js';
 import {assertInertAttributes, assertNoMarkup, deferred, mockFetch, useFetch} from './mocks.js';
 import {createSearchView, normalizeTags} from '../../public/js/search.js';
 
@@ -330,13 +330,41 @@ export async function testMetaTagsAreSuggestedHighlightedAndInsertedWithColonSpa
         await settle();
         assertEqual(fetchMock.calls.length, 2);
         dispatchKey(input, 'ArrowDown');
-        dispatchKey(input, 'ArrowDown');
         const activeMeta = suggestions.querySelector('[data-meta-tag="rating"]');
         assertTrue(activeMeta.classList.contains('search-suggestion--active'));
         assertEqual(input.getAttribute('aria-activedescendant'), activeMeta.id);
         dispatchKey(input, 'Enter');
         assertEqual(input.value, 'rating: ', 'selecting an unnegated meta tag should insert colon and space only');
         assertTrue(suggestions.hidden);
+    } finally {
+        restore();
+    }
+}
+
+export async function testMetaTagsAreAlwaysListedBeforeRegularTags(fixture) {
+    const {input, suggestions, restore} = mountSearch(
+        fixture,
+        () => ({status: 200, body: {tags: ['cat', 'caterpillar'], metaTags: ['date', 'rating']}}),
+    );
+    try {
+        input.value = 'at';
+        dispatchInput(input);
+        await wait(280);
+        await settle();
+
+        const options = [...suggestions.querySelectorAll('[role="option"]')];
+        assertDeepEqual(
+            options.map((option) => option.textContent),
+            ['date', 'rating', 'cat', 'caterpillar'],
+            'meta tags should stay at the top in API order, followed by regular tags in API order',
+        );
+        assertEqual(options[0].getAttribute('data-meta-tag'), 'date');
+        assertEqual(options[1].getAttribute('data-meta-tag'), 'rating');
+        assertEqual(options[2].getAttribute('data-tag'), 'cat');
+        assertEqual(options[3].getAttribute('data-tag'), 'caterpillar');
+
+        dispatchKey(input, 'ArrowDown');
+        assertTrue(options[0].classList.contains('search-suggestion--active'), 'keyboard navigation should start at the first meta tag');
     } finally {
         restore();
     }
