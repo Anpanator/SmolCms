@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Service\Tag;
+namespace SmolCms\Test\Architecture;
 
 use PDO;
 use SmolCms\TestUtils\Attributes\Autowire;

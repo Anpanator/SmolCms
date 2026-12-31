@@ -92,15 +92,4 @@ class GenerateOpenApiExecutorTest extends SimpleTestCase
             self::assertFileDoesNotExist($path);
         }
     }
-
-    public function testDockerBuildGeneratesTheSpecBeforeCompleting(): void
-    {
-        $this->fileSystemAccessService
-            ->expects($this->never())
-            ->method('writeFile');
-        $dockerfile = file_get_contents(ROOT_DIR . '/docker/Dockerfile');
-        self::assertIsString($dockerfile);
-        self::assertStringContainsString('php src/app.php --generate-openapi', $dockerfile);
-        self::assertStringContainsString('COPY --chown=${APP_UID}:${APP_GID} public/ ./public/', $dockerfile);
-    }
 }

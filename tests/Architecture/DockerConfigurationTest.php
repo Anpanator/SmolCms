@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Config;
+namespace SmolCms\Test\Architecture;
 
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -118,6 +118,13 @@ class DockerConfigurationTest extends SimpleTestCase
         self::assertIsInt($validatePosition);
         self::assertIsInt($removeDatabasePosition);
         self::assertLessThan($removeDatabasePosition, $validatePosition);
+    }
+
+    public function testDockerfileGeneratesTheOpenApiSpecBeforeCompleting(): void
+    {
+        $dockerfile = $this->dockerfile();
+        self::assertStringContainsString('php src/app.php --generate-openapi', $dockerfile);
+        self::assertStringContainsString('COPY --chown=${APP_UID}:${APP_GID} public/ ./public/', $dockerfile);
     }
 
     public function testDeployCommitHashFeedsComposeBuildArgAndRuntimeEnvironment(): void

@@ -9,11 +9,15 @@
          cacheDirectory=".phpunit.cache"
          beStrictAboutCoverageMetadata="true">
   <testsuites>
+    <testsuite name="architecture">
+      <directory>tests/Architecture</directory>
+    </testsuite>
     <testsuite name="frontend">
       <directory>tests/Browser</directory>
     </testsuite>
     <testsuite name="default">
       <directory>tests</directory>
+      <exclude>tests/Architecture</exclude>
       <exclude>tests/Browser</exclude>
     </testsuite>
   </testsuites>

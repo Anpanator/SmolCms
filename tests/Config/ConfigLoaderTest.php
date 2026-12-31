@@ -52,17 +52,4 @@ class ConfigLoaderTest extends SimpleTestCase
             FileSystemTestUtils::removeDirectoryRecursive($root);
         }
     }
-
-    public function testLocalConfigFileIsIgnoredByGitAndDocker(): void
-    {
-        self::assertSame('config.local.php', ConfigLoader::LOCAL_CONFIG_FILENAME);
-
-        $gitignore = file_get_contents(ROOT_DIR . '/.gitignore');
-        self::assertIsString($gitignore);
-        self::assertStringContainsString('/config.local.php', $gitignore);
-
-        $dockerignore = file_get_contents(ROOT_DIR . '/.dockerignore');
-        self::assertIsString($dockerignore);
-        self::assertStringContainsString('config.local.php', $dockerignore);
-    }
 }

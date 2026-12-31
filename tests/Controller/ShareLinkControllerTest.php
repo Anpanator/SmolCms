@@ -16,14 +16,12 @@ use SmolCms\Data\Constant\ShareLinkLimits;
 use SmolCms\Data\Persistence\ShareLinkEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
-use SmolCms\Service\Audit\AuditActionLabelContract;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ShareLinkEntityService;
 use SmolCms\Service\ShareLink\ShareLinkSignatureService;
-use SmolCms\Service\Validation\ValidationContract;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\TestServices\ControllableClock;
@@ -516,27 +514,6 @@ class ShareLinkControllerTest extends FunctionalTestCase
         $stored = $this->shareLinkEntityService->findOneById($created['id']);
         self::assertNotNull($stored);
         $this->assertUrlSignatureVerifies($listed, $stored);
-    }
-
-    public function testGeneratedContractsAreCurrent(): void
-    {
-        $validationPath = ROOT_DIR . '/public/js/validationContract.js';
-        self::assertFileExists($validationPath);
-        self::assertSame(
-            (new ValidationContract())->toModuleSource(),
-            file_get_contents($validationPath),
-        );
-        self::assertSame(
-            ShareLinkLimits::MAX_NAME_LENGTH,
-            (new ValidationContract())->limits()['shareLinkNameMax'],
-        );
-
-        $auditPath = ROOT_DIR . '/public/js/auditActionLabels.js';
-        self::assertFileExists($auditPath);
-        self::assertSame(
-            (new AuditActionLabelContract())->toModuleSource(),
-            file_get_contents($auditPath),
-        );
     }
 
     private function loginShareUser(string $prefix): int

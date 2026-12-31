@@ -15,9 +15,35 @@ default frontend run distributes disjoint module groups across parallel
 Chromium processes and merges their results; `FRONTEND_MODULE` runs one module
 in a single browser for focused work.
 
-`phpunit.xml` defines the `frontend` test suite for `tests/Browser` and the
-`default` test suite for the remaining PHP tests; `--testsuite frontend` runs
-the browser and frontend tests together.
+`phpunit.xml` defines the `architecture` test suite for `tests/Architecture`,
+the `frontend` test suite for `tests/Browser`, and the `default` test suite for
+all remaining PHP tests; `--testsuite architecture` and `--testsuite frontend`
+run one group on its own.
+
+=== Architecture ratchet tests
+
+Backend architecture ratchet tests live in `tests/Architecture` under the
+`SmolCms\Test\Architecture` namespace and are excluded from the `default` test
+suite. They guard repository invariants that functional behavior tests cannot
+see: static source restrictions, configuration and documentation parity,
+container and deployment settings, consolidated schema and seed parity,
+generated client contract freshness, route and service wiring contracts,
+query-cost or query-count budgets, and test-harness reset or isolation
+invariants. Browser, UI, and frontend performance-budget guards stay in the
+`frontend` suite under `tests/Browser`.
+
+Run the overview with:
+
+[source,shell]
+----
+vendor/bin/phpunit --testsuite architecture
+----
+
+Add a backend guard under `tests/Architecture` with the
+`SmolCms\Test\Architecture` namespace. Keep guards separate from feature
+behavior tests so the suite stays an overview of invariants; the full
+`vendor/bin/phpunit` run covers the suite once alongside `default` and
+`frontend`.
 
 === Backend tests
 

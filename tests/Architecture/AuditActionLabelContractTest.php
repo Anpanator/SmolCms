@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Service\Audit;
+namespace SmolCms\Test\Architecture;
 
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Service\Audit\AuditActionLabelContract;

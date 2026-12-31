@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Service\Validation;
+namespace SmolCms\Test\Architecture;
 
 use ReflectionClass;
 use ReflectionProperty;

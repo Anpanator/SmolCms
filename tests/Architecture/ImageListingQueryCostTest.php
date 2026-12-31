@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-namespace SmolCms\Test\Service\Image;
+namespace SmolCms\Test\Architecture;
 
 use DateTime;
 use PDO;

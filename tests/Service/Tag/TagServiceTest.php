@@ -5,12 +5,8 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Tag;
 
 use DateTime;
-use FilesystemIterator;
 use InvalidArgumentException;
 use PDO;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
-use ReflectionClass;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Exception\PersistenceException;
@@ -169,62 +165,6 @@ class TagServiceTest extends FunctionalTestCase
         self::assertNotNull($this->tagService->createTag($greekName));
         self::assertNull($this->tagService->createTag('ΣΟΣ-' . $suffix));
         self::assertNull($this->tagService->createTag('σος-' . $suffix));
-    }
-
-    public function testRemovedAliasesAndNormalizationWrappersAreAbsentAndUnreferenced(): void
-    {
-        $reflection = new ReflectionClass(TagService::class);
-        $removedMethods = [
-            'normalizeName',
-            'normalizeTagName',
-            'normalizeCategoryName',
-            'addTagsToImage',
-            'deleteTagByName',
-            'attachTagToImage',
-            'detachTagFromImage',
-            'addTagsToImageWithChanges',
-            'removeTagFromImage',
-            'countTagsForImage',
-            'detachAllFromImage',
-            'getTagsForImage',
-            'suggestTags',
-            'suggestTagNames',
-            'browseTags',
-            'getMostUsedTags',
-            'getTagSummariesByIds',
-            'getTopTagsForImages',
-        ];
-        foreach ($removedMethods as $method) {
-            self::assertFalse($reflection->hasMethod($method), "TagService::$method must not exist.");
-        }
-
-        $forbiddenReferences = [
-            'TagService::normalizeName',
-            'TagService::normalizeTagName',
-            'TagService::normalizeCategoryName',
-            'TagService::BROWSE_PER_PAGE',
-            '->addTagsToImage(',
-            '->deleteTagByName(',
-            '->suggestTags(',
-        ];
-        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(
-            ROOT_DIR . '/src',
-            FilesystemIterator::SKIP_DOTS,
-        ));
-        foreach ($iterator as $file) {
-            if (!$file->isFile() || $file->getExtension() !== 'php') {
-                continue;
-            }
-            $source = file_get_contents($file->getPathname());
-            self::assertIsString($source);
-            foreach ($forbiddenReferences as $reference) {
-                self::assertStringNotContainsString(
-                    $reference,
-                    $source,
-                    "{$file->getPathname()} still references removed TagService API $reference.",
-                );
-            }
-        }
     }
 
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */

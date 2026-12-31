@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-namespace SmolCms\Test\Config;
+namespace SmolCms\Test\Architecture;
 
 use PDO;
 use PDOException;

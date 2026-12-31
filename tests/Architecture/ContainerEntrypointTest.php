@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Config;
+namespace SmolCms\Test\Architecture;
 
 use RuntimeException;
 use SmolCms\TestUtils\FileSystemTestUtils;

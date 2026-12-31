@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace SmolCms\Test\Service\Core\Session;
+namespace SmolCms\Test\Architecture;
 
 use DateTime;
 use PDO;
