@@ -378,6 +378,59 @@ export async function testHomeSearchSubmitsEncodedFiltersAndClears() {
     }
 }
 
+export async function testHomeSearchPreservesNegatedMetaFiltersInUrlAndApi() {
+    const navigation = [];
+    const initialTags = 'tagme,-rating: hardcore';
+    const initialQuery = new URLSearchParams({tags: initialTags}).toString();
+    const {view, fetchMock, restore} = await createLoadedView(
+        () => ({
+            status: 200,
+            body: {
+                ...IMAGES,
+                tags: [
+                    {name: 'tagme', imageCount: 1},
+                    {name: 'nature', imageCount: 2},
+                ],
+            },
+        }),
+        initialQuery,
+        (path) => navigation.push(path),
+    );
+    try {
+        assertEqual(fetchMock.calls[0].url, `/api/images?page=1&${initialQuery}`);
+        const input = view.querySelector('.search-input');
+        assertEqual(input.value, initialTags);
+        assertTrue(view.querySelector('.tags-clear') !== null, 'active meta filters should be clearable');
+
+        const tagmeLink = view.querySelector('.tags-link[data-tag-name="tagme"]');
+        assertTrue(tagmeLink.classList.contains('tags-link--active'));
+        assertEqual(
+            tagmeLink.getAttribute('href'),
+            `/?${new URLSearchParams({tags: '-rating: hardcore'})}`,
+            'removing a regular active tag should keep meta filters',
+        );
+        assertEqual(
+            view.querySelector('.tags-link[data-tag-name="nature"]')?.getAttribute('href'),
+            `/?${new URLSearchParams({tags: 'tagme,-rating: hardcore,nature'})}`,
+            'adding a tag should preserve negated and meta filters',
+        );
+
+        const form = view.querySelector('.search-view');
+        input.value = 'tagme, -rating: hardcore';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        assertEqual(navigation[0], `/?${initialQuery}`);
+
+        input.value = ' tagme, -rating: hardcore, date: > 2026-01-01 ';
+        form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        assertEqual(
+            navigation[1],
+            `/?${new URLSearchParams({tags: 'tagme,-rating: hardcore,date: > 2026-01-01'})}`,
+        );
+    } finally {
+        restore();
+    }
+}
+
 export async function testHostileHomeTagsAndImageIdsRenderAsText() {
     const hostileTag = '<script>window.__hostileHome = 1</script><img src=x onerror="window.__hostileHome = 1"> tag';
     const secondTag = '"><svg/onload="window.__hostileHome = 1">';

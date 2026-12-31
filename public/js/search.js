@@ -23,7 +23,12 @@ export function normalizeTags(value) {
 }
 
 /**
- * @param {{ onSearch?: (tags: string) => void, initialTags?: string, signal?: AbortSignal|null }} [options]
+ * @param {{
+ *   onSearch?: (tags: string) => void,
+ *   initialTags?: string,
+ *   signal?: AbortSignal|null,
+ *   allowMetaTags?: boolean,
+ * }} [options]
  * @returns {{
  *   element: HTMLFormElement,
  *   input: HTMLInputElement,
@@ -34,7 +39,12 @@ export function normalizeTags(value) {
  *   close: () => void,
  * }}
  */
-export function createSearchView({onSearch = () => {}, initialTags = '', signal = null} = {}) {
+export function createSearchView({
+    onSearch = () => {},
+    initialTags = '',
+    signal = null,
+    allowMetaTags = true,
+} = {}) {
     let autocomplete = {close: () => {}};
     const search = createSearchForm({
         className: 'search-view',
@@ -61,6 +71,7 @@ export function createSearchView({onSearch = () => {}, initialTags = '', signal 
         suggestions: search.suggestions,
         container: search.element,
         signal,
+        allowMetaTags,
     });
     return {...search, close: () => autocomplete.close()};
 }
@@ -73,6 +84,7 @@ export function createSearchView({onSearch = () => {}, initialTags = '', signal 
  *   suggestions: HTMLUListElement,
  *   container?: HTMLElement,
  *   signal?: AbortSignal|null,
+ *   allowMetaTags?: boolean,
  * }} options
  * @returns {{close: () => void}}
  */
@@ -81,6 +93,7 @@ export function attachTagSuggestions({
     suggestions,
     container = input.parentElement,
     signal = null,
+    allowMetaTags = true,
 } = {}) {
     const suggestionsId = suggestions.id || input.getAttribute('aria-controls') || `tag-suggestions-${nextSuggestionsId++}`;
     suggestions.id = suggestionsId;
@@ -89,7 +102,8 @@ export function attachTagSuggestions({
     let debounceTimer = null;
     let requestVersion = 0;
     let abortController = null;
-    let resultTags = [];
+    let resultSuggestions = [];
+    let resultQuery = '';
     let activeIndex = -1;
     let outsideListenerAttached = false;
 
@@ -131,7 +145,8 @@ export function attachTagSuggestions({
 
     function closeSuggestions() {
         clearPendingRequest();
-        resultTags = [];
+        resultSuggestions = [];
+        resultQuery = '';
         activeIndex = -1;
         suggestions.replaceChildren();
         setSuggestionsVisible(false);
@@ -159,23 +174,25 @@ export function attachTagSuggestions({
     }
 
     function renderSuggestions() {
-        suggestions.replaceChildren(...resultTags.map((tag, index) => {
+        suggestions.replaceChildren(...resultSuggestions.map((suggestion, index) => {
+            const isMeta = suggestion.kind === 'meta';
             const option = el('li', {
-                className: 'search-suggestion',
+                className: `search-suggestion${isMeta ? ' search-suggestion--meta' : ''}`,
                 attributes: {
                     id: `${suggestionsId}-option-${index}`,
                     role: 'option',
                     'aria-selected': 'false',
-                    'data-tag': tag,
+                    'data-tag': suggestion.name,
+                    ...(isMeta ? {'data-meta-tag': suggestion.name} : {}),
                 },
-                children: tag,
             });
+            appendHighlightedText(option, suggestion.name, resultQuery);
             option.addEventListener('mousedown', (event) => event.preventDefault());
-            option.addEventListener('click', () => selectSuggestion(tag));
+            option.addEventListener('click', () => selectSuggestion(suggestion));
             return option;
         }));
 
-        const visible = resultTags.length > 0;
+        const visible = resultSuggestions.length > 0;
         setSuggestionsVisible(visible);
         if (visible) {
             attachOutsideListener();
@@ -185,10 +202,12 @@ export function attachTagSuggestions({
         }
     }
 
-    function selectSuggestion(tag) {
-        const commaIndex = input.value.lastIndexOf(',');
+    function selectSuggestion(suggestion) {
+        const {commaIndex, negated} = parseActiveSegment(input.value);
         const prefix = commaIndex >= 0 ? `${input.value.slice(0, commaIndex + 1)} ` : '';
-        input.value = `${prefix}${tag}, `;
+        const negation = negated ? '-' : '';
+        const suffix = suggestion.kind === 'meta' ? ': ' : ', ';
+        input.value = `${prefix}${negation}${suggestion.name}${suffix}`;
         closeSuggestions();
         input.focus();
         input.setSelectionRange(input.value.length, input.value.length);
@@ -197,15 +216,15 @@ export function attachTagSuggestions({
     function scheduleSuggestions() {
         clearPendingRequest();
         const version = requestVersion;
-        resultTags = [];
+        resultSuggestions = [];
+        resultQuery = '';
         activeIndex = -1;
         suggestions.replaceChildren();
         setSuggestionsVisible(false);
         detachOutsideListener();
 
-        const commaIndex = input.value.lastIndexOf(',');
-        const prefix = input.value.slice(commaIndex + 1).replace(/^\s+/, '');
-        if (prefix.length < 2 || signal?.aborted) {
+        const {query} = parseActiveSegment(input.value);
+        if (query.length < 2 || signal?.aborted) {
             return;
         }
 
@@ -221,19 +240,24 @@ export function attachTagSuggestions({
                 signal.addEventListener('abort', abortOnExternal, {once: true});
             }
             try {
-                const data = await get(`${TAG_SUGGESTIONS_URL}?q=${encodeURIComponent(prefix)}`, {
+                const data = await get(`${TAG_SUGGESTIONS_URL}?q=${encodeURIComponent(query)}`, {
                     signal: controller?.signal ?? signal,
                 });
                 if (version !== requestVersion || signal?.aborted) {
                     return;
                 }
-                resultTags = (Array.isArray(data?.tags) ? data.tags : [])
-                    .filter((tag) => typeof tag === 'string' && tag.length > 0)
-                    .slice(0, MAX_SUGGESTIONS);
+                const regularTags = normalizeSuggestionNames(data?.tags);
+                const metaTags = allowMetaTags ? normalizeSuggestionNames(data?.metaTags) : [];
+                resultSuggestions = [
+                    ...regularTags.map((name) => ({name, kind: 'tag'})),
+                    ...metaTags.map((name) => ({name, kind: 'meta'})),
+                ];
+                resultQuery = query.replace(/\s+/g, ' ').trim();
                 renderSuggestions();
             } catch {
                 if (version === requestVersion && !signal?.aborted && controller?.signal.aborted !== true) {
-                    resultTags = [];
+                    resultSuggestions = [];
+                    resultQuery = '';
                     renderSuggestions();
                 }
             } finally {
@@ -250,21 +274,21 @@ export function attachTagSuggestions({
     input.addEventListener('input', scheduleSuggestions);
     input.addEventListener('blur', closeSuggestions);
     input.addEventListener('keydown', (event) => {
-        if (event.key === 'ArrowDown' && resultTags.length > 0) {
+        if (event.key === 'ArrowDown' && resultSuggestions.length > 0) {
             event.preventDefault();
-            activeIndex = (activeIndex + 1) % resultTags.length;
+            activeIndex = (activeIndex + 1) % resultSuggestions.length;
             updateActiveSuggestion();
             return;
         }
-        if (event.key === 'ArrowUp' && resultTags.length > 0) {
+        if (event.key === 'ArrowUp' && resultSuggestions.length > 0) {
             event.preventDefault();
-            activeIndex = activeIndex <= 0 ? resultTags.length - 1 : activeIndex - 1;
+            activeIndex = activeIndex <= 0 ? resultSuggestions.length - 1 : activeIndex - 1;
             updateActiveSuggestion();
             return;
         }
         if (event.key === 'Enter' && !suggestions.hidden && activeIndex >= 0) {
             event.preventDefault();
-            selectSuggestion(resultTags[activeIndex]);
+            selectSuggestion(resultSuggestions[activeIndex]);
             return;
         }
         if (event.key === 'Escape' && !suggestions.hidden) {
@@ -274,4 +298,38 @@ export function attachTagSuggestions({
     });
 
     return {close: closeSuggestions};
+}
+
+function parseActiveSegment(value) {
+    const commaIndex = value.lastIndexOf(',');
+    const trimmed = value.slice(commaIndex + 1).replace(/^\s+/, '');
+    const negated = trimmed.startsWith('-');
+    const query = negated ? trimmed.slice(1).replace(/^\s+/, '') : trimmed;
+    return {commaIndex, negated, query};
+}
+
+function normalizeSuggestionNames(value) {
+    return (Array.isArray(value) ? value : [])
+        .filter((name) => typeof name === 'string' && name.length > 0)
+        .slice(0, MAX_SUGGESTIONS);
+}
+
+function appendHighlightedText(container, text, query) {
+    const normalizedText = text.toLowerCase();
+    const normalizedQuery = String(query ?? '').toLowerCase();
+    const matchIndex = normalizedQuery === '' ? -1 : normalizedText.indexOf(normalizedQuery);
+    if (matchIndex < 0) {
+        container.append(text);
+        return;
+    }
+    if (matchIndex > 0) {
+        container.append(text.slice(0, matchIndex));
+    }
+    container.append(el('strong', {
+        className: 'search-suggestion-match',
+        children: text.slice(matchIndex, matchIndex + normalizedQuery.length),
+    }));
+    if (matchIndex + normalizedQuery.length < text.length) {
+        container.append(text.slice(matchIndex + normalizedQuery.length));
+    }
 }

@@ -142,3 +142,44 @@ export async function testLoggedInTagListUsesSharedTagCompletion(fixture) {
         restore();
     }
 }
+
+export async function testTagEditorSuggestionsExcludeMetaTags(fixture) {
+    const fetchMock = mockFetch((url) => {
+        const query = new URL(url, 'http://localhost').searchParams.get('q');
+        return query === 'ra'
+            ? {status: 200, body: {tags: ['rabbit'], metaTags: ['rating']}}
+            : {status: 200, body: {tags: [], metaTags: ['rating']}};
+    });
+    const restore = useFetch(fetchMock);
+    const list = createTagList({session: {getUser: () => testUser()}});
+    fixture.append(list.element);
+    list.update({id: 7, tags: []});
+    const input = list.element.querySelector('.tag-add-input');
+    const suggestions = list.element.querySelector('.tag-add-suggestions');
+    try {
+        input.value = 'animals, ra';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await wait(280);
+        await settle();
+
+        assertEqual(fetchMock.calls[0].url, '/api/tags/suggest?q=ra');
+        const options = suggestions.querySelectorAll('[role="option"]');
+        assertEqual(options.length, 1, 'the tag editor should ignore metaTags');
+        assertEqual(options[0].textContent, 'rabbit');
+        assertEqual(options[0].querySelector('strong')?.textContent, 'ra');
+        assertEqual(suggestions.querySelector('[data-meta-tag]'), null);
+        dispatchKey(input, 'ArrowDown');
+        dispatchKey(input, 'Enter');
+        assertEqual(input.value, 'animals, rabbit, ');
+
+        input.value = 'rat';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await wait(280);
+        await settle();
+        assertEqual(fetchMock.calls.at(-1).url, '/api/tags/suggest?q=rat');
+        assertEqual(suggestions.querySelectorAll('[role="option"]').length, 0);
+        assertTrue(suggestions.hidden, 'meta-only responses must not open the tag editor list');
+    } finally {
+        restore();
+    }
+}

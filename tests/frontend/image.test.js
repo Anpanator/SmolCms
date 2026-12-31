@@ -65,6 +65,10 @@ function metaValue(view, term) {
     return item?.querySelector('dd')?.textContent ?? null;
 }
 
+function wait(milliseconds) {
+    return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
 export async function testImageViewRendersSampleImageInLayout() {
     const { view, fetchMock, restore } = await createView(() => detailResponse());
     try {
@@ -282,6 +286,33 @@ export async function testImageTagSearchNavigatesToHomeFilter() {
         input.value = 'cats, dogs';
         view.querySelector('.search-view').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         assertEqual(navigateCalls[0], '/?tags=cats%2Cdogs');
+    } finally {
+        restore();
+    }
+}
+
+export async function testImageTagSearchCompletesMetaTagsAndSubmitsNegatedFilters() {
+    const {view, fetchMock, navigateCalls, restore} = await createView((url) => (
+        url.startsWith('/api/tags/suggest')
+            ? {status: 200, body: {tags: ['cat'], metaTags: ['rating']}}
+            : detailResponse()
+    ));
+    try {
+        const input = view.querySelector('.search-input');
+        input.value = '-rat';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await wait(280);
+        await settle();
+
+        assertTrue(fetchMock.calls.some((call) => call.url === '/api/tags/suggest?q=rat'));
+        const metaOption = view.querySelector('.search-suggestions [data-meta-tag="rating"]');
+        assertTrue(metaOption !== null, 'image search should offer meta-tag completion');
+        metaOption.click();
+        assertEqual(input.value, '-rating: ', 'meta completion should preserve negation and leave room for a value');
+
+        input.value = 'cats, -rating: hardcore';
+        view.querySelector('.search-view').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        assertEqual(navigateCalls[0], `/?${new URLSearchParams({tags: 'cats,-rating: hardcore'})}`);
     } finally {
         restore();
     }

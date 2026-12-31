@@ -619,6 +619,34 @@ export async function testTagmeNextImageResetsArmedRatingAndTargetsNewImage() {
     }
 }
 
+export async function testTagmeTagEditorIgnoresMetaTagSuggestions() {
+    const {view, fetchMock, restore} = await createView((url) => {
+        if (url === '/api/tagme/random') {
+            return {status: 200, body: {image: IMAGE}};
+        }
+        if (url.startsWith('/api/tags/suggest')) {
+            return {status: 200, body: {tags: ['rabbit'], metaTags: ['rating']}};
+        }
+        return quickTagsResponse();
+    });
+    try {
+        const input = view.querySelector('.tag-add-input');
+        input.value = 'ra';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        await new Promise((resolve) => setTimeout(resolve, 280));
+        await settle();
+
+        assertTrue(fetchMock.calls.some((call) => call.url === '/api/tags/suggest?q=ra'));
+        const suggestions = view.querySelector('.tag-add-suggestions');
+        const options = suggestions.querySelectorAll('[role="option"]');
+        assertEqual(options.length, 1, 'the Tagme add-tags editor should only suggest regular tags');
+        assertEqual(options[0].textContent, 'rabbit');
+        assertEqual(suggestions.querySelector('[data-meta-tag]'), null);
+    } finally {
+        restore();
+    }
+}
+
 export async function testTagmeStaleRatingResponseDoesNotOverrideNextImage() {
     const staleResponse = deferred();
     let randomRequests = 0;

@@ -109,6 +109,7 @@ export function createTagList({
             suggestions,
             container: element,
             signal,
+            allowMetaTags: false,
         });
 
         tagInput.addEventListener('keydown', (event) => {
